@@ -5,6 +5,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 
 import type { FriendCard, PublicCard, SocialPresence } from './-social.types';
 
+import { dressOf, LOOKS, templateOf } from './-looks';
 import s from './-social.module.css';
 
 /** presence counts only while it is fresh: the SIN row lives for 5 minutes.
@@ -23,7 +24,7 @@ export function freshPresence(p: SocialPresence | null | undefined): SocialPrese
 
 /** re-render on an interval so a presence line ages out on screen
  * instead of waiting for the next data refetch */
-function useNowTick(intervalMs: number): number {
+export function useNowTick(intervalMs: number): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), intervalMs);
@@ -34,9 +35,10 @@ function useNowTick(intervalMs: number): number {
 
 export function SocialAvatar({
   card,
-  size = 44,
+  size,
 }: {
   card: Pick<PublicCard, 'display_name' | 'avatar_data_url' | 'avatar_color'>;
+  /** in pixels. left out: what the page around it says (--avatar-size) */
   size?: number;
 }) {
   const name = card.display_name || 'Someone';
@@ -45,7 +47,7 @@ export function SocialAvatar({
       className={s.avatar}
       style={
         {
-          '--avatar-size': `${size}px`,
+          ...(size ? { '--avatar-size': `${size}px` } : {}),
           ...(card.avatar_color ? { background: card.avatar_color } : {}),
         } as CSSProperties
       }
@@ -82,17 +84,23 @@ export function PresenceLine({ presence }: { presence: SocialPresence | null | u
   );
 }
 
-/** a friend's card; the whole card opens their page */
+/** a friend's card, with a strip of the page it opens */
 export function FriendCardView({ friend }: { friend: FriendCard }) {
+  const look = LOOKS[templateOf(friend.template_id)];
   return (
     <Link
       to="/player/social/$handle"
       params={{ handle: friend.handle }}
-      className={s.card}
+      className={`${s.card} ${s.friend}`}
       data-nav
     >
+      <span className={s.strip} style={dressOf(friend)} aria-hidden="true">
+        <img src={look.small} alt="" loading="lazy" decoding="async" />
+      </span>
       <span className={s.cardTop}>
-        <SocialAvatar card={friend} />
+        <span className={s.ring} style={dressOf(friend)}>
+          <SocialAvatar card={friend} />
+        </span>
         <span className={s.who}>
           <span className={s.name}>{friend.display_name}</span>
           <span className={s.handle}>@{friend.handle}</span>

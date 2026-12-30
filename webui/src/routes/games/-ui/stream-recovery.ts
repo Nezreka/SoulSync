@@ -34,19 +34,23 @@ export class PadHistory {
 }
 
 // A peer can remain connected while the decoder or presentation stops.
-// Require continued incoming video. No traffic may just be a paused game.
+// With no incoming bytes require fresh evidence from the host. A quiet
+// stream, missing replies or an older host may just mean a paused game.
 // Read once per stats interval, only on a visible, playing video.
 export class PictureProgress {
-  private last?: { bytes: number; decoded: number; shown: number; at: number };
+  private last?: { bytes: number; decoded: number; shown: number; at: number; sent: number };
+  probe = false;
   private blocked = 0;
 
-  sample(bytes: number, decoded: number, shown: number, at: number, playing: boolean) {
+  sample(bytes: number, decoded: number, shown: number, at: number, playing: boolean, sent = 0) {
     const prev = this.last;
-    this.last = playing ? { bytes, decoded, shown, at } : undefined;
+    this.probe = playing && !!prev && bytes === prev.bytes && shown === prev.shown;
+    this.last = playing ? { bytes, decoded, shown, at, sent } : undefined;
     if (
       !playing ||
       !prev ||
-      bytes <= prev.bytes ||
+      bytes < prev.bytes ||
+      (bytes === prev.bytes && (!prev.sent || sent <= prev.sent)) ||
       decoded < prev.decoded ||
       shown !== prev.shown ||
       at - prev.at > 2500 ||

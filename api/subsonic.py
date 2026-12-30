@@ -388,7 +388,11 @@ def _credit_otf_artists(ctx, out: Any) -> None:
             by_id[int(str(song["id"]).split("-", 1)[1])] = song
         except (ValueError, IndexError):
             continue
-    names_of = {int(r["id"]): OTF.row_artists(r) for r in OTF.get_tracks(ctx.db, list(by_id))}
+    names_of: Dict[int, List[str]] = {}
+    ids: Dict[str, str] = {}
+    for r in OTF.get_tracks(ctx.db, list(by_id)):
+        names_of[int(r["id"])] = OTF.row_artists(r)
+        ids.update(OTF.row_artist_ids(r))
     budget = C.Budget(1.0) if _catalogue_on(ctx) else None
     found: Dict[str, Optional[str]] = {}
 
@@ -397,7 +401,10 @@ def _credit_otf_artists(ctx, out: Any) -> None:
         if key not in found:
             lib = _library_ids_for(ctx, name).get("artist_id")
             row = None
-            if not lib and budget is not None and budget.left() > 0:
+            if not lib and budget is not None and name in ids:
+                row = (C.find(ctx.db, "artist", ids[name])      # known by id: no name to look up (#3162)
+                       or C.artist_for_provider_id(ctx.db, ids[name], name))
+            elif not lib and budget is not None and budget.left() > 0:
                 row = C.find_artist_unique(ctx.db, name, budget)
             found[key] = (L.sid(L.ARTIST, lib) if lib
                           else "%s-%s" % (C.XARTIST, row["id"]) if row else None)
@@ -412,10 +419,11 @@ def _credit_otf_artists(ctx, out: Any) -> None:
             if first:
                 song["artistId"] = first
         if len(names) > 1 and not song.get("artists"):
-            ids = [link(name) for name in names]
-            if all(ids):
-                song["artists"] = [{"id": i, "name": name} for i, name in zip(ids, names, strict=True)]
-                song.setdefault("displayArtist", song.get("artist"))
+            links = [link(name) for name in names]
+            if all(links):
+                song["artists"] = [{"id": i, "name": name} for i, name in zip(links, names, strict=True)]
+                line = str(song.get("artist") or "")
+                song.setdefault("displayArtist", line if all(n in line for n in names) else ", ".join(names))
 
 
 def _link_friends_songs(ctx, out: Any) -> None:
@@ -782,9 +790,13 @@ def _catalogue_album_songs(ctx, row: Dict[str, Any], album: Dict[str, Any]) -> L
     the rest on the fly, all linked to this album (#2564)"""
     from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
+    tracks = C.tracklist(ctx.db, row)
+    # a single's own page came with them: its date, its genres (#3162)
+    row = C.get(ctx.db, "album", int(row["id"])) or row
+    album.update(C.album_id3(row, album.get("artistId")))
     year = album.get("year")
     songs = []
-    for t in C.tracklist(ctx.db, row):
+    for t in tracks:
         owned = _owned_song_by_name(ctx, t["title"], t["artist"], t.get("duration_ms") or 0)
         if owned is not None:
             mine = ctx.lib.songs([owned])
@@ -792,7 +804,8 @@ def _catalogue_album_songs(ctx, row: Dict[str, Any], album: Dict[str, Any]) -> L
                 songs.append(mine[0])
                 continue
         otf = OTF.register_track(
-            ctx.db, title=t["title"], artist=t["artist"], album=row["name"],
+            ctx.db, title=t["title"], artist=", ".join(OTF.artist_names(t.get("artists"))) or t["artist"],
+            artists=t.get("artists"), album=row["name"],
             duration_ms=int(t.get("duration_ms") or 0), provider=C.PROVIDER,
             provider_id=t.get("provider_id") or None, track_number=t.get("track"),
             disc_number=t.get("disc") or 1, release_year=year, cover_url=row.get("image_url"),
@@ -865,6 +878,8 @@ def _in_album(song: Dict[str, Any], album: Dict[str, Any]) -> Dict[str, Any]:
         song["coverArt"] = album["coverArt"]
     if album.get("artistId"):
         song["artistId"] = album["artistId"]
+    if album.get("genre") and not song.get("genre"):
+        song["genre"], song["genres"] = album["genre"], album.get("genres") or [{"name": album["genre"]}]
     return song
 
 
@@ -882,7 +897,7 @@ def get_album(ctx):
         # #2564: an album you don't own, its full tracklist on the fly
         row, album = _catalogue_album(ctx, aid, opened=True)
         songs = _catalogue_album_songs(ctx, row, album)
-        album.update(C.album_id3(row, album.get("artistId"), songs=songs))
+        album["songCount"], album["duration"] = len(songs), sum(int(s.get("duration") or 0) for s in songs)
         album["song"] = songs
         return {"album": album}
     row, songs = ctx.lib.album(aid)
@@ -917,12 +932,15 @@ def _otf_album(ctx, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 @method("getSong")
 def get_song(ctx):
+    from core.subsonic import catalogue as C
     from core.subsonic import on_the_fly as OTF
     kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
     if kind == L.OTF:
         row = OTF.get_track(ctx.db, tid)
         if not row:
             raise R.not_found("Song")
+        if _catalogue_on(ctx):          # somebody looks at this one song: worth asking who's on it (#3162)
+            row = OTF.learn_artists(ctx.db, row, C.Budget(1.0))
         return {"song": _otf_song(ctx, row)}
     return {"song": ctx.lib.song(tid)}
 
@@ -3466,11 +3484,21 @@ def _try_direct_otf_stream(ctx, otf_id: int) -> Optional[Response]:
     return resp
 
 
+def _learn_artists_later(db, otf_id: int) -> None:
+    """a song that starts is worth asking who's on it, without holding it up:
+    its links, and its tags when it's kept, have the guests then (#3162)"""
+    from core.subsonic import catalogue as C
+    from core.subsonic import on_the_fly as OTF
+    C.in_background(lambda: OTF.learn_artists(db, OTF.get_track(db, otf_id) or {}))
+
+
 @method("stream")
 def stream(ctx):
     from core.subsonic import transcode as X
     kind, tid = L.parse_id(_required("id"), L.TRACK, L.OTF)
     own = _kept_apart(ctx, tid) if kind == L.OTF else None
+    if kind == L.OTF and _catalogue_on(ctx) and _is_initial_play_request():
+        _learn_artists_later(ctx.db, tid)
     if own:
         row, local = own
     elif kind == L.OTF:

@@ -361,7 +361,7 @@ To find one, open **Music > Playlists > Catalog** in the player and search by pl
 
 ### Friends on other servers
 
-With MetaSync connected (a version that has profiles), **Friends** in the player lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Everybody in the house with a profile shows up there too, without MetaSync.
+With MetaSync connected (a version that has profiles), **Friends** in the player lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Your page wears one of six templates (from a city at night to cream paper) with an accent colour of your choice. Everybody in the house with a profile shows up there too, without MetaSync.
 
 Nothing is shared until you make a profile and switch it on. What you're playing is its own switch, off at first, and a private session is never shown. If a profile has no Last.fm or ListenBrainz of its own, what it plays is counted with the rest of the house, so its top plays aren't sent. Delete the profile and it's taken off MetaSync too. Children's profiles don't have it, and an admin can take the right **Friends on other servers** from any profile.
 
@@ -1088,7 +1088,7 @@ The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off unt
 Hold your phone up to a song and your own library says what it is, in a few seconds. No account and no other company: SoulSync gives every song a small fingerprint, MetaSync keeps them, and the app asks your server. It needs a MetaSync and an app version that have Hear.
 
 - **Settings > Connections > MetaSync > Hear** has the switches and how far along it is. It works through the library in the background, new songs first, and makes room for whoever is playing something.
-- It takes about 200 KB a song on MetaSync's computer, so 10,000 songs are 2 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
+- It takes about 140 KB a song on MetaSync's computer, so 10,000 songs are 1.4 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
 - **Ask other servers too** (off) also asks the other SoulSyncs about a song you don't have. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song.
 - The sound your phone records goes to your server and nowhere else, and it's dropped as soon as there's an answer.
 

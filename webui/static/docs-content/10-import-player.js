@@ -898,7 +898,9 @@ Open **Music \u2192 Playlists \u2192 Shared**, press **Add by link** and paste i
             body: `
 Open **Friends** in the player. With MetaSync connected (a version that has profiles) you can be friends with people on other SoulSync servers. Everybody in your house with a profile shows up without it.
 
-**Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved. **See your page** then opens it the way others see it.
+**Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved. **View public profile** then opens it the way others see it, with a card that says who that is.
+
+**How it looks.** Six templates dress your page: **Midnight**, **Sunset Vinyl**, **Clean Light**, **Neon Nights**, **Paper** and **Mono**. Each has its own banner, colours, cards and heading font; what's on the page stays the same. **Accent colour** changes the buttons, bars and small details (Mono stays black and white). You see it in the preview right away, and nobody else does until **Save changes**. Your card on a friend's page wears it too. A MetaSync that doesn't know templates yet keeps everything else and shows others the default one; SoulSync sends yours again once a day.
 
 - **Show what I'm playing** is off at first. Friends then see the song as it plays here. A private session is never shown.
 - **Show what I play most** sends your top artists, albums and songs of the last 30 days and 6 months. If your profile has no Last.fm or ListenBrainz of its own, what you play is counted together with the rest of the house, so it isn't sent.
@@ -906,7 +908,7 @@ Open **Friends** in the player. With MetaSync connected (a version that has prof
 
 **Finding friends.** Search for a name, or give each other your friend code. They see your request on their Friends page and accept it, decline it or block you. Somebody you blocked can be let back in at the bottom of the page.
 
-**A friend's page** shows how close your tastes are, the artists they play that you don't have, their top plays and their playlists to follow. **Make a blend** makes a playlist from both of you, with the songs you have already in place. Press it again later and the same playlist is made new.
+**A friend's page** shows what they're playing now (**Play it too** starts it here), how close your tastes are with every artist you both play, and their top artists, songs and albums of the last 30 days or 6 months. Songs you have play from your library. Below are the artists they play that you don't have, and their playlists to follow. **Make a blend** makes a playlist from both of you, with the songs you have already in place. Press it again later and the same playlist is made new.
 
 **Leaving.** Switched off, your page is emptied and nobody finds you; friends keep your name. **Delete profile** takes it off MetaSync with all friendships. When MetaSync can't be reached at that moment, SoulSync keeps trying once a day.
 

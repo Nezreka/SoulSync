@@ -374,7 +374,6 @@ def register_track(
 
     ``artists`` is the song's own artist list when the source gave one (names
     or ``{name}`` dicts); ``artist`` stays the display string."""
-    clean_artists = artist_names(artists)
     clean_title = str(title or "").strip() or "Unknown Title"
     clean_artist = str(artist or "").strip() or "Unknown Artist"
     clean_album = str(album or "").strip()
@@ -413,7 +412,9 @@ def register_track(
                 disc_number = COALESCE(subsonic_otf_tracks.disc_number, excluded.disc_number),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
                 provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
-                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
+                -- a list with deezer's ids is the song's own (#3162)
+                artists = CASE WHEN excluded.artists LIKE '%"deezer_id"%' THEN excluded.artists
+                    ELSE COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists) END,
                 ext_album_id = COALESCE(subsonic_otf_tracks.ext_album_id, excluded.ext_album_id)
             """,
             (
@@ -430,7 +431,7 @@ def register_track(
                 clean_year,
                 clean_cover,
                 now,
-                json.dumps(clean_artists) if len(clean_artists) > 1 else None,
+                _artists_to_keep(artists),
                 int(lib2_track_id) if lib2_track_id else None,
                 int(ext_album_id) if ext_album_id else None,
             ),
@@ -450,6 +451,38 @@ def artist_names(value: Any) -> List[str]:
         if name and name not in out:
             out.append(name)
     return out
+
+
+def artist_ids(value: Any) -> Dict[str, str]:
+    """{name: deezer's id} for the ones in a list that carry it (#3162)"""
+    return {str(a.get("name") or "").strip(): str(a["deezer_id"])
+            for a in (value if isinstance(value, (list, tuple)) else ())
+            if isinstance(a, dict) and a.get("deezer_id")}
+
+
+def _artists_to_keep(artists: Any) -> Optional[str]:
+    """the JSON a row keeps: names, with deezer's ids when it gave them. None
+    while the one name there is may not be all of them"""
+    names, ids = artist_names(artists), artist_ids(artists)
+    if names and all(n in ids for n in names):
+        return json.dumps([{"name": n, "deezer_id": ids[n]} for n in names])
+    return json.dumps(names) if len(names) > 1 else None
+
+
+def learn_artists(db, row: Dict[str, Any], budget: Any = None) -> Dict[str, Any]:
+    """the row with everybody on the song: deezer's lists name the main artist
+    only, the song's own page its guests. asked once (#3162). ``artist``, the
+    line an app has shown already, stays"""
+    if row.get("provider") != "deezer" or not row.get("provider_id") or row.get("artists"):
+        return row
+    from core.subsonic import catalogue
+    kept = _artists_to_keep(catalogue.song_artists(row["provider_id"], budget))
+    if not kept:
+        return row
+    with _conn(db) as conn:
+        conn.execute("UPDATE subsonic_otf_tracks SET artists = ? WHERE id = ?", (kept, int(row["id"])))
+        conn.commit()
+    return {**row, "artists": kept}
 
 
 def stored_source_artists(row: Dict[str, Any]) -> List[str]:
@@ -499,6 +532,14 @@ def row_artists(row: Dict[str, Any]) -> List[str]:
             pass
     name = str(row.get("artist") or "").strip()
     return [name] if name else []
+
+
+def row_artist_ids(row: Dict[str, Any]) -> Dict[str, str]:
+    """{name: deezer's id} for a row's artists that have it"""
+    try:
+        return artist_ids(json.loads(row.get("artists") or "[]"))
+    except (TypeError, ValueError):
+        return {}
 
 
 def link_ext_album(db, otf_id: int, ext_album_id: int) -> None:

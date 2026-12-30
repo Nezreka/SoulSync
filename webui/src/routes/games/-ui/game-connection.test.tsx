@@ -194,6 +194,35 @@ it('requests one refresh and then reconnects for a persistent live decoder stall
   expect(Peer.all).toHaveLength(2);
 });
 
+it.each(['one', 'remote-pc', 'remote-ps5'])(
+  'checks host progress before recovering a silent %s video track',
+  async (id) => {
+    await playing(id);
+    const peer = last();
+    Object.defineProperty(document.querySelector('video')!, 'paused', {
+      configurable: true,
+      value: false,
+    });
+    peer.getStats = async () =>
+      new Map([
+        ['video', { type: 'inbound-rtp', kind: 'video', bytesReceived: 100, framesDecoded: 1 }],
+      ]);
+    await pass(3200);
+    expect(peer.channel.said).toContainEqual(
+      expect.objectContaining({ type: 'net', probe_video: true }),
+    );
+    for (const frames of [100, 100, 99, 100, 100, 100, 100, 160, 220, 280, 340, 400]) {
+      peer.channel.onmessage?.({ data: JSON.stringify({ type: 'video_progress', frames }) });
+      await pass(1000);
+      if (frames <= 100)
+        expect(peer.channel.said.some((m) => m.type === 'video_refresh')).toBe(false);
+      if (frames < 400) expect(peer.closed).toBe(false);
+    }
+    expect(peer.channel.said.filter((m) => m.type === 'video_refresh')).toHaveLength(1);
+    expect(peer.closed).toBe(true);
+  },
+);
+
 it('makes a lost connection again by itself, with the last picture up', async () => {
   await playing();
   const video = document.querySelector('video')!;

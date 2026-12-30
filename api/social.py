@@ -26,7 +26,7 @@ from flask import Blueprint, jsonify, request
 
 from core.permissions import requires
 from core.social import metasync_social as MS
-from core.social import snapshots, telemetry
+from core.social import looks, page, snapshots, telemetry
 from core.social.access import PERMISSION
 from utils.logging_config import get_logger
 
@@ -136,7 +136,12 @@ def _public_card(raw: Dict[str, Any]) -> Dict[str, Any]:
             "display_name": _text(raw.get("display_name"), 64),
             "bio": _text(raw.get("bio"), 280),
             "avatar_data_url": _picture(raw.get("avatar_data_url")),
-            "avatar_color": _color(raw.get("avatar_color"))}
+            "avatar_color": _color(raw.get("avatar_color")),
+            **looks.of(raw)}
+
+
+def _count(value: Any) -> int:
+    return max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
 def _presence_view(raw: Any) -> Optional[Dict[str, Any]]:
@@ -146,6 +151,9 @@ def _presence_view(raw: Any) -> Optional[Dict[str, Any]]:
             "artist_name": _text(raw.get("artist_name"), 200),
             "album_name": _text(raw.get("album_name"), 200),
             "paused": bool(raw.get("paused")),
+            "duration_ms": _count(raw.get("duration_ms")),
+            "position_ms": _count(raw.get("position_ms")),
+            "release_group_mbid": _text(raw.get("release_group_mbid"), 64),
             "updated_at": raw.get("updated_at")}
 
 
@@ -207,6 +215,8 @@ def _local_presence(profile_id: int) -> Optional[Dict[str, Any]]:
                         "artist_name": str(meta.get("subtitle") or ""),
                         "album_name": str(meta.get("parent_title") or ""),
                         "paused": not session.playing,
+                        "duration_ms": _count((session.duration or 0) * 1000),
+                        "position_ms": _count((session.position or 0) * 1000),
                         "updated_at": session.seen}
     except Exception:  # noqa: BLE001
         logger.debug("local presence failed for %s", profile_id, exc_info=True)
@@ -262,6 +272,8 @@ def _household_cards(player_db, music_db, viewer_id: int,
             "bio": row.get("bio") or "",
             "avatar_data_url": row.get("avatar_data_url") or "",
             "avatar_color": row.get("avatar_color") or _profile_color(music_db, pid),
+            "template_id": row.get("template_id"),
+            "accent": row.get("accent"),
         })
         card["profile_id"] = pid
         card["source"] = "household"
@@ -297,19 +309,28 @@ def _names(snapshot: Optional[Dict[str, Any]]) -> List[str]:
 
 
 def _linked(music_db, snapshot: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """their top artists with a way in: your page of them, or the music around them"""
+    """their top artists with a way in (your page of them, or the music around
+    them), and their albums and songs with your copies"""
     from core.player import explore
 
     if not snapshot:
         return snapshot
     who = {p["name"]: p for p in explore.people(music_db, list(dict.fromkeys(_names(snapshot))))}
-    out = dict(snapshot)
+    out = {**snapshot, "top_albums": page.albums(music_db, snapshot.get("top_albums"))}
     for period in telemetry.PERIODS:
         if isinstance(out.get(period), dict):
             out[period] = {**out[period], "top_artists": [
                 {**a, **{k: (who.get(str(a["name"])) or {}).get(k) for k in ("artist_id", "image_url", "key")}}
                 for a in out[period].get("top_artists") or [] if isinstance(a, dict) and a.get("name")]}
+            out[period]["top_tracks"] = page.songs(music_db, out[period].get("top_tracks"), **_rights())
     return out
+
+
+def _rights() -> Dict[str, Any]:
+    """whose library, and whether explicit songs are hidden: whoever is looking"""
+    from core.player.sources.music import _scope, hides_explicit
+
+    return {"scope": _scope(), "hide_explicit": hides_explicit()}
 
 
 def _played_artist_keys(snapshot: Optional[Dict[str, Any]]) -> List[str]:
@@ -397,7 +418,9 @@ def view(handle: str):
                                  "display_name": row.get("display_name") or _profile_name(music_db, int(row["profile_id"])),
                                  "bio": row.get("bio") or "",
                                  "avatar_data_url": row.get("avatar_data_url") or "",
-                                 "avatar_color": _profile_color(music_db, int(row["profile_id"])),
+                                 "avatar_color": (row.get("avatar_color")
+                                                  or _profile_color(music_db, int(row["profile_id"]))),
+                                 "template_id": row.get("template_id"), "accent": row.get("accent"),
                                  "stats_snapshot": their_snapshot,
                                  "presence": _local_presence(int(row["profile_id"])) if show_presence else None,
                                  "playlists": _published_playlists(music_db, int(row["profile_id"])) if show_playlists else []},
@@ -410,7 +433,7 @@ def view(handle: str):
     if answer.get("ok") is False or "error" in answer:
         return _no(answer.get("error") or "that profile wasn't found", 404)
     card = _friend_card(answer, source="metasync", my_snapshot=my_snapshot)
-    return jsonify({**_view_body(card, my_snapshot, music_db, pid),
+    return jsonify({**_view_body(card, my_snapshot, music_db, pid), "since": _since(answer),
                     "playlists": _to_follow(music_db, pid, answer.get("playlists"))})
 
 
@@ -445,14 +468,25 @@ def _own_view(row: Dict[str, Any], music_db) -> Dict[str, Any]:
                              "display_name": row.get("display_name") or _profile_name(music_db, pid),
                              "stats_snapshot": _my_snapshot(music_db, pid) if row.get("show_top_plays") else None},
                             source="metasync")
-    card["presence"] = _local_presence(pid) if row.get("show_now_playing") else None
+    # you see the look you picked. metasync may not know about looks yet
+    mine, there_look = looks.of(row), looks.of(answer)
+    card = {**card, **mine}
+    card["presence"] = page.playing(music_db, _local_presence(pid) if row.get("show_now_playing") else None,
+                                    **_rights())
     playlists = _to_follow(music_db, pid, answer.get("playlists")) if there else []
     return {"profile": {**card, "stats_snapshot": _linked(music_db, card.get("stats_snapshot"))},
             "taste_match": None, "taste_breakdown": None, "in_their_rotation": [],
+            "shared": [], "shared_genres": [], "since": _since(answer),
             "playlists": playlists,
-            "own": {"on_metasync": there, "visibility": row.get("visibility") or "code_only",
+            "own": {"on_metasync": there, "look_waits": there and mine != there_look, "visibility": row.get("visibility") or "code_only",
                     "show_top_plays": bool(row.get("show_top_plays")),
                     "show_playlists": bool(row.get("show_playlists"))}}
+
+
+def _since(answer: Dict[str, Any]) -> Optional[str]:
+    """the month they joined, "2026-12", when metasync says"""
+    said = re.match(r"\d{4}-(0[1-9]|1[0-2])", str(answer.get("joined") or answer.get("created_at") or ""))
+    return said.group(0) if said else None
 
 
 def _view_body(card: Dict[str, Any], my_snapshot: Optional[Dict[str, Any]], music_db,
@@ -470,17 +504,23 @@ def _view_body(card: Dict[str, Any], my_snapshot: Optional[Dict[str, Any]], musi
         ways = {p["name"]: p for p in explore.for_profile(music_db, profile_id, [r["name"] for r in rotation])}
         rotation = [{**r, "image_url": ways[r["name"]]["image_url"], "key": ways[r["name"]]["key"]}
                     for r in rotation if r["name"] in ways]
-    return {"profile": {**card, "stats_snapshot": _linked(music_db, their_snapshot)},
+    return {"profile": {**card, "stats_snapshot": _linked(music_db, their_snapshot),
+                        "presence": page.playing(music_db, card.get("presence"), **_rights())},
             "taste_match": card.get("taste_match"),
             "taste_breakdown": breakdown,
+            "shared": page.shared_artists(music_db, breakdown["shared_artists"], my_snapshot,
+                                          their_snapshot) if breakdown else [],
+            "shared_genres": page.shared_genres(my_snapshot, their_snapshot) if breakdown else [],
             "in_their_rotation": rotation,
+            "since": None,
             "playlists": []}
 
 
 # ── my profile ───────────────────────────────────────────────────────────
 
 _SAVE_FIELDS = ("enabled", "handle", "display_name", "bio", "avatar_data_url", "avatar_color",
-                "visibility", "show_now_playing", "show_top_plays", "show_playlists")
+                "visibility", "show_now_playing", "show_top_plays", "show_playlists",
+                "template_id", "accent")
 
 _RESERVED_HANDLES = {"admin", "administrator", "soulsync", "metasync", "sin", "ssync",
                      "support", "help", "official", "staff", "mod", "moderator", "system",
@@ -531,6 +571,10 @@ def _validate_save_fields(player_db, pid: int, fields: Dict[str, Any]) -> Option
             return "an avatar colour is written like #0090ff"
     if "visibility" in fields and fields["visibility"] not in _VISIBILITIES:
         return "visibility must be public, code_only or friends_only"
+    if fields.get("template_id") and looks.template(fields["template_id"]) != fields["template_id"]:
+        return "there's no such template"
+    if fields.get("accent") and not looks.accent(fields["accent"]):
+        return "there's no such accent colour"
     for flag in ("enabled", "show_now_playing", "show_top_plays", "show_playlists"):
         if flag in fields and not isinstance(fields[flag], bool):
             return f"{flag} must be true or false"
@@ -549,6 +593,9 @@ def profile_save():
     fields = {k: body[k] for k in _SAVE_FIELDS if k in body}
     if "handle" in fields:
         fields["handle"] = str(fields["handle"] or "").lstrip("@").lower()
+    for key in ("template_id", "accent"):
+        if key in fields:
+            fields[key] = fields[key] or None       # the default is nothing said
     problem = _validate_save_fields(player_db, pid, fields)
     if problem:
         return _no(problem, 400)
@@ -557,7 +604,7 @@ def profile_save():
     # saved here either way. "sent" says whether metasync heard it too, on or off
     result = (MS.sync_profile(player_db, music_db, config_manager, pid) if row.get("enabled")
               else MS.hide_profile(player_db, config_manager, pid))
-    out = {"ok": True, "sent": bool(result.get("ok")),
+    out = {"ok": True, "sent": bool(result.get("ok")), "look_waits": bool(result.get("look_waits")),
            "profile": MS.local_view(player_db.get_social_profile(pid))}
     if not result.get("ok"):
         out["message"] = str(result.get("error") or "MetaSync didn't answer")
@@ -597,6 +644,11 @@ def friends_request():
     handle = MS.clean_handle(body.get("target_handle"))
     if not handle and not body.get("target_code"):
         return _no("that profile wasn't found", 404)
+    me = get_player_database().get_social_profile(pid) or {}
+    code = str(body.get("target_code") or "").strip().upper()
+    if (handle and handle == str(me.get("handle") or "").lower()) or \
+            (code and code == str(me.get("friend_code") or "").upper()):
+        return _no("that's you", 400)
     result = MS.friend_request(get_player_database(), config_manager, pid, target_handle=handle or None,
                                target_code=str(body["target_code"]) if body.get("target_code") else None)
     return _said(result)
@@ -637,7 +689,9 @@ def search():
     if answer.get("ok") is False or "error" in answer:
         return _no(str(answer.get("error") or "MetaSync didn't answer"), 502)
     raw = answer.get("results") or answer.get("profiles") or []
-    return jsonify({"results": [_public_card(r) for r in raw if isinstance(r, dict)]})
+    me = str((get_player_database().get_social_profile(pid) or {}).get("handle") or "").lower()
+    cards = [_public_card(r) for r in raw if isinstance(r, dict)]
+    return jsonify({"results": [{**c, "you": bool(me) and c["handle"].lower() == me} for c in cards]})
 
 
 # ── blend ────────────────────────────────────────────────────────────────

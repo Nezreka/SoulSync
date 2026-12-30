@@ -228,6 +228,62 @@ struct Picture {
     std::vector<uint8_t> data;
 };
 
+// A joining peer may still be replaying a cached GOP on its onOpen
+// thread. Never hold up the upstream decoder or the other peers behind it.
+// Both paths return true only when a new random-access picture is needed.
+class PictureDelivery {
+    std::mutex mu_;
+    std::atomic<uint64_t> overtaken_{0};
+    bool joined_ = false;
+    uint64_t sent_ = 0;
+    int64_t retry_ms_ = 0;
+
+    bool refresh(int64_t now) {
+        sent_ = 0;
+        if (now < retry_ms_) return false;
+        retry_ms_ = now + 500;
+        return true;
+    }
+public:
+    void reset() {
+        std::lock_guard<std::mutex> lock(mu_);
+        joined_ = false;
+        sent_ = 0;
+        retry_ms_ = 0;
+        overtaken_ = 0;
+    }
+    template<class Open, class Snapshot, class Send>
+    bool replay(int64_t now, Open open, Snapshot snapshot, Send send) {
+        std::lock_guard<std::mutex> lock(mu_);
+        if (joined_ || !open()) return false;
+        joined_ = true;
+        const auto cached = snapshot();
+        if (cached.empty()) return refresh(now);
+        for (const auto &p : cached) {
+            // A concurrent send already included in the snapshot is safe.
+            if (overtaken_.load() > cached.back()->number || !send(*p)) return refresh(now);
+            sent_ = p->number;
+        }
+        if (overtaken_.load() > sent_) return refresh(now);
+        return false;
+    }
+
+    template<class Send>
+    bool live(uint64_t number, bool whole, int64_t now, Send send) {
+        std::unique_lock<std::mutex> lock(mu_, std::try_to_lock);
+        if (!lock) {
+            overtaken_ = number;
+            return false;
+        }
+        if (!joined_ || number <= sent_) return false;
+        if (!whole && (!sent_ || number != sent_ + 1)) return refresh(now);
+        if (!send()) return refresh(now);
+        sent_ = number;
+        retry_ms_ = 0;
+        return false;
+    }
+};
+
 // The caller holds the decode unit for this synchronous send. A single
 // unmodified packet needs no assembly buffer. Fragmented pictures and
 // HEVC IDRs with possible HDR edits must be owned until sent.

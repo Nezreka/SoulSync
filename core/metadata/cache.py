@@ -1330,6 +1330,7 @@ class MetadataCache:
         144: 'Reggae', 129: 'Jazz', 84: 'Country', 67: 'Salsa', 173: 'Films/Games',
         98: 'Classical', 169: 'Soul & Funk', 2: 'African Music', 16: 'Asian Music',
         153: 'Blues', 75: 'Brazilian Music', 81: 'Indian Music', 95: 'Kids',
+        65: 'Traditional Mexicano', 71: 'Cumbia',
         # 464 is METAL. It read 'Rap' here, so every album that fell back to this
         # map with genre 464 was filed as rap — checked against
         # api.deezer.com/genre with Accept-Language: en, which is the same list

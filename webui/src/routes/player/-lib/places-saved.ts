@@ -51,7 +51,7 @@ export async function refreshPlaces(queryClient: QueryClient) {
   ]);
 }
 
-/** `watching`: what plays over the page now, null when nothing covers it */
+/** `watching`: what plays now and whether it covers the page, null for nothing */
 export function usePagesCatchUp(watching: string | null) {
   const queryClient = useQueryClient();
   useEffect(() => {

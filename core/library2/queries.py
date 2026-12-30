@@ -1333,7 +1333,7 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
         -- `list_artists` had the identical defect and it was fixed there
         -- (perf25-03); this one was missed.
         track_primary_files AS (
-            SELECT tf.track_id, tf.size,
+            SELECT tf.track_id, t2.album_id, tf.size,
                    ROW_NUMBER() OVER (
                        PARTITION BY tf.track_id ORDER BY {primary_order('tf')}
                    ) AS rank
@@ -1349,11 +1349,13 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
         -- files_present fan-out below (that join isn't restricted to one row
         -- per track, so a SUM(size) sharing it would double-count).
         album_size AS (
-            SELECT t.album_id, COALESCE(SUM(pf.size), 0) AS total_size_bytes
-              FROM artist_albums aa3
-              JOIN lib2_tracks t ON t.album_id=aa3.album_id
-              JOIN track_primary_files pf ON pf.track_id=t.id AND pf.rank=1
-             GROUP BY t.album_id
+            -- off the files above, which know their album: asking lib2_tracks
+            -- again walked every song there is, 2.1 million steps an artist page
+            -- on 312,000 of them (tests/perf/test_sql_budgets.py)
+            SELECT pf.album_id, COALESCE(SUM(pf.size), 0) AS total_size_bytes
+              FROM track_primary_files pf
+             WHERE pf.rank=1
+             GROUP BY pf.album_id
         )
         SELECT al.id, al.title, al.album_type, al.release_date, al.year,
                al.image_url, {monitored_sql("album", "al")} AS monitored, al.quality_profile_id,
@@ -1408,7 +1410,7 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
                    THEN t.id END) AS monitored_missing,
                COALESCE(asz.total_size_bytes, 0) AS total_size_bytes
         FROM artist_albums aa
-        JOIN lib2_albums al ON al.id = aa.album_id
+        CROSS JOIN lib2_albums al ON al.id = aa.album_id
         JOIN lib2_artists pa ON pa.id=al.primary_artist_id
         LEFT JOIN lib2_tracks t ON t.album_id=al.id
         LEFT JOIN lib2_track_files tf ON tf.track_id=t.id{tf_owner}

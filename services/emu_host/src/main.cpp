@@ -500,9 +500,10 @@ public:
     // container in Docker's bridge network can map them (#2852)
     json handle_offer(const std::string &sdp, const std::string &type,
                       const json &ice_servers, bool audio_sync = true, bool native_sync = false,
-                      std::pair<uint16_t, uint16_t> port_range = {0, 0}, bool pixel_scale = false) {
+                      std::pair<uint16_t, uint16_t> port_range = {0, 0}, bool pixel_scale = false,
+                      std::shared_ptr<soulsync_stream::RefreshGate> gate = {}) {
 #ifndef SOULSYNC_WITH_WEBRTC
-        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync; (void)port_range; (void)pixel_scale;
+        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync; (void)native_sync; (void)port_range; (void)pixel_scale; (void)gate;
         return {{"ok", false}, {"error", "built without libdatachannel WebRTC support"}};
 #else
         std::unique_lock<std::mutex> lk(mu_);
@@ -599,6 +600,8 @@ public:
                         return;
                     }
                     if (kind == "net") {
+                        if (parsed.value("probe_video", false))
+                            tell_client(json{{"type", "video_progress"}, {"frames", rtp_video_packets_.load()}}.dump().c_str());
                         if (net) {
                             const double now = std::chrono::duration<double>(
                                 std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -645,7 +648,7 @@ public:
 
         // Answerer flow: attach H.264 + Opus RTP packetizers onto the browser's
         // negotiated recvonly transceivers via onTrack before setRemoteDescription(offer).
-        pc_->onTrack([this, native_sync, owner = std::weak_ptr<rtc::PeerConnection>(pc_), audio_id = audio_stream_id_](std::shared_ptr<rtc::Track> track) {
+        pc_->onTrack([this, gate, native_sync, owner = std::weak_ptr<rtc::PeerConnection>(pc_), audio_id = audio_stream_id_](std::shared_ptr<rtc::Track> track) {
             auto desc = track->description();
             if (desc.type() == "video") {
                 int h264_pt = -1;
@@ -670,12 +673,13 @@ public:
                 std::shared_ptr<LossInjector> loss;
                 std::shared_ptr<LinkEmulator> shaper;
                 std::shared_ptr<LinkEmulator> link;
-                const auto on_pli = [this, owner]() {
+                const auto on_pli = [this, owner, gate]() {
                     std::function<void()> kf;
                     {
                         std::lock_guard<std::mutex> hlk(mu_);
                         if (!pc_ || owner.lock() != pc_) return;
                         pli_received_++;
+                        if (gate && !gate->allow()) return;
                         kf = keyframe_handler_;
                     }
                     if (kf) kf();
@@ -866,11 +870,11 @@ public:
     // The bridge's lock is held to look things up, never while a frame's
     // packets go out: a 1080p frame is a hundred of them, and the sound, the
     // rumble and the emulation thread waited behind each one
-    void send_h264(const uint8_t *data, size_t size, uint32_t pts_90khz, bool is_hevc = false) {
+    bool send_h264(const uint8_t *data, size_t size, uint32_t pts_90khz, bool is_hevc = false) {
 #ifdef SOULSYNC_WITH_WEBRTC
         std::lock_guard<std::mutex> one_at_a_time(video_send_mu_);
         std::unique_lock<std::mutex> lk(mu_);
-        if (!video_track_ || !video_track_->isOpen()) return;
+        if (!video_track_ || !video_track_->isOpen()) return false;
         if (is_hevc != active_hevc_) {
             std::shared_ptr<rtc::MediaHandler> next_pkt;
             std::shared_ptr<rtc::RtpPacketizationConfig> next_cfg;
@@ -884,7 +888,7 @@ public:
                 next_cfg = h264_cfg_;
                 next_sr = h264_sr_;
             } else {
-                return;
+                return false;
             }
             if (video_rtp_cfg_) {
                 // Keep RTP sequence number and timestamp base continuous across
@@ -899,7 +903,7 @@ public:
             video_sr_ = next_sr;
             active_hevc_ = is_hevc;
         }
-        if (!video_rtp_cfg_) return;
+        if (!video_rtp_cfg_) return false;
         video_rtp_cfg_->timestamp = pts_90khz;
         maybe_report_locked(video_sr_, last_video_sr_);
         const auto track = video_track_;
@@ -908,12 +912,14 @@ public:
             track->send(reinterpret_cast<const std::byte *>(data), size);
             video_payload_bytes_.fetch_add(size, std::memory_order_relaxed);
             rtp_video_packets_++;
+            return true;
         } catch (...) {
             // closed while it was being sent
         }
 #else
         (void)data; (void)size; (void)pts_90khz; (void)is_hevc;
 #endif
+        return false;
     }
 
     void send_opus(const uint8_t *data, size_t size, uint32_t pts_48khz) {
@@ -1208,6 +1214,20 @@ class GamePeers : public WebRtcBridge {
     // The original bridge stays with the host. P1's guest and P2-P4
     // each have a separate connection, assigned by the server.
     std::array<WebRtcBridge, 4> players_;
+    // Workers exist only for remote players, never for a local pad.
+    // The control thread stops both before replacing a peer.
+    struct Guest {
+        soulsync_stream::ViewerQueue video;
+        soulsync_stream::ViewerAudio audio;
+        std::atomic<bool> live{false};
+        void stop() {
+            live.store(false);
+            video.stop();
+            audio.stop();
+        }
+    };
+    std::array<Guest, 4> guests_;
+    std::array<uint64_t, 4> acked_{};
     std::array<std::atomic<int>, 4> owners_{};
     static int64_t now() {
         return std::chrono::duration_cast<std::chrono::seconds>(
@@ -1221,6 +1241,7 @@ public:
     }
     void assign(int slot, int profile) {
         owners_[slot-1].store(0);
+        guests_[slot-1].stop();
         players_[slot-1].close();
         owners_[slot-1].store(profile);
     }
@@ -1248,10 +1269,34 @@ public:
         players_[slot-1].set_open_handler(std::move(fn));
     }
     bool player_connected(int slot) const { return players_[slot-1].connected(); }
-    void send_frame_ack(int slot, uint64_t seq, uint32_t ts) {
-        if (slot < 1 || slot > 4) return;
-        if (owners_[slot-1].load()) players_[slot-1].send_frame_ack(slot, seq, ts);
-        else WebRtcBridge::send_frame_ack(slot, seq, ts);
+    void stop_guest(int slot) {
+        if (slot > 0 && slot <= 4) guests_[slot - 1].stop();
+    }
+
+    bool start_guest(int slot) {
+        if (slot == 0) return true;
+        const size_t i = static_cast<size_t>(slot - 1);
+        if (i >= guests_.size()) return false;
+        auto &guest = guests_[i];
+        auto *peer = &players_[i];
+        if (!guest.video.start([peer, i, last = uint64_t{0}](const soulsync_stream::Frame &f) mutable {
+                if (!peer->send_h264(f.data.data(), f.data.size(), f.pts, f.hevc)) return;
+                const auto seq = f.seqs[i];
+                if (seq && seq != last) {
+                    peer->send_frame_ack(static_cast<int>(i + 1), seq, f.pts);
+                    last = seq;
+                }
+            }, [peer] { peer->request_viewer_refresh(); },
+            std::make_shared<soulsync_stream::RefreshGate>(std::chrono::milliseconds(300))) ||
+            !guest.audio.start([peer](const soulsync_stream::ViewerAudio::Packet &p) {
+                peer->send_opus(p.data.data(), p.data.size(), p.pts);
+            })) {
+            guest.stop();
+            peer->close();
+            return false;
+        }
+        guest.live.store(true);
+        return true;
     }
     void send_rumble(int slot, float strong, float weak) {
         if (slot < 1 || slot > 4) return;
@@ -1295,13 +1340,14 @@ public:
             }
         }
         if (!free || action != "offer") return {{"ok", false}};
+        auto gate = std::make_shared<soulsync_stream::RefreshGate>();
         auto result = free->bridge.handle_offer(req.value("sdp", ""), "offer",
                                                 req.value("ice_servers", json::array()), true, false,
-                                                port_range_of(req));
+                                                port_range_of(req), false, gate);
         if (result.value("ok", false)) {
             if (!free->video.start([free](const soulsync_stream::Frame &f) {
                     free->bridge.send_h264(f.data.data(), f.data.size(), f.pts, f.hevc);
-                }, [free] { free->bridge.request_viewer_refresh(); }) ||
+                }, [free] { free->bridge.request_viewer_refresh(); }, gate) ||
                 !free->audio.start([free](const soulsync_stream::ViewerAudio::Packet &p) {
                     free->bridge.send_opus(p.data.data(), p.data.size(), p.pts);
                 })) {
@@ -1355,31 +1401,39 @@ public:
         }
         return any;
     }
-    void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc, bool whole) {
-        WebRtcBridge::send_h264(data, size, pts, is_hevc);
-        for (size_t i = 0; i < players_.size(); ++i)
-            if (owners_[i].load()) players_[i].send_h264(data, size, pts, is_hevc);
+    void send_h264(const uint8_t *data, size_t size, uint32_t pts, bool is_hevc, bool whole,
+                   const std::array<uint64_t, 4> &seqs) {
+        const bool sent = WebRtcBridge::send_h264(data, size, pts, is_hevc);
         const auto t = now();
-        // A single shared copy, only while somebody watches.
         soulsync_stream::ViewerQueue::Item frame;
         bool refresh = false;
-        for (auto &v : viewers_) {
-            if (v.until.load() <= t) continue;
+        auto queue = [&](soulsync_stream::ViewerQueue &video) {
             if (!frame) frame = std::make_shared<soulsync_stream::Frame>(
-                soulsync_stream::Frame{0, pts, is_hevc, whole, {data, data + size}});
-            if (v.video.push(frame)) refresh = true;
+                soulsync_stream::Frame{0, pts, is_hevc, whole, {data, data + size},
+                                       std::chrono::steady_clock::now(), seqs});
+            if (video.push(frame)) refresh = true;
+        };
+        for (size_t i = 0; i < guests_.size(); ++i) {
+            if (owners_[i].load()) {
+                if (guests_[i].live.load()) queue(guests_[i].video);
+                acked_[i] = 0;
+            } else if (sent && seqs[i] && acked_[i] != seqs[i]) {
+                WebRtcBridge::send_frame_ack(static_cast<int>(i + 1), seqs[i], pts);
+                acked_[i] = seqs[i];
+            }
         }
+        for (auto &v : viewers_) if (v.until.load() > t) queue(v.video);
         if (refresh) request_viewer_refresh();
     }
     void send_opus(const uint8_t *data, size_t size, uint32_t pts) {
         WebRtcBridge::send_opus(data, size, pts);
-        for (size_t i = 0; i < players_.size(); ++i)
-            if (owners_[i].load()) players_[i].send_opus(data, size, pts);
         const auto t = now();
         soulsync_stream::ViewerAudio::Item packet;
+        for (auto &g : guests_) if (g.live.load()) g.audio.push(packet, data, size, pts);
         for (auto &v : viewers_) if (v.until.load() > t) v.audio.push(packet, data, size, pts);
     }
     void close() {
+        for (auto &g : guests_) g.stop();
         for (auto &p : players_) p.close();
         for (auto &v : viewers_) v.stop();
         WebRtcBridge::close();
@@ -1924,7 +1978,8 @@ private:
             send_frame = hw_frame_;
         }
         if (avcodec_send_frame(vcodec_ctx_, send_frame) < 0) return;
-        drain_video_packets_locked(pts_90k, at, now_s, enqueued_at, seqs);
+        timeline_.submit({pts_90k, enqueued_at, seqs});
+        drain_video_packets_locked(pts_90k, now_s);
     }
 
     void encode_cuda_video(AVFrame *cuda_frame, unsigned width, unsigned height, int64_t index,
@@ -2011,17 +2066,21 @@ private:
         }
         zero_copy_active_.store(true);
         zero_copy_frames_++;
-        drain_video_packets_locked(pts_90k, at, now_s, enqueued_at, seqs);
+        timeline_.submit({pts_90k, enqueued_at, seqs});
+        drain_video_packets_locked(pts_90k, now_s);
     }
 
-    void drain_video_packets_locked(int64_t pts_90k, double at, double now_s,
-                                    std::chrono::steady_clock::time_point enqueued_at,
-                                    const std::array<uint64_t, 4> &seqs) {
+    void drain_video_packets_locked(int64_t submitted_pts, double now_s) {
         while (avcodec_receive_packet(vcodec_ctx_, vpkt_) == 0) {
+            const bool stamped = vpkt_->pts != AV_NOPTS_VALUE;
+            const auto timing = timeline_.output(stamped ? vpkt_->pts : submitted_pts, stamped);
+            const int64_t pts_90k = timing.pts;
+            const auto enqueued_at = timing.queued;
+            if (!stamped) vpkt_->pts = pts_90k;
             encoded_frames_++;
             if (vpkt_->flags & AV_PKT_FLAG_KEY) {
                 keyframes_sent_++;
-                last_key_at_ = at;
+                last_key_at_ = pts_90k / 90000.0;
                 // any keyframe (a bitrate change's, HLS's) answers a waiting
                 // PLI and starts the gate's window: no second IDR right behind it
                 std::lock_guard<std::mutex> klk(key_mu_);
@@ -2030,20 +2089,11 @@ private:
             note_frame_size(vpkt_->size, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
             // Consumer 1: WebRTC RTP video track (Annex-B H.264 or H.265)
             webrtc_.send_h264(vpkt_->data, static_cast<size_t>(vpkt_->size),
-                              static_cast<uint32_t>(pts_90k), using_hevc_, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
+                              static_cast<uint32_t>(pts_90k), using_hevc_, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0, timing.seqs);
             if (enqueued_at.time_since_epoch().count() > 0) {
                 double pms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - enqueued_at).count();
                 emu_to_send_ms_.store(emu_to_send_ms_.load() * 0.95 + pms * 0.05);
             }
-            // each slot's input this frame read, against the frame's timestamp:
-            // only when it moved on, so ~a message per input change (and heartbeat)
-            for (int i = 0; i < 4; ++i) {
-                if (seqs[i] != 0 && seqs[i] != acked_seq_[i]) {
-                    acked_seq_[i] = seqs[i];
-                    webrtc_.send_frame_ack(i + 1, seqs[i], static_cast<uint32_t>(pts_90k));
-                }
-            }
-
             // Consumer 2: fMP4 / LL-HLS remux (zero video re-encode, active ONLY while watchers > 0!)
             // the muxer is shared with the audio path: its lock, after video's
             std::lock_guard<std::mutex> hls_lk(mu_);
@@ -2107,7 +2157,10 @@ public:
         }
 
         int max_out = swr_get_out_samples(swr_ctx_, static_cast<int>(frames)) + 64;
-        std::vector<int16_t> resampled(static_cast<size_t>(max_out) * 2);
+        if (max_out <= 0) return;
+        auto &resampled = resampled_;
+        const auto required = static_cast<size_t>(max_out) * 2;
+        if (resampled.size() < required) resampled.resize(required);
         const uint8_t *in_data[1] = {reinterpret_cast<const uint8_t *>(pcm_stereo)};
         uint8_t *out_data[1] = {reinterpret_cast<uint8_t *>(resampled.data())};
         int out_samples = swr_convert(swr_ctx_, out_data, max_out,
@@ -2137,12 +2190,9 @@ public:
             applied_opus_loss_pct_ = want_loss;
         }
 
-        // Append to Opus 10 ms queue (480 samples * 2 channels)
-        opus_fifo_.insert(opus_fifo_.end(), resampled.begin(),
-                          resampled.begin() + static_cast<size_t>(out_samples) * 2);
-        while (opus_fifo_.size() >= static_cast<size_t>(kOpusFrameSamples) * 2) {
+        opus_fifo_.push(resampled.data(), static_cast<size_t>(out_samples), [&](const int16_t *pcm) {
             uint8_t opus_out[1024];
-            int n = opus_encode(opus_enc_, opus_fifo_.data(), kOpusFrameSamples,
+            int n = opus_encode(opus_enc_, pcm, kOpusFrameSamples,
                                 opus_out, sizeof(opus_out));
             if (n > 0) {
                 webrtc_.send_opus(opus_out, static_cast<size_t>(n),
@@ -2150,9 +2200,7 @@ public:
                 opus_frames_encoded_++;
             }
             opus_pts_48k_ += kOpusFrameSamples;
-            opus_fifo_.erase(opus_fifo_.begin(),
-                             opus_fifo_.begin() + static_cast<size_t>(kOpusFrameSamples) * 2);
-        }
+        });
 
         // Lazy Opus->AAC audio transcode ONLY while >=1 HLS watcher is attached (§6).
         // Hand off PCM to the dedicated HLS audio thread so retro_run() never
@@ -2208,6 +2256,7 @@ public:
         if (aac_frame_) { av_frame_free(&aac_frame_); }
         if (vpkt_) { av_packet_free(&vpkt_); }
         if (apkt_) { av_packet_free(&apkt_); }
+        timeline_.clear();
         if (vcodec_ctx_) { avcodec_free_context(&vcodec_ctx_); }
         if (hw_device_ctx_) { av_buffer_unref(&hw_device_ctx_); }
         if (aac_ctx_) { avcodec_free_context(&aac_ctx_); }
@@ -2588,6 +2637,7 @@ private:
             cuda_frames_w_ = 0;
             cuda_frames_h_ = 0;
         }
+        timeline_.clear();
         if (vcodec_ctx_) avcodec_free_context(&vcodec_ctx_);
         if (hw_frame_) av_frame_free(&hw_frame_);
         if (hw_device_ctx_) av_buffer_unref(&hw_device_ctx_);
@@ -2893,7 +2943,7 @@ private:
     bool using_hevc_ = false;
     bool using_2d_3x_ = false;
     std::array<uint64_t, 4> box_seqs_{};
-    std::array<uint64_t, 4> acked_seq_{};
+    FrameTimeline timeline_;
     int64_t audio_next_pos_ = 0;
     int64_t aac_base_ = 0;
     bool hls_reopen_ = false;
@@ -2901,7 +2951,8 @@ private:
     int64_t opus_pts_48k_ = 0;
     int64_t aac_pts_ = 0;
     int last_swr_delta_ = 0;
-    std::vector<int16_t> opus_fifo_;
+    StereoPackets<kOpusFrameSamples> opus_fifo_;
+    std::vector<int16_t> resampled_;
     std::vector<int16_t> aac_fifo_;
 #endif
 
@@ -3395,10 +3446,14 @@ public:
         if (req.value("wan", false) && slot >= 0 && slot <= 4) {
             on_wan_offer(static_cast<size_t>(slot));
         }
-        return peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
+        webrtc_.stop_guest(slot);
+        auto result = peer->handle_offer(req.value("sdp", ""), req.value("type", "offer"),
                                   req.value("ice_servers", json::array()),
                                   req.value("audio_sync", true), req.value("native_sync", false),
                                   port_range_of(req), req.value("pixel_scale", false));
+        if (result.value("ok", false) && !webrtc_.start_guest(slot))
+            return {{"ok", false}, {"error", "Cannot start player media workers"}};
+        return result;
     }
     json player_status() const {
         auto connected = json::array();
@@ -3499,6 +3554,7 @@ public:
             {"waiting_for_viewer", awaiting_viewer_.load()},
             // Readback is inside the frame. Encoding runs on another thread
             // and can overlap the next frame.
+            {"audio_work_ms", std::round(audio_work_ms_.load() * 100) / 100},
             {"frame_ms", std::round(frame_ms_.load() * 100) / 100},
             {"frame_late_ms", std::round(late_ms_.load() * 100) / 100},
             {"frame_late_max_ms", std::round(late_max_ms_.load() * 100) / 100},
@@ -3780,7 +3836,15 @@ private:
                 rlk.unlock();
                 send_rumble();
             }
+            // Audio runs on the emulation thread too. Count its actual
+            // cost in the next run-ahead budget, excluding autosaves.
+            const auto sound_start = clock::now();
             flush_samples();  // held too: a threaded core's last sound isn't kept for later
+            if (!holding) {
+                const double ms = std::chrono::duration<double, std::milli>(clock::now() - sound_start).count();
+                last_tick_ms_ += ms;
+                note_ms(audio_work_ms_, sound_start);
+            }
             was_holding = holding;
 
             if (holding) {
@@ -4629,9 +4693,10 @@ private:
     std::atomic<bool> closed_itself_{false};
     char core_said_[200]{};
     std::chrono::steady_clock::time_point core_said_at_{};
-    std::array<SaveWatch, 2> save_watch_{};
+    std::array<SaveWatch, 2> save_watch_;
     std::chrono::steady_clock::time_point save_checked_{};
     SaveWriter save_writer_;
+    std::atomic<double> audio_work_ms_{0.0};
     std::atomic<double> frame_ms_{0.0};
     std::atomic<double> readback_ms_{0.0};
     std::atomic<double> late_ms_{0.0};

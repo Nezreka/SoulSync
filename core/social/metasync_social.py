@@ -216,7 +216,7 @@ def _published_entry_keys(music_db, profile_id: int) -> List[str]:
 
 def build_payload(player_db, music_db, config: Any, row: Dict[str, Any],
                   snapshot: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    from core.social import snapshots
+    from core.social import looks, snapshots
 
     # what isn't shared doesn't leave the house, whatever the node does with it
     if not row.get("show_top_plays"):
@@ -238,8 +238,20 @@ def build_payload(player_db, music_db, config: Any, row: Dict[str, Any],
         "stats_snapshot": snapshot or {},
         "playlist_entry_keys": (_published_entry_keys(music_db, int(row["profile_id"]))
                                 if row.get("show_playlists") else []),
+        **looks.to_send(row),
     }
     return payload
+
+
+_LOOK = ("template_id", "accent")
+
+
+def _knows_no_looks(answer: Dict[str, Any]) -> bool:
+    """a metasync from before the page templates turns the whole profile down
+    over the two fields it doesn't know, and one from before the newest
+    template over a name"""
+    return (answer.get("error") == "invalid_social_profile"
+            and bool(re.search(r"unknown field: (template_id|accent)|\b(template_id|accent) must be one of", str(answer))))
 
 
 def _persist_sync(player_db, profile_id: int, answer: Dict[str, Any]) -> Dict[str, Any]:
@@ -268,9 +280,15 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
         if signature:
             payload["owner_proof"] = {"timestamp": timestamp, "signature": signature}
     ok, answer, reclaimed = _publish(player_db, config, row, payload)
+    plain = not ok and _knows_no_looks(answer)
+    if plain:       # everything but the look, which goes out again every day
+        row = player_db.get_social_profile(profile_id) or row
+        ok, answer, reclaimed = _publish(player_db, config, row, {
+            **{k: v for k, v in payload.items() if k not in _LOOK}, "profile_key": row["profile_key"]})
     if ok:
         saved = _persist_sync(player_db, profile_id, answer)
-        return {"ok": True, "profile": local_view(saved), **({"reclaimed": True} if reclaimed else {})}
+        return {"ok": True, "profile": local_view(saved), **({"reclaimed": True} if reclaimed else {}),
+                **({"look_waits": True} if plain else {})}
     logger.warning("metasync didn't take profile %s: %s", profile_id, _words(answer))
     player_db.update_social_profile(profile_id, last_error=_words(answer))
     return _fail(answer)
@@ -305,7 +323,8 @@ def hide_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
     if row is None or not still_out(row):
         return {"ok": True}
     quiet = {**row, "visibility": "friends_only", "show_now_playing": False,
-             "show_top_plays": False, "show_playlists": False, "bio": "", "avatar_data_url": ""}
+             "show_top_plays": False, "show_playlists": False, "bio": "", "avatar_data_url": "",
+             "template_id": None, "accent": None}
     payload = build_payload(player_db, None, config, quiet)
     ok, answer, _ = _publish(player_db, config, row, payload)
     if ok or _is_gone(answer):
