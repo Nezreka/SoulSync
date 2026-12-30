@@ -26,6 +26,7 @@ The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 from __future__ import annotations
 
 from contextlib import closing
+from functools import cache
 from typing import Any, Callable, List, Optional, Tuple
 
 from core.library2.provider_ids import (
@@ -203,20 +204,31 @@ def set_expected_track_count(
                        album_id, exc)
 
 
+def stored_provider_ids(conn, entity_type: str, entity_id: Any) -> Callable[[str], Optional[str]]:
+    """``stored_provider_id`` for a caller that asks about several services of
+    one entity: its row is read once, with the first question."""
+    entity = _entity(entity_type)
+
+    @cache
+    def row() -> Any:
+        try:
+            return conn.execute(
+                f"SELECT * FROM {_TABLES[entity]} WHERE id=?", (entity_id,)).fetchone()
+        except Exception as exc:
+            logger.debug("stored_provider_id(%s #%s) failed: %s", entity, entity_id, exc)
+            return None
+
+    def stored(service: str) -> Optional[str]:
+        key = normalize_provider_name(service)
+        return _ids(row(), key) if entity and key and row() is not None else None
+
+    return stored
+
+
 def stored_provider_id(conn, entity_type: str, entity_id: Any,
                        service: str) -> Optional[str]:
     """The id already stored for this entity and service, or None."""
-    entity = _entity(entity_type)
-    key = normalize_provider_name(service)
-    if not entity or not key:
-        return None
-    try:
-        row = conn.execute(
-            f"SELECT * FROM {_TABLES[entity]} WHERE id=?", (entity_id,)).fetchone()
-    except Exception as exc:
-        logger.debug("stored_provider_id(%s #%s) failed: %s", entity, entity_id, exc)
-        return None
-    return _ids(row, key) if row is not None else None
+    return stored_provider_ids(conn, entity_type, entity_id)(service)
 
 
 MATCHED = "matched"
