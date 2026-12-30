@@ -190,6 +190,7 @@
 - **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add somebody else's. children and guests start without them.
 - **five come with soulsync**, one click each, no account and no key. **artist news**: what music magazines write about the artists you play. **film music**: the soundtrack on a movie's page, and the movie on its soundtrack. **lights and webhooks**: home assistant hears when a movie starts, pauses and ends, so the lights follow. **movie night**: say what you feel like and it picks one you haven't seen. **album birthdays**: records that turn 10, 25 or 50 this year.
 - **they reach movies, shows and your players.** a plugin can put rows on movie and show pages, look through what you have and haven't watched, start something on your tv or in your browser, and hear what plays. that last one is its own switch, and a private session is never told.
+- **their pages can be real pages**, with a picture and a play button on top, forms, facts, sets of songs and suggestions while you type. one can put headings into an album, like the works on a classical one, and add buttons for the songs you ticked.
 - **writing one** is two small files, [the guide](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md) has the first to copy. an ai client can write and try them with a key that lasts a day. what it writes stays off until you switch it on.
 
 ## the desktop app (#3141)

@@ -334,6 +334,25 @@ def plugin_search():
     return _ask(lambda: places.search(get_database(), get_current_profile_id(), request.args.get("q", "")))
 
 
+@bp.route("/api/player/plugins/groups", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_groups():
+    """?id= of an album: its songs under headings, [{title, subtitle, page, songs: [ids], plugin}]"""
+    return _ask(lambda: {"groups": places.groups(get_database(), get_current_profile_id(),
+                                                 request.args.get("id", type=int))})
+
+
+@bp.route("/api/player/plugins/<ident>/suggest", methods=["GET"])
+@device_playback
+@requires(places.RIGHT)
+def plugin_suggest(ident):
+    """what ?q= may mean in ?field= of the form of ?action="""
+    asked = request.args
+    return _ask(lambda: {"suggestions": places.suggest(get_database(), get_current_profile_id(), ident,
+                                                       asked.get("action", ""), asked.get("field", ""), asked.get("q", ""))})
+
+
 @bp.route("/api/player/plugins/<ident>/page", methods=["GET"])
 @device_playback
 @requires(places.RIGHT)

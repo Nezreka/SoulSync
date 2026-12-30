@@ -21,7 +21,7 @@ from core.plugins import manifest as M
 PREFIX = "sk_plugin_"
 GOOD_S = 24 * 3600
 GUIDE = Path(__file__).resolve().parents[2] / "Support" / "PLUGINS.md"
-FUNCTIONS = tuple(dict.fromkeys([*(f for f, _ in M.CAPABILITIES.values()), "download"]))
+FUNCTIONS = tuple(dict.fromkeys([*(f for f, _ in M.CAPABILITIES.values()), "download", "suggest"]))
 TRY_S = 60.0
 
 

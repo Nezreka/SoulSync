@@ -97,7 +97,8 @@ export function PluginActionHost() {
   return ask ? <AskSheet key={`${ask.plugin}:${ask.what.action}`} ask={ask} /> : null;
 }
 
-function AskSheet({ ask }: { ask: Asked }) {
+/** what's typed so far, and sending it */
+function useAnswers(ask: Asked, done?: () => void) {
   const [form, setForm] = useState<Values>(() =>
     Object.fromEntries(
       ask.what.form.map((f) => [
@@ -113,9 +114,42 @@ function AskSheet({ ask }: { ask: Asked }) {
     setBusy(true);
     const ok = await runner?.(ask, form);
     setBusy(false);
-    // the same one is still open: what was typed stays when it didn't work
-    if (ok && asked === ask) set(null);
+    if (ok) done?.();
   };
+  const fields = (
+    <PluginFields
+      fields={ask.what.form}
+      values={form}
+      onChange={(key, value) => setForm((now) => ({ ...now, [key]: value }))}
+      from={{ plugin: ask.plugin, action: ask.what.action }}
+    />
+  );
+  return { fields, busy, go, ready: !lacks(ask.what.form, form) };
+}
+
+/** a form that stands on a plugin's page, not in a sheet */
+export function PluginForm({ plugin, what }: { plugin: string; what: PluginButton }) {
+  const { fields, busy, go, ready } = useAnswers({ plugin, what, on: { about: what.about } });
+  return (
+    <form
+      className={s.form}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) void go();
+      }}
+    >
+      {what.confirm ? <p className={s.text}>{what.confirm}</p> : null}
+      {fields}
+      <button type="submit" className={k.btnPrimary} disabled={busy || !ready} data-nav>
+        {busy ? 'One moment…' : what.label}
+      </button>
+    </form>
+  );
+}
+
+function AskSheet({ ask }: { ask: Asked }) {
+  // the same one is still open: what was typed stays when it didn't work
+  const { fields, busy, go, ready } = useAnswers(ask, () => asked === ask && set(null));
   return (
     <Sheet
       title={ask.what.label}
@@ -128,7 +162,7 @@ function AskSheet({ ask }: { ask: Asked }) {
           <button
             type="button"
             className={k.btnPrimary}
-            disabled={busy || lacks(ask.what.form, form)}
+            disabled={busy || !ready}
             onClick={() => void go()}
             data-nav
           >
@@ -138,11 +172,7 @@ function AskSheet({ ask }: { ask: Asked }) {
       }
     >
       {ask.what.confirm ? <p className={s.text}>{ask.what.confirm}</p> : null}
-      <PluginFields
-        fields={ask.what.form}
-        values={form}
-        onChange={(key, value) => setForm((now) => ({ ...now, [key]: value }))}
-      />
+      {fields}
     </Sheet>
   );
 }

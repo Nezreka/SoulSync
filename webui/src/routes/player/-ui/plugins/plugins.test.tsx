@@ -2,14 +2,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MyPlugin, PluginItem, PluginSection } from '../../-lib/plugins';
+import type { MyPlugin, PluginGroup, PluginSection, PluginSongItem } from '../../-lib/plugins';
 
 import { pressedOn } from '../../-lib/plugins';
 import { NAV } from '../sections';
 import { PluginsSection } from '../settings/plugins';
 import { navPlaces } from '../shell';
 import { PluginActionHost, pressPlugin } from './action-sheet';
-import { PluginButton, PluginRows, Section } from './sections';
+import { PluginButton, PluginRows, Section, songsOf, usePluginHeadings } from './sections';
+import { usePluginSongActions } from './song-actions';
 
 const navigate = vi.fn();
 vi.mock('@tanstack/react-router', async (load) => ({
@@ -77,7 +78,7 @@ const OWL: MyPlugin = {
   ],
 };
 const base = { title: '', subtitle: '', image: '' };
-const song = (id: number | null, title: string): PluginItem => ({
+const song = (id: number | null, title: string): PluginSongItem => ({
   ...base,
   kind: 'song',
   id,
@@ -99,6 +100,7 @@ const row = (more: Partial<PluginSection> = {}): PluginSection => ({
 let plugins: MyPlugin[];
 let rows: { sections: PluginSection[]; later: string[] }[];
 let answer: { status: number; body: object };
+let groups: PluginGroup[] = [];
 let calls: { path: string; method: string; body: unknown }[];
 
 beforeEach(() => {
@@ -122,7 +124,9 @@ beforeEach(() => {
           ? { status: 200, body: { plugins } }
           : path.endsWith('/rows')
             ? { status: 200, body: rows.length > 1 ? rows.shift()! : rows[0] }
-            : answer;
+            : path.endsWith('/groups')
+              ? { status: 200, body: { groups } }
+              : answer;
       return new Response(JSON.stringify(out.body), {
         status: out.status,
         headers: { 'Content-Type': 'application/json' },
@@ -189,6 +193,128 @@ describe('switching one off for yourself', () => {
     expect(asked('player/plugins/owl/settings')).toEqual([
       expect.objectContaining({ method: 'PUT', body: { on: false } }),
     ]);
+  });
+});
+
+const work = (songs = [song(5, 'Allegro'), song(null, 'Largo')]) => ({
+  ...base,
+  kind: 'set' as const,
+  title: 'Symphony No. 5',
+  songs,
+});
+
+describe('several songs in one entry', () => {
+  it('plays what is here, and says how much that is', () => {
+    show(<Section section={row({ style: 'list', items: [work()] })} back="/player" />);
+    expect(screen.getByText(/^1 of 2 songs/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Play Symphony No. 5' }));
+    expect(playItems.mock.calls[0][0]).toEqual([expect.objectContaining({ id: '5' })]);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Symphony No. 5 to the queue' }));
+    expect(append.mock.calls[0][0]).toHaveLength(1);
+  });
+
+  it('says so when none of it is here', () => {
+    show(<Section section={row({ items: [work([song(null, 'Largo')])] })} back="/player" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Symphony No. 5' }));
+    expect(playItems).not.toHaveBeenCalled();
+    expect(notify.mock.calls[0][0]).toContain('in your library');
+  });
+
+  it('counts for the play button of a page', () => {
+    const all = songsOf([row({ items: [song(1, 'a'), work()] }), row({ items: [song(9, 'b')] })]);
+    expect(all.map((x) => x.id)).toEqual([1, 5, null, 9]);
+  });
+});
+
+describe('a form on the page', () => {
+  it('starts with what the plugin gave, and sends what is typed', async () => {
+    const form = {
+      action: 'find',
+      label: 'Find',
+      confirm: '',
+      about: { tour: 3 },
+      form: [
+        { key: 'town', type: 'text' as const, label: 'Town', default: 'Graz', required: true },
+      ],
+    };
+    show(
+      <Section section={row({ form, facts: [{ label: 'Written', value: '1808' }] })} back="/" />,
+    );
+    expect(screen.getByText('Written').tagName).toBe('DT');
+    const town = screen.getByRole('textbox', { name: 'Town' }) as HTMLInputElement;
+    expect(town.value).toBe('Graz');
+    fireEvent.change(town, { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'Find' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.change(town, { target: { value: 'Linz' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Find' }));
+    await waitFor(() => expect(asked('player/plugins/owl/action')).toHaveLength(1));
+    expect(asked('player/plugins/owl/action')[0].body).toEqual({
+      action: 'find',
+      on: { about: { tour: 3 } },
+      form: { town: 'Linz' },
+    });
+  });
+});
+
+describe('headings in an album', () => {
+  const Headings = ({ ids }: { ids: (number | null)[] }) => (
+    <>
+      {usePluginHeadings(7, ids).map((h, i) => (
+        <div key={i}>{h}</div>
+      ))}
+    </>
+  );
+  const group = (title: string, songs: number[], page = '') => ({
+    title,
+    subtitle: '',
+    page,
+    songs,
+    plugin: 'owl',
+    plugin_name: 'Night Owl',
+  });
+
+  it('stand above the first song of each, and nothing is asked without such a plugin', async () => {
+    const { unmount } = show(<Headings ids={[1, 2, null, 3, 4]} />);
+    await waitFor(() => expect(asked('player/plugins')).toHaveLength(1));
+    expect(asked('player/plugins/groups')).toHaveLength(0);
+    unmount();
+    plugins = [{ ...OWL, groups: true }];
+    groups = [group('Symphony', [1, 2], 'works/5'), group('Quartet', [3])];
+    show(<Headings ids={[1, 2, null, 3, 4]} />);
+    await screen.findByRole('heading', { name: 'Symphony' });
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual([
+      'Symphony',
+      'Quartet',
+      'Also on this album',
+    ]);
+    expect(screen.getByRole('link', { name: 'Symphony' }).getAttribute('href')).toBe(
+      '/player/plugins/owl?path=works%2F5',
+    );
+  });
+});
+
+describe('ticked songs', () => {
+  it('go to the plugin together', async () => {
+    const save = { name: 'save', label: 'Save these', on: ['songs'], confirm: '', form: [] };
+    plugins = [{ ...OWL, actions: [save] }];
+    const done = vi.fn();
+    const Bar = () => (
+      <>
+        {usePluginSongActions()([5, 6], done).map((a) => (
+          <button key={a.label} type="button" onClick={(e) => a.run(e.currentTarget)}>
+            {a.label}
+          </button>
+        ))}
+      </>
+    );
+    show(<Bar />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Save these' }));
+    await waitFor(() => expect(asked('player/plugins/owl/action')).toHaveLength(1));
+    expect(asked('player/plugins/owl/action')[0].body).toMatchObject({
+      action: 'save',
+      on: { kind: 'songs', ids: [5, 6] },
+    });
+    expect(done).toHaveBeenCalled();
   });
 });
 

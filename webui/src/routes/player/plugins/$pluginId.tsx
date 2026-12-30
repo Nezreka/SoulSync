@@ -6,13 +6,16 @@ import { useEffect, useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
 
+import { remoteImage } from '../-lib/images';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { pluginHref, pluginPageQuery, useMyPlugins } from '../-lib/plugins';
 import { playerSettingsQuery, savePlayerSettings } from '../-player.api';
-import { Empty, styles as k } from '../-ui/kit';
+import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { NotFound } from '../-ui/not-part';
 import { notifyError } from '../-ui/notice';
+import { playItems } from '../-ui/playback/use-player';
 import s from '../-ui/plugins/plugins.module.css';
-import { Section } from '../-ui/plugins/sections';
+import { Buttons, Facts, queueOf, Section, songsOf } from '../-ui/plugins/sections';
 
 export const Route = createFileRoute('/player/plugins/$pluginId')({
   validateSearch: (search: Record<string, unknown>): { path?: string } =>
@@ -56,6 +59,7 @@ function PluginPage() {
   const navigate = useNavigate();
   const plugin = useMyPlugins().find((p) => p.id === pluginId);
   const page = useQuery(pluginPageQuery(pluginId, path));
+  const missing = usePlaysMissing();
   const [why, setWhy] = useState('');
   useEffect(() => {
     let gone = false;
@@ -76,15 +80,27 @@ function PluginPage() {
     ) : (
       <NotFound what="Page" />
     );
-  const { title, subtitle, sections } = page.data;
+  const { title, subtitle, sections, facts = [], buttons = [] } = page.data;
+  const image = remoteImage(page.data.image ?? '');
+  const here = pluginHref(pluginId, path);
+  const queue = page.data.play ? queueOf(title, songsOf(sections), here, missing) : [];
   return (
     <>
       <header className={s.head}>
-        <div>
+        {image ? <img className={s.headArt} src={image} alt="" /> : null}
+        <div className={s.headText}>
           <h1 className={s.pageTitle}>{title || plugin?.name || 'Plugin'}</h1>
           {subtitle ? <p className={s.pageSub}>{subtitle}</p> : null}
+          {facts.length ? <Facts facts={facts} /> : null}
         </div>
         <div className={s.headButtons}>
+          {page.data.play ? (
+            <PlayButton
+              onPlay={queue.length ? () => playItems(queue) : undefined}
+              why="None of these songs are in your library"
+            />
+          ) : null}
+          <Buttons buttons={buttons} plugin={pluginId} />
           {plugin && !path ? <PinButton plugin={plugin.id} /> : null}
           {plugin?.settings ? (
             <button
@@ -101,9 +117,7 @@ function PluginPage() {
         </div>
       </header>
       {sections.length ? (
-        sections.map((section, i) => (
-          <Section key={i} section={section} back={pluginHref(pluginId, path)} />
-        ))
+        sections.map((section, i) => <Section key={i} section={section} back={here} />)
       ) : (
         <Empty title="Nothing here right now" />
       )}

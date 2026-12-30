@@ -73,6 +73,7 @@ const WHERE: Partial<Record<PluginSpot, string>> = {
   search: 'Search',
   actions: 'Menus',
   radio: 'Radio',
+  groups: 'Headings in albums',
 };
 
 const HEARS: [PluginSpot, string, string][] = [

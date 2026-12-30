@@ -75,6 +75,7 @@ Every capability needs its function in `main.py`:
 | `actions` | `action(ctx, name, about, form)` | `actions`, see below |
 | `playlists` | `playlist(ctx, url)` | `links`: `["example.com"]` |
 | `radio` | `radio(ctx, songs)` | |
+| `groups` | `groups(ctx, album)` | |
 | `downloads` | `find(ctx, song)` and `download(ctx, song, folder)` | |
 | `events` | `event(ctx, name, data)` | `events`: which ones |
 | `schedule` | `tick(ctx)` | `every`: `15m`, `1h`, `6h` or `24h` |
@@ -85,7 +86,7 @@ A field in `settings`, `personal_settings` or a `form`:
 {"key": "token", "type": "secret", "label": "Your token", "help": "From your account page"}
 ```
 
-`type` is `text`, `number` (with `min` and `max` when you like), `switch`, `secret`, `choice` (with `"choices": ["a", "b"]`) or `tags`, a list of words. All but `secret` can have a `default`, and a form doesn't go without the ones that are `"required": true`. A secret is stored encrypted, only the plugin ever gets it back.
+`type` is `text`, `number` (with `min` and `max` when you like), `switch`, `secret`, `choice` (with `"choices": ["a", "b"]`) or `tags`, a list of words. All but `secret` can have a `default`, `placeholder` is what an empty one shows, and a form doesn't go without the ones that are `"required": true`. A secret is stored encrypted, only the plugin ever gets it back.
 
 ## ctx
 
@@ -112,6 +113,8 @@ A section is what `section` and `search` answer, and what a page is made of. Ans
     "style": "cards",             # or "list"
     "items": [...],               # up to 60
     "buttons": [{"action": "save", "label": "Save", "about": {"id": 5}}],
+    "facts": [{"label": "Written", "value": "1808"}],
+    "form": {"action": "find", "values": {"town": "Graz"}},   # asked on the page itself, not in a window
     "keep_s": 3600,               # how long the rows on a page may be kept. usually 10 minutes
 }
 ```
@@ -121,12 +124,14 @@ An item has a `title`, a `subtitle` and an `image` (`https://`), and one of thes
 | | |
 |---|---|
 | `"song": {"title": ..., "artist": ..., "album": ...}` | plays when it's in the library, can be requested when it isn't. A number is a song's id |
+| `"songs": [...]` with a `title` | up to 50 songs that are played together, like one recording of a work. Each is what `song` takes |
 | `"album": 12`, `"artist": 5`, `"playlist": 3`, `"movie": 7`, `"show": 4`, `"episode": 61` | the page of that one, by its id. The title and picture come by themselves |
 | `"page": "shows/5"` | a place on its own page: `page(ctx, "shows/5")` |
+| `"link": "https://..."` | a playlist its `playlist` can read. The person sees the songs before it's one of theirs |
 | `"url": "https://..."` | a link to the outside |
 | `"action": "save", "about": {...}` | runs one of its actions |
 
-`page(ctx, path)` answers `{"title": ..., "subtitle": ..., "sections": [...]}`. `path` is empty for the first page.
+`page(ctx, path)` answers `{"title": ..., "subtitle": ..., "sections": [...]}`. `path` is empty for the first page. The top of a page also takes an `image`, `facts`, `buttons`, and `"play": True` for a button that plays every song on it.
 
 `section` gets `about`: `{}` on `home`, `explore`, `movies` and `shows`, otherwise what the page is about (`id`, `name` or `title`, `artist`, `year`...).
 
@@ -142,7 +147,7 @@ A page waits four seconds for all plugins together. Whoever needs longer shows u
 }]
 ```
 
-`on` takes `song`, `album`, `artist`, `playlist`, `movie`, `show` and `episode`. Leave it out for a button that is only in the plugin's own rows and pages. `action(ctx, name, about, form)` gets what it was pressed on (`about["kind"]` says what that is) and what was typed. It can answer:
+`on` takes `song`, `songs`, `album`, `artist`, `playlist`, `movie`, `show` and `episode`. `songs` are the ones somebody ticked in a list: `about["songs"]` has them. Leave it out for a button that is only in the plugin's own rows and pages. `action(ctx, name, about, form)` gets what it was pressed on (`about["kind"]` says what that is) and what was typed. It can answer:
 
 ```python
 {"message": "Saved", "page": "list", "url": "https://...", "playlist": 12, "refresh": True,
@@ -150,6 +155,18 @@ A page waits four seconds for all plugins together. Whoever needs longer shows u
 ```
 
 All of it is optional: a few words, a page of the plugin, a link or a playlist to open, `refresh` when its rows are different now, and something to play in the player it was pressed in. `how` is `now`, `next` or `last`.
+
+A `text` in a form with `"suggest": true` offers what may be meant while somebody types: `suggest(ctx, action, field, words)` answers up to 10 texts.
+
+## Headings in an album
+
+`groups(ctx, album)` gets an album with its `tracks` and answers what stands above them, like the works on a classical album. The first plugin that has any is taken.
+
+```python
+[{"title": "Symphony No. 5", "subtitle": "Op. 67", "page": "works/5", "songs": [101, 102, 103, 104]}]
+```
+
+`songs` are the ids of the tracks, `page` is a place on the plugin's own page.
 
 ## Playlists, radio, downloads
 

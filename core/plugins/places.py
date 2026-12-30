@@ -13,7 +13,9 @@ import re
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from contextlib import contextmanager
+from functools import partial
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
 from core.plugins import host, store
@@ -23,10 +25,12 @@ from utils.logging_config import get_logger
 logger = get_logger("plugins.places")
 
 RIGHT = "music.plugins"
-SECONDS = {"section": 10.0, "page": 15.0, "search": 6.0, "action": 30.0, "playlist": 45.0, "radio": 6.0}
+SECONDS = {"section": 10.0, "page": 15.0, "search": 6.0, "action": 30.0, "playlist": 45.0, "radio": 6.0,
+           "groups": 6.0, "suggest": 4.0}
 WAIT_S = 4.0                # a page waits this long for all of them together
 KEEP_S = 600                # rows are kept this long, unless a plugin says how long
 SECTIONS, ITEMS = 12, 60
+SET, FACTS = 50, 30         # songs of one entry that plays several, lines of facts
 SONGS = 1000                # in a playlist made from a link
 
 STYLES = ("cards", "list")
@@ -86,11 +90,39 @@ def _button(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
             "confirm": known["confirm"], "form": known["form"], "about": _small(raw.get("about"))}
 
 
+def _buttons(raw: Any, plugin: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    if raw is not None and not isinstance(raw, list):
+        raise host.Broken("'buttons' has to be a list")
+    return [b for b in (_button(one, plugin) for one in (raw or [])[:6]) if b]
+
+
+def _form(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """an action that asks on the page itself. ``values``: what its fields start with"""
+    form = _button(raw, plugin)
+    if form is None or not form["form"]:
+        return None
+    given = raw.get("values") if isinstance(raw.get("values"), Mapping) else {}
+    return {**form, "form": [{**f, "default": M.clean_value(f, given[f["key"]])}
+                             if f["key"] in given and f["type"] != "secret" else f for f in form["form"]]}
+
+
+def _facts(raw: Any) -> List[Dict[str, str]]:
+    """composed: 1808. key: c minor"""
+    if raw is not None and not isinstance(raw, list):
+        raise host.Broken("'facts' has to be a list")
+    said = [{"label": _text(f.get("label"), 60), "value": _text(f.get("value"), 300)}
+            for f in (raw or [])[:FACTS] if isinstance(f, Mapping)]
+    return [f for f in said if f["value"]]
+
+
 def _item(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, Mapping):
         return None
     out: Dict[str, Any] = {"title": _text(raw.get("title")), "subtitle": _text(raw.get("subtitle")),
                            "image": _web(raw.get("image"))}
+    if isinstance(raw.get("songs"), list) and out["title"]:
+        songs = [i for i in (_item({"song": one}, plugin) for one in raw["songs"][:SET]) if i]
+        return {**out, "kind": "set", "songs": songs} if songs else None
     song = raw.get("song")
     if _ident(song):
         return {**out, "kind": "song", "id": song}
@@ -109,24 +141,36 @@ def _item(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
         return {**out, "kind": "action", **button}
     if page := _page(raw.get("page")):
         return {**out, "kind": "page", "page": page} if "can:page" in plugin["allowed"] else None
+    if (link := _web(raw.get("link"))) and "can:playlists" in plugin["allowed"] and _reads(plugin, link):
+        return {**out, "kind": "link", "url": link}
     if url := _web(raw.get("url")):
         return {**out, "kind": "url", "url": url}
     return {**out, "kind": "text"}
+
+
+def _reads(plugin: Mapping[str, Any], url: str) -> bool:
+    """a link this plugin makes a playlist of"""
+    name = (urlsplit(url).hostname or "").lower()
+    return any(name == h or name.endswith("." + h) for h in plugin["manifest"].get("links", []))
 
 
 def _section(raw: Any, plugin: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(raw, Mapping):
         raise host.Broken("a section has to be an object")
     items = raw.get("items") or []
-    buttons = raw.get("buttons") or []
-    if not isinstance(items, list) or not isinstance(buttons, list):
-        raise host.Broken("'items' and 'buttons' have to be lists")
+    if not isinstance(items, list):
+        raise host.Broken("'items' has to be a list")
     out = {"title": _text(raw.get("title"), 80), "subtitle": _text(raw.get("subtitle"), 200),
            "text": str(raw["text"])[:5000] if isinstance(raw.get("text"), str) else "",
            "style": raw["style"] if raw.get("style") in STYLES else STYLES[0],
            "items": [i for i in (_item(one, plugin) for one in items[:ITEMS]) if i],
-           "buttons": [b for b in (_button(one, plugin) for one in buttons[:6]) if b]}
-    return out if out["items"] or out["text"] or out["buttons"] else None
+           "buttons": _buttons(raw.get("buttons"), plugin), "facts": _facts(raw.get("facts")),
+           "form": _form(raw.get("form"), plugin)}
+    return out if _says_something(out) else None
+
+
+def _says_something(section: Mapping[str, Any]) -> bool:
+    return any(section[part] for part in ("items", "text", "buttons", "facts", "form"))
 
 
 def _sections(raw: Any, plugin: Mapping[str, Any]) -> List[Dict[str, Any]]:
@@ -134,7 +178,16 @@ def _sections(raw: Any, plugin: Mapping[str, Any]) -> List[Dict[str, Any]]:
     if raw is None:
         return []
     many = raw if isinstance(raw, list) else [raw]
-    return [s for s in (_section(one, plugin) for one in many[:SECTIONS]) if s]
+    out, left = [s for s in (_section(one, plugin) for one in many[:SECTIONS]) if s], SONGS
+    for section in out:
+        # every song is looked for in the library, so there is an end to them
+        kept = []
+        for item in section["items"]:
+            left -= len(item["songs"]) if item["kind"] == "set" else item["kind"] == "song"
+            if left >= 0 or item["kind"] not in ("set", "song"):
+                kept.append(item)
+        section["items"] = kept
+    return [s for s in out if _says_something(s)]
 
 
 # ── what this profile may see of it ──────────────────────────────────────
@@ -183,9 +236,9 @@ def _settle_music(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List
     from core.player.playlists import _facts, playable_ids
     from core.profile_visibility import rules_for, visible_ids
     from core.subsonic.library import Library
-    items = [i for s in sections for i in s["items"]]
+    items = [i for s in sections for one in s["items"] for i in (one["songs"] if one["kind"] == "set" else [one])]
     if not any(i["kind"] in ("song", "album", "artist", "playlist") for i in items):
-        return [s for s in sections if s["items"] or s["text"] or s["buttons"]]
+        return [s for s in sections if _says_something(s)]
     scope = library_scope_for_profile(profile)
     clean = bool(music_rights(db, db.get_profile(profile)).get("hide_explicit"))
     token = set_library_scope(scope)
@@ -212,6 +265,9 @@ def _settle_music(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List
 
     def settled(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         kind, ident = item["kind"], item.get("id")
+        if kind == "set":
+            songs = [i for i in (settled(one) for one in item["songs"]) if i]
+            return {**item, "songs": songs} if songs else None
         if kind == "song":
             f = facts.get(ident) if ident is not None else None
             if f is None:
@@ -233,7 +289,7 @@ def _settle_music(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List
     out = []
     for section in sections:
         section["items"] = [i for i in (settled(one) for one in section["items"]) if i]
-        if section["items"] or section["text"] or section["buttons"]:
+        if _says_something(section):
             out.append(section)
     return out
 
@@ -270,7 +326,7 @@ def spots_of(plugin: Mapping[str, Any]) -> List[str]:
     m, yes = plugin["manifest"], set(plugin["allowed"])
     return [*(m.get("places", []) if "can:sections" in yes else []), *(["search"] if "can:search" in yes else []),
             *(["actions"] if "can:actions" in yes and any(a.get("on") for a in m.get("actions", [])) else []),
-            *(["radio"] if "can:radio" in yes else []), *_hears(plugin)]
+            *(["radio"] if "can:radio" in yes else []), *(["groups"] if "can:groups" in yes else []), *_hears(plugin)]
 
 
 def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
@@ -287,7 +343,7 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
             # only named, to switch it on again
             out.append({"id": p["id"], "name": m["name"], "description": m["description"], "off": True, "places": [],
                         "page": False, "search": False, "links": [], "actions": [], "settings": False, "hears": [],
-                        "radio": False, "spots": {}})
+                        "radio": False, "groups": False, "spots": {}})
             continue
         spots = {s: (p["id"], s) not in less for s in spots_of(p)}
         out.append({"id": p["id"], "name": m["name"], "description": m["description"],
@@ -297,7 +353,7 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
                     "actions": m.get("actions", []) if spots.get("actions") else [],
                     "settings": bool(m["personal_settings"]), "off": False,
                     "hears": [s for s in ("events", "playing") if spots.get(s)], "radio": spots.get("radio", False),
-                    "spots": spots})
+                    "groups": spots.get("groups", False), "spots": spots})
     return [p for p in out if any(v for k, v in p.items() if k not in ("id", "name", "description"))]
 
 
@@ -379,34 +435,42 @@ def _those(db: Any, profile: int, what: str, spot: str = "") -> List[Dict[str, A
     return [p for p in store.that_can(db, what) if p["id"] not in off and (p["id"], spot) not in less]
 
 
+@contextmanager
+def _eyes(db: Any, profile: int) -> Iterator[Any]:
+    """asks about the library as this person sees it"""
+    from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
+    from core.plugins import asks
+    token = set_library_scope(library_scope_for_profile(profile))
+    try:
+        yield asks._who(db, profile)
+    finally:
+        reset_library_scope(token)
+
+
 def about(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, Any]]:
     """what a page or a menu is about, for the plugin: names and our id. None
-    when this profile doesn't see that"""
+    when this profile doesn't see that. ``ident`` of songs is a list"""
     from core.plugins import asks
     if kind in ("home", "explore", "movies", "shows"):
         return {}
     if kind in ("movie", "show", "episode"):
         return _about_video(db, kind, ident, profile)
-    who = asks._who(db, profile)
-    from core.library_scope import library_scope_for_profile, reset_library_scope, set_library_scope
-    token = set_library_scope(library_scope_for_profile(profile))
     try:
-        if kind == "song":
-            with db._get_connection() as conn:
-                rows = asks._library(who, conn).song_rows([int(ident)])
-            return asks._song(rows[0]) if rows else None
-        if kind == "album":
-            out = asks._one_album(who, {"id": ident})
-            return {k: v for k, v in out.items() if k != "tracks"}
-        if kind == "artist":
-            out = asks._artist(who, {"id": ident})
-            return {"id": out["id"], "name": out["name"]}
-        p = asks._mine(who, ident)
-        return {"id": p["id"], "name": p.get("custom_name") or p.get("name") or ""}
+        with _eyes(db, profile) as who:
+            if kind in ("song", "songs"):
+                ids = list(dict.fromkeys(int(i) for i in (ident if kind == "songs" else [ident])))[:asks.SONGS]
+                with db._get_connection() as conn:
+                    songs = [asks._song(r) for r in asks._library(who, conn).song_rows(ids)]
+                return (songs[0] if kind == "song" else {"songs": songs}) if songs else None
+            if kind == "album":
+                return {k: v for k, v in asks._one_album(who, {"id": ident}).items() if k != "tracks"}
+            if kind == "artist":
+                out = asks._artist(who, {"id": ident})
+                return {"id": out["id"], "name": out["name"]}
+            p = asks._mine(who, ident)
+            return {"id": p["id"], "name": p.get("custom_name") or p.get("name") or ""}
     except (asks.No, TypeError, ValueError):
         return None
-    finally:
-        reset_library_scope(token)
 
 
 def _about_video(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, Any]]:
@@ -448,8 +512,12 @@ def page(db: Any, profile: int, ident: str, path: str) -> Dict[str, Any]:
         if not isinstance(raw, Mapping):
             raise host.Broken("a page has to be an object")
         many = raw.get("sections")
-        return {"title": _text(raw.get("title"), 80), "subtitle": _text(raw.get("subtitle"), 200),
-                "sections": _sections(many if isinstance(many, list) else [raw], plugin)}
+        head = {"title": _text(raw.get("title"), 80), "subtitle": _text(raw.get("subtitle"), 200),
+                "image": _web(raw.get("image")), "play": raw.get("play") is True}
+        if not isinstance(many, list):
+            return {**head, "facts": [], "buttons": [], "sections": _sections([raw], plugin)}
+        return {**head, "facts": _facts(raw.get("facts")), "buttons": _buttons(raw.get("buttons"), plugin),
+                "sections": _sections(many, plugin)}
     out = host.call(db, plugin, "page", [_page(path)], profile=profile, seconds=SECONDS["page"], check=check)
     out["sections"] = [_signed(plugin, s) for s in _settle(db, profile, out["sections"])]
     return _signed(plugin, {**out, "title": out["title"] or plugin["manifest"]["name"]})
@@ -466,7 +534,7 @@ def act(db: Any, profile: int, ident: str, name: str, on: Mapping[str, Any], for
     if kind:
         if kind not in action["on"]:
             raise host.Stopped("The plugin doesn't do that here")
-        what = about(db, kind, on.get("id"), profile)
+        what = about(db, kind, on.get("ids") if kind == "songs" else on.get("id"), profile)
         if what is None:
             raise host.Stopped("That isn't in your library")
         what = {"kind": kind, **what}
@@ -502,6 +570,65 @@ def _to_play(db: Any, profile: int, raw: Mapping[str, Any]) -> Optional[Dict[str
         raise host.Stopped(str(exc)) from None
 
 
+def suggest(db: Any, profile: int, ident: str, action: str, field: str, words: str) -> List[str]:
+    """what a field of a form may mean while somebody types in it"""
+    plugin = _one(db, profile, ident, "actions")
+    form = next((a["form"] for a in plugin["manifest"].get("actions", []) if a["name"] == action), [])
+    words = " ".join(str(words or "").split())[:100]
+    if not words or not any(f["key"] == field and f.get("suggest") for f in form):
+        return []
+
+    def check(raw: Any) -> List[str]:
+        if raw is not None and not isinstance(raw, list):
+            raise host.Broken("suggestions have to be a list of texts")
+        return list(dict.fromkeys(t for t in (_text(one, 100) for one in (raw or [])[:10]) if t))
+    return host.call(db, plugin, "suggest", [action, field, words], profile=profile, seconds=SECONDS["suggest"], check=check)
+
+
+# ── headings in an album ─────────────────────────────────────────────────
+
+def groups(db: Any, profile: int, album: Any) -> List[Dict[str, Any]]:
+    """the songs of an album under headings, like the works on a classical one. the
+    first plugin that has any"""
+    them = _those(db, profile, "groups", "groups")
+    if not them or (what := _album_with_songs(db, profile, album)) is None:
+        return []
+    here = {t["id"] for t in what["tracks"]}
+    for plugin in them:
+        try:
+            if found := host.call(db, plugin, "groups", [what], profile=profile, seconds=SECONDS["groups"],
+                                  check=partial(_headings, plugin, here)):
+                return [_signed(plugin, g) for g in found]
+        except (host.Stopped, host.Broken) as exc:
+            logger.debug("plugin %s has no headings: %s", plugin["id"], exc)
+    return []
+
+
+def _headings(plugin: Mapping[str, Any], here: Set[int], raw: Any) -> List[Dict[str, Any]]:
+    """``here``: the songs of the album. one stands under a single heading"""
+    if raw is not None and not isinstance(raw, list):
+        raise host.Broken("headings have to be a list")
+    out, left = [], set(here)
+    for one in (raw or [])[:60]:
+        if not isinstance(one, Mapping) or not isinstance(one.get("songs"), list) or not _text(one.get("title")):
+            continue
+        songs = [i for i in dict.fromkeys(x for x in one["songs"] if _ident(x)) if i in left]
+        left.difference_update(songs)
+        if songs:
+            out.append({"title": _text(one.get("title")), "subtitle": _text(one.get("subtitle")),
+                        "page": _page(one.get("page")) if "can:page" in plugin["allowed"] else "", "songs": songs})
+    return out
+
+
+def _album_with_songs(db: Any, profile: int, ident: Any) -> Optional[Dict[str, Any]]:
+    from core.plugins import asks
+    try:
+        with _eyes(db, profile) as who:
+            return asks._one_album(who, {"id": int(ident)})
+    except (asks.No, TypeError, ValueError):
+        return None
+
+
 # ── links and radio ──────────────────────────────────────────────────────
 
 def for_link(db: Any, profile: int, url: Any) -> Optional[Dict[str, Any]]:
@@ -509,9 +636,7 @@ def for_link(db: Any, profile: int, url: Any) -> Optional[Dict[str, Any]]:
     link = _web(url)
     if not link:
         return None
-    name = (urlsplit(link).hostname or "").lower()
-    return next((p for p in _those(db, profile, "playlists")
-                 if any(name == h or name.endswith("." + h) for h in p["manifest"].get("links", []))), None)
+    return next((p for p in _those(db, profile, "playlists") if _reads(p, link)), None)
 
 
 def songs_of_link(db: Any, profile: int, plugin: Mapping[str, Any], url: str) -> Dict[str, Any]:

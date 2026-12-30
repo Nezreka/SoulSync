@@ -32,7 +32,7 @@ import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems } from '../-ui/playback/use-player';
-import { PluginButton, PluginRows } from '../-ui/plugins/sections';
+import { PluginButton, PluginRows, usePluginHeadings } from '../-ui/plugins/sections';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
@@ -101,6 +101,10 @@ function AlbumPage() {
   >({});
   const [requestingAll, setRequestingAll] = useState(false);
   const playsMissing = usePlaysMissing();
+  const headings = usePluginHeadings(
+    id,
+    (album.data?.tracks ?? []).map((t) => (isLibTrackOwned(t) ? Number(t.id) : null)),
+  );
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (album.isLoading)
@@ -364,6 +368,7 @@ function AlbumPage() {
             const trackQ = playable ? fileQuality(track.file) : null;
             return {
               key: rowKey,
+              above: headings[index],
               // a song the tracklist hasn't named yet reads as its place
               title: track.title?.trim() || `Track ${track.track_number ?? index + 1}`,
               trackId: playable ? Number(track.id) : null,

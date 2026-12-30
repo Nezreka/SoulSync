@@ -9,7 +9,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { SelectionBar, SongTick } from '@/features/playlists/selection-bar';
 import { useSongSelection, useStretch } from '@/features/playlists/use-song-selection';
@@ -37,6 +37,7 @@ import { PlayerLink } from '../kit';
 import { longPress } from '../long-press';
 import { notify } from '../notice';
 import { getEngine, playItems, usePlayer } from '../playback/use-player';
+import { usePluginSongActions } from '../plugins/song-actions';
 import { RetryImg } from '../retry-img';
 import { openAddToPlaylist } from './add-to-playlist';
 import s from './music.module.css';
@@ -44,6 +45,8 @@ import s from './music.module.css';
 export interface TrackRow {
   key: string;
   title: string;
+  /** a heading that stands above it */
+  above?: ReactNode;
   /** the library track it plays (matches the player's item id); null: can't play */
   trackId: number | null;
   /** the number in front: a track number, a position */
@@ -406,6 +409,7 @@ export function TrackList({
   const own = useSongSelection(useMemo(() => rows.map((r) => r.key), [rows]));
   const ticks = selection ?? own;
   const player = usePlayer('now-playing');
+  const fromPlugins = usePluginSongActions();
   const queryClient = useQueryClient();
   const playingId = player.item?.type === 'track' ? player.item.id : null;
   const hasActivePlayback = !!player.item;
@@ -593,7 +597,7 @@ export function TrackList({
       {rows.slice(0, count).map((row, index) => {
         const id = row.missing?.id ?? (row.trackId === null ? null : String(row.trackId));
         const playing = plays(row) && id !== null && id === playingId;
-        return (
+        const line = (
           <Row
             key={row.key}
             row={row}
@@ -619,6 +623,13 @@ export function TrackList({
             picked={ticks.picked.has(row.key)}
             picking={ticks.picking}
           />
+        );
+        if (!row.above) return line;
+        return (
+          <Fragment key={row.key}>
+            <div role="listitem">{row.above}</div>
+            {line}
+          </Fragment>
         );
       })}
       {more ? <div ref={end} className={s.trackMore} aria-hidden="true" /> : null}
@@ -677,6 +688,10 @@ export function TrackList({
                     },
                   },
                 ]),
+            ...fromPlugins(
+              ticked.flatMap((r) => r.trackId ?? []),
+              own.clear,
+            ),
           ]}
         />
       </div>

@@ -115,7 +115,7 @@ def test_what_runs_code_here_asks_who_you_are_again():
         "/api/plugins/install", "/api/plugins/dev-key", "/api/plugins/<ident>/allow"}
     from core.permissions import declared_access
     mine = [r for r in web_server.app.url_map.iter_rules() if r.rule.startswith("/api/player/plugins")]
-    assert len(mine) == 6
+    assert len(mine) == 8
     for r in mine:
         assert declared_access(web_server.app.view_functions[r.endpoint]) == ("perm", "music.plugins"), r.rule
 

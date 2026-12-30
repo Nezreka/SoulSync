@@ -130,6 +130,119 @@ button.row {
   margin-bottom: 18px;
 }
 
+.headArt {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+
+.headText {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* written: 1808. key: c minor */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 12px 0 14px;
+  color: var(--pl-text);
+  font-size: 14px;
+}
+
+.fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--pl-text-3);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  max-width: 520px;
+  margin: 4px 0 18px;
+}
+
+.form .fields {
+  width: 100%;
+}
+
+/* several songs that are played together, with a + for the queue */
+.set {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.set[data-off='true'] {
+  opacity: 0.55;
+}
+
+.setPlay,
+.setAdd {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+}
+
+.setPlay svg,
+.setAdd svg {
+  width: 16px;
+  height: 16px;
+}
+
+.setAdd {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pl-text-2);
+  cursor: pointer;
+}
+
+.setAdd:hover,
+.setAdd:focus-visible {
+  background: var(--pl-panel);
+  color: var(--pl-text);
+}
+
+/* above the first song of a work */
+.heading {
+  margin: 0;
+  padding: 18px 12px 2px;
+  color: var(--pl-text);
+  font-size: 16px;
+}
+
+.heading a {
+  color: inherit;
+}
+
+.headingSub {
+  margin: 0;
+  padding: 0 12px 6px;
+  color: var(--pl-text-2);
+  font-size: 13px;
+}
+
 .headButtons {
   display: flex;
   flex-wrap: wrap;

@@ -40,6 +40,9 @@ export interface PluginField {
   choices?: string[];
   min?: number;
   max?: number;
+  placeholder?: string;
+  /** the plugin knows what may be meant while somebody types */
+  suggest?: boolean;
   required?: boolean;
   value?: PluginValue;
   is_set?: boolean;
@@ -65,13 +68,22 @@ export interface MyPlugin {
   settings: boolean;
   /** it's told of this profile's downloads and playlists, or of what it plays */
   hears?: ('events' | 'playing')[];
+  /** it puts headings between the songs of an album */
+  groups?: boolean;
   /** switched off by this profile, for itself: nothing else of it is here */
   off?: boolean;
   /** where it turns up and what it hears, each with whether this profile wants that */
   spots?: Partial<Record<PluginSpot, boolean>>;
 }
 
-export type PluginSpot = PluginPlace | 'search' | 'actions' | 'radio' | 'events' | 'playing';
+export type PluginSpot =
+  | PluginPlace
+  | 'search'
+  | 'actions'
+  | 'radio'
+  | 'groups'
+  | 'events'
+  | 'playing';
 
 export interface PluginButton {
   action: string;
@@ -94,15 +106,21 @@ export interface PluginSong {
   duration_ms: number | null;
 }
 
+export type PluginSongItem = ItemBase & {
+  kind: 'song';
+  /** null: it isn't in the library */
+  id: number | null;
+  song: PluginSong;
+  album_id?: number | null;
+  artist_id?: number | null;
+};
+
 export type PluginItem =
-  | (ItemBase & {
-      kind: 'song';
-      /** null: it isn't in the library */
-      id: number | null;
-      song: PluginSong;
-      album_id?: number | null;
-      artist_id?: number | null;
-    })
+  | PluginSongItem
+  /** several songs that are played together: one recording of a work */
+  | (ItemBase & { kind: 'set'; songs: PluginSongItem[] })
+  /** a playlist the plugin can read, looked at before it's one of yours */
+  | (ItemBase & { kind: 'link'; url: string })
   | (ItemBase & { kind: 'album' | 'artist' | 'playlist'; id: number })
   /** here: there is a file to play */
   | (ItemBase & { kind: 'movie' | 'show'; id: number; here: boolean })
@@ -112,6 +130,11 @@ export type PluginItem =
   | (ItemBase & { kind: 'text' })
   | (ItemBase & { kind: 'action' } & PluginButton);
 
+export interface PluginFact {
+  label: string;
+  value: string;
+}
+
 export interface PluginSection {
   title: string;
   subtitle: string;
@@ -119,6 +142,9 @@ export interface PluginSection {
   style: 'cards' | 'list';
   items: PluginItem[];
   buttons: PluginButton[];
+  facts?: PluginFact[];
+  /** asked on the page itself. its fields have what they start with */
+  form?: PluginButton | null;
   plugin: string;
   plugin_name: string;
 }
@@ -214,6 +240,11 @@ export const pluginSearchQuery = (words: string) =>
 export interface PluginPage {
   title: string;
   subtitle: string;
+  image?: string;
+  /** a play button for every song on it */
+  play?: boolean;
+  facts?: PluginFact[];
+  buttons?: PluginButton[];
   sections: PluginSection[];
 }
 
@@ -228,6 +259,44 @@ export const pluginPageQuery = (plugin: string, path: string) =>
           searchParams: { path },
         })
         .json<PluginPage>(),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+export interface PluginGroup {
+  title: string;
+  subtitle: string;
+  page: string;
+  songs: number[];
+  plugin: string;
+  plugin_name: string;
+}
+
+export const pluginGroupsQuery = (album: number) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'groups', album],
+    queryFn: async ({ signal }) =>
+      (
+        await apiClient
+          .get('player/plugins/groups', { signal, timeout: PATIENCE, searchParams: { id: album } })
+          .json<{ groups?: PluginGroup[] }>()
+      ).groups ?? [],
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+export const pluginSuggestQuery = (plugin: string, action: string, field: string, words: string) =>
+  queryOptions({
+    queryKey: [...PLUGINS_KEY, 'suggest', plugin, action, field, words],
+    queryFn: async ({ signal }) =>
+      (
+        await apiClient
+          .get(`player/plugins/${encodeURIComponent(plugin)}/suggest`, {
+            signal,
+            searchParams: { action, field, q: words },
+          })
+          .json<{ suggestions?: string[] }>()
+      ).suggestions ?? [],
     staleTime: 60_000,
     retry: false,
   });
@@ -257,7 +326,11 @@ export const wantPlugin = (plugin: string, spots: Partial<Record<PluginSpot, boo
     .json();
 
 /** what an entry was pressed on: something of ours, or what the plugin gave it */
-export type PressedOn = { kind: string; id: number } | { about: unknown };
+export type PressedOn =
+  | { kind: string; id: number }
+  /** the songs somebody ticked */
+  | { kind: 'songs'; ids: number[] }
+  | { about: unknown };
 
 export const runPluginAction = (
   plugin: string,
@@ -291,7 +364,7 @@ export function pressedOn(target: Pick<ContextMenuTarget, 'kind' | 'id' | 'href'
 }
 
 /** a plugin's song the way a playlist's row is: it plays, or can be asked for */
-export function asRow(item: Extract<PluginItem, { kind: 'song' }>, index: number): PlayableSong {
+export function asRow(item: PluginSongItem, index: number): PlayableSong {
   return {
     position: index,
     title: item.song.title,

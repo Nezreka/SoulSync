@@ -117,6 +117,8 @@ def _has_what_it_says(files: Mapping[str, bytes], manifest: Mapping[str, Any]) -
             return              # it decides while it starts: found out then
     if "*" in names:
         return
+    if "suggest" not in names and any(f.get("suggest") for a in manifest.get("actions", []) for f in a["form"]):
+        raise InstallError("a field in plugin.json says 'suggest', but main.py has no suggest()")
     if manifest["test"] and "test" not in names:
         raise InstallError("plugin.json says it has a 'test', but main.py has no test()")
     for what in manifest["can"]:

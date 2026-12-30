@@ -31,6 +31,7 @@ CAPABILITIES: Dict[str, Tuple[str, str]] = {
     "playlists": ("playlist", "Turn links into playlists"),
     "downloads": ("find", "Be a source that songs are downloaded from"),
     "radio": ("radio", "Suggest songs for a radio"),
+    "groups": ("groups", "Put headings between the songs of an album"),
     "events": ("event", "Hear what happens on this server, like a finished download"),
     "schedule": ("tick", "Do something by itself, on a schedule"),
 }
@@ -48,7 +49,8 @@ ASKS: Dict[str, str] = {
 
 # movies and shows are the two pages that list them, movie and show one of them
 PLACES = ("home", "artist", "album", "playlist", "explore", "movies", "movie", "shows", "show")
-ABOUT = ("song", "album", "artist", "playlist", "movie", "show", "episode")
+# songs: the ones somebody ticked in a list
+ABOUT = ("song", "songs", "album", "artist", "playlist", "movie", "show", "episode")
 # somebody at a player. a plugin only hears these when it was allowed "playing"
 PLAYBACK = ("playback_changed", "played")
 EVENTS = (*PLAYBACK, "track_downloaded", "download_failed", "import_completed", "batch_complete", "watchlist_new_release",
@@ -101,6 +103,11 @@ def _fields(raw: Any, what: str) -> List[Dict[str, Any]]:
             raise ManifestError(f"{what}.{key} is of the type {kind[:20]!r}. Possible: {', '.join(FIELDS)}")
         field: Dict[str, Any] = {"key": key, "type": kind, "label": _text(one.get("label"), 80) or key,
                                  "help": _text(one.get("help"), 200)}
+        if hint := _text(one.get("placeholder"), 60):
+            field["placeholder"] = hint
+        # what is typed is sent on, so main.py has a suggest(ctx, action, field, words)
+        if one.get("suggest") is True and kind == "text" and what == "form":
+            field["suggest"] = True
         if kind == "choice":
             choices = one.get("choices")
             if not isinstance(choices, list) or not 1 <= len(choices) <= 50:

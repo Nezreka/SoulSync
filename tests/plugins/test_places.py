@@ -110,7 +110,7 @@ def test_one_that_breaks_leaves_the_others(db, plugin):
     plugin("def section(ctx, place, about):\n    return [{'items': [{'title': 'here'}]}]\n", ident="good",
            can=["sections"], places=["home"])
     assert [s["plugin"] for s in places.rows(db, 1, "home")["sections"]] == ["good"]
-    assert store.get(db, "bad")["strikes"] == 1 and "lists" in store.get(db, "bad")["error"]
+    assert store.get(db, "bad")["strikes"] == 1 and "a list" in store.get(db, "bad")["error"]
 
 
 def test_its_page_and_what_can_be_pressed(db, plugin, library):
@@ -140,6 +140,101 @@ def test_its_page_and_what_can_be_pressed(db, plugin, library):
     store.allow(db, p, "can:actions", False)
     with pytest.raises(host.Off):
         places.act(db, 1, "demo", "save", {}, {})
+
+
+def test_a_page_with_a_header_facts_a_form_and_whole_works(db, plugin, library, kid, monkeypatch):
+    p = plugin("""
+        def page(ctx, path):
+            songs = [%(river)d, %(loud)d, {"title": "Not Here", "artist": "Nobody"}, 999999]
+            return {"title": "Works", "image": "https://example.com/a.jpg", "play": True,
+                    "facts": [{"label": "Written", "value": 1808}, {"label": "Key"}, "x"],
+                    "buttons": [{"action": "find"}, {"action": "nope"}],
+                    "sections": [
+                        {"title": "Recordings", "items": [{"title": "By June Reed", "songs": songs},
+                                                         {"title": "None of it", "songs": [999999]}, {"songs": songs}]},
+                        {"form": {"action": "find", "values": {"town": "Graz", "key": "sk", "other": 1}}},
+                        {"form": {"action": "plain"}},
+                        {"facts": [{"label": "Only", "value": "facts"}]}]}
+        def action(ctx, name, about, form):
+            return form["town"]
+    """ % library, can=["page", "actions"], actions=[
+        {"name": "find", "label": "Find", "form": [{"key": "town", "type": "text", "placeholder": "A town"},
+                                                   {"key": "key", "type": "secret"}]},
+        {"name": "plain", "label": "Plain"}])
+    out = places.page(db, 1, "demo", "")
+    assert (out["image"], out["play"], out["facts"]) == (
+        "https://example.com/a.jpg", True, [{"label": "Written", "value": "1808"}])
+    assert [b["action"] for b in out["buttons"]] == ["find"]
+    works, form, facts = out["sections"]
+    [one] = works["items"]
+    assert (one["kind"], one["title"]) == ("set", "By June Reed")
+    assert [(x["id"], x["song"]["title"]) for x in one["songs"]] == [
+        (library["river"], "River Lights"), (library["loud"], one["songs"][1]["song"]["title"]), (None, "Not Here")]
+    assert [(f["key"], f.get("default"), f.get("placeholder")) for f in form["form"]["form"]] == [
+        ("town", "Graz", "A town"), ("key", None, None)], "a page can't fill in a secret"
+    assert form["items"] == [] and facts["facts"][0]["value"] == "facts"
+    assert places.act(db, 1, "demo", "find", {}, {"town": "Linz"})["message"] == "Linz"
+    monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
+    theirs = places.page(db, kid, "demo", "")["sections"][0]["items"][0]["songs"]
+    assert [x["id"] for x in theirs] == [library["river"], None], "an explicit one isn't in it, nor said to be missing"
+    store.allow(db, p, "can:actions", False)
+    out = places.page(db, 1, "demo", "")
+    assert out["buttons"] == [] and [s["title"] for s in out["sections"]] == ["Recordings", ""]
+
+
+def test_a_page_looks_for_no_more_songs_than_a_playlist_has(db, plugin, monkeypatch):
+    monkeypatch.setattr(places, "SONGS", 5)
+    plugin("""
+        def page(ctx, path):
+            work = {"title": "W", "songs": [{"title": "a", "artist": "b"}] * 3}
+            return {"sections": [{"items": [work, work, {"title": "Said"}]}, {"items": [{"song": 1}]}]}
+    """, can=["page"])
+    [s] = places.page(db, 1, "demo", "")["sections"]
+    assert [i["kind"] for i in s["items"]] == ["set", "text"]
+
+
+def test_a_playlist_to_look_at_first(db, plugin):
+    plugin("""
+        def search(ctx, words):
+            return {"items": [{"title": "Good", "link": "https://lists.example.com/1"},
+                              {"title": "Not its own", "link": "https://elsewhere.com/1", "url": "https://elsewhere.com/1"}]}
+        def playlist(ctx, url):
+            return None
+    """, can=["search", "playlists"], links=["example.com"])
+    items = places.search(db, 1, "x")["sections"][0]["items"]
+    assert [(i["kind"], i["url"]) for i in items] == [
+        ("link", "https://lists.example.com/1"), ("url", "https://elsewhere.com/1")]
+
+
+def test_headings_in_an_album(db, plugin, library):
+    plugin("""
+        def groups(ctx, album):
+            ids = [t["id"] for t in album["tracks"]]
+            return [{"title": "Symphony", "subtitle": "June Reed", "page": "works/1", "songs": [ids[0], ids[0], 999999]},
+                    {"title": "Again", "songs": [ids[0]]}, {"songs": ids}, {"title": "The rest", "songs": ids}]
+    """, can=["groups"])
+    first, rest = places.groups(db, 1, library["paper"])
+    assert (first["title"], first["page"], first["plugin"], len(first["songs"])) == ("Symphony", "", "demo", 1)
+    assert rest["title"] == "The rest" and first["songs"][0] not in rest["songs"], "a song stands under one heading"
+    assert places.mine(db, 1)[0]["groups"] is True and places.groups(db, 1, 424242) == []
+    store.want(db, "demo", 1, {"groups": False})
+    assert places.groups(db, 1, library["paper"]) == [] and places.mine(db, 1)[0]["groups"] is False
+    store.want(db, "demo", 1, {"groups": True})
+    store.switch(db, "demo", False)
+    assert places.groups(db, 1, library["paper"]) == []
+
+
+def test_words_while_somebody_types(db, plugin):
+    plugin("""
+        def suggest(ctx, action, field, words):
+            return [words + "burg", words + "burg", "", 5, words + "stadt"]
+        def action(ctx, name, about, form):
+            return "ok"
+    """, can=["actions"], actions=[{"name": "go", "label": "Go", "on": ["song"], "form": [
+        {"key": "town", "type": "text", "suggest": True}, {"key": "free", "type": "text"}]}])
+    assert places.suggest(db, 1, "demo", "go", "town", " Salz ") == ["Salzburg", "5", "Salzstadt"]
+    assert places.suggest(db, 1, "demo", "go", "free", "x") == [] == places.suggest(db, 1, "demo", "go", "town", " ")
+    assert places.suggest(db, 1, "demo", "other", "town", "x") == []
 
 
 def test_search_and_what_the_player_is_told(db, plugin):

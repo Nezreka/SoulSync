@@ -4737,11 +4737,13 @@ For admins:
 
 For everybody who may use plugins:
 
-- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off, spots}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there. `spots`: every place it can turn up in (its `places`, `search`, `actions`, `radio`) and what it hears (`events`, `playing`), each with whether this profile wants that.
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, groups, hears, off, spots}`. `hears`: a list, `events` when it's told of this profile's downloads and playlists, `playing` when it's told what this profile plays. `off`: this profile switched it off for itself, and nothing else of it is there. `spots`: every place it can turn up in (its `places`, `search`, `actions`, `radio`) and what it hears (`events`, `playing`), each with whether this profile wants that.
 - `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist|movies|movie|shows|show&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
 - `GET /api/player/plugins/search?q=`: the same for a search.
-- `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
-- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh, play}`. `kind` is `song`, `album`, `artist`, `playlist`, `movie`, `show` or `episode`. `play` is `{how, items}`: what the player it was pressed in plays, `now`, `next` or `last`.
+- `GET /api/player/plugins/<id>/page?path=`: a plugin's page: `{title, subtitle, image, play, facts, buttons, sections}`.
+- `GET /api/player/plugins/groups?id=`: an album's songs under headings: `{groups: [{title, subtitle, page, songs, plugin}]}`. Only worth asking when a plugin says `groups`.
+- `GET /api/player/plugins/<id>/suggest?action=&field=&q=`: what may be meant in a field of a form that says `suggest`: `{suggestions}`.
+- `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh, play}`. `kind` is `song`, `album`, `artist`, `playlist`, `movie`, `show` or `episode`, or `on` is `{kind: "songs", ids}`. `play` is `{how, items}`: what the player it was pressed in plays, `now`, `next` or `last`.
 - `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again. `PUT {"spots": {"home": false, "playing": false}}` leaves it out there, or stops telling it, for this profile.
 
 ## The other SoulSync projects (web UI route)
