@@ -6,6 +6,7 @@
     "check": "oxfmt --check src && oxlint --type-check src && npm run lint:css",
     "dev": "vite",
     "fix": "oxfmt src && oxlint --type-check src --fix && npm run lint:css -- --fix",
+    "unused": "npx --yes knip@6.59.0 --include files,dependencies && npx --yes knip@6.59.0 --include exports --max-issues 135",
     "lint:css": "stylelint \"src/**/*.css\" \"static/**/*.css\"",
     "build": "vite build && vite build -c vite.shell.config.ts && node scripts/small-static.mjs",
     "build:shell": "vite build -c vite.shell.config.ts",
@@ -33,7 +34,6 @@
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-i18next": "^16.6.6",
-    "recharts": "^3.8.1",
     "yaml": "^2.9.1",
     "zod": "^4.4.2",
     "zustand": "^5.0.13"

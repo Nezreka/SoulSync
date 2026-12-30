@@ -144,6 +144,7 @@ from core.metadata import registry as metadata_registry
 from core.metadata import is_internal_image_host
 from core.metadata import normalize_image_url as fix_artist_image_url
 from core.webui import build_webui_vite_assets, should_serve_webui_spa
+from core.webui.assets import serve_dev_files
 from core.metadata.registry import (
     clear_cached_metadata_client,
     get_metadata_source_label,
@@ -4681,6 +4682,9 @@ def screensaver_roku_pack(rel):
         response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Soul-City-Pack'] = state['status']
     return response
+
+
+serve_dev_files(app)
 
 
 @app.route('/sw.js')
@@ -16998,7 +17002,8 @@ from mutagen.id3 import ID3, TIT2, TPE1, TALB, TDRC, TRCK, TCON, TPE2, TPOS, TXX
 from mutagen.apev2 import APEv2, APENoHeaderError
 
 def _wipe_source_tags(file_path: str) -> bool:
-    return metadata_enrichment.wipe_source_tags(file_path)
+    from core.metadata.common import wipe_source_tags
+    return wipe_source_tags(file_path)
 
 def _enhance_file_metadata(file_path: str, context: dict, artist: dict, album_info: dict, metadata_runtime=None) -> bool:
     return metadata_enrichment.enhance_file_metadata(
@@ -17023,12 +17028,6 @@ def _enhance_file_metadata(file_path: str, context: dict, artist: dict, album_in
     )
 
 
-def _download_cover_art(album_info: dict, target_dir: str, context: dict = None):
-    return metadata_enrichment.download_cover_art(
-        album_info,
-        target_dir,
-        context,
-    )
 
 def _get_spotify_album_tracks(spotify_album: dict) -> list:
     """Fetches all tracks for a given Spotify album ID."""

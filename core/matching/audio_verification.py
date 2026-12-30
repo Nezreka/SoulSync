@@ -283,7 +283,7 @@ def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
         return 1.0
     if matched or aliases is None:
         return direct
-    resolved = aliases() if callable(aliases) else aliases
+    resolved: Any = aliases() if callable(aliases) else aliases
     if not resolved:
         return direct
     _matched, score = artist_names_match(
@@ -510,8 +510,7 @@ def _release_title_identity_match(expected_title, recordings, expected_version,
     # same-title original/cover pair is a coin flip scored or not).
     if top_score is not None:
         eligible = [r for r in recordings
-                    if _finite_score(r) is not None
-                    and _finite_score(r) >= top_score]
+                    if (score := _finite_score(r)) is not None and score >= top_score]
     else:
         eligible = list(recordings)
     if len({_top_group_key(r) for r in eligible}) > 1:
@@ -670,7 +669,7 @@ def _spelled_alike(one: str, other: str) -> bool:
 
 
 def _what_the_length_says(wanted: str, heard: str, file_s: Optional[float], expected_s: Optional[float],
-                          source_s: Optional[float], *, version_settled: bool) -> tuple:
+                          source_s: Optional[float], *, version_settled: bool) -> Optional[tuple]:
     """``(decision, reason)`` where the title that was heard isn't the wanted
     one, else None: a file is only the song when it is called so, or when it is
     as long as the song. "Song (Ultra Slowed)" was taken for the slowed one, and

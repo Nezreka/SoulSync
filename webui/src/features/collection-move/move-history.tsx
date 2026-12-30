@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { ago } from '@/features/collections-gallery/gallery';
 
-import { ask, useMoveJob } from './move-job';
+import { ask, many, type Moved, useMoveJob } from './move-job';
 import s from './move.module.css';
 
 interface Before {
@@ -15,6 +15,35 @@ interface Before {
   adopted: boolean;
   /** somebody has changed its rule since */
   edited: boolean;
+}
+
+/** how putting them back went, by name: they're gone from the list it was asked in */
+export function PutBack({ back }: { back: Moved[] }) {
+  const done = back.filter((m) => m.ok);
+  const names = done.map((m) => m.name);
+  return (
+    <section className={s.box} aria-label="Put back">
+      <b role="status">
+        {done.length
+          ? `${many(done.length)} put back as ${done.length === 1 ? 'it was' : 'they were'}`
+          : 'Nothing was put back'}
+      </b>
+      {names.length > 0 && (
+        <p className={s.note}>
+          {names.slice(0, 12).join(' · ')}
+          {names.length > 12 ? ` · and ${names.length - 12} more` : ''}
+        </p>
+      )}
+      {back
+        .filter((m) => !m.ok || m.lost)
+        .map((m) => (
+          <p key={m.server_id} className={s.note}>
+            <b>{m.name}</b>{' '}
+            {m.ok ? `${many(m.lost ?? 0, 'title')} in it left your library since.` : m.error}
+          </p>
+        ))}
+    </section>
+  );
 }
 
 /** what has been moved, with a way back for each. nothing at all: nothing to say */
@@ -90,16 +119,23 @@ export function MoveHistory({ stamp, undo }: { stamp: number; undo: (ids: number
 export function MovedBefore() {
   const job = useMoveJob();
   const [stamp, setStamp] = useState(0);
-  const { running } = job;
+  const { running, results, status } = job;
+  const what = status?.what;
   const was = useRef(false);
+  const said = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (was.current && !running) setStamp((n) => n + 1);
+    if (was.current && !running) {
+      setStamp((n) => n + 1);
+      // the open list it was asked in closes, and the page moves up under you
+      if (what === 'undo')
+        requestAnimationFrame(() => said.current?.scrollIntoView?.({ block: 'center' }));
+    }
     was.current = running;
-  }, [running]);
-  if (running && job.status?.what === 'undo')
+  }, [running, what]);
+  if (running && status?.what === 'undo')
     return (
       <p className={s.box} role="status">
-        Putting back… {job.status.done} of {job.status.total}
+        Putting back… {status.done} of {status.total}
       </p>
     );
   return (
@@ -109,6 +145,9 @@ export function MovedBefore() {
           {job.error}
         </p>
       )}
+      <div ref={said}>
+        {!running && what === 'undo' && results.length > 0 && <PutBack back={results} />}
+      </div>
       <MoveHistory stamp={stamp} undo={(ids) => void job.start('undo', { ids })} />
     </>
   );

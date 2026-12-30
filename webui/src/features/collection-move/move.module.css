@@ -16,6 +16,9 @@
   color: var(--text-2);
   font-size: 12.5px;
 }
+.panel > div:empty {
+  display: none;
+}
 .box,
 .group,
 .stay,

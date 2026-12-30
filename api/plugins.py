@@ -244,10 +244,13 @@ def _settings(ident: str, profile: int):
     if plugin is None or (profile and not plugin["is_on"]):
         return _no("That plugin isn't here", 404)
     if request.method == "PUT":
-        changes = _body().get("settings")
-        if not isinstance(changes, dict):
+        changes, on = _body().get("settings"), _body().get("on")
+        if profile and isinstance(on, bool) and changes is None:
+            store.switch_for(db, ident, profile, on)
+        elif isinstance(changes, dict):
+            store.put(db, plugin, changes, profile)
+        else:
             return _no("settings has to be an object")
-        store.put(db, plugin, changes, profile)
         places.forget(ident, profile or None)
     return jsonify({"success": True, "fields": store.shown(db, plugin, profile)})
 

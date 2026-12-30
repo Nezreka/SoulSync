@@ -4,5 +4,75 @@
   "options": {
     "typeAware": true,
     "typeCheck": true
-  }
+  },
+  "overrides": [
+    {
+      "files": ["src/lib/**", "src/i18n/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/app/**", "@/components/**", "@/features/**", "@/platform/**", "@/routes/**", "@/shell/**", "**/routes/**", "**/features/**"],
+                "message": "small helpers every page loads: they know nothing of the app around them"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/components/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/app/**", "@/features/**", "@/routes/**", "@/shell/**", "**/routes/**", "**/features/**"],
+                "message": "a shared part doesn't know the pages that use it: hand it what it needs"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/components/**", "@/features/**", "@/routes/**", "@/shell/**", "**/routes/**", "**/features/**"],
+                "message": "every page stands on platform, it can't lean on one of them"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/mini/**", "src/share/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["@/app/**", "@/components/**", "@/features/**", "@/shell/**", "**/features/**"],
+                "message": "the mini player and a shared page are small windows of their own: this would bring the manager along"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/platform/shell/globals.d.ts", "src/**/*.test.ts", "src/**/*.test.tsx"],
+      "rules": { "no-restricted-imports": "off" }
+    }
+  ]
 }

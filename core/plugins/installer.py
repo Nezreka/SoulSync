@@ -19,6 +19,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
+from urllib.parse import quote
 
 import requests
 
@@ -177,7 +178,7 @@ def newest(repo: str) -> str:
 
 def _download(repo: str, ref: str) -> bytes:
     try:
-        with requests.get(f"https://codeload.github.com/{repo}/zip/{requests.utils.quote(ref, safe='')}",
+        with requests.get(f"https://codeload.github.com/{repo}/zip/{quote(ref, safe='')}",
                           timeout=(5, 30), stream=True, headers={"User-Agent": "SoulSync"}) as r:
             if r.status_code != 200:
                 raise InstallError(f"GitHub answered {r.status_code}")

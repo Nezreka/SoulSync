@@ -926,7 +926,7 @@ When an admin added plugins (see [Plugins](#docs/set-plugins)), what they do sta
 - **Menu entries** when you right-click or long-press a song, album, artist or playlist. Some ask something first.
 - **Search** shows what a plugin found under its own name.
 - **Plugins** in the sidebar lists the ones that have a page.
-- **Settings > Plugins** in the player is there when one wants something from you, like a city or a name. Only you see what you type there.
+- **Settings > Plugins** in the player lists them. Switch one off and it's gone for you alone: its rows, its page, its entries in menus and search, and it doesn't hear about your downloads and playlists. If one wants something from you, like a city or a name, that's there too. Only you see what you type.
 
 Songs a plugin names that aren't in the library say so, and can be asked for like any other.
 `

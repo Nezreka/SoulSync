@@ -45,7 +45,7 @@ def deezer_says_explicit(track: Optional[dict]) -> bool:
     if track.get("explicit_lyrics") is True:
         return True
     try:
-        return int(track.get("explicit_content_lyrics")) in (1, 4)
+        return int(track.get("explicit_content_lyrics") or 0) in (1, 4)
     except (TypeError, ValueError):
         return False
 

@@ -76,8 +76,8 @@ export interface Moving {
   labelled: PlexCollection[];
   /** headings, and what Kometa has nothing for right now */
   empty: PlexCollection[];
-  /** SoulSync has these already */
-  done: PlexCollection[];
+  /** SoulSync has these already. with where Kometa still has them */
+  done: Candidate[];
 }
 export function moving(rows: Row[], plex: PlexCollection[]): Moving {
   const out: Moving = { items: [], confirm: [], smart: [], labelled: [], empty: [], done: [] };
@@ -86,12 +86,23 @@ export function moving(rows: Row[], plex: PlexCollection[]): Moving {
     claimed.add(hit.server_id);
     if (hit.smart) out[row?.why === LABEL ? 'labelled' : 'smart'].push(hit);
     else if (!hit.count) out.empty.push(hit);
-    else if (hit.follows) out.done.push(hit);
-    else
+    else {
+      const from = row && {
+        library: row.library,
+        file: row.file,
+        title: row.name,
+        pack: row.builtin,
+        key: row.packKey,
+      };
+      const { server_id, name, section } = hit;
+      if (hit.follows) {
+        out.done.push({ server_id, name, section, from });
+        return;
+      }
       out.items.push({
-        server_id: hit.server_id,
-        name: hit.name,
-        section: hit.section,
+        server_id,
+        name,
+        section,
         ...(row?.rule
           ? {
               kind: row.rule.kind,
@@ -101,14 +112,9 @@ export function moving(rows: Row[], plex: PlexCollection[]): Moving {
               ranked: row.rule.ranked,
             }
           : { why: row?.why }),
-        from: row && {
-          library: row.library,
-          file: row.file,
-          title: row.name,
-          pack: row.builtin,
-          key: row.packKey,
-        },
+        from,
       });
+    }
   };
   for (const row of rows) {
     if (!row.hit) continue;

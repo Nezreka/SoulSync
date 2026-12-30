@@ -145,6 +145,7 @@ class _Process:
 
     @staticmethod
     def _read(proc: subprocess.Popen, lines: "queue.Queue[Optional[bytes]]") -> None:
+        assert proc.stdout is not None      # both are pipes, see _start
         try:
             while True:
                 line = proc.stdout.readline(MOST + 1)
@@ -158,6 +159,7 @@ class _Process:
         lines.put(None)
 
     def _listen(self, proc: subprocess.Popen) -> None:
+        assert proc.stderr is not None
         try:
             while line := proc.stderr.readline(2000):
                 note(self.ident, line.decode("utf-8", "replace"))
@@ -165,9 +167,12 @@ class _Process:
             pass
 
     def _memory_mb(self) -> float:
+        proc = self._proc
+        if proc is None:
+            return 0.0
         try:
             import psutil
-            me = psutil.Process(self._proc.pid)
+            me = psutil.Process(proc.pid)
             return sum(p.memory_info().rss for p in [me, *me.children(recursive=True)]) / (1024 * 1024)
         except Exception:  # noqa: BLE001 - gone, or no psutil: nothing to measure
             return 0.0
@@ -198,10 +203,14 @@ class _Process:
             return out
 
     def _say(self, what: Mapping[str, Any]) -> None:
+        # ended from another thread: it's None, or its pipe is closed
+        pipe = self._proc.stdin if self._proc else None
         try:
-            self._proc.stdin.write(json.dumps(what).encode("ascii") + b"\n")
-            self._proc.stdin.flush()
-        except (OSError, ValueError, AttributeError):
+            if pipe is None:
+                raise OSError("no process")
+            pipe.write(json.dumps(what).encode("ascii") + b"\n")
+            pipe.flush()
+        except (OSError, ValueError):
             raise (Off("Plugins were switched off") if self.over else Broken("it crashed")) from None
 
     def ask(self, do: str, args: List[Any], context: Mapping[str, Any], seconds: float,
@@ -221,7 +230,8 @@ class _Process:
                 if got.get("id") != call:
                     raise Broken("it answered something nobody asked")
                 if "ask" in got:
-                    self._say(answer(str(got["ask"]), got.get("args") if isinstance(got.get("args"), dict) else {}))
+                    asked = got.get("args")
+                    self._say(answer(str(got["ask"]), asked if isinstance(asked, dict) else {}))
                     continue
                 if got.get("ok"):
                     return got.get("result")
@@ -253,7 +263,8 @@ class _Process:
             logger.debug("plugin %s: its process didn't end", self.ident)
         for pipe in (proc.stdin, proc.stdout, proc.stderr):
             try:
-                pipe.close()
+                if pipe is not None:
+                    pipe.close()
             except OSError:
                 pass
 

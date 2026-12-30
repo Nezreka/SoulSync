@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { Candidate, Moved, Plan } from './move-job';
 
+import { MovedBefore } from './move-history';
 import { MovePanel } from './move-panel';
 
 const list = (n: number) => ({ source: 'tmdb_list', list_id: n });
@@ -176,7 +177,7 @@ it('moves what was chosen the way that was chosen, says how it went, and puts it
   expect(after.mock.lastCall![0].map((c) => c.server_id)).toEqual(['1']);
   expect(changed).toHaveBeenCalledTimes(1);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Undo it' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Put it back' }));
   expect(await screen.findByText(/1 collection put back as it was/)).toBeTruthy();
   expect(posts[2]).toEqual(['/undo', { ids: [7] }]);
   expect(screen.getByText(/1 title in it left your library since/)).toBeTruthy();
@@ -255,4 +256,60 @@ it('lists what was moved before, with a way back', async () => {
   fireEvent.click(inside.getByRole('checkbox'));
   fireEvent.click(back);
   await waitFor(() => expect(posts).toEqual([['/undo', { ids: [3] }]]));
+});
+
+it('says how it went where nothing but the list of moved ones is shown', async () => {
+  // Kometa's upload screen: the list went away and the page said nothing (#2966)
+  const { posts, history } = server({
+    undo: [
+      { ok: true, server_id: '1', name: 'DC Animated Universe' },
+      { ok: false, server_id: '2', name: 'Marvel', error: 'It isn’t on the server any more.' },
+    ],
+  });
+  history.push(
+    {
+      id: 7,
+      server_id: '1',
+      name: 'DC Animated Universe',
+      at: '',
+      held: 30,
+      adopted: true,
+      edited: false,
+    },
+    { id: 8, server_id: '2', name: 'Marvel', at: '', held: 9, adopted: true, edited: false },
+  );
+  render(<MovedBefore />);
+  fireEvent.click(await screen.findByText('Moved before (2)'));
+  fireEvent.click(screen.getByRole('button', { name: 'Choose all' }));
+  history.splice(0, 1);
+  fireEvent.click(screen.getByRole('button', { name: 'Put 2 back' }));
+  await screen.findByText(/Putting back/);
+  const said = await screen.findByRole('region', { name: 'Put back' });
+  expect(within(said).getByRole('status').textContent).toBe('1 collection put back as it was');
+  expect(within(said).getByText('DC Animated Universe')).toBeTruthy();
+  expect(within(said).getByText(/It isn’t on the server any more/)).toBeTruthy();
+  expect(await screen.findByText('Moved before (1)')).toBeTruthy();
+  expect(posts).toEqual([['/undo', { ids: [7, 8] }]]);
+});
+
+it('says when none of them could be put back', async () => {
+  const { history } = server({
+    undo: [
+      { ok: false, server_id: '2', name: 'Marvel', error: 'It isn’t on the server any more.' },
+    ],
+  });
+  history.push({
+    id: 8,
+    server_id: '2',
+    name: 'Marvel',
+    at: '',
+    held: 9,
+    adopted: true,
+    edited: false,
+  });
+  render(<MovedBefore />);
+  fireEvent.click(await screen.findByText('Moved before (1)'));
+  fireEvent.click(screen.getByRole('button', { name: 'Choose all' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Put 1 back' }));
+  expect(await screen.findByText('Nothing was put back')).toBeTruthy();
 });

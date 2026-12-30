@@ -3,8 +3,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/primitives';
 
-import { MoveHistory } from './move-history';
-import { type Candidate, type Moved, type MoveJob, type Plan, useMoveJob } from './move-job';
+import { MoveHistory, PutBack } from './move-history';
+import { type Candidate, many, type Moved, type MoveJob, type Plan, useMoveJob } from './move-job';
 import s from './move.module.css';
 
 /** collections on the server get something of SoulSync's own to follow, in
@@ -12,8 +12,6 @@ import s from './move.module.css';
  *  the Kometa review and Collection Studio's "On server" page both use it */
 
 const SHOWN = 40;
-export const many = (n: number, one = 'collection') =>
-  `${n.toLocaleString('en')} ${one}${n === 1 ? '' : 's'}`;
 /** a plan is of one collection with one thing to follow. another list, another plan */
 const mark = (c: Candidate) => c.server_id + JSON.stringify(c.definition ?? null);
 
@@ -213,7 +211,7 @@ function Report({
         </b>
         {ids.length > 0 && (
           <button type="button" className={s.btn} disabled={busy} onClick={() => undo(ids)}>
-            Undo {ids.length > 1 ? 'all of it' : 'it'}
+            Put {ids.length > 1 ? `all ${ids.length}` : 'it'} back
           </button>
         )}
       </div>
@@ -251,9 +249,13 @@ export interface PanelProps {
   onChanged?: () => void;
   /** more to say about the ones that were just moved */
   after?: (moved: Candidate[]) => ReactNode;
+  /** a run ended: these are with SoulSync now, with what they follow. or they aren't any more */
+  onRun?: (moved: Candidate[], back: string[]) => void;
+  /** where choosing and the way back are two pages: which of them. none: both */
+  view?: 'choose' | 'back';
 }
 
-export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelProps) {
+export function MovePanel({ items, go, past, atOnce, onChanged, after, onRun, view }: PanelProps) {
   const job = useMoveJob();
   const [plans, setPlans] = useState<ReadonlyMap<string, Plan>>(new Map());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -267,6 +269,8 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
   const said = useRef<HTMLDivElement>(null);
   const changed = useRef(onChanged);
   changed.current = onChanged;
+  const ran = useRef(onRun);
+  ran.current = onRun;
 
   const { status, results, running } = job;
   const what = status?.what;
@@ -288,10 +292,17 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
       );
       return;
     }
-    if (what === 'convert') setReport({ moved: results, items: asked.current });
-    else {
+    const went = new Set(results.filter((m) => m.ok).map((m) => m.server_id));
+    if (what === 'convert') {
+      setReport({ moved: results, items: asked.current });
+      ran.current?.(
+        asked.current.filter((c) => went.has(c.server_id)),
+        [],
+      );
+    } else {
       setBack(results);
       setReport(null);
+      ran.current?.([], [...went]);
     }
     // what's on the server is another thing now than what was looked at
     setPlans(new Map());
@@ -374,7 +385,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
       )}
       {running && <Running job={job} />}
       <div ref={said}>
-        {!running && report && (
+        {!running && report && view !== 'back' && (
           <Report moved={report.moved} past={past} busy={running} undo={undo}>
             {after?.(
               report.items.filter((c) =>
@@ -383,24 +394,9 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
             )}
           </Report>
         )}
-        {!running && back && (
-          <section className={s.box} aria-label="Put back">
-            <b role="status">
-              {many(back.filter((m) => m.ok).length)} put back as{' '}
-              {back.length === 1 ? 'it was' : 'they were'}
-            </b>
-            {back
-              .filter((m) => !m.ok || m.lost)
-              .map((m) => (
-                <p key={m.server_id} className={s.note}>
-                  <b>{m.name}</b>{' '}
-                  {m.ok ? `${many(m.lost ?? 0, 'title')} in it left your library since.` : m.error}
-                </p>
-              ))}
-          </section>
-        )}
+        {!running && back && <PutBack back={back} />}
       </div>
-      {!running && open.length > 0 && (
+      {!running && open.length > 0 && view !== 'back' && (
         <div className={s.next}>
           <button
             type="button"
@@ -415,7 +411,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
           </span>
         </div>
       )}
-      {!running && planned && (
+      {!running && planned && view !== 'back' && (
         <>
           <Group
             title="Good to go"
@@ -484,7 +480,10 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
                 <b>{chosen.length ? `${chosen.length} chosen` : 'Nothing chosen'}</b>
                 {chosen.length > 0 &&
                   ` · adds ${many(total('add'), 'title')}, takes out ${full ? total('extra') : 'none'}`}
-                <small>Everything is written down first. You can undo it.</small>
+                <small>
+                  This is what changes them. Everything is written down first, and you can put them
+                  back.
+                </small>
               </span>
               <button
                 type="button"
@@ -498,7 +497,7 @@ export function MovePanel({ items, go, past, atOnce, onChanged, after }: PanelPr
           )}
         </>
       )}
-      {!running && <MoveHistory stamp={stamp} undo={undo} />}
+      {!running && view !== 'choose' && <MoveHistory stamp={stamp} undo={undo} />}
     </div>
   );
 }

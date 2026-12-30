@@ -177,7 +177,7 @@ def _settle(db: Any, profile: int, sections: List[Dict[str, Any]]) -> List[Dict[
     def settled(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         kind, ident = item["kind"], item.get("id")
         if kind == "song":
-            f = facts.get(ident)
+            f = facts.get(ident) if ident is not None else None
             if f is None:
                 # an explicit one somebody may not hear isn't offered as missing either
                 return {**item, "id": None} if item.get("song") and ident is None else None
@@ -224,18 +224,25 @@ def mine(db: Any, profile: int) -> List[Dict[str, Any]]:
     nothing else as long as it's empty"""
     if host.safe_mode() or not allowed(db, profile):
         return []
-    out = []
+    out, off = [], store.off_for(db, profile)
     for p in store.every(db):
         if not p["is_on"]:
             continue
         m, yes = p["manifest"], set(p["allowed"])
+        if p["id"] in off:
+            # only named, to switch it on again
+            out.append({"id": p["id"], "name": m["name"], "description": m["description"], "off": True, "places": [],
+                        "page": False, "search": False, "links": [], "actions": [], "settings": False, "hears": False,
+                        "radio": False})
+            continue
         out.append({"id": p["id"], "name": m["name"], "description": m["description"],
                     "places": m.get("places", []) if "can:sections" in yes else [],
                     "page": "can:page" in yes, "search": "can:search" in yes,
                     "links": m.get("links", []) if "can:playlists" in yes else [],
                     "actions": m.get("actions", []) if "can:actions" in yes else [],
-                    "settings": bool(m["personal_settings"])})
-    return [p for p in out if p["places"] or p["page"] or p["search"] or p["links"] or p["actions"] or p["settings"]]
+                    "settings": bool(m["personal_settings"]), "off": False,
+                    "hears": "can:events" in yes, "radio": "can:radio" in yes})
+    return [p for p in out if any(v for k, v in p.items() if k not in ("id", "name", "description"))]
 
 
 # ── rows on a page ───────────────────────────────────────────────────────
@@ -311,7 +318,8 @@ def forget(ident: str, profile: Optional[int] = None) -> None:
 def _those(db: Any, profile: int, what: str) -> List[Dict[str, Any]]:
     if host.safe_mode() or not allowed(db, profile):
         return []
-    return store.that_can(db, what)
+    off = store.off_for(db, profile)
+    return [p for p in store.that_can(db, what) if p["id"] not in off]
 
 
 def about(db: Any, kind: str, ident: Any, profile: int) -> Optional[Dict[str, Any]]:

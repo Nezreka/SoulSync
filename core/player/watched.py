@@ -131,6 +131,10 @@ def sync_progress(
         dur_ms = int(float(duration_seconds) * 1000) if duration_seconds else None
     except (TypeError, ValueError):
         return False
+    # in the credits it's watched, that's the mark's to say: a place pushed after
+    # it brought the title back to continue watching
+    if dur_ms and pos_ms >= dur_ms * WATCHED_AT:
+        return False
     if pos_ms < 5000:
         return False
     from core.video.watch_scope import current_watcher
@@ -153,15 +157,7 @@ def sync_progress(
     def run():
         try:
             tbl = "movies" if kind == "movie" else "episodes"
-            server_source = None
-            server_id = None
             with db._get_connection() as conn:
-                r = conn.execute(
-                    f"SELECT server_source, server_id FROM {tbl} WHERE id = ?",
-                    (vid,),
-                ).fetchone()
-                if r:
-                    server_source, server_id = r[0], r[1]
                 if watcher.rows is not None:
                     conn.execute(
                         """INSERT INTO video_watch_state (profile_id, kind, item_id, play_count, last_viewed_at, view_offset_ms)
@@ -177,11 +173,9 @@ def sync_progress(
                         (pos_ms, now_iso, vid),
                     )
                 conn.commit()
-            if watcher.push and server_id and server_source in ("plex", "jellyfin"):
-                from core.video.sources import get_video_source
-                src = get_video_source(server_source, member_token=watcher.token) if server_source == "plex" else get_video_source(server_source)
-                if src and hasattr(src, "set_progress"):
-                    src.set_progress(server_id, pos_ms, duration_ms=dur_ms, kind=kind)
+            if watcher.push:
+                from core.video import metadata as med
+                med.push_place(db, kind, vid, pos_ms, dur_ms, watcher=watcher.rows, member_token=watcher.token)
         except Exception:  # noqa: BLE001 - never break playback on a background progress sync
             logger.debug("player: syncing progress for %s %s failed", kind, vid, exc_info=True)
 

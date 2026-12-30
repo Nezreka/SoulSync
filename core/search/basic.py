@@ -257,7 +257,7 @@ def run_basic_search(
         warnings.extend({(n['source'], n['indexer']): n for n in noted}.values())
 
     link_id = str(linked[1]) if linked and linked[1] else ''
-    if link_id:
+    if linked and link_id:
         from core.downloads.track_link import inject_linked_track_first
         tracks = inject_linked_track_first(list(tracks or []), linked[0], link_id)
 
@@ -288,7 +288,7 @@ def run_basic_search(
         track_dict['quality_score'] = _quality_score(track)
         if id(track) in verdicts:
             track_dict['decision'] = verdicts[id(track)]
-        if link_id and (track is linked[0] or _is_linked(track, link_id)):
+        if link_id and linked and (track is linked[0] or _is_linked(track, link_id)):
             track_dict['linked'] = True
         processed_tracks.append(_decorate_result(
             track_dict, source=source, entity_context=entity_context))

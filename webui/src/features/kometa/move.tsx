@@ -1,28 +1,84 @@
 import { useMemo, useState } from 'react';
 
-import type { Candidate } from '@/features/collection-move/move-job';
-
-import { many, MovePanel } from '@/features/collection-move/move-panel';
+import { type Candidate, many } from '@/features/collection-move/move-job';
+import { MovePanel } from '@/features/collection-move/move-panel';
 import { putOnClipboard } from '@/platform/copy-text';
 
-import type { PlexCollection, Report } from './analysis';
+import type { Report } from './analysis';
+import type { Step } from './steps';
 
-import { type Comparison, moving } from './compare';
-import { Libraries } from './libraries';
+import { type Comparison, moving, type Moving } from './compare';
 import styles from './review.module.css';
 import { takeOut } from './take-out';
 
-/** the ones there's nothing to do for, and why */
-function Stays({ rows, title, note }: { rows: PlexCollection[]; title: string; note: string }) {
-  if (!rows.length) return null;
+/** how far it is: every collection of the configuration that's in Plex is one of these */
+function Standing({ all, done, go }: { all: Moving; done: Candidate[]; go: (step: Step) => void }) {
+  const open = all.items.length + all.confirm.length;
+  const lines: [names: string[], title: string, note: string, step?: Step, act?: string][] = [
+    [
+      done.map((c) => c.name),
+      'with SoulSync',
+      'They follow a rule or a list in Collection Studio.',
+    ],
+    [
+      all.items.map((c) => c.name),
+      'still with Kometa',
+      'Check them to see which of them SoulSync can take over.',
+      'move',
+      'Choose and move',
+    ],
+    [
+      all.confirm.map((r) => r.name),
+      'waiting for your yes',
+      'The title fits. Say whether that’s the one, then they can be moved too.',
+      'match',
+      'Match them',
+    ],
+    [
+      all.labelled.map((c) => c.name),
+      'that can’t do without Kometa yet',
+      'Smart collections that go by a label only Kometa puts on titles. Without Kometa nothing new gets into them, so leave these in its files.',
+    ],
+    [
+      all.smart.map((c) => c.name),
+      'Plex fills by itself',
+      'Smart collections: a filter in Plex decides what’s in them. They go on without Kometa.',
+    ],
+    [
+      all.empty.map((c) => c.name),
+      'without titles',
+      'Headings between the others, or empty right now. They’re left alone.',
+    ],
+  ];
   return (
-    <details>
-      <summary>
-        {many(rows.length)} {title}
-      </summary>
-      <p className={styles.note}>{note}</p>
-      <p className={styles.note}>{rows.map((c) => c.name).join(' · ')}</p>
-    </details>
+    <section className={styles.box} aria-label="How far it is">
+      <b role="status">
+        {open
+          ? `${done.length} of ${done.length + open} moved to SoulSync`
+          : done.length
+            ? 'Everything that can move is with SoulSync'
+            : 'No collection in Plex is one of these that SoulSync could take over'}
+      </b>
+      {done.length + open > 0 && (
+        <progress aria-label="Moved" max={done.length + open} value={done.length} />
+      )}
+      {lines.map(([names, title, note, step, act]) =>
+        names.length ? (
+          <details key={title} className={styles.standing}>
+            <summary>
+              {many(names.length)} {title}
+            </summary>
+            <p className={styles.note}>{note}</p>
+            <p className={styles.note}>{names.join(' · ')}</p>
+            {step && (
+              <button type="button" onClick={() => go(step)}>
+                {act}
+              </button>
+            )}
+          </details>
+        ) : null,
+      )}
+    </section>
   );
 }
 
@@ -44,10 +100,11 @@ function KometaFiles({
     moved.some((c) => c.section === (mapping.get(l) ?? l)),
   );
   return (
-    <div>
+    <section className={styles.box} aria-label="Take them out of Kometa">
+      <b>Take them out of Kometa</b>
       <p>
-        <b>Now take them out of Kometa.</b> Until you do, Kometa goes on changing them too, and each
-        undoes some of what the other does.
+        Until you do, Kometa goes on changing them too, and each undoes some of what the other does.
+        SoulSync never touches Kometa’s files, so this part is yours.
       </p>
       {deletes.length > 0 && (
         <p className={styles.alert} role="alert">
@@ -75,123 +132,97 @@ function KometaFiles({
       {rest.length > 0 && (
         <p>
           Kometa made {rest.length === 1 ? 'this one' : 'these'} too, but not from the files you
-          gave: {rest.join(', ')}. {rest.length === 1 ? 'Its' : 'Their'} definition has to go as
-          well, wherever it is.
+          gave: {rest.join(', ')}. If {rest.length === 1 ? 'its' : 'their'} definition is still
+          somewhere, it has to go as well.
         </p>
       )}
-    </div>
+    </section>
   );
 }
 
 /** the collections that are in Plex already, handed over from Kometa to
- *  SoulSync (#2966). nothing here makes a collection, or deletes one */
+ *  SoulSync (#2966). nothing here makes a collection, or deletes one.
+ *  two steps of the way: choosing, and what's left. a run goes on in either */
 export function Move({
   report,
   comparison,
-  look,
+  step,
+  go,
+  ended,
 }: {
   report: Report;
   comparison: Comparison;
-  /** to the list, where a match can be looked at one by one */
-  look: () => void;
+  step: Step;
+  go: (step: Step) => void;
+  /** a run is over. moved: some are with SoulSync by it */
+  ended: (moved: boolean) => void;
 }) {
-  const { plex, loading, failure, compare, rows, answer } = comparison;
+  const { plex, compare, rows } = comparison;
   const all = useMemo(() => (plex ? moving(rows, plex) : null), [plex, rows]);
+  /** moved just now, with what they follow: Plex's own answer doesn't say that */
+  const [mine, setMine] = useState<ReadonlyMap<string, Candidate>>(new Map());
   if (!all)
     return (
       <div className={styles.start}>
-        <b>Let SoulSync keep your collections up to date</b>
+        <b>First match them with Plex</b>
         <p>
-          They stay the same collections in Plex, with their posters, names, order and everything in
-          them. From then on SoulSync adds what’s new, so you don’t need Kometa for them.
+          Only collections that are in Plex already can be moved. They stay the same collections
+          there, with their posters, names, order and everything in them.
         </p>
-        <p className={styles.note}>
-          First it looks which of them are in Plex. After that you see what would change for each
-          one, and you choose. Until then nothing is touched.
-        </p>
-        <button
-          type="button"
-          className={styles.primary}
-          disabled={loading}
-          onClick={() => void compare()}
-        >
-          {loading ? 'Reading Plex…' : 'Compare with Plex'}
+        <button type="button" className={styles.primary} onClick={() => go('match')}>
+          Match with Plex
         </button>
-        {failure && (
-          <p role="alert">Could not read Plex collections. Check the active video server.</p>
-        )}
       </div>
     );
-  const unmapped = rows.some((r) => r.group === 'unmapped');
+  const left = step === 'left';
   const waiting = all.confirm.length;
+  const known = new Set(all.done.map((c) => c.server_id));
+  const done = [
+    ...all.done.map((c) => mine.get(c.server_id) ?? c),
+    ...[...mine.values()].filter((c) => !known.has(c.server_id)),
+  ];
+  const items = all.items.filter((c) => !mine.has(c.server_id));
   return (
     <>
-      {unmapped && <Libraries plex={comparison} />}
-      {waiting > 0 && (
-        <div className={styles.box}>
-          <b>
-            {many(waiting)} {waiting === 1 ? 'has' : 'have'} the right title. Is that the one?
-          </b>
-          <p className={styles.note}>
-            {waiting === 1 ? 'Its title comes' : 'Their titles come'} from a template, so please
-            confirm.{' '}
-            {all.confirm
-              .slice(0, 12)
-              .map((r) => r.name)
-              .join(' · ')}
-            {waiting > 12 ? ` · and ${waiting - 12} more` : ''}
-          </p>
-          <div className={styles.actions}>
-            <button
-              type="button"
-              className={styles.primary}
-              onClick={() => answer(all.confirm.map((r) => [r.key, r.hit!.server_id]))}
-            >
-              {waiting === 1 ? 'Yes, that’s it' : `Yes, all ${waiting}`}
-            </button>
-            <button type="button" onClick={look}>
-              Look at them one by one
-            </button>
-          </div>
-        </div>
+      {left && <Standing all={{ ...all, items }} done={done} go={go} />}
+      {left && done.length > 0 && (
+        <KometaFiles moved={done} report={report} comparison={comparison} />
       )}
-      {!all.items.length && !waiting && (
+      {!left && waiting > 0 && (
+        <p className={styles.note}>
+          {many(waiting)} more {waiting === 1 ? 'has' : 'have'} the right title and{' '}
+          {waiting === 1 ? 'waits' : 'wait'} for your yes.{' '}
+          <button type="button" onClick={() => go('match')}>
+            Back to matching
+          </button>
+        </p>
+      )}
+      {!left && !items.length && !waiting && (
         <p className={styles.note}>
           There is nothing to move right now: no collection in Plex is one of these that SoulSync
           could take over.
         </p>
       )}
       <MovePanel
-        items={all.items}
+        key="panel"
+        items={items}
+        view={left ? 'back' : 'choose'}
         go={(what) => `Move ${what} to SoulSync`}
         past="moved to SoulSync"
         onChanged={() => void compare(true)}
-        after={(moved) => <KometaFiles moved={moved} report={report} comparison={comparison} />}
+        onRun={(moved, back) => {
+          const next = new Map(mine);
+          for (const c of moved) next.set(c.server_id, c);
+          for (const id of back) next.delete(id);
+          setMine(next);
+          ended(moved.length > 0);
+        }}
+        after={() => (
+          <p>
+            <b>Kometa still has them too.</b> The next step says what to take out of its files.
+          </p>
+        )}
       />
-      {[all.done, all.smart, all.labelled, all.empty].some((l) => l.length > 0) && (
-        <div className={styles.box}>
-          <Stays
-            rows={all.done}
-            title="with SoulSync already"
-            note="They follow a rule or a list in Collection Studio."
-          />
-          <Stays
-            rows={all.smart}
-            title="Plex fills by itself"
-            note="Smart collections: a filter in Plex decides what’s in them. They go on without Kometa, so there is nothing to move."
-          />
-          <Stays
-            rows={all.labelled}
-            title="that can’t do without Kometa yet"
-            note="Smart collections that go by a label only Kometa puts on titles. They stay as they are, but nothing new gets into them without Kometa. SoulSync can’t take these over yet."
-          />
-          <Stays
-            rows={all.empty}
-            title="without titles"
-            note="Headings between the others, or empty right now. They’re left alone."
-          />
-        </div>
-      )}
     </>
   );
 }

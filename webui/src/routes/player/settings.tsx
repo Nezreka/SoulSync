@@ -176,7 +176,7 @@ function SettingsPage() {
   const issues = useQuery(playerIssuesQuery());
   const openIssues = issues.data?.open_count ?? 0;
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
-  const asksMe = useMyPlugins().some((x) => x.settings);
+  const asksMe = useMyPlugins().length > 0;
   const sections = sectionsFor(isAdmin, isAdmin || canShareLinks, asksMe, !!desktop());
   const current = pickSection(asked, sections);
   // a phone shows the list until a section is picked

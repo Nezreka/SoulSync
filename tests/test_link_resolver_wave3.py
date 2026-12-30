@@ -3,6 +3,9 @@ multi-catalog fallback, library ownership check, by_id delegation, and /api/link
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
 from flask import Flask
 
 from api import links as links_api
@@ -503,3 +506,51 @@ def test_accented_title_keeps_the_title_probe(tmp_path):
                  {"kind": "track", "title": "Café del Mar", "artist": "Energy 52"},
                  {"kind": "album", "title": "Café Classics", "artist": "Energy 52"}):
         assert link_resolver.check_library_ownership(db, item)["in_library"] is True, item
+
+
+# ── a public playlist needs nobody's login ───────────────────────────────
+
+SPOTIFY_LIST = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+APPLE_LIST = "https://music.apple.com/us/playlist/pure-focus/pl.u-12345"
+
+
+def _a_public_list(**more):
+    return {"id": "x", "type": "playlist", "name": "Morning", "subtitle": "Ann", "image_url": "https://i/x.jpg",
+            "tracks": [{"id": "t1", "name": "One", "artists": [{"name": "Ann"}], "duration_ms": 61000},
+                       {"id": "t2", "name": "Two", "artists": ["Ben"], "album": {"name": "Both"}}], **more}
+
+
+@pytest.mark.parametrize("client", [None, SimpleNamespace(get_playlist=lambda _id: None)])
+def test_a_public_spotify_playlist_is_read_from_its_page(monkeypatch, client):
+    """it called a function that isn't there, and said nothing about it"""
+    from core import spotify_public_scraper as page
+    asked = []
+    monkeypatch.setattr(page, "fetch_spotify_public", lambda kind, ident: asked.append((kind, ident)) or _a_public_list())
+    out = link_resolver.resolve_music_link(SPOTIFY_LIST, client_resolver=lambda _s: client, http_get=lambda _u: None)
+    assert asked == [("playlist", "37i9dQZF1DXcBWIGoYBM5M")]
+    assert (out["available"], out["kind"], out["title"], out["artist"]) == (True, "playlist", "Morning", "Ann")
+    assert [(t["title"], t["artist"]) for t in out["tracks"]] == [("One", "Ann"), ("Two", "Ben")]
+    assert out["total_tracks"] == 2 and out["image_url"] == "https://i/x.jpg"
+
+
+def test_a_public_apple_music_playlist_is_read_from_its_page(monkeypatch):
+    from core.playlists import itunes_link
+    monkeypatch.setattr(itunes_link, "_fetch_apple_music_playlist", lambda url, ident, country: _a_public_list(id=ident))
+    out = link_resolver.resolve_music_link(APPLE_LIST, client_resolver=lambda _s: None, http_get=lambda _u: None)
+    assert (out["available"], out["id"], out["title"]) == (True, "pl.u-12345", "Morning")
+    assert [t["title"] for t in out["tracks"]] == ["One", "Two"]
+
+
+def test_your_own_login_is_asked_first(monkeypatch):
+    from core import spotify_public_scraper as page
+    monkeypatch.setattr(page, "fetch_spotify_public", lambda *_a: pytest.fail("the login already had it"))
+    mine = SimpleNamespace(get_playlist=lambda _id: _a_public_list(name="Mine"))
+    out = link_resolver.resolve_music_link(SPOTIFY_LIST, client_resolver=lambda _s: mine, http_get=lambda _u: None)
+    assert out["title"] == "Mine"
+
+
+def test_a_page_that_says_no_is_not_a_playlist(monkeypatch):
+    from core import spotify_public_scraper as page
+    monkeypatch.setattr(page, "fetch_spotify_public", lambda *_a: {"error": "Failed to fetch Spotify page"})
+    out = link_resolver.resolve_music_link(SPOTIFY_LIST, client_resolver=lambda _s: None, http_get=lambda _u: None)
+    assert out["available"] is False

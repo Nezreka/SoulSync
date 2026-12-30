@@ -935,7 +935,7 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
     owner = listening_owner(database, profile_id)
     scope = stats_owner_clause(owner, 'lh')
     week_start = range_start_sql('7d')
-    before_from, before_to = range_before_sql('7d')
+    before_from, before_to = range_before_sql('7d') or ('', '')
     window = f"lh.played_at >= {week_start}"
     # the + keeps sqlite off idx_listening_artist. "artist IS NOT NULL" reads
     # as a range on that index, so without it sqlite walked every play ever

@@ -97,6 +97,8 @@ def _load(folder: str):
     # what it brought along comes before what is installed here
     sys.path[:0] = [folder, os.path.join(folder, "lib")]
     spec = importlib.util.spec_from_file_location("main", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("there is no main.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules["main"] = module
     spec.loader.exec_module(module)

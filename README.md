@@ -1432,7 +1432,7 @@ To open a PR:
 1. Fork, then branch from `dev`: `git checkout -b fix/your-change dev`
 2. Make the change, with tests.
 3. Open a PR against **`dev`** (not `main`).
-4. CI runs ruff, pytest, the web UI lint and build, and vitest. Wait for green.
+4. CI runs ruff, `scripts/check_imports.py`, pyright on the packages in `pyrightconfig.json`, pytest, the web UI lint, `npm run unused` and build, and vitest. Wait for green.
 5. A maintainer reviews and merges.
 
 Ruff config lives in `pyproject.toml`. It's intentionally lenient: it catches real bugs, not style nits.
