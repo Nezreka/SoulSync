@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MyPlugin, PluginItem, PluginSection } from '../../-lib/plugins';
 
 import { pressedOn } from '../../-lib/plugins';
+import { PluginsSection } from '../settings/plugins';
 import { PluginActionHost, pressPlugin } from './action-sheet';
 import { PluginButton, PluginRows, Section } from './sections';
 
@@ -159,6 +160,27 @@ describe('rows of plugins', () => {
     expect(await screen.findByRole('heading', { name: 'Tonight' }, { timeout: 4000 })).toBeTruthy();
     await act(() => new Promise((r) => setTimeout(r, 1700)));
     expect(asked('player/plugins/rows')).toHaveLength(2);
+  });
+});
+
+describe('switching one off for yourself', () => {
+  it('asks for nothing of it any more, and it stays there to switch on again', async () => {
+    show(
+      <>
+        <PluginsSection />
+        <PluginRows place="home" />
+      </>,
+    );
+    const it = await screen.findByRole('switch', { name: 'Night Owl for you' });
+    expect(it.getAttribute('aria-checked')).toBe('true');
+    expect(await screen.findByRole('heading', { name: 'Tonight' })).toBeTruthy();
+    plugins = [{ ...OWL, places: [], page: false, actions: [], off: true }];
+    fireEvent.click(it);
+    await waitFor(() => expect(it.getAttribute('aria-checked')).toBe('false'));
+    expect(screen.queryByRole('heading', { name: 'Tonight' })).toBeNull();
+    expect(asked('player/plugins/owl/settings')).toEqual([
+      expect.objectContaining({ method: 'PUT', body: { on: false } }),
+    ]);
   });
 });
 

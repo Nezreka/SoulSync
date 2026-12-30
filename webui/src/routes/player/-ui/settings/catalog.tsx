@@ -286,15 +286,15 @@ const SHARE_LINKS: SectionInfo = {
   scope: 'This profile',
 };
 
-/** when a plugin has something to ask of everybody */
+/** when there are any */
 const PLUGINS: SectionInfo = {
   id: 'plugins',
   group: 'you',
   icon: <PuzzleIcon />,
   title: 'Plugins',
-  inside: 'What they need to know from you',
+  inside: 'On or off for you, and what they need to know',
   description:
-    'Some plugins want something of your own: a name, a city, a key. Only yours is here.',
+    'Switch one off and it is gone for you: its rows, its page, its entries in menus and search. It doesn’t hear about your downloads and playlists either. Others keep it.',
   scope: 'This profile',
 };
 

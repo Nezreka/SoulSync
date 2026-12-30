@@ -4736,12 +4736,12 @@ For admins:
 
 For everybody who may use plugins:
 
-- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions}`.
+- `GET /api/player/plugins`: what the plugins that are on add: `{id, name, places, page, search, links, settings, actions, radio, hears, off}`. `hears`: it's told of this profile's downloads and playlists. `off`: this profile switched it off for itself, and nothing else of it is there.
 - `GET /api/player/plugins/rows?place=home|explore|artist|album|playlist&id=`: `{sections, later}`. `later` names plugins that are still working: ask again.
 - `GET /api/player/plugins/search?q=`: the same for a search.
 - `GET /api/player/plugins/<id>/page?path=`: a plugin's page.
 - `POST /api/player/plugins/<id>/action` `{action, on: {kind, id}, form}`: press something. `{message, page, url, playlist, refresh}`.
-- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself.
+- `GET/PUT /api/player/plugins/<id>/settings`: what this profile set for itself. `PUT {"on": false}` switches the plugin off for this profile alone, `{"on": true}` on again.
 
 ## The other SoulSync projects (web UI route)
 

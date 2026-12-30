@@ -59,6 +59,11 @@ def test_from_the_upload_to_a_row_in_the_player(server):
     out = c.get("/api/player/plugins/rows?place=home").get_json()
     assert out["sections"][0]["items"][0]["title"] == "hi June"
     assert c.get("/api/player/plugins/rows?place=cellar").status_code == 400
+    assert c.put("/api/player/plugins/demo/settings", json={"on": False}).status_code == 200
+    assert c.get("/api/player/plugins").get_json()["plugins"][0]["off"] is True
+    assert c.put("/api/player/plugins/demo/settings", json={"on": True}).status_code == 200
+    # the one for everybody has a switch of its own, this isn't a second way to it
+    assert c.put("/api/plugins/demo/settings", json={"on": False}).status_code == 400
     c.put("/api/plugins/demo/settings", json={"settings": {"token": "abc123"}})
     assert "abc123" not in c.get("/api/plugins/demo/settings").get_data(as_text=True)
     # what it may do can be taken back

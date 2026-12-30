@@ -47,6 +47,10 @@ export interface MyPlugin {
   links: string[];
   actions: PluginAction[];
   settings: boolean;
+  /** it's told of this profile's downloads and playlists */
+  hears?: boolean;
+  /** switched off by this profile, for itself: nothing else of it is here */
+  off?: boolean;
 }
 
 export interface PluginButton {
@@ -205,6 +209,10 @@ export const saveMySettings = (plugin: string, settings: Record<string, unknown>
   apiClient
     .put(`player/plugins/${encodeURIComponent(plugin)}/settings`, { json: { settings } })
     .json<{ fields: PluginField[] }>();
+
+/** for this profile only */
+export const switchMyPlugin = (plugin: string, on: boolean) =>
+  apiClient.put(`player/plugins/${encodeURIComponent(plugin)}/settings`, { json: { on } }).json();
 
 /** what an entry was pressed on: something of ours, or what the plugin gave it */
 export type PressedOn = { kind: string; id: number } | { about: unknown };

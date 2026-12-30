@@ -253,3 +253,35 @@ def test_a_schedule_runs_when_it_is_time(db, plugin):
     assert any("did it for 1" in x["text"] for x in host.log("demo")) and p["ran_at"] >= now
     assert background.due(p, now + 60) is False and background.due(p, now + 3700) is True
     assert background.due(p, now - 86400) is True, "a clock that was put back"
+
+
+def test_somebody_switches_one_off_for_themselves(db, plugin, library, kid, monkeypatch):
+    monkeypatch.setattr(places, "allowed", lambda _db, _p: True)
+    monkeypatch.setattr(background, "start", lambda: None)
+    plugin(ROWS % library + """
+    def search(ctx, words):
+        return {"items": [{"title": words}]}
+    def event(ctx, name, data):
+        print(name, "for", ctx.profile)
+""", can=["sections", "search", "events"], places=["home"], events=["track_downloaded", "library_scan_completed"])
+    assert places.rows(db, kid, "home")["sections"]
+    store.switch_for(db, "demo", kid, False)
+    assert places.rows(db, kid, "home") == {"sections": [], "later": []}
+    assert places.search(db, kid, "june")["sections"] == []
+    [named] = places.mine(db, kid)
+    assert named["off"] and not (named["places"] or named["search"] or named["settings"] or named["hears"])
+    # it's there for everybody else, and hears of them and of the server
+    assert places.rows(db, 1, "home")["sections"]
+    background.changed()
+    for owner in (kid, 1, None):
+        background.heard("track_downloaded", {"title": "x"}, owner)
+        background._tell(db, *background._line.get_nowait())
+    time.sleep(0.3)
+    heard = [x["text"] for x in host.log("demo") if "track_downloaded for" in x["text"]]
+    assert heard == ["track_downloaded for 1"] * 2
+    store.switch_for(db, "demo", kid, True)
+    assert places.rows(db, kid, "home")["sections"] and places.mine(db, kid)[0]["off"] is False
+    # one that goes takes the answer along
+    store.switch_for(db, "demo", kid, False)
+    store.forget(db, "demo")
+    assert store.off_for(db, kid) == set()

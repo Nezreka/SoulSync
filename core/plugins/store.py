@@ -41,6 +41,11 @@ _SCHEMA = (
         profile_id INTEGER NOT NULL,    -- 0: the admin's, for everybody
         settings TEXT NOT NULL,
         PRIMARY KEY (plugin_id, profile_id))""",
+    # somebody doesn't want it, though it's on for everybody else
+    """CREATE TABLE IF NOT EXISTS plugin_off (
+        plugin_id TEXT NOT NULL,
+        profile_id INTEGER NOT NULL,
+        PRIMARY KEY (plugin_id, profile_id))""",
     # core/mcp/plugin_dev.py
     "CREATE TABLE IF NOT EXISTS plugin_dev_keys (key_hash TEXT PRIMARY KEY, until REAL NOT NULL)",
 )
@@ -103,6 +108,19 @@ def that_can(db: Any, what: str) -> List[Dict[str, Any]]:
     return [p for p in every(db) if p["is_on"] and f"can:{what}" in p["allowed"]]
 
 
+def off_for(db: Any, profile_id: int) -> set:
+    """the ones this profile switched off for itself"""
+    with db._get_connection() as conn:
+        return {r[0] for r in conn.execute("SELECT plugin_id FROM plugin_off WHERE profile_id = ?", (int(profile_id),))}
+
+
+def switch_for(db: Any, ident: str, profile_id: int, on: bool) -> None:
+    with db._get_connection() as conn:
+        conn.execute("DELETE FROM plugin_off WHERE plugin_id = ? AND profile_id = ?" if on else
+                     "INSERT OR IGNORE INTO plugin_off (plugin_id, profile_id) VALUES (?, ?)", (ident, int(profile_id)))
+        conn.commit()
+
+
 def keep(db: Any, manifest: Mapping[str, Any], *, source: Optional[str], ref: Optional[str], allowed: Iterable[str],
          on: bool) -> Dict[str, Any]:
     """installed, or the newer one in its place"""
@@ -151,6 +169,7 @@ def forget(db: Any, ident: str) -> None:
     with db._get_connection() as conn:
         conn.execute("DELETE FROM plugins WHERE id = ?", (ident,))
         conn.execute("DELETE FROM plugin_settings WHERE plugin_id = ?", (ident,))
+        conn.execute("DELETE FROM plugin_off WHERE plugin_id = ?", (ident,))
         conn.commit()
 
 

@@ -66,7 +66,7 @@ def heard(event: str, data: Mapping[str, Any], owner: Any = None) -> None:
             return
         about: Dict[str, Any] = {k: str(data[k])[:300] for k in HEARD if data.get(k) not in (None, "")}
         about.update({mine: int(data[k]) for k, mine in IDS.items() if str(data.get(k) or "").isdigit()})
-        _line.put_nowait((event, about, owner if isinstance(owner, int) and owner > 0 else 1))
+        _line.put_nowait((event, about, owner if isinstance(owner, int) and owner > 0 else 0))
         start()
     except queue.Full:
         logger.debug("a plugin is behind with its events, one left out")
@@ -75,9 +75,13 @@ def heard(event: str, data: Mapping[str, Any], owner: Any = None) -> None:
 
 
 def _tell(db: Any, event: str, data: Dict[str, Any], owner: int) -> None:
+    """``owner``: whose event it is. 0: the server's own, and nobody's to keep back"""
+    off = store.off_for(db, owner) if owner else set()
     for plugin in _listeners(db, event):
+        if plugin["id"] in off:
+            continue
         try:
-            host.call(db, plugin, "event", [event, data], profile=owner, seconds=EVENT_S, check=lambda _out: None,
+            host.call(db, plugin, "event", [event, data], profile=owner or 1, seconds=EVENT_S, check=lambda _out: None,
                       lane=host.ASIDE)
         except (host.Stopped, host.Broken) as exc:
             host.note(plugin["id"], f"{event}: {exc}")

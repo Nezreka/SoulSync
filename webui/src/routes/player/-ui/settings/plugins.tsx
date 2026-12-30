@@ -1,4 +1,4 @@
-/** what each plugin wants to know from you */
+/** each plugin on or off for you, and what it wants to know from you */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -8,15 +8,16 @@ import {
   type MyPlugin,
   PLUGINS_KEY,
   saveMySettings,
+  switchMyPlugin,
   useMyPlugins,
 } from '../../-lib/plugins';
 import { styles as k } from '../kit';
 import { notifyError } from '../notice';
 import { PluginFields, type Values } from '../plugins/fields';
 import f from '../plugins/plugins.module.css';
-import { Card, useSaved } from './kit';
+import { Card, Row, Switch, useSaved } from './kit';
 
-function One({ plugin }: { plugin: MyPlugin }) {
+function Fields({ plugin }: { plugin: MyPlugin }) {
   const saved = useSaved();
   const queryClient = useQueryClient();
   const now = useQuery(mySettingsQuery(plugin.id));
@@ -35,32 +36,57 @@ function One({ plugin }: { plugin: MyPlugin }) {
   });
   if (!now.data) return null;
   return (
-    <Card label={plugin.name}>
-      <div className={f.own}>
-        <h3 className={f.rowTitle}>{plugin.name}</h3>
-        <PluginFields
-          fields={now.data.fields}
-          values={changed}
-          onChange={(key, value) => setChanged((c) => ({ ...c, [key]: value }))}
-        />
-        <div>
-          <button
-            type="button"
-            className={k.btnPrimary}
-            disabled={!Object.keys(changed).length || save.isPending}
-            onClick={() => save.mutate()}
-            data-nav
-          >
-            Save
-          </button>
-        </div>
+    <div className={f.own}>
+      <PluginFields
+        fields={now.data.fields}
+        values={changed}
+        onChange={(key, value) => setChanged((c) => ({ ...c, [key]: value }))}
+      />
+      <div>
+        <button
+          type="button"
+          className={k.btnPrimary}
+          disabled={!Object.keys(changed).length || save.isPending}
+          onClick={() => save.mutate()}
+          data-nav
+        >
+          Save
+        </button>
       </div>
+    </div>
+  );
+}
+
+function One({ plugin }: { plugin: MyPlugin }) {
+  const saved = useSaved();
+  const queryClient = useQueryClient();
+  const turn = useMutation({
+    mutationFn: (on: boolean) => switchMyPlugin(plugin.id, on),
+    onSuccess: async () => {
+      saved();
+      // everything that has something of it: rows, menus, the sidebar
+      await queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
+    },
+    onError: notifyError("Couldn't change that. Try again."),
+  });
+  const help = [plugin.description, plugin.hears && 'It hears about your downloads and playlists.'];
+  return (
+    <Card label={plugin.name}>
+      <Row label={plugin.name} help={help.filter(Boolean).join(' ')}>
+        <Switch
+          on={!plugin.off}
+          label={`${plugin.name} for you`}
+          busy={turn.isPending}
+          onChange={(on) => turn.mutate(on)}
+        />
+      </Row>
+      {plugin.settings && !plugin.off ? <Fields plugin={plugin} /> : null}
     </Card>
   );
 }
 
 export function PluginsSection() {
-  const mine = useMyPlugins().filter((p) => p.settings);
+  const mine = useMyPlugins();
   return (
     <>
       {mine.map((p) => (
