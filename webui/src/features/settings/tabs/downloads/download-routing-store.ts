@@ -9,6 +9,8 @@
 import { useSyncExternalStore } from 'react';
 import { createStore } from 'zustand/vanilla';
 
+import { t as i18nT } from '@/i18n';
+
 import { fetchJson } from '../sources-model';
 
 export type ClientKind = 'torrent' | 'usenet';
@@ -166,8 +168,16 @@ export function librariesOn(all: LibraryRouting[], off: string[]): LibraryRoutin
  *  Kind-wide Movies / TV Shows entries only show when they hold legacy overrides. */
 export function shownLibraries(all: LibraryRouting[]): LibraryRouting[] {
   const named: Record<string, string> = {
-    movies: 'Every movie library (fallback)',
-    tv: 'Every TV library (fallback)',
+    get movies() {
+      return i18nT('settings.downloads.routing.moviesFallback', {
+        defaultValue: 'Every movie library (fallback)',
+      });
+    },
+    get tv() {
+      return i18nT('settings.downloads.routing.tvFallback', {
+        defaultValue: 'Every TV library (fallback)',
+      });
+    },
   };
   return all
     .filter((lib) => !(lib.key in named) || Object.keys(lib.overrides || {}).length > 0)
@@ -221,7 +231,12 @@ export function findIndexerConflicts(
 ): IndexerConflict[] {
   if (!globalIds.length) return [];
   const allowed = new Set(globalIds);
-  const nameOf = (id: number) => indexers?.find((idx) => idx.id === id)?.name || `Indexer #${id}`;
+  const nameOf = (id: number) =>
+    indexers?.find((idx) => idx.id === id)?.name ||
+    i18nT('settings.downloads.routing.indexerNumber', {
+      defaultValue: 'Indexer #{{id}}',
+      id,
+    });
   const conflicts: IndexerConflict[] = [];
   for (const lib of shownLibraries(libraries)) {
     const picked = libraryIndexerIds(lib);
@@ -248,14 +263,41 @@ export function routeSummary(lib: LibraryRouting, clients: Record<ClientKind, Cl
   const parts: string[] = [];
   const t = text(o.torrent_client_id);
   const u = text(o.usenet_client_id);
-  if (t && t !== 'default') parts.push(`torrents to ${name('torrent', t)}`);
-  if (u && u !== 'default') parts.push(`usenet to ${name('usenet', u)}`);
+  if (t && t !== 'default')
+    parts.push(
+      i18nT('settings.downloads.routing.summaryTorrents', {
+        defaultValue: 'torrents to {{name}}',
+        name: name('torrent', t),
+      }),
+    );
+  if (u && u !== 'default')
+    parts.push(
+      i18nT('settings.downloads.routing.summaryUsenet', {
+        defaultValue: 'usenet to {{name}}',
+        name: name('usenet', u),
+      }),
+    );
   const tCat = text(lib.options?.torrent_category) || text(o.torrent_category);
   const uCat = text(lib.options?.usenet_category) || text(o.usenet_category);
   const cats = [tCat, uCat].filter(Boolean);
-  if (cats.length) parts.push(`category ${[...new Set(cats)].join(' / ')}`);
-  if (text(o.torrent_save_path)) parts.push(`saves to ${text(o.torrent_save_path)}`);
-  if (!parts.length) return 'The default clients';
+  if (cats.length)
+    parts.push(
+      i18nT('settings.downloads.routing.summaryCategory', {
+        defaultValue: 'category {{cats}}',
+        cats: [...new Set(cats)].join(' / '),
+      }),
+    );
+  if (text(o.torrent_save_path))
+    parts.push(
+      i18nT('settings.downloads.routing.summarySavesTo', {
+        defaultValue: 'saves to {{path}}',
+        path: text(o.torrent_save_path),
+      }),
+    );
+  if (!parts.length)
+    return i18nT('settings.downloads.routing.summaryDefault', {
+      defaultValue: 'The default clients',
+    });
   const line = parts.join(', ');
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
@@ -286,7 +328,11 @@ export function createDownloadRoutingStore() {
         if (!data || !data.success) {
           store.setState({
             loading: false,
-            error: text(data?.error) || 'Couldn’t read the download clients.',
+            error:
+              text(data?.error) ||
+              i18nT('settings.downloads.routing.loadClientsFailed', {
+                defaultValue: 'Couldn’t read the download clients.',
+              }),
           });
           return;
         }
@@ -305,7 +351,9 @@ export function createDownloadRoutingStore() {
       } catch {
         store.setState({
           loading: false,
-          error: 'Couldn’t reach SoulSync.',
+          error: i18nT('settings.downloads.routing.reachFailed', {
+            defaultValue: 'Couldn’t reach SoulSync.',
+          }),
         });
       } finally {
         routingInflight = null;
@@ -326,7 +374,11 @@ export function createDownloadRoutingStore() {
         if (!data || !data.success) {
           store.setState({
             indexersStatus: 'error',
-            indexersError: text(data?.error) || 'Prowlarr is not configured yet.',
+            indexersError:
+              text(data?.error) ||
+              i18nT('settings.downloads.routing.prowlarrNotConfigured', {
+                defaultValue: 'Prowlarr is not configured yet.',
+              }),
           });
           return;
         }
@@ -334,7 +386,12 @@ export function createDownloadRoutingStore() {
           ? (data.indexers as Array<Record<string, unknown>>)
               .map((idx) => ({
                 id: Number(idx.id),
-                name: text(idx.name) || `Indexer ${Number(idx.id) || ''}`,
+                name:
+                  text(idx.name) ||
+                  i18nT('settings.downloads.routing.indexerDefaultName', {
+                    defaultValue: 'Indexer {{id}}',
+                    id: Number(idx.id) || '',
+                  }),
                 protocol: text(idx.protocol),
                 privacy: text(idx.privacy),
                 enable: idx.enable !== false,
@@ -350,7 +407,15 @@ export function createDownloadRoutingStore() {
       } catch (err) {
         store.setState({
           indexersStatus: 'error',
-          indexersError: `Couldn’t reach Prowlarr${err instanceof Error ? `: ${err.message}` : '.'}`,
+          indexersError:
+            err instanceof Error
+              ? i18nT('settings.downloads.routing.prowlarrUnreachableWith', {
+                  defaultValue: 'Couldn’t reach Prowlarr: {{message}}',
+                  message: err.message,
+                })
+              : i18nT('settings.downloads.routing.prowlarrUnreachable', {
+                  defaultValue: 'Couldn’t reach Prowlarr.',
+                }),
         });
       } finally {
         indexersInflight = null;

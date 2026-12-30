@@ -22,6 +22,7 @@ import type {
   GamesSetup,
 } from '@/routes/games/-games.types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 import { type GameHostStatus, fetchGameHost, installGameHost } from '@/routes/games/-games.api';
 import { formatBytes } from '@/routes/games/-games.format';
@@ -134,13 +135,21 @@ function createGamesSettingsStore() {
         chdman: chdmanJson,
         chdmanError: chdmanRes.ok
           ? null
-          : 'Could not reach /api/games/tools/chdman (restart SoulSync if you just updated).',
+          : i18nT('settings.common.games.chdmanUnreachable', {
+              defaultValue:
+                'Could not reach /api/games/tools/chdman (restart SoulSync if you just updated).',
+            }),
       });
     } catch (err) {
       set({
         loaded: true,
         loading: false,
-        error: err instanceof Error ? err.message : 'Could not load Games settings.',
+        error:
+          err instanceof Error
+            ? err.message
+            : i18nT('settings.common.games.loadError', {
+                defaultValue: 'Could not load Games settings.',
+              }),
       });
     }
   }
@@ -156,17 +165,31 @@ function createGamesSettingsStore() {
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || `Save failed (${res.status})`);
+        throw new Error(
+          errBody.error ||
+            i18nT('settings.common.games.saveFailed', {
+              status: res.status,
+              defaultValue: 'Save failed ({{status}})',
+            }),
+        );
       }
       const nextSetup = (await res.json()) as GamesSetup;
       set({ saving: false, setup: nextSetup });
-      window.showToast?.('Games settings saved.', 'success');
+      window.showToast?.(
+        i18nT('settings.common.games.savedToast', { defaultValue: 'Games settings saved.' }),
+        'success',
+      );
       if ('bios_folder' in payload || 'cores_folder' in payload) {
         void load(true);
       }
       return true;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not save Games settings.';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.saveError', {
+              defaultValue: 'Could not save Games settings.',
+            });
       set({ saving: false, error: msg });
       window.showToast?.(msg, 'error');
       return false;
@@ -182,7 +205,12 @@ function createGamesSettingsStore() {
     });
     if (!res.ok) {
       const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(errBody.error || 'Core download failed.');
+      throw new Error(
+        errBody.error ||
+          i18nT('settings.common.games.coreDownloadFailed', {
+            defaultValue: 'Core download failed.',
+          }),
+      );
     }
   }
 
@@ -204,7 +232,14 @@ function createGamesSettingsStore() {
       } catch (err) {
         rows = rows.map((r) =>
           r.id === id
-            ? { ...r, status: 'failed', error: err instanceof Error ? err.message : 'failed' }
+            ? {
+                ...r,
+                status: 'failed',
+                error:
+                  err instanceof Error
+                    ? err.message
+                    : i18nT('settings.common.games.coreRowFailed', { defaultValue: 'failed' }),
+              }
             : r,
         );
       }
@@ -214,8 +249,16 @@ function createGamesSettingsStore() {
     const failed = rows.filter((r) => r.status === 'failed').length;
     window.showToast?.(
       failed
-        ? `${rows.length - failed} of ${rows.length} cores installed, ${failed} failed.`
-        : `${rows.length} cores installed.`,
+        ? i18nT('settings.common.games.coresInstalledFailed', {
+            installed: rows.length - failed,
+            failed,
+            total: rows.length,
+            defaultValue: '{{installed}} of {{total}} cores installed, {{failed}} failed.',
+          })
+        : i18nT('settings.common.games.coresInstalled', {
+            count: rows.length,
+            defaultValue: '{{count}} cores installed.',
+          }),
       failed ? 'error' : 'success',
     );
     await load(true);
@@ -225,10 +268,23 @@ function createGamesSettingsStore() {
     set({ installingCore: coreId });
     try {
       await installOne(coreId);
-      window.showToast?.(`Installed core ${coreId}.`, 'success');
+      window.showToast?.(
+        i18nT('settings.common.games.coreInstalled', {
+          core: coreId,
+          defaultValue: 'Installed core {{core}}.',
+        }),
+        'success',
+      );
       await load(true);
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Core download failed.', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.coreDownloadFailed', {
+              defaultValue: 'Core download failed.',
+            }),
+        'error',
+      );
     } finally {
       set({ installingCore: null });
     }
@@ -248,7 +304,13 @@ function createGamesSettingsStore() {
       const body = (await res.json().catch(() => ({}))) as GamesBiosUploadResult & {
         error?: string;
       };
-      if (!res.ok) throw new Error(body.error || 'BIOS upload failed.');
+      if (!res.ok)
+        throw new Error(
+          body.error ||
+            i18nT('settings.common.games.biosUploadFailed', {
+              defaultValue: 'BIOS upload failed.',
+            }),
+        );
       set({
         lastBiosUpload: body,
         biosChecklist: body.checklist,
@@ -256,14 +318,30 @@ function createGamesSettingsStore() {
       });
       if (body.accepted.length > 0) {
         window.showToast?.(
-          `Verified and filed ${body.accepted.length} BIOS file${body.accepted.length === 1 ? '' : 's'}.`,
+          i18nT('settings.common.games.biosVerifiedFiled', {
+            count: body.accepted.length,
+            defaultValue_one: 'Verified and filed {{count}} BIOS file.',
+            defaultValue_other: 'Verified and filed {{count}} BIOS files.',
+          }),
           'success',
         );
       } else {
-        window.showToast?.('No uploaded files matched a supported console BIOS.', 'warning');
+        window.showToast?.(
+          i18nT('settings.common.games.biosNoMatch', {
+            defaultValue: 'No uploaded files matched a supported console BIOS.',
+          }),
+          'warning',
+        );
       }
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'BIOS upload failed.', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.biosUploadFailed', {
+              defaultValue: 'BIOS upload failed.',
+            }),
+        'error',
+      );
     } finally {
       set({ uploadingBios: false });
     }
@@ -283,18 +361,37 @@ function createGamesSettingsStore() {
         checklist?: GamesBiosChecklist;
         error?: string;
       };
-      if (!res.ok) throw new Error(body.error || 'Could not organize BIOS folder.');
+      if (!res.ok)
+        throw new Error(
+          body.error ||
+            i18nT('settings.common.games.biosOrganizeError', {
+              defaultValue: 'Could not organize BIOS folder.',
+            }),
+        );
       if (body.checklist) {
         set({ biosChecklist: body.checklist, bios: body.checklist.systems ?? state.bios });
       }
       window.showToast?.(
         body.count
-          ? `Organized ${body.count} verified BIOS file${body.count === 1 ? '' : 's'}.`
-          : 'Verified BIOS files are already organized.',
+          ? i18nT('settings.common.games.biosOrganized', {
+              count: body.count,
+              defaultValue_one: 'Organized {{count}} verified BIOS file.',
+              defaultValue_other: 'Organized {{count}} verified BIOS files.',
+            })
+          : i18nT('settings.common.games.biosAlreadyOrganized', {
+              defaultValue: 'Verified BIOS files are already organized.',
+            }),
         'success',
       );
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'BIOS organize failed.', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.biosOrganizeFailed', {
+              defaultValue: 'BIOS organize failed.',
+            }),
+        'error',
+      );
     } finally {
       set({ organizingBios: false });
     }
@@ -309,12 +406,30 @@ function createGamesSettingsStore() {
       });
       if (!res.ok) {
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Could not remove core.');
+        throw new Error(
+          errBody.error ||
+            i18nT('settings.common.games.coreRemoveError', {
+              defaultValue: 'Could not remove core.',
+            }),
+        );
       }
-      window.showToast?.(`Removed core ${coreId}.`, 'info');
+      window.showToast?.(
+        i18nT('settings.common.games.coreRemoved', {
+          core: coreId,
+          defaultValue: 'Removed core {{core}}.',
+        }),
+        'info',
+      );
       await load(true);
     } catch (err) {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not remove core.', 'error');
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.coreRemoveError', {
+              defaultValue: 'Could not remove core.',
+            }),
+        'error',
+      );
     } finally {
       set({ installingCore: null });
     }
@@ -331,15 +446,32 @@ function createGamesSettingsStore() {
       });
       const body = (await res.json().catch(() => ({}))) as GamesChdmanStatus & { error?: string };
       if (!res.ok || body.ok === false) {
-        throw new Error(body.error || 'Could not download chdman.');
+        throw new Error(
+          body.error ||
+            i18nT('settings.common.games.chdmanDownloadError', {
+              defaultValue: 'Could not download chdman.',
+            }),
+        );
       }
       set({ chdman: body, chdmanError: null });
       window.showToast?.(
-        body.version ? `Installed chdman v${body.version}.` : 'Installed chdman.',
+        body.version
+          ? i18nT('settings.common.games.chdmanInstalled', {
+              version: body.version,
+              defaultValue: 'Installed chdman v{{version}}.',
+            })
+          : i18nT('settings.common.games.chdmanInstalledPlain', {
+              defaultValue: 'Installed chdman.',
+            }),
         'success',
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not download chdman.';
+      const msg =
+        err instanceof Error
+          ? err.message
+          : i18nT('settings.common.games.chdmanDownloadError', {
+              defaultValue: 'Could not download chdman.',
+            });
       set({ chdmanError: msg });
       window.showToast?.(msg, 'error');
     } finally {
@@ -387,6 +519,7 @@ function useGamesSettings(open: boolean): GamesSettingsSnapshot {
 /* ── Connections > Games ─────────────────────────────────────────────────── */
 
 export function GamesConnectionsView({ open }: { open: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const setup = snap.setup;
   const creds = setup?.credentials;
@@ -465,29 +598,44 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
     <div className={s.cards} data-games-settings="connections">
       {setup && !setup.ready ? (
         <Note>
-          <strong>Setup incomplete:</strong> Games stays in finish-setup mode until IGDB (Twitch)
-          and ScreenScraper credentials are saved ({setup.missing.join(', ')}).
+          <strong>
+            {t('settings.common.games.setupIncompleteTitle', { defaultValue: 'Setup incomplete:' })}
+          </strong>{' '}
+          {t('settings.common.games.setupIncompleteBody', {
+            missing: setup.missing.join(', '),
+            defaultValue:
+              'Games stays in finish-setup mode until IGDB (Twitch) and ScreenScraper credentials are saved ({{missing}}).',
+          })}
         </Note>
       ) : null}
 
       <Card
         title="IGDB (Twitch)"
-        hint="Required metadata source for titles, descriptions, release dates, genres and co-op player counts. When creating your Twitch app, pick Confidential and set OAuth Redirect URLs to https://localhost (SoulSync uses client-credentials auth and never redirects)."
+        hint={t('settings.common.games.igdbHint', {
+          defaultValue:
+            'Required metadata source for titles, descriptions, release dates, genres and co-op player counts. When creating your Twitch app, pick Confidential and set OAuth Redirect URLs to https://localhost (SoulSync uses client-credentials auth and never redirects).',
+        })}
         actions={
           <Tag accent={Boolean(setup?.configured.igdb)}>
-            {setup?.configured.igdb ? 'Connected' : 'Required'}
+            {setup?.configured.igdb
+              ? t('settings.common.games.connected', { defaultValue: 'Connected' })
+              : t('settings.common.games.required', { defaultValue: 'Required' })}
           </Tag>
         }
       >
         <Row
-          label="Client ID"
+          label={t('settings.common.games.igdbClientIdLabel', { defaultValue: 'Client ID' })}
           htmlFor="games-igdb-client-id"
           help={
             cleared.igdb_client_id
-              ? 'Will be cleared on save'
+              ? t('settings.common.games.clearOnSave', { defaultValue: 'Will be cleared on save' })
               : creds?.igdb_client_id
-                ? 'Stored on server — enter a new value to replace.'
-                : 'From dev.twitch.tv/console.'
+                ? t('settings.common.games.storedOnServer', {
+                    defaultValue: 'Stored on server — enter a new value to replace.',
+                  })
+                : t('settings.common.games.fromTwitchConsole', {
+                    defaultValue: 'From dev.twitch.tv/console.',
+                  })
           }
           field
         >
@@ -500,29 +648,45 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
                 setIgdbId(e.target.value);
               }}
               placeholder={
-                creds?.igdb_client_id ? 'Saved — leave blank to keep' : 'Twitch app client ID'
+                creds?.igdb_client_id
+                  ? t('settings.common.games.savedKeep', {
+                      defaultValue: 'Saved — leave blank to keep',
+                    })
+                  : t('settings.common.games.twitchClientIdPlaceholder', {
+                      defaultValue: 'Twitch app client ID',
+                    })
               }
             />
             {creds?.igdb_client_id ? (
               <Btn
                 small
-                aria-label="Clear saved Client ID"
+                aria-label={t('settings.common.games.clearIgdbIdAria', {
+                  defaultValue: 'Clear saved Client ID',
+                })}
                 onClick={() => markClear('igdb_client_id')}
               >
-                {cleared.igdb_client_id ? 'Keep' : 'Clear'}
+                {cleared.igdb_client_id
+                  ? t('settings.common.games.keep', { defaultValue: 'Keep' })
+                  : t('settings.common.games.clearBtn', { defaultValue: 'Clear' })}
               </Btn>
             ) : null}
           </div>
         </Row>
         <Row
-          label="Client secret"
+          label={t('settings.common.games.igdbClientSecretLabel', {
+            defaultValue: 'Client secret',
+          })}
           htmlFor="games-igdb-client-secret"
           help={
             cleared.igdb_client_secret
-              ? 'Will be cleared on save'
+              ? t('settings.common.games.clearOnSave', { defaultValue: 'Will be cleared on save' })
               : creds?.igdb_client_secret
-                ? 'Stored write-only — never sent back to the browser.'
-                : 'Generated on your Twitch app.'
+                ? t('settings.common.games.storedWriteOnly', {
+                    defaultValue: 'Stored write-only — never sent back to the browser.',
+                  })
+                : t('settings.common.games.generatedOnTwitchApp', {
+                    defaultValue: 'Generated on your Twitch app.',
+                  })
           }
           field
         >
@@ -537,17 +701,25 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
               }}
               placeholder={
                 creds?.igdb_client_secret
-                  ? 'Saved — leave blank to keep'
-                  : 'Twitch app client secret'
+                  ? t('settings.common.games.savedKeep', {
+                      defaultValue: 'Saved — leave blank to keep',
+                    })
+                  : t('settings.common.games.twitchClientSecretPlaceholder', {
+                      defaultValue: 'Twitch app client secret',
+                    })
               }
             />
             {creds?.igdb_client_secret ? (
               <Btn
                 small
-                aria-label="Clear saved Client secret"
+                aria-label={t('settings.common.games.clearIgdbSecretAria', {
+                  defaultValue: 'Clear saved Client secret',
+                })}
                 onClick={() => markClear('igdb_client_secret')}
               >
-                {cleared.igdb_client_secret ? 'Keep' : 'Clear'}
+                {cleared.igdb_client_secret
+                  ? t('settings.common.games.keep', { defaultValue: 'Keep' })
+                  : t('settings.common.games.clearBtn', { defaultValue: 'Clear' })}
               </Btn>
             ) : null}
           </div>
@@ -556,24 +728,43 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
 
       <Card
         title="ScreenScraper"
-        hint="Required box art and screenshot source (libretro thumbnail packs act as fallback)."
+        hint={t('settings.common.games.screenscraperHint', {
+          defaultValue:
+            'Required box art and screenshot source (libretro thumbnail packs act as fallback).',
+        })}
         actions={
           <Tag accent={Boolean(setup?.configured.screenscraper)}>
-            {setup?.configured.screenscraper ? 'Connected' : 'Required'}
+            {setup?.configured.screenscraper
+              ? t('settings.common.games.connected', { defaultValue: 'Connected' })
+              : t('settings.common.games.required', { defaultValue: 'Required' })}
           </Tag>
         }
       >
-        <Row label="Username" htmlFor="games-ss-user" field>
+        <Row
+          label={t('settings.common.games.usernameLabel', { defaultValue: 'Username' })}
+          htmlFor="games-ss-user"
+          field
+        >
           <TextField
             id="games-ss-user"
             value={ssUser}
             onChange={(e) => setSsUser(e.target.value)}
             placeholder={
-              creds?.screenscraper_user ? 'Saved — leave blank to keep' : 'ScreenScraper username'
+              creds?.screenscraper_user
+                ? t('settings.common.games.savedKeep', {
+                    defaultValue: 'Saved — leave blank to keep',
+                  })
+                : t('settings.common.games.ssUserPlaceholder', {
+                    defaultValue: 'ScreenScraper username',
+                  })
             }
           />
         </Row>
-        <Row label="Password" htmlFor="games-ss-password" field>
+        <Row
+          label={t('settings.common.games.passwordLabel', { defaultValue: 'Password' })}
+          htmlFor="games-ss-password"
+          field
+        >
           <TextField
             id="games-ss-password"
             type="password"
@@ -581,35 +772,68 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             onChange={(e) => setSsPassword(e.target.value)}
             placeholder={
               creds?.screenscraper_password
-                ? 'Saved — leave blank to keep'
-                : 'ScreenScraper password'
+                ? t('settings.common.games.savedKeep', {
+                    defaultValue: 'Saved — leave blank to keep',
+                  })
+                : t('settings.common.games.ssPasswordPlaceholder', {
+                    defaultValue: 'ScreenScraper password',
+                  })
             }
           />
         </Row>
-        <Row label="Developer ID (optional)" htmlFor="games-ss-dev-id" field>
+        <Row
+          label={t('settings.common.games.ssDevIdLabel', {
+            defaultValue: 'Developer ID (optional)',
+          })}
+          htmlFor="games-ss-dev-id"
+          field
+        >
           <TextField
             id="games-ss-dev-id"
             value={ssDevId}
             onChange={(e) => setSsDevId(e.target.value)}
-            placeholder={creds?.screenscraper_dev_id ? 'Saved' : 'Optional'}
+            placeholder={
+              creds?.screenscraper_dev_id
+                ? t('settings.common.games.saved', { defaultValue: 'Saved' })
+                : t('settings.common.games.optional', { defaultValue: 'Optional' })
+            }
           />
         </Row>
-        <Row label="Developer password (optional)" htmlFor="games-ss-dev-pass" field>
+        <Row
+          label={t('settings.common.games.ssDevPassLabel', {
+            defaultValue: 'Developer password (optional)',
+          })}
+          htmlFor="games-ss-dev-pass"
+          field
+        >
           <TextField
             id="games-ss-dev-pass"
             type="password"
             value={ssDevPass}
             onChange={(e) => setSsDevPass(e.target.value)}
-            placeholder={creds?.screenscraper_dev_password ? 'Saved' : 'Optional'}
+            placeholder={
+              creds?.screenscraper_dev_password
+                ? t('settings.common.games.saved', { defaultValue: 'Saved' })
+                : t('settings.common.games.optional', { defaultValue: 'Optional' })
+            }
           />
         </Row>
       </Card>
 
       <Card
-        title="Remote play relay (optional TURN)"
-        hint="Direct peer-to-peer WebRTC is default; add your own coturn server only for strict symmetric NATs."
+        title={t('settings.common.games.turnTitle', {
+          defaultValue: 'Remote play relay (optional TURN)',
+        })}
+        hint={t('settings.common.games.turnHint', {
+          defaultValue:
+            'Direct peer-to-peer WebRTC is default; add your own coturn server only for strict symmetric NATs.',
+        })}
       >
-        <Row label="TURN URL" htmlFor="games-turn-url" field>
+        <Row
+          label={t('settings.common.games.turnUrlLabel', { defaultValue: 'TURN URL' })}
+          htmlFor="games-turn-url"
+          field
+        >
           <TextField
             id="games-turn-url"
             value={turnUrl}
@@ -617,26 +841,44 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             placeholder="turn:coturn.example.com:3478"
           />
         </Row>
-        <Row label="TURN username" htmlFor="games-turn-user" field>
+        <Row
+          label={t('settings.common.games.turnUserLabel', { defaultValue: 'TURN username' })}
+          htmlFor="games-turn-user"
+          field
+        >
           <TextField
             id="games-turn-user"
             value={turnUser}
             onChange={(e) => setTurnUser(e.target.value)}
-            placeholder="Optional"
+            placeholder={t('settings.common.games.optional', { defaultValue: 'Optional' })}
           />
         </Row>
-        <Row label="TURN credential" htmlFor="games-turn-cred" field>
+        <Row
+          label={t('settings.common.games.turnCredLabel', { defaultValue: 'TURN credential' })}
+          htmlFor="games-turn-cred"
+          field
+        >
           <TextField
             id="games-turn-cred"
             type="password"
             value={turnCred}
             onChange={(e) => setTurnCred(e.target.value)}
             placeholder={
-              setup?.play?.turn_credential_configured ? 'Saved — leave blank to keep' : 'Optional'
+              setup?.play?.turn_credential_configured
+                ? t('settings.common.games.savedKeep', {
+                    defaultValue: 'Saved — leave blank to keep',
+                  })
+                : t('settings.common.games.optional', { defaultValue: 'Optional' })
             }
           />
         </Row>
-        <Row label="TURN shared secret" htmlFor="games-turn-secret" field>
+        <Row
+          label={t('settings.common.games.turnSecretLabel', {
+            defaultValue: 'TURN shared secret',
+          })}
+          htmlFor="games-turn-secret"
+          field
+        >
           <TextField
             id="games-turn-secret"
             type="password"
@@ -644,18 +886,31 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             onChange={(e) => setTurnSecret(e.target.value)}
             placeholder={
               setup?.play?.turn_secret_configured
-                ? 'Saved — leave blank to keep (coturn REST secret)'
-                : 'Optional (coturn ephemeral credentials)'
+                ? t('settings.common.games.turnSecretSaved', {
+                    defaultValue: 'Saved — leave blank to keep (coturn REST secret)',
+                  })
+                : t('settings.common.games.turnSecretOptional', {
+                    defaultValue: 'Optional (coturn ephemeral credentials)',
+                  })
             }
           />
         </Row>
       </Card>
 
       <Card
-        title="Streaming from Docker"
-        hint="In Docker's bridge network a game streams from UDP ports your devices can't reach. Publish a range on the container (-p 50000-50019:50000-50019/udp) and enter it here, or run with host networking and leave this blank."
+        title={t('settings.common.games.dockerTitle', { defaultValue: 'Streaming from Docker' })}
+        hint={t('settings.common.games.dockerHint', {
+          defaultValue:
+            "In Docker's bridge network a game streams from UDP ports your devices can't reach. Publish a range on the container (-p 50000-50019:50000-50019/udp) and enter it here, or run with host networking and leave this blank.",
+        })}
       >
-        <Row label="Stream UDP ports" htmlFor="games-udp-ports" field>
+        <Row
+          label={t('settings.common.games.streamUdpPortsLabel', {
+            defaultValue: 'Stream UDP ports',
+          })}
+          htmlFor="games-udp-ports"
+          field
+        >
           <TextField
             id="games-udp-ports"
             value={udpPorts}
@@ -663,22 +918,32 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
             placeholder={setup?.play?.stream_udp_ports_effective || '50000-50019'}
           />
         </Row>
-        <Row label="Stream address" htmlFor="games-stream-address" field>
+        <Row
+          label={t('settings.common.games.streamAddressLabel', {
+            defaultValue: 'Stream address',
+          })}
+          htmlFor="games-stream-address"
+          field
+        >
           <TextField
             id="games-stream-address"
             value={streamAddress}
             onChange={(e) => setStreamAddress(e.target.value)}
             placeholder={
               setup?.play?.stream_advertise_address_effective ||
-              'Blank: the address you open SoulSync at'
+              t('settings.common.games.streamAddressPlaceholder', {
+                defaultValue: 'Blank: the address you open SoulSync at',
+              })
             }
           />
         </Row>
       </Card>
 
-      <div>
+      <div className={s.saveRow}>
         <Btn kind="primary" busy={snap.saving} onClick={() => void onSave()}>
-          Save Games connections
+          {t('settings.common.games.saveConnections', {
+            defaultValue: 'Save Games connections',
+          })}
         </Btn>
       </div>
     </div>
@@ -688,6 +953,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
 /* ── Downloads > Games ───────────────────────────────────────────────────── */
 
 export function GamesDownloadPolicies({ open }: { open: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const acq = snap.setup?.acquisition;
 
@@ -730,20 +996,38 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
   return (
     <div className={s.cards} data-games-settings="policies">
       <Card
-        title="Games torrent seeding and cartridge-set cleanup"
-        hint="Controls when completed ROM and full-set torrents are released from your client (verified library copies are never touched)."
+        title={t('settings.common.games.policiesTitle', {
+          defaultValue: 'Games torrent seeding and cartridge-set cleanup',
+        })}
+        hint={t('settings.common.games.policiesHint', {
+          defaultValue:
+            'Controls when completed ROM and full-set torrents are released from your client (verified library copies are never touched).',
+        })}
       >
         <div className={s.cardPad}>
           <Note info>
-            <strong>Private tracker friendly:</strong> Leaving ratio and hours at <strong>0</strong>{' '}
-            keeps game torrents seeding indefinitely so private trackers&apos; ratio and hit-and-run
-            rules are always respected.
+            <strong>
+              {t('settings.common.games.privateTrackerTitle', {
+                defaultValue: 'Private tracker friendly:',
+              })}
+            </strong>{' '}
+            {t('settings.common.games.privateTrackerLead', {
+              defaultValue: 'Leaving ratio and hours at',
+            })}{' '}
+            <strong>0</strong>{' '}
+            {t('settings.common.games.privateTrackerRest', {
+              defaultValue:
+                "keeps game torrents seeding indefinitely so private trackers' ratio and hit-and-run rules are always respected.",
+            })}
           </Note>
         </div>
         <Row
-          label="Seed ratio goal"
+          label={t('settings.common.games.seedRatioLabel', { defaultValue: 'Seed ratio goal' })}
           htmlFor="games-seed-ratio"
-          help="Release the torrent once it reaches this upload ratio. 0 = seed forever."
+          help={t('settings.common.games.seedRatioHelp', {
+            defaultValue:
+              'Release the torrent once it reaches this upload ratio. 0 = seed forever.',
+          })}
           field
         >
           <NumberField
@@ -755,9 +1039,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Seed time goal (hours)"
+          label={t('settings.common.games.seedHoursLabel', {
+            defaultValue: 'Seed time goal (hours)',
+          })}
           htmlFor="games-seed-hours"
-          help="Release the torrent after seeding for this many hours. 0 = no time limit."
+          help={t('settings.common.games.seedHoursHelp', {
+            defaultValue:
+              'Release the torrent after seeding for this many hours. 0 = no time limit.',
+          })}
           field
         >
           <NumberField
@@ -769,9 +1058,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Remove torrent data on release"
+          label={t('settings.common.games.seedRemoveDataLabel', {
+            defaultValue: 'Remove torrent data on release',
+          })}
           htmlFor="games-seed-remove-data"
-          help="Delete the client's staging copy once seeding goals are met (your verified ROM in the Games library folder is preserved)."
+          help={t('settings.common.games.seedRemoveDataHelp', {
+            defaultValue:
+              "Delete the client's staging copy once seeding goals are met (your verified ROM in the Games library folder is preserved).",
+          })}
         >
           <Switch
             id="games-seed-remove-data"
@@ -780,9 +1074,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Auto-clear extracted cartridge sets"
+          label={t('settings.common.games.autoClearSetsLabel', {
+            defaultValue: 'Auto-clear extracted cartridge sets',
+          })}
           htmlFor="games-auto-clear-sets"
-          help="After extracting only the wanted title(s) from a No-Intro cartridge full set, clean up unwanted files once seeding rules allow."
+          help={t('settings.common.games.autoClearSetsHelp', {
+            defaultValue:
+              'After extracting only the wanted title(s) from a No-Intro cartridge full set, clean up unwanted files once seeding rules allow.',
+          })}
         >
           <Switch
             id="games-auto-clear-sets"
@@ -793,13 +1092,20 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       </Card>
 
       <Card
-        title="Stuck downloads"
-        hint="A torrent that stops moving is removed from the client, that release is never grabbed again for the game, and the next one is tried. Its data goes too only when it was dead, not just slow, and nothing else uses it. Time SoulSync isn't running never counts. 0 turns a rule off."
+        title={t('settings.common.games.stuckTitle', { defaultValue: 'Stuck downloads' })}
+        hint={t('settings.common.games.stuckHint', {
+          defaultValue:
+            "A torrent that stops moving is removed from the client, that release is never grabbed again for the game, and the next one is tried. Its data goes too only when it was dead, not just slow, and nothing else uses it. Time SoulSync isn't running never counts. 0 turns a rule off.",
+        })}
       >
         <Row
-          label="No metadata after (minutes)"
+          label={t('settings.common.games.stallMetaLabel', {
+            defaultValue: 'No metadata after (minutes)',
+          })}
           htmlFor="games-stall-meta"
-          help="A magnet that hasn't found its torrent's metadata by then is dead."
+          help={t('settings.common.games.stallMetaHelp', {
+            defaultValue: "A magnet that hasn't found its torrent's metadata by then is dead.",
+          })}
           field
         >
           <NumberField
@@ -811,9 +1117,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Dead or too slow after (minutes)"
+          label={t('settings.common.games.stallDeadLabel', {
+            defaultValue: 'Dead or too slow after (minutes)',
+          })}
           htmlFor="games-stall-dead"
-          help="No seeds or peers, or too slow on average, for this long. A torrent with peers and data coming in is never given up on."
+          help={t('settings.common.games.stallDeadHelp', {
+            defaultValue:
+              'No seeds or peers, or too slow on average, for this long. A torrent with peers and data coming in is never given up on.',
+          })}
           field
         >
           <NumberField
@@ -825,9 +1136,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Too slow under (KB/s)"
+          label={t('settings.common.games.stallKbpsLabel', {
+            defaultValue: 'Too slow under (KB/s)',
+          })}
           htmlFor="games-stall-kbps"
-          help="Averaged over the whole stretch, so a trickle doesn't keep a dead torrent alive."
+          help={t('settings.common.games.stallKbpsHelp', {
+            defaultValue:
+              "Averaged over the whole stretch, so a trickle doesn't keep a dead torrent alive.",
+          })}
           field
         >
           <NumberField
@@ -839,9 +1155,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Too slow if it would take over (days)"
+          label={t('settings.common.games.stallEtaLabel', {
+            defaultValue: 'Too slow if it would take over (days)',
+          })}
           htmlFor="games-stall-eta"
-          help="At its average speed, with no peers to count on. 0 = off (the default); never for a full set."
+          help={t('settings.common.games.stallEtaHelp', {
+            defaultValue:
+              'At its average speed, with no peers to count on. 0 = off (the default); never for a full set.',
+          })}
           field
         >
           <NumberField
@@ -853,9 +1174,14 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Releases to try per search"
+          label={t('settings.common.games.stallAttemptsLabel', {
+            defaultValue: 'Releases to try per search',
+          })}
           htmlFor="games-stall-attempts"
-          help="After this many stuck releases the game goes back to the wishlist, waiting for a new release. The next scheduled search tries again."
+          help={t('settings.common.games.stallAttemptsHelp', {
+            defaultValue:
+              'After this many stuck releases the game goes back to the wishlist, waiting for a new release. The next scheduled search tries again.',
+          })}
           field
         >
           <NumberField
@@ -870,32 +1196,51 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       </Card>
 
       <Card
-        title="DAT verification & acquisition invariants"
-        hint="Enforced automatically on every wishlist grab and manual release grab."
+        title={t('settings.common.games.datTitle', {
+          defaultValue: 'DAT verification & acquisition invariants',
+        })}
+        hint={t('settings.common.games.datHint', {
+          defaultValue: 'Enforced automatically on every wishlist grab and manual release grab.',
+        })}
       >
         <Row
-          label="DAT hash verification gate"
-          help="Every acquired ROM is hashed against No-Intro / Redump before filing. Failed hashes auto-retry the next source in your Download Hierarchy."
+          label={t('settings.common.games.datGateLabel', {
+            defaultValue: 'DAT hash verification gate',
+          })}
+          help={t('settings.common.games.datGateHelp', {
+            defaultValue:
+              'Every acquired ROM is hashed against No-Intro / Redump before filing. Failed hashes auto-retry the next source in your Download Hierarchy.',
+          })}
         >
-          <Tag accent>Always on</Tag>
+          <Tag accent>{t('settings.common.games.alwaysOn', { defaultValue: 'Always on' })}</Tag>
         </Row>
         <Row
-          label="Cartridge sets vs disc systems"
-          help="Cartridge systems extract only wanted titles from full sets; disc systems (PS1 / PS2 / GameCube) search single titles only."
+          label={t('settings.common.games.cartVsDiscLabel', {
+            defaultValue: 'Cartridge sets vs disc systems',
+          })}
+          help={t('settings.common.games.cartVsDiscHelp', {
+            defaultValue:
+              'Cartridge systems extract only wanted titles from full sets; disc systems (PS1 / PS2 / GameCube) search single titles only.',
+          })}
         >
-          <Tag>Automatic by system</Tag>
+          <Tag>{t('settings.common.games.bySystem', { defaultValue: 'Automatic by system' })}</Tag>
         </Row>
         <Row
-          label="Download source order"
-          help="Priority across Torrent, Usenet and Soulseek is configured in Downloads → Sources → Games."
+          label={t('settings.common.games.sourceOrderLabel', {
+            defaultValue: 'Download source order',
+          })}
+          help={t('settings.common.games.sourceOrderHelp', {
+            defaultValue:
+              'Priority across Torrent, Usenet and Soulseek is configured in Downloads → Sources → Games.',
+          })}
         >
           <Btn small kind="ghost" onClick={() => nav.go('downloads', 'sources', { kind: 'games' })}>
-            Open Sources
+            {t('settings.common.games.openSources', { defaultValue: 'Open Sources' })}
           </Btn>
         </Row>
       </Card>
 
-      <div>
+      <div className={s.saveRow}>
         <Btn
           kind="primary"
           busy={snap.saving}
@@ -913,7 +1258,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
             })
           }
         >
-          Save Games policies
+          {t('settings.common.games.savePolicies', { defaultValue: 'Save Games policies' })}
         </Btn>
       </div>
     </div>
@@ -923,6 +1268,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
 /* ── Quality > Games ─────────────────────────────────────────────────────── */
 
 export function GamesQualityView({ open }: { open: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const play = snap.setup?.play;
   const acq = snap.setup?.acquisition;
@@ -982,13 +1328,23 @@ export function GamesQualityView({ open }: { open: boolean }) {
   return (
     <div className={s.cards} data-games-settings="quality">
       <Card
-        title="Release preference & upgrades"
-        hint="Controls which region dumps and disc image formats SoulSync prefers when ranking candidates and upgrading."
+        title={t('settings.common.games.releasePrefTitle', {
+          defaultValue: 'Release preference & upgrades',
+        })}
+        hint={t('settings.common.games.releasePrefHint', {
+          defaultValue:
+            'Controls which region dumps and disc image formats SoulSync prefers when ranking candidates and upgrading.',
+        })}
       >
         <Row
-          label="Region preference order"
+          label={t('settings.common.games.regionOrderLabel', {
+            defaultValue: 'Region preference order',
+          })}
           htmlFor="games-region-order"
-          help="Comma-separated priority used for wishlist ranking and 1G1R deduplication (e.g. USA,World,Europe,Japan)."
+          help={t('settings.common.games.regionOrderHelp', {
+            defaultValue:
+              'Comma-separated priority used for wishlist ranking and 1G1R deduplication (e.g. USA,World,Europe,Japan).',
+          })}
           field
         >
           <TextField
@@ -999,9 +1355,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Preferred disc format"
+          label={t('settings.common.games.discFormatLabel', {
+            defaultValue: 'Preferred disc format',
+          })}
           htmlFor="games-disc-format"
-          help="CHD is lossless compressed (~40–60% smaller than ISO/BIN-CUE) and triggers automatic upgrade checks on monitored disc titles."
+          help={t('settings.common.games.discFormatHelp', {
+            defaultValue:
+              'CHD is lossless compressed (~40–60% smaller than ISO/BIN-CUE) and triggers automatic upgrade checks on monitored disc titles.',
+          })}
           field
         >
           <Select
@@ -1009,21 +1370,40 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={discFormat}
             onChange={(e) => setDiscFormat(e.target.value)}
             options={[
-              { value: 'chd', label: 'CHD (lossless compressed — recommended)' },
-              { value: 'iso', label: 'ISO / BIN-CUE (uncompressed)' },
+              {
+                value: 'chd',
+                label: t('settings.common.games.optChd', {
+                  defaultValue: 'CHD (lossless compressed — recommended)',
+                }),
+              },
+              {
+                value: 'iso',
+                label: t('settings.common.games.optIso', {
+                  defaultValue: 'ISO / BIN-CUE (uncompressed)',
+                }),
+              },
             ]}
           />
         </Row>
       </Card>
 
       <Card
-        title="Server-hosted play & latency"
-        hint="Controls live server CPU budget and Tier 1 latency compensation."
+        title={t('settings.common.games.playLatencyTitle', {
+          defaultValue: 'Server-hosted play & latency',
+        })}
+        hint={t('settings.common.games.playLatencyHint', {
+          defaultValue: 'Controls live server CPU budget and Tier 1 latency compensation.',
+        })}
       >
         <Row
-          label="Max concurrent play sessions"
+          label={t('settings.common.games.maxSessionsLabel', {
+            defaultValue: 'Max concurrent play sessions',
+          })}
           htmlFor="games-max-sessions"
-          help="Server CPU is the bottleneck. New sessions refuse cleanly when the cap is reached."
+          help={t('settings.common.games.maxSessionsHelp', {
+            defaultValue:
+              'Server CPU is the bottleneck. New sessions refuse cleanly when the cap is reached.',
+          })}
           field
         >
           <NumberField
@@ -1035,9 +1415,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Tier 1 Run-Ahead default"
+          label={t('settings.common.games.runAheadLabel', {
+            defaultValue: 'Tier 1 Run-Ahead default',
+          })}
           htmlFor="games-run-ahead"
-          help="Runs 1–2 frames ahead on cartridge systems to cancel internal lag. Automatically disabled whenever more than one controller slot is bound."
+          help={t('settings.common.games.runAheadHelp', {
+            defaultValue:
+              'Runs 1–2 frames ahead on cartridge systems to cancel internal lag. Automatically disabled whenever more than one controller slot is bound.',
+          })}
         >
           <Switch
             id="games-run-ahead"
@@ -1046,9 +1431,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Stream quality"
+          label={t('settings.common.games.streamQualityLabel', {
+            defaultValue: 'Stream quality',
+          })}
           htmlFor="games-stream-res"
-          help="The picture a game streams at, and the bandwidth it takes. 1080p suits most screens and connections; 720p for a slow connection or a phone."
+          help={t('settings.common.games.streamQualityHelp', {
+            defaultValue:
+              'The picture a game streams at, and the bandwidth it takes. 1080p suits most screens and connections; 720p for a slow connection or a phone.',
+          })}
           field
         >
           <Select
@@ -1056,19 +1446,38 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={streamRes}
             onChange={(e) => setStreamRes(e.target.value)}
             options={[
-              { value: '720', label: highQuality ? '720p · 16 Mbps' : '720p · 8 Mbps' },
+              {
+                value: '720',
+                label: highQuality
+                  ? t('settings.common.games.res720High', { defaultValue: '720p · 16 Mbps' })
+                  : t('settings.common.games.res720', { defaultValue: '720p · 8 Mbps' }),
+              },
               {
                 value: '1080',
-                label: highQuality ? '1080p · 35 Mbps' : '1080p · 15 Mbps (recommended)',
+                label: highQuality
+                  ? t('settings.common.games.res1080High', { defaultValue: '1080p · 35 Mbps' })
+                  : t('settings.common.games.res1080', {
+                      defaultValue: '1080p · 15 Mbps (recommended)',
+                    }),
               },
-              { value: '1440', label: highQuality ? '1440p · 55 Mbps' : '1440p · 25 Mbps' },
+              {
+                value: '1440',
+                label: highQuality
+                  ? t('settings.common.games.res1440High', { defaultValue: '1440p · 55 Mbps' })
+                  : t('settings.common.games.res1440', { defaultValue: '1440p · 25 Mbps' }),
+              },
             ]}
           />
         </Row>
         <Row
-          label="Wired LAN max quality"
+          label={t('settings.common.games.highQualityLabel', {
+            defaultValue: 'Wired LAN max quality',
+          })}
           htmlFor="games-high-quality"
-          help="Recommended for wired Ethernet only — raises 3D ceilings to 35–55 Mbps and 2D retro to 16–22 Mbps (larger frames can add delivery delay on Wi-Fi)."
+          help={t('settings.common.games.highQualityHelp', {
+            defaultValue:
+              'Recommended for wired Ethernet only — raises 3D ceilings to 35–55 Mbps and 2D retro to 16–22 Mbps (larger frames can add delivery delay on Wi-Fi).',
+          })}
         >
           <Switch
             id="games-high-quality"
@@ -1077,9 +1486,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Remote Play quality (LAN)"
+          label={t('settings.common.games.remotePlayQualityLabel', {
+            defaultValue: 'Remote Play quality (LAN)',
+          })}
           htmlFor="games-remote-play-quality"
-          help="Bitrate for PS5/PS4 and PC Remote Play on your local network, at 1080p. A 4K picture takes 2.4 times as much. Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps."
+          help={t('settings.common.games.remotePlayQualityHelp', {
+            defaultValue:
+              'Bitrate for PS5/PS4 and PC Remote Play on your local network, at 1080p. A 4K picture takes 2.4 times as much. Auto uses High (30 Mbps) when HEVC is negotiated and Standard (15 Mbps) otherwise. Remote (WAN) connections always stay within remote bandwidth caps.',
+          })}
           field
         >
           <Select
@@ -1089,17 +1503,42 @@ export function GamesQualityView({ open }: { open: boolean }) {
               setRemotePlayQuality(e.target.value as 'auto' | 'standard' | 'high' | 'max')
             }
             options={[
-              { value: 'auto', label: 'Auto · 30 Mbps HEVC / 15 Mbps H.264 (1080p60)' },
-              { value: 'standard', label: 'Standard · 15 Mbps (1080p60)' },
-              { value: 'high', label: 'High · 30 Mbps (1080p60)' },
-              { value: 'max', label: 'Max · 50 Mbps (1080p60, wired LAN)' },
+              {
+                value: 'auto',
+                label: t('settings.common.games.rpAuto', {
+                  defaultValue: 'Auto · 30 Mbps HEVC / 15 Mbps H.264 (1080p60)',
+                }),
+              },
+              {
+                value: 'standard',
+                label: t('settings.common.games.rpStandard', {
+                  defaultValue: 'Standard · 15 Mbps (1080p60)',
+                }),
+              },
+              {
+                value: 'high',
+                label: t('settings.common.games.rpHigh', {
+                  defaultValue: 'High · 30 Mbps (1080p60)',
+                }),
+              },
+              {
+                value: 'max',
+                label: t('settings.common.games.rpMax', {
+                  defaultValue: 'Max · 50 Mbps (1080p60, wired LAN)',
+                }),
+              },
             ]}
           />
         </Row>
         <Row
-          label="PC streaming picture"
+          label={t('settings.common.games.pcResLabel', {
+            defaultValue: 'PC streaming picture',
+          })}
           htmlFor="games-remote-play-res"
-          help="The largest picture a gaming PC sends. Automatic matches the screen that's playing, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi. A PlayStation sends up to 1080p."
+          help={t('settings.common.games.pcResHelp', {
+            defaultValue:
+              "The largest picture a gaming PC sends. Automatic matches the screen that's playing, up to 4K at home and 1080p over the internet. Pick a smaller one for an older graphics card or slow Wi-Fi. A PlayStation sends up to 1080p.",
+          })}
           field
         >
           <Select
@@ -1107,18 +1546,40 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={remotePlayRes}
             onChange={(e) => setRemotePlayRes(e.target.value)}
             options={[
-              { value: '0', label: 'Automatic · matches the screen (recommended)' },
-              { value: '2160', label: 'Up to 4K' },
-              { value: '1440', label: 'Up to 1440p' },
-              { value: '1080', label: 'Up to 1080p' },
-              { value: '720', label: 'Up to 720p' },
+              {
+                value: '0',
+                label: t('settings.common.games.pcResAuto', {
+                  defaultValue: 'Automatic · matches the screen (recommended)',
+                }),
+              },
+              {
+                value: '2160',
+                label: t('settings.common.games.pcRes4k', { defaultValue: 'Up to 4K' }),
+              },
+              {
+                value: '1440',
+                label: t('settings.common.games.pcRes1440', { defaultValue: 'Up to 1440p' }),
+              },
+              {
+                value: '1080',
+                label: t('settings.common.games.pcRes1080', { defaultValue: 'Up to 1080p' }),
+              },
+              {
+                value: '720',
+                label: t('settings.common.games.pcRes720', { defaultValue: 'Up to 720p' }),
+              },
             ]}
           />
         </Row>
         <Row
-          label="PC streaming frame rate"
+          label={t('settings.common.games.pcFpsLabel', {
+            defaultValue: 'PC streaming frame rate',
+          })}
           htmlFor="games-remote-play-fps"
-          help="The most frames a second a gaming PC sends. A screen that shows fewer gets fewer, and a PlayStation always sends 60. Above 60 the PC and the network both have more to do."
+          help={t('settings.common.games.pcFpsHelp', {
+            defaultValue:
+              'The most frames a second a gaming PC sends. A screen that shows fewer gets fewer, and a PlayStation always sends 60. Above 60 the PC and the network both have more to do.',
+          })}
           field
         >
           <Select
@@ -1126,16 +1587,34 @@ export function GamesQualityView({ open }: { open: boolean }) {
             value={remotePlayFps}
             onChange={(e) => setRemotePlayFps(e.target.value)}
             options={[
-              { value: '60', label: '60 frames a second (recommended)' },
-              { value: '90', label: 'Up to 90' },
-              { value: '120', label: 'Up to 120 (fast screen, wired PC)' },
+              {
+                value: '60',
+                label: t('settings.common.games.pcFps60', {
+                  defaultValue: '60 frames a second (recommended)',
+                }),
+              },
+              {
+                value: '90',
+                label: t('settings.common.games.pcFps90', { defaultValue: 'Up to 90' }),
+              },
+              {
+                value: '120',
+                label: t('settings.common.games.pcFps120', {
+                  defaultValue: 'Up to 120 (fast screen, wired PC)',
+                }),
+              },
             ]}
           />
         </Row>
         <Row
-          label="HDR in PC and PS5 streaming"
+          label={t('settings.common.games.hdrLabel', {
+            defaultValue: 'HDR in PC and PS5 streaming',
+          })}
           htmlFor="games-remote-play-hdr"
-          help="Brighter lights and deeper colors in games that have HDR, on screens that show it. Any other screen gets the normal picture. While a PC streams in HDR, its own monitor switches to HDR too."
+          help={t('settings.common.games.hdrHelp', {
+            defaultValue:
+              'Brighter lights and deeper colors in games that have HDR, on screens that show it. Any other screen gets the normal picture. While a PC streams in HDR, its own monitor switches to HDR too.',
+          })}
         >
           <Switch
             id="games-remote-play-hdr"
@@ -1144,9 +1623,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Surround sound from a PC"
+          label={t('settings.common.games.surroundLabel', {
+            defaultValue: 'Surround sound from a PC',
+          })}
           htmlFor="games-remote-play-surround"
-          help="5.1 or 7.1 sound where the player is connected to a receiver or a soundbar. Everywhere else it's stereo."
+          help={t('settings.common.games.surroundHelp', {
+            defaultValue:
+              "5.1 or 7.1 sound where the player is connected to a receiver or a soundbar. Everywhere else it's stereo.",
+          })}
         >
           <Switch
             id="games-remote-play-surround"
@@ -1155,9 +1639,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Enhanced 3D graphics"
+          label={t('settings.common.games.enhancedLabel', {
+            defaultValue: 'Enhanced 3D graphics',
+          })}
           htmlFor="games-enhanced"
-          help="3D games (PlayStation, N64, PS2, Dreamcast, GameCube, PSP) draw sharper than the console did, matched to the stream quality, and PlayStation polygons stop wobbling. Off draws them at the console's own resolution."
+          help={t('settings.common.games.enhancedHelp', {
+            defaultValue:
+              "3D games (PlayStation, N64, PS2, Dreamcast, GameCube, PSP) draw sharper than the console did, matched to the stream quality, and PlayStation polygons stop wobbling. Off draws them at the console's own resolution.",
+          })}
         >
           <Switch
             id="games-enhanced"
@@ -1166,21 +1655,33 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
-          label="Console start-up intro"
+          label={t('settings.common.games.introLabel', {
+            defaultValue: 'Console start-up intro',
+          })}
           htmlFor="games-intro"
-          help="Play the console's own start-up (the PlayStation logo, the PS2 towers) before the game, as the real console does. Off goes straight to the game."
+          help={t('settings.common.games.introHelp', {
+            defaultValue:
+              "Play the console's own start-up (the PlayStation logo, the PS2 towers) before the game, as the real console does. Off goes straight to the game.",
+          })}
         >
           <Switch id="games-intro" checked={intro} onChange={(e) => setIntro(e.target.checked)} />
         </Row>
         <Row
-          label="Stream encode profile"
-          help="H.264 with no B-frames, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
+          label={t('settings.common.games.encodeLabel', {
+            defaultValue: 'Stream encode profile',
+          })}
+          help={t('settings.common.games.encodeHelp', {
+            defaultValue:
+              'H.264 with no B-frames, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers.',
+          })}
         >
-          <Tag accent>H.264 · 0 B-frames</Tag>
+          <Tag accent>
+            {t('settings.common.games.encodeTag', { defaultValue: 'H.264 · 0 B-frames' })}
+          </Tag>
         </Row>
       </Card>
 
-      <div>
+      <div className={s.saveRow}>
         <Btn
           kind="primary"
           busy={snap.saving}
@@ -1202,7 +1703,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
             })
           }
         >
-          Save Games quality settings
+          {t('settings.common.games.saveQuality', {
+            defaultValue: 'Save Games quality settings',
+          })}
         </Btn>
       </div>
     </div>

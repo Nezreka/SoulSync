@@ -9,6 +9,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import type { SettingsStore } from '../../settings-store';
@@ -33,31 +34,93 @@ import { ApprovalCard } from './lazy-approval-card';
 export type PolicyScope = 'shared' | 'music' | 'video' | 'audiobooks' | 'games';
 
 const SCOPE_HINT: Record<PolicyScope, string> = {
-  shared: 'Shared torrent safety rules, and what each kind of download does side by side.',
-  music: 'How music downloads run, retry, seed, and clean up. Saves with the page.',
-  video:
-    'How movie and TV downloads fail over, seed (with per-indexer rules), and clean up. Saves at once.',
-  audiobooks:
-    'Seeding, retention, and post-import cleanup rules for Audiobooks. Saves with the page.',
-  games: 'Seeding, cartridge-set cleanup, and DAT hash-verification policies for Games.',
+  get shared() {
+    return i18nT('settings.downloads.policies.scopeHintShared', {
+      defaultValue:
+        'Shared torrent safety rules, and what each kind of download does side by side.',
+    });
+  },
+  get music() {
+    return i18nT('settings.downloads.policies.scopeHintMusic', {
+      defaultValue: 'How music downloads run, retry, seed, and clean up. Saves with the page.',
+    });
+  },
+  get video() {
+    return i18nT('settings.downloads.policies.scopeHintVideo', {
+      defaultValue:
+        'How movie and TV downloads fail over, seed (with per-indexer rules), and clean up. Saves at once.',
+    });
+  },
+  get audiobooks() {
+    return i18nT('settings.downloads.policies.scopeHintAudiobooks', {
+      defaultValue:
+        'Seeding, retention, and post-import cleanup rules for Audiobooks. Saves with the page.',
+    });
+  },
+  get games() {
+    return i18nT('settings.downloads.policies.scopeHintGames', {
+      defaultValue: 'Seeding, cartridge-set cleanup, and DAT hash-verification policies for Games.',
+    });
+  },
 };
 
 function formatSeedGoal(ratio: unknown, hours: unknown, mode: unknown): string {
   const r = Number(ratio || 0);
   const h = Number(hours || 0);
-  if (!r && !h) return 'Seed forever';
+  if (!r && !h) {
+    return i18nT('settings.downloads.policies.seedForever', { defaultValue: 'Seed forever' });
+  }
   const parts: string[] = [];
-  if (r > 0) parts.push(`ratio ${r}`);
-  if (h > 0) parts.push(`${h}h`);
-  const by = mode === 'client' ? 'client' : 'SoulSync';
-  return `${parts.join(' or ')} (${by})`;
+  if (r > 0) {
+    parts.push(
+      i18nT('settings.downloads.policies.seedRatio', {
+        defaultValue: 'ratio {{ratio}}',
+        ratio: r,
+      }),
+    );
+  }
+  if (h > 0) {
+    parts.push(
+      i18nT('settings.downloads.policies.seedHours', {
+        defaultValue: '{{hours}}h',
+        hours: h,
+      }),
+    );
+  }
+  const joined =
+    parts.length > 1
+      ? i18nT('settings.downloads.policies.seedOr', {
+          defaultValue: '{{a}} or {{b}}',
+          a: parts[0] ?? '',
+          b: parts[1] ?? '',
+        })
+      : (parts[0] ?? '');
+  const by =
+    mode === 'client'
+      ? i18nT('settings.downloads.policies.seedByClient', { defaultValue: 'client' })
+      : 'SoulSync';
+  return i18nT('settings.downloads.policies.seedGoal', {
+    defaultValue: '{{goal}} ({{by}})',
+    goal: joined,
+    by,
+  });
 }
 
 function formatUsenetCleanup(mode: unknown): string {
   const v = typeof mode === 'string' ? mode : 'off';
-  if (v === 'history') return 'Remove history';
-  if (v === 'files') return 'Remove history & files';
-  return 'Leave in client';
+  if (v === 'history') {
+    return i18nT('settings.downloads.policies.cleanupRemoveHistory', {
+      defaultValue: 'Remove history',
+    });
+  }
+  if (v === 'files') {
+    return i18nT('settings.downloads.policies.cleanupRemoveHistoryFiles', {
+      defaultValue: 'Remove history & files',
+    });
+  }
+  return i18nT('settings.downloads.policies.cleanupLeaveInClient', {
+    defaultValue: 'Leave in client',
+  });
 }
 
 export function PoliciesView({
@@ -69,6 +132,7 @@ export function PoliciesView({
   scope: PolicyScope;
   onScopeChange: (next: PolicyScope) => void;
 }) {
+  const { t } = useTranslation();
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const { config: videoCfg } = useVideoDownloads();
   const gamesSnap = useSyncExternalStore(
@@ -98,6 +162,20 @@ export function PoliciesView({
     (videoCfg?.seed_overrides as Record<string, unknown> | undefined) || {},
   ).length;
 
+  const videoSeedGoal = formatSeedGoal(
+    videoCfg?.seed_ratio_goal,
+    videoCfg?.seed_time_goal_hours,
+    videoCfg?.seed_mode,
+  );
+
+  const wishlistNote = ab.remove_owned_from_wishlist
+    ? t('settings.downloads.policies.wishlistRemoveOwned', {
+        defaultValue: 'Remove owned books from wishlist',
+      })
+    : t('settings.downloads.policies.wishlistKeepOwned', {
+        defaultValue: 'Keep owned books on wishlist',
+      });
+
   const off = useSidesOff();
   const everyKind: Array<{
     key: PolicyScope;
@@ -108,37 +186,52 @@ export function PoliciesView({
   }> = [
     {
       key: 'music',
-      label: 'Music',
+      label: t('settings.downloads.policies.scopeMusic', { defaultValue: 'Music' }),
       seeding: formatSeedGoal(tc.seed_ratio_goal, tc.seed_time_goal_hours, tc.seed_mode),
       cleanup: formatUsenetCleanup(uc.remove_completed),
       retries:
-        pp.retry_next_candidate_on_mismatch === false ? 'Fail on mismatch' : 'Retry next candidate',
+        pp.retry_next_candidate_on_mismatch === false
+          ? t('settings.downloads.policies.retryFailOnMismatch', {
+              defaultValue: 'Fail on mismatch',
+            })
+          : t('settings.downloads.policies.retryNextCandidate', {
+              defaultValue: 'Retry next candidate',
+            }),
     },
     {
       key: 'video',
-      label: 'Movies & TV',
-      seeding:
-        formatSeedGoal(
-          videoCfg?.seed_ratio_goal,
-          videoCfg?.seed_time_goal_hours,
-          videoCfg?.seed_mode,
-        ) + (videoOverrideCount ? ` + ${videoOverrideCount} indexer rules` : ''),
+      label: t('settings.downloads.policies.mediaMoviesTv', { defaultValue: 'Movies & TV' }),
+      seeding: videoOverrideCount
+        ? t('settings.downloads.policies.seedWithIndexerRules', {
+            defaultValue: '{{goal}} + {{count}} indexer rules',
+            goal: videoSeedGoal,
+            count: videoOverrideCount,
+          })
+        : videoSeedGoal,
       cleanup: formatUsenetCleanup(videoCfg?.usenet_remove_completed),
       retries:
         videoCfg?.redownload_failed === false
-          ? 'Stop on failed download'
-          : 'Auto-grab next release',
+          ? t('settings.downloads.policies.retryStopOnFailed', {
+              defaultValue: 'Stop on failed download',
+            })
+          : t('settings.downloads.policies.retryAutoGrabNext', {
+              defaultValue: 'Auto-grab next release',
+            }),
     },
     {
       key: 'audiobooks',
-      label: 'Audiobooks',
+      label: t('settings.downloads.policies.scopeAudiobooks', { defaultValue: 'Audiobooks' }),
       seeding: formatSeedGoal(ab.seed_ratio_goal, ab.seed_time_goal_hours, ab.seed_mode),
       cleanup: formatUsenetCleanup(ab.usenet_remove_completed),
-      retries: `Stage short books (${abTol}% / ${abStaging}d)`,
+      retries: t('settings.downloads.policies.stageShortBooks', {
+        defaultValue: 'Stage short books ({{percent}}% / {{days}}d)',
+        percent: abTol,
+        days: abStaging,
+      }),
     },
     {
       key: 'games',
-      label: 'Games',
+      label: t('settings.downloads.policies.scopeGames', { defaultValue: 'Games' }),
       seeding: formatSeedGoal(
         gamesAcq?.seed_ratio_goal,
         gamesAcq?.seed_time_goal_hours,
@@ -146,9 +239,15 @@ export function PoliciesView({
       ),
       cleanup:
         gamesAcq?.auto_clear_extracted_sets === false
-          ? 'Keep set archive'
-          : 'Clear set after extract',
-      retries: 'DAT hash-verify & auto-retry',
+          ? t('settings.downloads.policies.gamesKeepSetArchive', {
+              defaultValue: 'Keep set archive',
+            })
+          : t('settings.downloads.policies.gamesClearSetAfterExtract', {
+              defaultValue: 'Clear set after extract',
+            }),
+      retries: t('settings.downloads.policies.gamesDatHashVerify', {
+        defaultValue: 'DAT hash-verify & auto-retry',
+      }),
     },
   ];
   const summaryRows = everyKind.filter((row) => !off.includes(row.key));
@@ -158,14 +257,33 @@ export function PoliciesView({
       <KindBar>
         <KindSwitch
           id="stg-behaviour-kind"
-          label="Which downloads these policies are for"
+          label={t('settings.downloads.policies.scopeSwitchLabel', {
+            defaultValue: 'Which downloads these policies are for',
+          })}
           value={scope}
           options={[
-            { value: 'shared', label: 'Shared' },
-            { value: 'music', label: 'Music' },
-            { value: 'video', label: 'Video' },
-            { value: 'audiobooks', label: 'Audiobooks' },
-            { value: 'games', label: 'Games' },
+            {
+              value: 'shared',
+              label: t('settings.downloads.policies.scopeShared', { defaultValue: 'Shared' }),
+            },
+            {
+              value: 'music',
+              label: t('settings.downloads.policies.scopeMusic', { defaultValue: 'Music' }),
+            },
+            {
+              value: 'video',
+              label: t('settings.downloads.policies.scopeVideo', { defaultValue: 'Video' }),
+            },
+            {
+              value: 'audiobooks',
+              label: t('settings.downloads.policies.scopeAudiobooks', {
+                defaultValue: 'Audiobooks',
+              }),
+            },
+            {
+              value: 'games',
+              label: t('settings.downloads.policies.scopeGames', { defaultValue: 'Games' }),
+            },
           ]}
           panel={(value) => `stg-behaviour-${value}`}
           onChange={(next) => onScopeChange(next as PolicyScope)}
@@ -177,28 +295,46 @@ export function PoliciesView({
       <div
         id="stg-behaviour-shared"
         role="tabpanel"
-        aria-label="Shared policies"
+        aria-label={t('settings.downloads.policies.ariaSharedPolicies', {
+          defaultValue: 'Shared policies',
+        })}
         hidden={scope !== 'shared'}
       >
         <div className={s.cards}>
           <Card
-            title="Release selection and stalled torrents"
-            hint="Default torrent safety rules before and during a download"
+            title={t('settings.downloads.policies.releaseSelectionTitle', {
+              defaultValue: 'Release selection and stalled torrents',
+            })}
+            hint={t('settings.downloads.policies.releaseSelectionHint', {
+              defaultValue: 'Default torrent safety rules before and during a download',
+            })}
           >
             <TorrentSafetyPolicies store={store} />
             <Row
-              label="Auto-start added torrents"
-              help="Configured per torrent client instance (qBittorrent) so each client can keep its own start behaviour."
+              label={t('settings.downloads.policies.autoStartTorrentsLabel', {
+                defaultValue: 'Auto-start added torrents',
+              })}
+              help={t('settings.downloads.policies.autoStartTorrentsHelp', {
+                defaultValue:
+                  'Configured per torrent client instance (qBittorrent) so each client can keep its own start behaviour.',
+              })}
             >
               <Btn small kind="ghost" onClick={() => nav.go('downloads', 'clients')}>
-                Manage in Clients
+                {t('settings.downloads.policies.manageInClients', {
+                  defaultValue: 'Manage in Clients',
+                })}
               </Btn>
             </Row>
           </Card>
 
           <Card
-            title="Policy summary by media type"
-            hint="Click any media type to adjust its seeding, post-import cleanup, or retry policies"
+            title={t('settings.downloads.policies.policySummaryTitle', {
+              defaultValue: 'Policy summary by media type',
+            })}
+            hint={t('settings.downloads.policies.policySummaryHint', {
+              defaultValue:
+                'Click any media type to adjust its seeding, post-import cleanup, or retry policies',
+            })}
           >
             <div className={s.dlPolicyMatrix}>
               {summaryRows.map((row) => (
@@ -207,20 +343,30 @@ export function PoliciesView({
                     <strong>{row.label}</strong>
                   </div>
                   <div className={s.dlPolicyCol}>
-                    <span className={s.dlEffLabel}>Seeding</span>
+                    <span className={s.dlEffLabel}>
+                      {t('settings.downloads.policies.colSeeding', { defaultValue: 'Seeding' })}
+                    </span>
                     <span>{row.seeding}</span>
                   </div>
                   <div className={s.dlPolicyCol}>
-                    <span className={s.dlEffLabel}>Usenet cleanup</span>
+                    <span className={s.dlEffLabel}>
+                      {t('settings.downloads.policies.colUsenetCleanup', {
+                        defaultValue: 'Usenet cleanup',
+                      })}
+                    </span>
                     <span>{row.cleanup}</span>
                   </div>
                   <div className={s.dlPolicyCol}>
-                    <span className={s.dlEffLabel}>Failure / staging</span>
+                    <span className={s.dlEffLabel}>
+                      {t('settings.downloads.policies.colFailureStaging', {
+                        defaultValue: 'Failure / staging',
+                      })}
+                    </span>
                     <span>{row.retries}</span>
                   </div>
                   <div>
                     <Btn small kind="ghost" onClick={() => onScopeChange(row.key)}>
-                      Edit
+                      {t('settings.downloads.policies.btnEdit', { defaultValue: 'Edit' })}
                     </Btn>
                   </div>
                 </div>
@@ -231,19 +377,33 @@ export function PoliciesView({
       </div>
 
       {/* Music policies */}
-      <div id="stg-behaviour-music" role="tabpanel" aria-label="Music" hidden={scope !== 'music'}>
+      <div
+        id="stg-behaviour-music"
+        role="tabpanel"
+        aria-label={t('settings.downloads.policies.scopeMusic', { defaultValue: 'Music' })}
+        hidden={scope !== 'music'}
+      >
         <div className={s.cards}>
           <MusicBehaviour store={store} />
           <ApprovalCard store={store} scope="music" />
           <Card
-            title="Music torrent seeding and retention"
-            hint="When completed music torrents are released from your client (imported library files are never touched)"
+            title={t('settings.downloads.policies.musicSeedingTitle', {
+              defaultValue: 'Music torrent seeding and retention',
+            })}
+            hint={t('settings.downloads.policies.musicSeedingHint', {
+              defaultValue:
+                'When completed music torrents are released from your client (imported library files are never touched)',
+            })}
           >
             <MusicSeedingPolicies store={store} />
           </Card>
           <Card
-            title="Music Usenet cleanup"
-            hint="What happens to a completed music NZB job after import"
+            title={t('settings.downloads.policies.musicUsenetTitle', {
+              defaultValue: 'Music Usenet cleanup',
+            })}
+            hint={t('settings.downloads.policies.musicUsenetHint', {
+              defaultValue: 'What happens to a completed music NZB job after import',
+            })}
           >
             <MusicUsenetPolicy store={store} />
           </Card>
@@ -254,7 +414,7 @@ export function PoliciesView({
       <div
         id="stg-behaviour-video"
         role="tabpanel"
-        aria-label="Video"
+        aria-label={t('settings.downloads.policies.scopeVideo', { defaultValue: 'Video' })}
         data-kind="video"
         hidden={scope !== 'video'}
       >
@@ -262,14 +422,24 @@ export function PoliciesView({
           <VideoBehaviour />
           <ApprovalCard store={store} scope="video" />
           <Card
-            title="Video torrent seeding and per-indexer goals"
-            hint="Global video seed goals plus tracker-specific ratio, hours, and season-pack overrides. Saves at once."
+            title={t('settings.downloads.policies.videoSeedingTitle', {
+              defaultValue: 'Video torrent seeding and per-indexer goals',
+            })}
+            hint={t('settings.downloads.policies.videoSeedingHint', {
+              defaultValue:
+                'Global video seed goals plus tracker-specific ratio, hours, and season-pack overrides. Saves at once.',
+            })}
           >
             <VideoSeedingGoals />
           </Card>
           <Card
-            title="Video Usenet cleanup"
-            hint="What happens to a completed movie or TV NZB job after import. Saves at once."
+            title={t('settings.downloads.policies.videoUsenetTitle', {
+              defaultValue: 'Video Usenet cleanup',
+            })}
+            hint={t('settings.downloads.policies.videoUsenetHint', {
+              defaultValue:
+                'What happens to a completed movie or TV NZB job after import. Saves at once.',
+            })}
           >
             <VideoUsenetBlocks />
           </Card>
@@ -280,46 +450,86 @@ export function PoliciesView({
       <div
         id="stg-behaviour-audiobooks"
         role="tabpanel"
-        aria-label="Audiobooks"
+        aria-label={t('settings.downloads.policies.scopeAudiobooks', {
+          defaultValue: 'Audiobooks',
+        })}
         data-kind="audiobooks"
         hidden={scope !== 'audiobooks'}
       >
         <div className={s.cards}>
           <ApprovalCard store={store} scope="audiobooks" />
           <Card
-            title="Audiobook torrent seeding and retention"
-            hint="Dedicated seeding rules for audiobook downloads, separate from Music and Video"
+            title={t('settings.downloads.policies.audiobookSeedingTitle', {
+              defaultValue: 'Audiobook torrent seeding and retention',
+            })}
+            hint={t('settings.downloads.policies.audiobookSeedingHint', {
+              defaultValue:
+                'Dedicated seeding rules for audiobook downloads, separate from Music and Video',
+            })}
           >
             <div className={s.cardPad}>
               <Note info>
-                <strong>Private tracker friendly:</strong> Leaving ratio and hours at{' '}
-                <strong>0</strong> keeps audiobook torrents seeding indefinitely so private
-                trackers&apos; ratio and hit-and-run rules are always respected.
+                <strong>
+                  {t('settings.downloads.policies.notePrivateLead', {
+                    defaultValue: 'Private tracker friendly:',
+                  })}
+                </strong>
+                {t('settings.downloads.policies.notePrivateBefore', {
+                  defaultValue: ' Leaving ratio and hours at ',
+                })}
+                <strong>0</strong>
+                {t('settings.downloads.policies.notePrivateAfter', {
+                  defaultValue:
+                    " keeps audiobook torrents seeding indefinitely so private trackers' ratio and hit-and-run rules are always respected.",
+                })}
               </Note>
             </div>
             <AudiobookSeedingPolicies store={store} />
           </Card>
           <Card
-            title="Audiobook Usenet cleanup"
-            hint="What happens to a completed audiobook NZB job after import"
+            title={t('settings.downloads.policies.audiobookUsenetTitle', {
+              defaultValue: 'Audiobook Usenet cleanup',
+            })}
+            hint={t('settings.downloads.policies.audiobookUsenetHint', {
+              defaultValue: 'What happens to a completed audiobook NZB job after import',
+            })}
           >
             <AudiobookUsenetPolicy store={store} />
           </Card>
           <Card
-            title="Audiobook completeness and staging"
-            hint="Configured under Library > Import and files > Audiobooks"
+            title={t('settings.downloads.policies.audiobookStagingTitle', {
+              defaultValue: 'Audiobook completeness and staging',
+            })}
+            hint={t('settings.downloads.policies.audiobookStagingHint', {
+              defaultValue: 'Configured under Library > Import and files > Audiobooks',
+            })}
           >
             <Row
-              label="Current import thresholds"
-              help={`Import when runtime reaches ${abTol}% · Give up on short books after ${abStaging} days · ${ab.remove_owned_from_wishlist ? 'Remove owned books from wishlist' : 'Keep owned books on wishlist'}`}
+              label={t('settings.downloads.policies.currentThresholdsLabel', {
+                defaultValue: 'Current import thresholds',
+              })}
+              help={t('settings.downloads.policies.currentThresholdsHelp', {
+                defaultValue:
+                  'Import when runtime reaches {{percent}}% · Give up on short books after {{days}} days · {{wishlist}}',
+                percent: abTol,
+                days: abStaging,
+                count: abStaging,
+                wishlist: wishlistNote,
+              })}
             >
-              <Tag>Library setting</Tag>
+              <Tag>
+                {t('settings.downloads.policies.tagLibrarySetting', {
+                  defaultValue: 'Library setting',
+                })}
+              </Tag>
               <Btn
                 small
                 kind="ghost"
                 onClick={() => nav.go('library', 'import', { kind: 'audiobooks' })}
               >
-                Open Import &amp; files
+                {t('settings.downloads.policies.btnOpenImportFiles', {
+                  defaultValue: 'Open Import & files',
+                })}
               </Btn>
             </Row>
           </Card>
@@ -330,7 +540,7 @@ export function PoliciesView({
       <div
         id="stg-behaviour-games"
         role="tabpanel"
-        aria-label="Games"
+        aria-label={t('settings.downloads.policies.scopeGames', { defaultValue: 'Games' })}
         data-kind="games"
         hidden={scope !== 'games'}
       >

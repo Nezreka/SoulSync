@@ -19,6 +19,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 export type SettingsSection = Record<string, unknown>;
 export type SettingsPayload = Record<string, SettingsSection | undefined>;
@@ -236,14 +237,21 @@ export function createSettingsStore({
       if (Object.keys(body).length > 0) {
         try {
           const result = await post(body);
-          if (result?.success !== true) throw new Error(result?.error || 'Settings save failed');
+          if (result?.success !== true)
+            throw new Error(
+              result?.error ||
+                i18nT('settings.page.store.saveFailed', { defaultValue: 'Settings save failed' }),
+            );
           const payload = shell()._settingsPayload;
           // settings.js and the shared helpers read this copy
           if (payload) shell()._settingsPayload = apply(payload, body);
         } catch (error) {
           // put the keys back under anything changed since, so a retry sends them
           store.setState((state) => ({ pending: merge(body, state.pending) }));
-          failed = error instanceof Error ? error.message : 'Settings save failed';
+          failed =
+            error instanceof Error
+              ? error.message
+              : i18nT('settings.page.store.saveFailed', { defaultValue: 'Settings save failed' });
         }
       }
       for (const [key, extra] of Object.entries(sending)) {
@@ -256,7 +264,9 @@ export function createSettingsStore({
         // a newer value set while this one was saving wins the retry
         if (!ok) {
           if (!(key in extras)) extras[key] = extra;
-          failed = failed ?? 'Settings save failed';
+          failed =
+            failed ??
+            i18nT('settings.page.store.saveFailed', { defaultValue: 'Settings save failed' });
         }
       }
       try {

@@ -144,7 +144,6 @@ from core.metadata import registry as metadata_registry
 from core.metadata import is_internal_image_host
 from core.metadata import normalize_image_url as fix_artist_image_url
 from core.webui import build_webui_vite_assets, should_serve_webui_spa
-from core.webui.assets import serve_dev_files
 from core.metadata.registry import (
     clear_cached_metadata_client,
     get_metadata_source_label,
@@ -4571,6 +4570,8 @@ from core.connection_test import (
     run_service_test,
     init as _init_connection_test,
 )
+from core import settings_i18n
+from core.i18n import request_language
 
 
 from core.connection_detect import run_detection
@@ -4682,9 +4683,6 @@ def screensaver_roku_pack(rel):
         response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Soul-City-Pack'] = state['status']
     return response
-
-
-serve_dev_files(app)
 
 
 @app.route('/sw.js')
@@ -6305,7 +6303,9 @@ def test_connection_endpoint():
     data = request.get_json()
     service = data.get('service')
     if not service:
-        return jsonify({"success": False, "error": "No service specified."}), 400
+        return jsonify({"success": False,
+                        "error": settings_i18n.text('settings.server.verify.noServiceSpecified',
+                                                    "No service specified.")}), 400
 
     logger.info(f"Received test connection request for: {service}")
 
@@ -6445,37 +6445,45 @@ def import_config_bundle():
 # ── Per-service verify cache ──
 # Stores the last verify result per service for 5 minutes to prevent
 # hammering external APIs when the user rapidly expands/collapses cards.
-_settings_verify_cache = {}    # service -> {'success': bool, 'message': str, 'error': str, 'ts': float}
+_settings_verify_cache = {}    # (service, lang) -> {'success': bool, 'message': str, 'error': str, 'ts': float}
 _settings_verify_cache_lock = threading.Lock()
 _SETTINGS_VERIFY_TTL_SECONDS = 300
 
 
-def _get_cached_verify_result(service: str):
+def _get_cached_verify_result(service: str, lang: str):
     with _settings_verify_cache_lock:
-        entry = _settings_verify_cache.get(service)
+        entry = _settings_verify_cache.get((service, lang))
         if entry and (time.time() - entry['ts']) < _SETTINGS_VERIFY_TTL_SECONDS:
             return entry
         return None
 
 
-def _store_verify_result(service: str, success: bool, message: str):
+def _store_verify_result(service: str, success: bool, message: str, lang: str):
     with _settings_verify_cache_lock:
-        _settings_verify_cache[service] = {
+        _settings_verify_cache[(service, lang)] = {
             'success': bool(success),
             'message': message or '',
-            'error': '' if success else (message or 'Unknown error'),
+            'error': '' if success else (
+                message or settings_i18n.text('settings.server.verify.unknownError', 'Unknown error', lang)
+            ),
             'ts': time.time(),
         }
 
 
-def _run_single_verify(service: str):
+def _run_single_verify(service: str, lang: str | None = None):
     """Run verify for one service, reading its current saved config. Returns cached
     result if recent, else executes run_service_test and caches the outcome.
     """
+    lang = lang or request_language()
     if service not in SERVICE_CONFIG_REGISTRY:
-        return {'success': False, 'error': f'Unknown service: {service}', 'cached': False}
+        return {
+            'success': False,
+            'error': settings_i18n.text('settings.server.verify.unknownService',
+                                        f'Unknown service: {service}', lang, service=service),
+            'cached': False,
+        }
 
-    cached = _get_cached_verify_result(service)
+    cached = _get_cached_verify_result(service, lang)
     if cached:
         return {
             'success': cached['success'],
@@ -6486,17 +6494,19 @@ def _run_single_verify(service: str):
 
     try:
         saved_config = config_manager.get(service, {}) or {}
-        success, message = run_service_test(service, saved_config)
-        _store_verify_result(service, success, message)
+        success, message = run_service_test(service, saved_config, lang)
+        _store_verify_result(service, success, message, lang)
         return {
             'success': bool(success),
-            'error': '' if success else (message or 'Verification failed'),
+            'error': '' if success else (
+                message or settings_i18n.text('settings.server.verify.failed', 'Verification failed', lang)
+            ),
             'message': message or '',
             'cached': False,
         }
     except Exception as e:
         logger.error(f"verify error for {service}: {e}")
-        _store_verify_result(service, False, str(e))
+        _store_verify_result(service, False, str(e), lang)
         return {'success': False, 'error': str(e), 'cached': False}
 
 
@@ -6511,23 +6521,26 @@ def settings_verify_endpoint():
     Concurrency capped at 3 to avoid rate-limiting ourselves on Expand All.
     """
     try:
+        lang = request_language()
         data = request.get_json(silent=True) or {}
         services = data.get('services') or []
         if isinstance(services, str):
             services = [services]
         if not services:
-            return jsonify({'error': 'No services specified'}), 400
+            return jsonify({'error': settings_i18n.text('settings.server.verify.noServices',
+                                                         'No services specified', lang)}), 400
 
         force = (request.args.get('force') or '').strip().lower() in ('1', 'true', 'yes')
         if force:
             with _settings_verify_cache_lock:
                 for svc in services:
-                    _settings_verify_cache.pop(svc, None)
+                    for key in [k for k in _settings_verify_cache if k[0] == svc]:
+                        _settings_verify_cache.pop(key, None)
 
         from concurrent.futures import ThreadPoolExecutor, as_completed
         results = {}
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = {pool.submit(_run_single_verify, svc): svc for svc in services}
+            futures = {pool.submit(_run_single_verify, svc, lang): svc for svc in services}
             for fut in as_completed(futures):
                 svc = futures[fut]
                 try:
@@ -6548,7 +6561,9 @@ def test_dashboard_connection_endpoint():
     data = request.get_json()
     service = data.get('service')
     if not service:
-        return jsonify({"success": False, "error": "No service specified."}), 400
+        return jsonify({"success": False,
+                        "error": settings_i18n.text('settings.server.verify.noServiceSpecified',
+                                                    "No service specified.")}), 400
 
     logger.info(f"Received dashboard test connection request for: {service}")
 
@@ -17002,8 +17017,7 @@ from mutagen.id3 import ID3, TIT2, TPE1, TALB, TDRC, TRCK, TCON, TPE2, TPOS, TXX
 from mutagen.apev2 import APEv2, APENoHeaderError
 
 def _wipe_source_tags(file_path: str) -> bool:
-    from core.metadata.common import wipe_source_tags
-    return wipe_source_tags(file_path)
+    return metadata_enrichment.wipe_source_tags(file_path)
 
 def _enhance_file_metadata(file_path: str, context: dict, artist: dict, album_info: dict, metadata_runtime=None) -> bool:
     return metadata_enrichment.enhance_file_metadata(
@@ -17028,6 +17042,12 @@ def _enhance_file_metadata(file_path: str, context: dict, artist: dict, album_in
     )
 
 
+def _download_cover_art(album_info: dict, target_dir: str, context: dict = None):
+    return metadata_enrichment.download_cover_art(
+        album_info,
+        target_dir,
+        context,
+    )
 
 def _get_spotify_album_tracks(spotify_album: dict) -> list:
     """Fetches all tracks for a given Spotify album ID."""

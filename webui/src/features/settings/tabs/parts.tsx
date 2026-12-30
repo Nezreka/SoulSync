@@ -20,6 +20,8 @@ import {
   useState,
 } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 /** settings.js settingHelpFirstLine: the first sentence, at most ~140 chars */
 export function helpFirstLine(text: string): { line: string; rest: boolean } {
   const clean = (text || '').replace(/\s+/g, ' ').trim();
@@ -73,7 +75,7 @@ export function HelpIcon({
       className={open ? 'info-icon open' : 'info-icon'}
       role="button"
       tabIndex={0}
-      title="What's this?"
+      title={i18nT('ui.parts.whatsThis', { defaultValue: "What's this?" })}
       hidden={hidden}
       onClick={toggle}
       onKeyDown={onKeyDown}

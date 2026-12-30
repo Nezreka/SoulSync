@@ -1950,6 +1950,21 @@ button.chip:hover:not(:disabled) {
   list-style: none;
 }
 
+/* a sheet field straight in a card (the inline Prowlarr and Jackett panels):
+   the card's own side padding, like the rows beside it */
+.card > .sfield {
+  padding: 9px 20px;
+}
+
+.card > .sfield:last-child {
+  padding-bottom: 16px;
+}
+
+/* the save button under a panel's cards */
+.saveRow {
+  margin-top: 12px;
+}
+
 /* ── Quality > Music: the profiles as cards ── */
 
 .qpCards {

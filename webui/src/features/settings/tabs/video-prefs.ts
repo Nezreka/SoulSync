@@ -13,6 +13,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { postSettings } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
@@ -74,11 +76,21 @@ function createVideoPrefs() {
     });
     if (error === null) {
       saved = sent;
-      if (!silent) toast('Preferences saved', 'success');
+      if (!silent)
+        toast(
+          i18nT('settings.common.videoPrefs.saved', { defaultValue: 'Preferences saved' }),
+          'success',
+        );
       return true;
     }
     if (saved) set({ ...saved });
-    toast(`Couldn't save your preferences: ${error}`, 'error');
+    toast(
+      i18nT('settings.common.videoPrefs.saveFailed', {
+        defaultValue: "Couldn't save your preferences: {{error}}",
+        error,
+      }),
+      'error',
+    );
     return false;
   }
 

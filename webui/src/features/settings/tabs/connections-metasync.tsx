@@ -14,6 +14,8 @@
 
 import { Fragment, type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../host';
 
 import { browserHref } from '../../onboarding/checklist-card';
@@ -58,13 +60,41 @@ async function msApi(method: string, path: string, body?: unknown): Promise<Answ
 
 // the node's binding words, in plain language
 const BINDING_TEXT: Record<string, string> = {
-  bound: 'Bound to the pool',
-  pending_approval: 'Waiting for approval in the portal',
-  auth_failed: 'Pool authentication failed',
-  unbound: 'Not bound yet',
-  not_checked: 'Not checked yet',
-  not_connected: 'No pool key on MetaSync',
-  not_applicable: 'Direct key (no binding)',
+  get bound() {
+    return i18nT('settings.connections.metasync.bindingBound', {
+      defaultValue: 'Bound to the pool',
+    });
+  },
+  get pending_approval() {
+    return i18nT('settings.connections.metasync.bindingPending', {
+      defaultValue: 'Waiting for approval in the portal',
+    });
+  },
+  get auth_failed() {
+    return i18nT('settings.connections.metasync.bindingAuthFailed', {
+      defaultValue: 'Pool authentication failed',
+    });
+  },
+  get unbound() {
+    return i18nT('settings.connections.metasync.bindingUnbound', {
+      defaultValue: 'Not bound yet',
+    });
+  },
+  get not_checked() {
+    return i18nT('settings.connections.metasync.bindingNotChecked', {
+      defaultValue: 'Not checked yet',
+    });
+  },
+  get not_connected() {
+    return i18nT('settings.connections.metasync.bindingNotConnected', {
+      defaultValue: 'No pool key on MetaSync',
+    });
+  },
+  get not_applicable() {
+    return i18nT('settings.connections.metasync.bindingDirect', {
+      defaultValue: 'Direct key (no binding)',
+    });
+  },
 };
 
 interface Pool {
@@ -80,15 +110,38 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
   const lines: ReactNode[] = [];
   if (s.node_fingerprint)
     lines.push(
-      `MetaSync ID: ${text(s.node_fingerprint)} (the same ID MetaSync shows in its dashboard)`,
+      i18nT('settings.connections.metasync.statusId', {
+        id: text(s.node_fingerprint),
+        defaultValue: 'MetaSync ID: {{id}} (the same ID MetaSync shows in its dashboard)',
+      }),
     );
   const pools = (Array.isArray(s.pools) ? s.pools : []) as Pool[];
   if (!pools.length)
-    lines.push('Step 2: no pool joined yet. Send your pool key above to join one.');
+    lines.push(
+      i18nT('settings.connections.metasync.step2NoPool', {
+        defaultValue: 'Step 2: no pool joined yet. Send your pool key above to join one.',
+      }),
+    );
   for (const p of pools) {
-    const binding = BINDING_TEXT[p.binding_status || ''] || p.binding_status || 'Unknown';
-    let line = `Pool ${p.name || p.id || 'Pool'} (${p.url || ''}): ${binding}`;
-    if (p.last_exchange_error) line += `. Last error: ${p.last_exchange_error}`;
+    const binding =
+      BINDING_TEXT[p.binding_status || ''] ||
+      p.binding_status ||
+      i18nT('settings.connections.metasync.bindingUnknown', { defaultValue: 'Unknown' });
+    const poolName =
+      p.name ||
+      p.id ||
+      i18nT('settings.connections.metasync.poolFallback', { defaultValue: 'Pool' });
+    let line = i18nT('settings.connections.metasync.poolLine', {
+      name: poolName,
+      url: p.url || '',
+      binding,
+      defaultValue: 'Pool {{name}} ({{url}}): {{binding}}',
+    });
+    if (p.last_exchange_error)
+      line += i18nT('settings.connections.metasync.poolLastError', {
+        error: p.last_exchange_error,
+        defaultValue: '. Last error: {{error}}',
+      });
     lines.push(line);
   }
   // step 3: is this install counted? a node starts in dry run and sends
@@ -97,7 +150,7 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
     <>
       {' '}
       <a href={browserHref(nodeUrl)} target="_blank" rel="noopener noreferrer">
-        Open MetaSync
+        {i18nT('settings.connections.metasync.openMetaSync', { defaultValue: 'Open MetaSync' })}
       </a>
     </>
   ) : null;
@@ -106,18 +159,30 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
     lines.push(
       u && u.week ? (
         <>
-          Step 3: dry run is on. Your report for {u.week} is ready ({text(u.signal_count)} anonymous
-          album signals) and nothing was sent, so this install isn't counted yet. Check it and press
-          Start sending in MetaSync.{open}
+          {i18nT('settings.connections.metasync.dryRunReady', {
+            week: u.week,
+            signals: text(u.signal_count),
+            defaultValue:
+              "Step 3: dry run is on. Your report for {{week}} is ready ({{signals}} anonymous album signals) and nothing was sent, so this install isn't counted yet. Check it and press Start sending in MetaSync.",
+          })}
+          {open}
         </>
       ) : (
         <>
-          Step 3: dry run is on, so MetaSync builds your weekly report but sends nothing yet.{open}
+          {i18nT('settings.connections.metasync.dryRunOn', {
+            defaultValue:
+              'Step 3: dry run is on, so MetaSync builds your weekly report but sends nothing yet.',
+          })}
+          {open}
         </>
       ),
     );
   } else if (s.dry_run === false && pools.length) {
-    lines.push('Step 3: sending. One anonymous report a week, nothing else.');
+    lines.push(
+      i18nT('settings.connections.metasync.sendingOn', {
+        defaultValue: 'Step 3: sending. One anonymous report a week, nothing else.',
+      }),
+    );
   }
   const net = s.network as
     | { installs?: number; publish_threshold?: number; week?: string }
@@ -125,15 +190,33 @@ function statusLines(s: Answer, nodeUrl: string): ReactNode[] {
   if (net && Number.isInteger(net.installs) && Number.isInteger(net.publish_threshold)) {
     const installs = net.installs as number;
     const threshold = net.publish_threshold as number;
-    lines.push(
-      `The network: ${installs} install${installs === 1 ? '' : 's'} reported ${net.week || 'last week'}. ` +
-        (installs < threshold
-          ? `Charts from the network start at ${threshold} installs per album; until then they fill from ListenBrainz.`
-          : `An album charts once ${threshold} installs report it in a week.`),
-    );
+    const week =
+      net.week || i18nT('settings.connections.metasync.lastWeek', { defaultValue: 'last week' });
+    const reported = i18nT('settings.connections.metasync.networkInstalls', {
+      count: installs,
+      week,
+      defaultValue_one: 'The network: {{count}} install reported {{week}}.',
+      defaultValue_other: 'The network: {{count}} installs reported {{week}}.',
+    });
+    const charts =
+      installs < threshold
+        ? i18nT('settings.connections.metasync.chartsStart', {
+            count: threshold,
+            defaultValue:
+              'Charts from the network start at {{count}} installs per album; until then they fill from ListenBrainz.',
+          })
+        : i18nT('settings.connections.metasync.chartsThreshold', {
+            count: threshold,
+            defaultValue: 'An album charts once {{count}} installs report it in a week.',
+          });
+    lines.push(`${reported} ${charts}`);
   }
   if (s.pairing_status === 'pending')
-    lines.push('A pairing request is waiting for approval in the MetaSync dashboard.');
+    lines.push(
+      i18nT('settings.connections.metasync.pairingPending', {
+        defaultValue: 'A pairing request is waiting for approval in the MetaSync dashboard.',
+      }),
+    );
   return lines;
 }
 
@@ -158,30 +241,98 @@ const hearSize = (bytes: number) => {
 
 /** where the fingerprints stand, in a sentence or two */
 export function hearLines(hear: HearView | null): string[] {
-  if (!hear) return ['Checking with MetaSync.'];
-  if (!hear.node_configured) return ['Connect MetaSync first, it keeps the fingerprints.'];
+  if (!hear)
+    return [
+      i18nT('settings.connections.metasync.hearChecking', {
+        defaultValue: 'Checking with MetaSync.',
+      }),
+    ];
+  if (!hear.node_configured)
+    return [
+      i18nT('settings.connections.metasync.hearConnectFirst', {
+        defaultValue: 'Connect MetaSync first, it keeps the fingerprints.',
+      }),
+    ];
   const lines: string[] = [];
   const songs = hear.library_tracks;
   const all =
     songs != null && hear.estimated_bytes != null
-      ? `${songs.toLocaleString()} songs need about ${hearSize(hear.estimated_bytes)}`
+      ? i18nT('settings.connections.metasync.hearSongsNeed', {
+          count: songs,
+          formatted: songs.toLocaleString(),
+          size: hearSize(hear.estimated_bytes),
+          defaultValue: '{{formatted}} songs need about {{size}}',
+        })
       : '';
   if (hear.node_error === 'too_old')
-    lines.push('Your MetaSync needs an update before it can do this.');
-  else if (hear.node_error) lines.push("MetaSync isn't answering right now.");
+    lines.push(
+      i18nT('settings.connections.metasync.hearNodeTooOld', {
+        defaultValue: 'Your MetaSync needs an update before it can do this.',
+      }),
+    );
+  else if (hear.node_error)
+    lines.push(
+      i18nT('settings.connections.metasync.hearNotAnswering', {
+        defaultValue: "MetaSync isn't answering right now.",
+      }),
+    );
   else if (hear.node_status?.tracks) {
     const { tracks, bytes_used, data_dir } = hear.node_status;
-    lines.push(
-      `${tracks.toLocaleString()} songs are in${bytes_used == null ? '' : `, ${hearSize(bytes_used)}`}${
-        data_dir ? ` in ${data_dir}` : ''
-      }.`,
-    );
+    const formatted = tracks.toLocaleString();
+    const size = bytes_used == null ? '' : hearSize(bytes_used);
+    const dir = data_dir || '';
+    if (size && dir)
+      lines.push(
+        i18nT('settings.connections.metasync.hearSongsSizeDir', {
+          count: tracks,
+          formatted,
+          size,
+          dir,
+          defaultValue: '{{formatted}} songs are in, {{size}} in {{dir}}.',
+        }),
+      );
+    else if (size)
+      lines.push(
+        i18nT('settings.connections.metasync.hearSongsSize', {
+          count: tracks,
+          formatted,
+          size,
+          defaultValue: '{{formatted}} songs are in, {{size}}.',
+        }),
+      );
+    else if (dir)
+      lines.push(
+        i18nT('settings.connections.metasync.hearSongsDir', {
+          count: tracks,
+          formatted,
+          dir,
+          defaultValue: '{{formatted}} songs are in in {{dir}}.',
+        }),
+      );
+    else
+      lines.push(
+        i18nT('settings.connections.metasync.hearSongsPlain', {
+          count: tracks,
+          formatted,
+          defaultValue: '{{formatted}} songs are in.',
+        }),
+      );
   }
   if (hear.asks_first && all)
     lines.push(
-      `Your library is a big one: ${all} on MetaSync's computer, and days to work out. It starts when you switch it on.`,
+      i18nT('settings.connections.metasync.hearBigLibrary', {
+        all,
+        defaultValue:
+          "Your library is a big one: {{all}} on MetaSync's computer, and days to work out. It starts when you switch it on.",
+      }),
     );
-  else if (all) lines.push(`All ${all} on MetaSync's computer.`);
+  else if (all)
+    lines.push(
+      i18nT('settings.connections.metasync.hearAll', {
+        all,
+        defaultValue: "All {{all}} on MetaSync's computer.",
+      }),
+    );
   return lines;
 }
 
@@ -190,15 +341,18 @@ export function hearLines(hear: HearView | null): string[] {
 export const detectTried = { done: false };
 
 export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
+  const { t } = useTranslation();
   const [nodeUrl, setNodeUrl] = useState('');
   const [poolUrl, setPoolUrl] = useState('');
   const [poolKey, setPoolKey] = useState('');
   const [localKey, setLocalKey] = useState('');
   const [poolKeySet, setPoolKeySet] = useState(false);
-  const [connected, setConnected] = useState('Not connected');
+  const [connected, setConnected] = useState<{ on: boolean; id: string }>({ on: false, id: '' });
   const [pair, setPair] = useState<{ code: string; fingerprint: string } | null>(null);
   const [hear, setHear] = useState<HearView | null>(null);
-  const [status, setStatus] = useState('Loading...');
+  const [status, setStatus] = useState(() =>
+    t('settings.connections.metasync.loading', { defaultValue: 'Loading...' }),
+  );
   const [statusTone, setStatusTone] = useState<'idle' | 'ok' | 'warn'>('idle');
   const [detail, setDetail] = useState<ReactNode[]>([]);
   const nodeField = useRef<HTMLInputElement>(null);
@@ -226,21 +380,38 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     try {
       const data = await msApi('GET', '/status');
       if (!data || data.success !== true) {
-        setStatus(text(data?.error) || 'MetaSync status unavailable');
+        setStatus(
+          text(data?.error) ||
+            t('settings.connections.metasync.statusUnavailable', {
+              defaultValue: 'MetaSync status unavailable',
+            }),
+        );
         setStatusTone('warn');
         setDetail([]);
         return;
       }
       const s = (data.status || {}) as Answer;
       setStatus(
-        `Step 1: connected to MetaSync ${text(s.version)}, which ${
-          s.soulsync_connected ? 'is reading this SoulSync' : 'is not reading this SoulSync yet'
-        }`,
+        s.soulsync_connected
+          ? t('settings.connections.metasync.step1Connected', {
+              version: text(s.version),
+              defaultValue:
+                'Step 1: connected to MetaSync {{version}}, which is reading this SoulSync',
+            })
+          : t('settings.connections.metasync.step1Pending', {
+              version: text(s.version),
+              defaultValue:
+                'Step 1: connected to MetaSync {{version}}, which is not reading this SoulSync yet',
+            }),
       );
       setStatusTone(s.soulsync_connected ? 'ok' : 'warn');
       setDetail(statusLines(s, nodeNow.current.trim()));
     } catch {
-      setStatus('MetaSync status unavailable');
+      setStatus(
+        t('settings.connections.metasync.statusUnavailable', {
+          defaultValue: 'MetaSync status unavailable',
+        }),
+      );
       setStatusTone('warn');
       setDetail([]);
     }
@@ -250,7 +421,11 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     try {
       const data = await msApi('GET', '');
       if (!data || data.success !== true) {
-        setStatus('Could not load MetaSync settings');
+        setStatus(
+          t('settings.connections.metasync.loadFailed', {
+            defaultValue: 'Could not load MetaSync settings',
+          }),
+        );
         setStatusTone('warn');
         return;
       }
@@ -263,8 +438,8 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
       setPoolKeySet(!!data.pool_key_set);
       setConnected(
         data.local_key_set
-          ? `Connected${data.node_fingerprint ? `, MetaSync ID ${text(data.node_fingerprint)}` : ''}`
-          : 'Not connected',
+          ? { on: true, id: data.node_fingerprint ? text(data.node_fingerprint) : '' }
+          : { on: false, id: '' },
       );
       await refreshStatus();
       // auto-detect once a page load, only while there is nothing to lose
@@ -272,13 +447,23 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
         detectTried.done = true;
         const found = await detect();
         if (found) {
-          setStatus(`Found MetaSync on this machine at ${found}. Press Connect to pair with it.`);
+          setStatus(
+            t('settings.connections.metasync.foundNode', {
+              url: found,
+              defaultValue:
+                'Found MetaSync on this machine at {{url}}. Press Connect to pair with it.',
+            }),
+          );
           setStatusTone('idle');
         }
       }
     } catch (error) {
       console.error('metasync settings load failed', error);
-      setStatus('Could not load MetaSync settings');
+      setStatus(
+        t('settings.connections.metasync.loadFailed', {
+          defaultValue: 'Could not load MetaSync settings',
+        }),
+      );
       setStatusTone('warn');
     }
   }
@@ -297,13 +482,25 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
       const data = await msApi('PUT', '/hear', body);
       if (data?.success) {
         setHear(data as unknown as HearView);
-        toast('Saved', 'success');
+        toast(t('settings.connections.metasync.saved', { defaultValue: 'Saved' }), 'success');
       } else {
-        toast(text(data?.error) || "Couldn't save that", 'error');
+        toast(
+          text(data?.error) ||
+            t('settings.connections.metasync.saveThatFailed', {
+              defaultValue: "Couldn't save that",
+            }),
+          'error',
+        );
         void loadHear();
       }
     } catch (error) {
-      toast(`Couldn't save that: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.saveThatFailedWith', {
+          error: errText(error),
+          defaultValue: "Couldn't save that: {{error}}",
+        }),
+        'error',
+      );
       void loadHear();
     }
   }
@@ -322,15 +519,32 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     try {
       const data = await msApi('PUT', '/settings', body);
       if (data.success) {
-        toast('MetaSync settings saved', 'success');
+        toast(
+          t('settings.connections.metasync.settingsSaved', {
+            defaultValue: 'MetaSync settings saved',
+          }),
+          'success',
+        );
         setPoolKey('');
         setLocalKey('');
         void load();
       } else {
-        toast(text(data.error) || 'Could not save MetaSync settings', 'error');
+        toast(
+          text(data.error) ||
+            t('settings.connections.metasync.saveSettingsFailed', {
+              defaultValue: 'Could not save MetaSync settings',
+            }),
+          'error',
+        );
       }
     } catch (error) {
-      toast(`Could not save MetaSync settings: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.saveSettingsFailedWith', {
+          error: errText(error),
+          defaultValue: 'Could not save MetaSync settings: {{error}}',
+        }),
+        'error',
+      );
     }
   }
 
@@ -339,19 +553,41 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     let url = nodeUrl.trim();
     if (!url) url = await detect();
     if (!url) {
-      toast('Enter the MetaSync URL first', 'error');
+      toast(
+        t('settings.connections.metasync.enterUrl', {
+          defaultValue: 'Enter the MetaSync URL first',
+        }),
+        'error',
+      );
       return;
     }
     try {
       const data = await msApi('POST', '/pair/request', { node_url: url });
       if (!data.success) {
-        toast(text(data.error) || 'Pairing request failed', 'error');
+        toast(
+          text(data.error) ||
+            t('settings.connections.metasync.pairFailed', {
+              defaultValue: 'Pairing request failed',
+            }),
+          'error',
+        );
         return;
       }
       setPair({ code: text(data.pairing_code), fingerprint: text(data.node_fingerprint) });
-      toast('Approve the pairing in the MetaSync dashboard', 'success');
+      toast(
+        t('settings.connections.metasync.approvePairing', {
+          defaultValue: 'Approve the pairing in the MetaSync dashboard',
+        }),
+        'success',
+      );
     } catch (error) {
-      toast(`Pairing request failed: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.pairFailedWith', {
+          error: errText(error),
+          defaultValue: 'Pairing request failed: {{error}}',
+        }),
+        'error',
+      );
     }
   }
 
@@ -359,14 +595,31 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     try {
       const data = await msApi('POST', '/pair/claim');
       if (data.success) {
-        toast('MetaSync connected', 'success');
+        toast(
+          t('settings.connections.metasync.metaSyncConnected', {
+            defaultValue: 'MetaSync connected',
+          }),
+          'success',
+        );
         setPair(null);
         void load();
       } else {
-        toast(text(data.error) || 'Could not finish connecting', 'error');
+        toast(
+          text(data.error) ||
+            t('settings.connections.metasync.connectFinishFailed', {
+              defaultValue: 'Could not finish connecting',
+            }),
+          'error',
+        );
       }
     } catch (error) {
-      toast(`Could not finish connecting: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.connectFinishFailedWith', {
+          error: errText(error),
+          defaultValue: 'Could not finish connecting: {{error}}',
+        }),
+        'error',
+      );
     }
   }
 
@@ -377,32 +630,68 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
     try {
       const data = await msApi('POST', '/handoff', body);
       if (!data.success) {
-        toast(text(data.error) || 'Handoff failed', 'error');
+        toast(
+          text(data.error) ||
+            t('settings.connections.metasync.handoffFailed', { defaultValue: 'Handoff failed' }),
+          'error',
+        );
         return;
       }
       if (data.exchange_status === 'bound')
-        toast('Pool key handed over. MetaSync is bound to the pool', 'success');
-      else if (data.exchange_status === 'binding_pending')
-        toast('Pool key handed over, waiting for approval in the portal', 'warning');
-      else if (data.exchange_status === 'error')
         toast(
-          `Pool key handed over, but the pool exchange failed: ${text(data.exchange_error) || 'unknown error'}`,
+          t('settings.connections.metasync.handoffBound', {
+            defaultValue: 'Pool key handed over. MetaSync is bound to the pool',
+          }),
+          'success',
+        );
+      else if (data.exchange_status === 'binding_pending')
+        toast(
+          t('settings.connections.metasync.handoffPending', {
+            defaultValue: 'Pool key handed over, waiting for approval in the portal',
+          }),
+          'warning',
+        );
+      else if (data.exchange_status === 'error') {
+        const reason =
+          text(data.exchange_error) ||
+          t('settings.connections.metasync.unknownError', { defaultValue: 'unknown error' });
+        toast(
+          t('settings.connections.metasync.handoffExchangeFailed', {
+            error: reason,
+            defaultValue: 'Pool key handed over, but the pool exchange failed: {{error}}',
+          }),
           'error',
         );
-      else toast('Pool key handed over to MetaSync', 'success');
+      } else
+        toast(
+          t('settings.connections.metasync.handoffDone', {
+            defaultValue: 'Pool key handed over to MetaSync',
+          }),
+          'success',
+        );
       void load();
     } catch (error) {
-      toast(`Handoff failed: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.handoffFailedWith', {
+          error: errText(error),
+          defaultValue: 'Handoff failed: {{error}}',
+        }),
+        'error',
+      );
     }
   }
 
   async function disconnect() {
     const ok = await shell().showConfirmDialog?.({
-      title: 'Disconnect MetaSync?',
-      message:
-        'The pool key on MetaSync is cleared and the SoulSync key it holds is revoked. Your pool key stays saved here.',
-      confirmText: 'Disconnect',
-      cancelText: 'Cancel',
+      title: t('settings.connections.metasync.disconnectTitle', {
+        defaultValue: 'Disconnect MetaSync?',
+      }),
+      message: t('settings.connections.metasync.disconnectMessage', {
+        defaultValue:
+          'The pool key on MetaSync is cleared and the SoulSync key it holds is revoked. Your pool key stays saved here.',
+      }),
+      confirmText: t('settings.connections.metasync.disconnect', { defaultValue: 'Disconnect' }),
+      cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
       destructive: true,
     });
     if (!ok) return;
@@ -411,52 +700,88 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
       if (data.success) {
         toast(
           data.node_notified
-            ? 'MetaSync disconnected'
-            : 'Disconnected here. MetaSync could not be reached, so clear its pool key from its dashboard too',
+            ? t('settings.connections.metasync.disconnected', {
+                defaultValue: 'MetaSync disconnected',
+              })
+            : t('settings.connections.metasync.disconnectedOffline', {
+                defaultValue:
+                  'Disconnected here. MetaSync could not be reached, so clear its pool key from its dashboard too',
+              }),
           'success',
         );
         setPair(null);
         void load();
       } else {
-        toast(text(data.error) || 'Disconnect failed', 'error');
+        toast(
+          text(data.error) ||
+            t('settings.connections.metasync.disconnectFailed', {
+              defaultValue: 'Disconnect failed',
+            }),
+          'error',
+        );
       }
     } catch (error) {
-      toast(`Disconnect failed: ${errText(error)}`, 'error');
+      toast(
+        t('settings.connections.metasync.disconnectFailedWith', {
+          error: errText(error),
+          defaultValue: 'Disconnect failed: {{error}}',
+        }),
+        'error',
+      );
     }
   }
 
-  const linked = connected !== 'Not connected';
+  const linked = connected.on;
+  const connectedText = connected.on
+    ? connected.id
+      ? t('settings.connections.metasync.connectedWithId', {
+          id: connected.id,
+          defaultValue: 'Connected, MetaSync ID {{id}}',
+        })
+      : t('settings.connections.metasync.connected', { defaultValue: 'Connected' })
+    : t('settings.connections.metasync.notConnected', { defaultValue: 'Not connected' });
 
   return (
     <div data-metasync="">
       <div className={s.cards}>
         <div className={s.stack}>
           <Note info>
-            MetaSync is a small companion program that runs next to SoulSync and joins pools for
-            you. The first pool is SIN, the signal network. Step 1 connects the two programs on this
-            machine; step 2 joins a pool, and MetaSync does the joining: SoulSync never talks to a
-            pool itself, it only hands MetaSync your pool key. Installing MetaSync joins nothing by
-            itself.
+            {t('settings.connections.metasync.introNote', {
+              defaultValue:
+                'MetaSync is a small companion program that runs next to SoulSync and joins pools for you. The first pool is SIN, the signal network. Step 1 connects the two programs on this machine; step 2 joins a pool, and MetaSync does the joining: SoulSync never talks to a pool itself, it only hands MetaSync your pool key. Installing MetaSync joins nothing by itself.',
+            })}
           </Note>
         </div>
 
         <Card
-          title="Step 1: connect SoulSync and MetaSync"
-          hint="On this machine. Nothing is shared yet."
+          title={t('settings.connections.metasync.step1Title', {
+            defaultValue: 'Step 1: connect SoulSync and MetaSync',
+          })}
+          hint={t('settings.connections.metasync.step1Hint', {
+            defaultValue: 'On this machine. Nothing is shared yet.',
+          })}
           actions={
             <Btn kind={linked ? undefined : 'primary'} onClick={() => void pairRequest()}>
-              Connect
+              {t('settings.connections.metasync.connect', { defaultValue: 'Connect' })}
             </Btn>
           }
         >
           <Row
             field
-            label="Connection"
-            help="Connect shows a code here and in MetaSync's dashboard. Approve it there and the two programs swap keys on their own."
-            more="MetaSync gets a key to read this SoulSync, SoulSync gets a key to talk to MetaSync. You never type or see either key."
+            label={t('settings.connections.metasync.connectionLabel', {
+              defaultValue: 'Connection',
+            })}
+            help={t('settings.connections.metasync.connectionHelp', {
+              defaultValue:
+                "Connect shows a code here and in MetaSync's dashboard. Approve it there and the two programs swap keys on their own.",
+            })}
+            more={t('settings.connections.metasync.connectionMore', {
+              defaultValue:
+                'MetaSync gets a key to read this SoulSync, SoulSync gets a key to talk to MetaSync. You never type or see either key.',
+            })}
           >
             <StatusWords id="metasync-connect-state" tone={linked ? 'ok' : 'idle'}>
-              {connected}
+              {connectedText}
             </StatusWords>
           </Row>
           <div
@@ -468,25 +793,38 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
               info
               action={
                 <Btn kind="primary" onClick={() => void pairClaim()}>
-                  I approved it, finish connecting
+                  {t('settings.connections.metasync.pairApproved', {
+                    defaultValue: 'I approved it, finish connecting',
+                  })}
                 </Btn>
               }
             >
-              MetaSync is showing a pairing request. Code{' '}
+              {t('settings.connections.metasync.pairNoteLead', {
+                defaultValue: 'MetaSync is showing a pairing request. Code',
+              })}{' '}
               <strong id="metasync-pair-code" className={s.keyName}>
                 {pair?.code || ''}
               </strong>
-              , MetaSync&apos;s ID{' '}
-              <code id="metasync-pair-fingerprint">{pair?.fingerprint || ''}</code>. Check both
-              match its dashboard and approve it there, then finish here. Codes last 10 minutes, and
-              the code on its own connects nothing.
+              {t('settings.connections.metasync.pairNoteMid', {
+                defaultValue: ", MetaSync's ID",
+              })}{' '}
+              <code id="metasync-pair-fingerprint">{pair?.fingerprint || ''}</code>
+              {t('settings.connections.metasync.pairNoteTail', {
+                defaultValue:
+                  '. Check both match its dashboard and approve it there, then finish here. Codes last 10 minutes, and the code on its own connects nothing.',
+              })}
             </Note>
           </div>
           <Row
             field
-            label="MetaSync URL"
+            label={t('settings.connections.metasync.nodeUrlLabel', {
+              defaultValue: 'MetaSync URL',
+            })}
             htmlFor="metasync-node-url"
-            help="Where the MetaSync program answers. On this same machine SoulSync finds it on its own (port 8790): type an address only if MetaSync lives somewhere else."
+            help={t('settings.connections.metasync.nodeUrlHelp', {
+              defaultValue:
+                'Where the MetaSync program answers. On this same machine SoulSync finds it on its own (port 8790): type an address only if MetaSync lives somewhere else.',
+            })}
           >
             <TextField
               wide
@@ -498,19 +836,33 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
               onChange={(event) => setNodeUrl(event.target.value)}
             />
           </Row>
-          <More label="Connect with a key instead" names="paste a local API key">
+          <More
+            label={t('settings.connections.metasync.moreManual', {
+              defaultValue: 'Connect with a key instead',
+            })}
+            names={t('settings.connections.metasync.moreManualNames', {
+              defaultValue: 'paste a local API key',
+            })}
+          >
             <Row
               field
-              label="MetaSync local API key"
+              label={t('settings.connections.metasync.localKeyLabel', {
+                defaultValue: 'MetaSync local API key',
+              })}
               htmlFor="metasync-local-key"
-              help="Pairing does this for you. The manual way: create a local API key in MetaSync's dashboard, paste it here, then Save below."
+              help={t('settings.connections.metasync.localKeyHelp', {
+                defaultValue:
+                  "Pairing does this for you. The manual way: create a local API key in MetaSync's dashboard, paste it here, then Save below.",
+              })}
             >
               <TextField
                 wide
                 mono
                 type="password"
                 id="metasync-local-key"
-                placeholder="Paste to connect manually"
+                placeholder={t('settings.connections.metasync.localKeyPlaceholder', {
+                  defaultValue: 'Paste to connect manually',
+                })}
                 autoComplete="off"
                 value={localKey}
                 onChange={(event) => setLocalKey(event.target.value)}
@@ -520,35 +872,60 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
         </Card>
 
         <Card
-          title="Step 2: join a pool"
-          hint="Optional. MetaSync joins and does all the talking."
+          title={t('settings.connections.metasync.step2Title', {
+            defaultValue: 'Step 2: join a pool',
+          })}
+          hint={t('settings.connections.metasync.step2Hint', {
+            defaultValue: 'Optional. MetaSync joins and does all the talking.',
+          })}
           actions={
             <Btn kind={linked ? 'primary' : undefined} onClick={() => void handoff()}>
-              Send pool key to MetaSync
+              {t('settings.connections.metasync.sendPoolKey', {
+                defaultValue: 'Send pool key to MetaSync',
+              })}
             </Btn>
           }
         >
           <Row
-            label="What a pool is"
-            help="SIN, the SoulSync Intelligence Network, collects anonymous taste signals from SoulSync installs and turns them into shared playlists like Trending and Most Wanted."
+            label={t('settings.connections.metasync.whatPoolLabel', {
+              defaultValue: 'What a pool is',
+            })}
+            help={t('settings.connections.metasync.whatPoolHelp', {
+              defaultValue:
+                'SIN, the SoulSync Intelligence Network, collects anonymous taste signals from SoulSync installs and turns them into shared playlists like Trending and Most Wanted.',
+            })}
             more={
               <>
-                Bulk counts of what people watchlist and wishlist, never your personal data.
-                MetaSync swaps your key for short-lived access tokens, so the key itself stays
-                between you and MetaSync. Nothing is joined until you send the key. No key yet?{' '}
+                {t('settings.connections.metasync.poolMoreLead', {
+                  defaultValue:
+                    'Bulk counts of what people watchlist and wishlist, never your personal data. MetaSync swaps your key for short-lived access tokens, so the key itself stays between you and MetaSync. Nothing is joined until you send the key. No key yet?',
+                })}{' '}
                 <a href="https://metasync.ssync.net" target="_blank" rel="noopener">
-                  Get one at the SIN front desk
+                  {t('settings.connections.metasync.sinFrontDesk', {
+                    defaultValue: 'Get one at the SIN front desk',
+                  })}
                 </a>
-                : sign in there, create a key, then put it below.
+                {t('settings.connections.metasync.poolMoreTail', {
+                  defaultValue: ': sign in there, create a key, then put it below.',
+                })}
               </>
             }
           />
-          <Row field label="Pool URL" htmlFor="metasync-pool-url" help="From your pool account.">
+          <Row
+            field
+            label={t('settings.connections.metasync.poolUrlLabel', { defaultValue: 'Pool URL' })}
+            htmlFor="metasync-pool-url"
+            help={t('settings.connections.metasync.poolUrlHelp', {
+              defaultValue: 'From your pool account.',
+            })}
+          >
             <TextField
               wide
               mono
               id="metasync-pool-url"
-              placeholder="Pool URL from your pool account"
+              placeholder={t('settings.connections.metasync.poolUrlPlaceholder', {
+                defaultValue: 'Pool URL from your pool account',
+              })}
               ref={poolField}
               value={poolUrl}
               onChange={(event) => setPoolUrl(event.target.value)}
@@ -556,9 +933,12 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
           </Row>
           <Row
             field
-            label="Pool key"
+            label={t('settings.connections.metasync.poolKeyLabel', { defaultValue: 'Pool key' })}
             htmlFor="metasync-pool-key"
-            help="Your own key for the pool. SoulSync keeps it only to hand it to MetaSync when you press Send, and never uses it itself."
+            help={t('settings.connections.metasync.poolKeyHelp', {
+              defaultValue:
+                'Your own key for the pool. SoulSync keeps it only to hand it to MetaSync when you press Send, and never uses it itself.',
+            })}
           >
             <TextField
               wide
@@ -567,26 +947,41 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
               id="metasync-pool-key"
               autoComplete="off"
               placeholder={
-                poolKeySet ? 'Saved, type a new key only to replace it' : 'Your pool account key'
+                poolKeySet
+                  ? t('settings.connections.metasync.poolKeyPlaceholderSaved', {
+                      defaultValue: 'Saved, type a new key only to replace it',
+                    })
+                  : t('settings.connections.metasync.poolKeyPlaceholder', {
+                      defaultValue: 'Your pool account key',
+                    })
               }
               value={poolKey}
               onChange={(event) => setPoolKey(event.target.value)}
             />
           </Row>
           <Row
-            label="Keep these for later"
-            help="Save stores the URLs and keys you typed without sending anything. Send pool key is what joins the pool."
+            label={t('settings.connections.metasync.keepLabel', {
+              defaultValue: 'Keep these for later',
+            })}
+            help={t('settings.connections.metasync.keepHelp', {
+              defaultValue:
+                'Save stores the URLs and keys you typed without sending anything. Send pool key is what joins the pool.',
+            })}
           >
-            <Btn onClick={() => void save()}>Save</Btn>
+            <Btn onClick={() => void save()}>
+              {t('common.action.save', { defaultValue: 'Save' })}
+            </Btn>
           </Row>
         </Card>
 
         <Card
-          title="Status"
-          hint="What MetaSync says now"
+          title={t('settings.connections.metasync.statusTitle', { defaultValue: 'Status' })}
+          hint={t('settings.connections.metasync.statusHint', {
+            defaultValue: 'What MetaSync says now',
+          })}
           actions={
             <Btn icon="refresh" onClick={() => void refreshStatus()}>
-              Refresh status
+              {t('settings.connections.metasync.refreshStatus', { defaultValue: 'Refresh status' })}
             </Btn>
           }
         >
@@ -605,11 +1000,21 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
           </Row>
         </Card>
 
-        <Card title="Hear" hint="Hold your phone up to a song and your own library says what it is">
+        <Card
+          title={t('settings.connections.metasync.hearTitle', { defaultValue: 'Hear' })}
+          hint={t('settings.connections.metasync.hearHint', {
+            defaultValue: 'Hold your phone up to a song and your own library says what it is',
+          })}
+        >
           <Row
-            label="Fingerprint my library"
+            label={t('settings.connections.metasync.fingerprintLabel', {
+              defaultValue: 'Fingerprint my library',
+            })}
             htmlFor="hear-compute"
-            help="Every song gets a small fingerprint, in the background, so it can be recognised by its sound. MetaSync keeps them. It makes room for whoever is playing something."
+            help={t('settings.connections.metasync.fingerprintHelp', {
+              defaultValue:
+                'Every song gets a small fingerprint, in the background, so it can be recognised by its sound. MetaSync keeps them. It makes room for whoever is playing something.',
+            })}
           >
             <Switch
               id="hear-compute"
@@ -618,13 +1023,21 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
               onChange={(event) => void saveHear({ compute_enabled: event.target.checked })}
             />
           </Row>
-          <Row label="So far" stack>
+          <Row
+            label={t('settings.connections.metasync.soFarLabel', { defaultValue: 'So far' })}
+            stack
+          >
             <FieldNote>{hearLines(hear).join(' ')}</FieldNote>
           </Row>
           <Row
-            label="Ask other servers too"
+            label={t('settings.connections.metasync.askServersLabel', {
+              defaultValue: 'Ask other servers too',
+            })}
             htmlFor="hear-network-ask"
-            help="For a song you don't have, the other SoulSyncs on the network are asked. They get the fingerprint of a few seconds, never the sound, and see that somebody is hearing that song now."
+            help={t('settings.connections.metasync.askServersHelp', {
+              defaultValue:
+                "For a song you don't have, the other SoulSyncs on the network are asked. They get the fingerprint of a few seconds, never the sound, and see that somebody is hearing that song now.",
+            })}
           >
             <Switch
               id="hear-network-ask"
@@ -634,9 +1047,14 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
             />
           </Row>
           <Row
-            label="Answer other servers"
+            label={t('settings.connections.metasync.answerServersLabel', {
+              defaultValue: 'Answer other servers',
+            })}
             htmlFor="hear-answering"
-            help="When somebody else asks and the song is in your library, MetaSync tells them its name. They can tell that a server here has it."
+            help={t('settings.connections.metasync.answerServersHelp', {
+              defaultValue:
+                'When somebody else asks and the song is in your library, MetaSync tells them its name. They can tell that a server here has it.',
+            })}
           >
             <Switch
               id="hear-answering"
@@ -647,11 +1065,19 @@ export function MetaSyncSection({ opened }: Pick<SettingsTabProps, 'opened'>) {
           </Row>
         </Card>
 
-        <Card title="Danger zone" danger>
+        <Card
+          title={t('settings.connections.metasync.dangerZone', { defaultValue: 'Danger zone' })}
+          danger
+        >
           <DangerRow
-            label="Disconnect MetaSync"
-            help="Undoes step 1 and step 2: MetaSync leaves the pool, the key it reads this SoulSync with is revoked, and SoulSync forgets MetaSync's key. Your pool key stays saved above."
-            action="Disconnect"
+            label={t('settings.connections.metasync.disconnectLabel', {
+              defaultValue: 'Disconnect MetaSync',
+            })}
+            help={t('settings.connections.metasync.disconnectHelp', {
+              defaultValue:
+                "Undoes step 1 and step 2: MetaSync leaves the pool, the key it reads this SoulSync with is revoked, and SoulSync forgets MetaSync's key. Your pool key stays saved above.",
+            })}
+            action={t('settings.connections.metasync.disconnect', { defaultValue: 'Disconnect' })}
             onAction={() => void disconnect()}
           />
         </Card>

@@ -7,6 +7,8 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../../settings-store';
 
 import { Card, CheckChips, NumberField, Row, SectionLabel, Select, Switch } from '../../ui';
@@ -23,9 +25,22 @@ export const AB_FORMATS: Array<[string, string]> = [
   ['ogg', 'OGG'],
   ['flac', 'FLAC'],
 ];
+/** a layout option whose shown name resolves in the current language when read */
+function layoutOption(value: string, key: string, english: string): [string, string] {
+  const tuple: [string, string] = [value, english];
+  Object.defineProperty(tuple, 1, {
+    get: () => i18nT(key, { defaultValue: english }),
+    enumerable: true,
+  });
+  return tuple;
+}
 export const AB_LAYOUTS: Array<[string, string]> = [
-  ['single', 'Single file (whole book)'],
-  ['multiple', 'Multiple files (chapters or parts)'],
+  layoutOption('single', 'settings.quality.audiobooks.layoutSingle', 'Single file (whole book)'),
+  layoutOption(
+    'multiple',
+    'settings.quality.audiobooks.layoutMultiple',
+    'Multiple files (chapters or parts)',
+  ),
 ];
 
 /** the format and layout switches as loadSettingsData set them: an empty
@@ -42,6 +57,7 @@ export function qualitySwitches(quality: Section) {
 }
 
 export function AudiobookQualityView({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const loads = useSyncExternalStore(store.subscribe, () => store.getState().loads);
   const ab = (settings.audiobooks || {}) as Section;
@@ -84,20 +100,35 @@ export function AudiobookQualityView({ store }: { store: SettingsStore }) {
   return (
     <div data-audiobook-quality="">
       <SectionLabel
-        title="Formats"
-        hint="One profile for every audiobook. The per-author card on Library holds what differs by author."
+        title={t('settings.quality.audiobooks.sectionFormats', { defaultValue: 'Formats' })}
+        hint={t('settings.quality.audiobooks.formatsHint', {
+          defaultValue:
+            'One profile for every audiobook. The per-author card on Library holds what differs by author.',
+        })}
       />
       <Card id="audiobook-quality-card">
         <Row
-          label="Preferred format"
+          label={t('settings.quality.audiobooks.labelPreferredFormat', {
+            defaultValue: 'Preferred format',
+          })}
           htmlFor="audiobook-format-first"
           field
-          help="Ranked first when several releases are otherwise equal; the rest keep their usual order behind it."
+          help={t('settings.quality.audiobooks.helpPreferredFormat', {
+            defaultValue:
+              'Ranked first when several releases are otherwise equal; the rest keep their usual order behind it.',
+          })}
           more={
             <>
-              <strong>M4B</strong> is the only format built for audiobooks: chapters, bookmarks, and
-              one file instead of ninety. Pick <strong>MP3</strong> if your player cannot read M4B.
-              Format never outweighs having the right book and the right narrator.
+              <strong>M4B</strong>
+              {t('settings.quality.audiobooks.morePreferredLead', {
+                defaultValue:
+                  ' is the only format built for audiobooks: chapters, bookmarks, and one file instead of ninety. Pick ',
+              })}
+              <strong>MP3</strong>
+              {t('settings.quality.audiobooks.morePreferredTail', {
+                defaultValue:
+                  ' if your player cannot read M4B. Format never outweighs having the right book and the right narrator.',
+              })}
             </>
           }
         >
@@ -114,33 +145,55 @@ export function AudiobookQualityView({ store }: { store: SettingsStore }) {
             }}
             options={AB_FORMATS.map(([v, label]) => ({
               value: v,
-              label: v === 'm4b' ? 'M4B (recommended)' : label,
+              label:
+                v === 'm4b'
+                  ? t('settings.quality.audiobooks.formatRecommended', {
+                      defaultValue: 'M4B (recommended)',
+                    })
+                  : label,
             }))}
           />
         </Row>
         <Row
-          label="Allowed formats"
+          label={t('settings.quality.audiobooks.labelAllowedFormats', {
+            defaultValue: 'Allowed formats',
+          })}
           stack
-          help="A format switched off is never shown or downloaded."
-          more="Preferred format only ranks, so with M4B preferred an MP3 is still grabbed when no M4B turns up; switch MP3 off here to wait for an M4B instead. A release whose format cannot be told from its title is still allowed. Switching every format off is the same as allowing them all."
+          help={t('settings.quality.audiobooks.helpAllowedFormats', {
+            defaultValue: 'A format switched off is never shown or downloaded.',
+          })}
+          more={t('settings.quality.audiobooks.moreAllowedFormats', {
+            defaultValue:
+              'Preferred format only ranks, so with M4B preferred an MP3 is still grabbed when no M4B turns up; switch MP3 off here to wait for an M4B instead. A release whose format cannot be told from its title is still allowed. Switching every format off is the same as allowing them all.',
+          })}
         >
           <CheckChips
             id="audiobook-allowed-formats"
-            label="Allowed formats"
+            label={t('settings.quality.audiobooks.labelAllowedFormats', {
+              defaultValue: 'Allowed formats',
+            })}
             options={AB_FORMATS.map(([v, label]) => ({ value: v, label }))}
             value={loads ? switches.formats : []}
             onToggle={toggleFormat}
           />
         </Row>
         <Row
-          label="File layout"
+          label={t('settings.quality.audiobooks.labelFileLayout', { defaultValue: 'File layout' })}
           stack
-          help="Whether a book should arrive as one file or as several smaller files, usually one per chapter."
-          more="Switch one off and releases laid out that way are skipped; leave both on (or both off) for either. Only Soulseek says how many files a release has before it is downloaded; torrents and usenet do not, so they are always allowed."
+          help={t('settings.quality.audiobooks.helpFileLayout', {
+            defaultValue:
+              'Whether a book should arrive as one file or as several smaller files, usually one per chapter.',
+          })}
+          more={t('settings.quality.audiobooks.moreFileLayout', {
+            defaultValue:
+              'Switch one off and releases laid out that way are skipped; leave both on (or both off) for either. Only Soulseek says how many files a release has before it is downloaded; torrents and usenet do not, so they are always allowed.',
+          })}
         >
           <CheckChips
             id="audiobook-file-layout"
-            label="File layout"
+            label={t('settings.quality.audiobooks.labelFileLayout', {
+              defaultValue: 'File layout',
+            })}
             options={AB_LAYOUTS.map(([v, label]) => ({ value: v, label }))}
             value={loads ? switches.layouts : []}
             onToggle={toggleLayout}
@@ -148,14 +201,25 @@ export function AudiobookQualityView({ store }: { store: SettingsStore }) {
         </Row>
       </Card>
 
-      <SectionLabel title="Bitrate" hint="0 means no opinion" />
+      <SectionLabel
+        title={t('settings.quality.audiobooks.sectionBitrate', { defaultValue: 'Bitrate' })}
+        hint={t('settings.quality.audiobooks.bitrateHint', { defaultValue: '0 means no opinion' })}
+      />
       <Card>
         <Row
-          label="Reject below"
+          label={t('settings.quality.audiobooks.labelRejectBelow', {
+            defaultValue: 'Reject below',
+          })}
           htmlFor="audiobook-min-bitrate"
           field
-          help="Hides releases below this bitrate. This is taste, separate from the completeness check on Library."
-          more="That one asks whether a release could be the whole book at all, this one asks whether you want it. Audible's own files are 32 kbps mono and 64 kbps stereo, so 32 is a reasonable floor and anything above 128 is more than speech needs."
+          help={t('settings.quality.audiobooks.helpRejectBelow', {
+            defaultValue:
+              'Hides releases below this bitrate. This is taste, separate from the completeness check on Library.',
+          })}
+          more={t('settings.quality.audiobooks.moreRejectBelow', {
+            defaultValue:
+              "That one asks whether a release could be the whole book at all, this one asks whether you want it. Audible's own files are 32 kbps mono and 64 kbps stereo, so 32 is a reasonable floor and anything above 128 is more than speech needs.",
+          })}
         >
           <NumberField
             id="audiobook-min-bitrate"
@@ -169,11 +233,19 @@ export function AudiobookQualityView({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Reject above"
+          label={t('settings.quality.audiobooks.labelRejectAbove', {
+            defaultValue: 'Reject above',
+          })}
           htmlFor="audiobook-max-bitrate"
           field
-          help="Hides releases above this bitrate, for when disk space matters more than headroom."
-          more="Speech gains nothing audible above about 128 kbps, so a 45-hour book at 240 kbps is roughly 4GB for no benefit."
+          help={t('settings.quality.audiobooks.helpRejectAbove', {
+            defaultValue:
+              'Hides releases above this bitrate, for when disk space matters more than headroom.',
+          })}
+          more={t('settings.quality.audiobooks.moreRejectAbove', {
+            defaultValue:
+              'Speech gains nothing audible above about 128 kbps, so a 45-hour book at 240 kbps is roughly 4GB for no benefit.',
+          })}
         >
           <NumberField
             id="audiobook-max-bitrate"
@@ -188,13 +260,23 @@ export function AudiobookQualityView({ store }: { store: SettingsStore }) {
         </Row>
       </Card>
 
-      <SectionLabel title="Productions" />
+      <SectionLabel
+        title={t('settings.quality.audiobooks.sectionProductions', { defaultValue: 'Productions' })}
+      />
       <Card>
         <Row
-          label="Show dramatised adaptations"
+          label={t('settings.quality.audiobooks.labelDramatized', {
+            defaultValue: 'Show dramatised adaptations',
+          })}
           htmlFor="audiobook-allow-dramatized"
-          help="GraphicAudio and similar full-cast productions with music and sound effects."
-          more="They are a different product from the audiobook: different cast, different running time, usually sold in several separately downloaded parts. Left on they are shown but ranked below real readings and clearly labelled; turned off they are hidden entirely."
+          help={t('settings.quality.audiobooks.helpDramatized', {
+            defaultValue:
+              'GraphicAudio and similar full-cast productions with music and sound effects.',
+          })}
+          more={t('settings.quality.audiobooks.moreDramatized', {
+            defaultValue:
+              'They are a different product from the audiobook: different cast, different running time, usually sold in several separately downloaded parts. Left on they are shown but ranked below real readings and clearly labelled; turned off they are hidden entirely.',
+          })}
         >
           <Switch
             id="audiobook-allow-dramatized"

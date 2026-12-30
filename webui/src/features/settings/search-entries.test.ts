@@ -32,6 +32,12 @@ function anchorIn(entry: SettingsEntry, source: string): boolean {
   }
   const h = entry.anchor.heading.replace(/&/g, '&amp;');
   const raw = entry.anchor.heading;
+  // a heading the page translates carries a catalog key; the tab must ask for
+  // that same key, or the Russian landing would look for English text
+  if (!('id' in entry.anchor) && entry.anchor.key) {
+    const key = entry.anchor.key;
+    return source.includes(`'${key}'`) || source.includes(`"${key}"`);
+  }
   return [h, raw].some(
     (t) =>
       source.includes(`title="${t}"`) ||

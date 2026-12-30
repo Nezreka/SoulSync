@@ -11,6 +11,8 @@
  * to /api/settings. The one plain setting here is verify_decode.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 /** lossless formats take bit depth and sample rate, lossy a minimum bitrate */
@@ -23,9 +25,15 @@ export const RT_GROUPS: Record<string, string[]> = {
 };
 
 export const PRESET_LABELS: Record<string, string> = {
-  audiophile: 'Audiophile',
-  balanced: 'Balanced',
-  space_saver: 'Space Saver',
+  get audiophile() {
+    return i18nT('settings.quality.model.presetAudiophile', { defaultValue: 'Audiophile' });
+  },
+  get balanced() {
+    return i18nT('settings.quality.model.presetBalanced', { defaultValue: 'Balanced' });
+  },
+  get space_saver() {
+    return i18nT('settings.quality.model.presetSpaceSaver', { defaultValue: 'Space Saver' });
+  },
 };
 
 export interface RankedTarget {
@@ -339,32 +347,73 @@ export function profileSummary(profile: ProfileRow): string {
   }
   const parts: string[] = [];
   if (targets.length) {
-    const first = targets[0]?.label || 'Top target';
-    parts.push(targets.length === 1 ? first : `${first} +${targets.length - 1} more`);
+    const first =
+      targets[0]?.label ||
+      i18nT('settings.quality.model.summaryTopTarget', { defaultValue: 'Top target' });
+    parts.push(
+      targets.length === 1
+        ? first
+        : i18nT('settings.quality.model.summaryMore', {
+            first,
+            count: targets.length - 1,
+            defaultValue: '{{first}} +{{count}} more',
+          }),
+    );
   } else {
-    parts.push('Accepts anything');
+    parts.push(
+      i18nT('settings.quality.model.summaryAcceptsAnything', { defaultValue: 'Accepts anything' }),
+    );
   }
-  if (profile.acoustid_required) parts.push('strict AcoustID');
-  if (profile.deep_audio_verify) parts.push('deep verify');
-  if (profile.downsample_enabled) parts.push('retain CD-quality (acquisition remembered)');
+  if (profile.acoustid_required)
+    parts.push(
+      i18nT('settings.quality.model.summaryStrictAcoustid', { defaultValue: 'strict AcoustID' }),
+    );
+  if (profile.deep_audio_verify)
+    parts.push(i18nT('settings.quality.model.summaryDeepVerify', { defaultValue: 'deep verify' }));
+  if (profile.downsample_enabled)
+    parts.push(
+      i18nT('settings.quality.model.summaryRetainCd', {
+        defaultValue: 'retain CD-quality (acquisition remembered)',
+      }),
+    );
   if (profile.lossy_copy_enabled) {
     const codec = (profile.lossy_copy_codec || 'mp3').toUpperCase();
     parts.push(
       profile.lossy_copy_delete_original
-        ? `retain ${codec} only (acquisition remembered)`
-        : `lossless + ${codec} companion`,
+        ? i18nT('settings.quality.model.summaryRetainCodecOnly', {
+            codec,
+            defaultValue: 'retain {{codec}} only (acquisition remembered)',
+          })
+        : i18nT('settings.quality.model.summaryLosslessPlusCompanion', {
+            codec,
+            defaultValue: 'lossless + {{codec}} companion',
+          }),
     );
   }
   if (profile.upgrade_policy === 'acceptable') {
-    parts.push('upgrade until any accepted target');
+    parts.push(
+      i18nT('settings.quality.model.summaryUpgradeAnyTarget', {
+        defaultValue: 'upgrade until any accepted target',
+      }),
+    );
   } else if (profile.upgrade_policy === 'until_cutoff' || profile.upgrade_policy === 'until_top') {
     const index = Math.min(
       Math.max(parseInt(String(profile.upgrade_cutoff_index || '0'), 10) || 0, 0),
       Math.max(targets.length - 1, 0),
     );
-    parts.push(`upgrade until ${targets[index]?.label || 'top target'}`);
+    const cutoffTarget =
+      targets[index]?.label ||
+      i18nT('settings.quality.model.summaryTopTargetLower', { defaultValue: 'top target' });
+    parts.push(
+      i18nT('settings.quality.model.summaryUpgradeUntil', {
+        target: cutoffTarget,
+        defaultValue: 'upgrade until {{target}}',
+      }),
+    );
   } else {
-    parts.push('upgrades off');
+    parts.push(
+      i18nT('settings.quality.model.summaryUpgradesOff', { defaultValue: 'upgrades off' }),
+    );
   }
   return parts.join(' · ');
 }

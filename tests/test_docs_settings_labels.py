@@ -227,7 +227,13 @@ def test_settings_pill_present(label: str, slug: str, tab: str):
     """A tab the docs name that is now a pill: still there, under its tab, and
     its old tab key still lands on it."""
     nav = (_ROOT / "webui" / "src" / "features" / "settings" / "nav.ts").read_text(encoding="utf-8")
-    assert f"{{ key: '{slug}', label: '{label}' }}" in nav, f"pill {label!r} missing from nav.ts"
+    at = nav.index(f"key: '{slug}',")
+    end = min(
+        i for i in (nav.find("key: '", at + 1), nav.find("\n    ],", at), len(nav)) if i != -1
+    )
+    pill = nav[at:end]
+    assert "i18nT('settings.page.nav." in pill, f"pill {label!r} lost its catalog lookup"
+    assert f"defaultValue: '{label}'" in pill, f"pill {label!r} missing from nav.ts"
     assert f"{slug}: {{ tab: '{tab}', view: '{slug}' }}," in nav, (
         f"the old tab key {slug!r} no longer opens {label!r}"
     )
