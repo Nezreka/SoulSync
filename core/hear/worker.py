@@ -404,9 +404,9 @@ class HearFingerprintWorker:
         for _ in range(200):
             with self.db._get_connection() as conn:
                 row = self._pick(conn, also_not)
-                ident = track_identity(conn, int(row["track_id"])) if row else None
-            if not row:
-                return None
+                if not row:
+                    return None
+                ident = track_identity(conn, int(row["track_id"]))
             local = (self._resolve or _default_resolve)(row["path"]) if ident["title"] and ident["artist"] else None
             if local:
                 return {"id": int(row["id"]), "track_id": int(row["track_id"]), "local": local}
