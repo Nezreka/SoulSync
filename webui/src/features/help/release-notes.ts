@@ -154,7 +154,7 @@ export const RELEASES: Release[] = [
       'Faster matching: 2,500 Soulseek results are scored in 1.1 seconds instead of 2.1. That part, like waveforms, tempo, key and skip markers, runs natively in Docker and is optional everywhere else (#3057, #3063, #3072).',
       "Faster song analysis: what's next is found in half a second instead of 5 on 350,000 songs, a waveform in half the time with a ninth of the memory, and the first song after an update takes 4 seconds, not 49 (#2936, #3057, #3103).",
       'Faster skip markers, thumbnails and subtitles: shared intros 5 times, credits 7 times, subtitles 4 times, and the video workers find what is next in a tenth of the time (#3072).',
-      'A spare computer can do the heavy work with Processync: song analysis, loudness, intros and credits, and preview thumbnails. Pair it under Settings, Devices, Workers (#3093, #3108).',
+      'A spare computer can do the heavy work with Processync: song analysis, loudness, intros and credits, preview thumbnails and Hear fingerprints. It goes on while somebody streams. Pair it under Settings, Devices, Workers (#3093, #3108).',
       'Less memory: thirteen checks held 6 GB for days on 312,000 songs and read a few thousand at a time now, the Plex poll no longer takes 2 GB every half hour, and song analysis holds 135 MB between songs instead of up to 440 (#2936).',
       'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
       'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',

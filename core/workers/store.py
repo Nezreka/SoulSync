@@ -47,7 +47,10 @@ JOB_ANALYSIS = "analysis"
 JOB_LOUDNESS = "loudness"
 JOB_MARKERS = "markers"
 JOB_THUMBNAILS = "thumbnails"
-JOB_TYPES = (JOB_ANALYSIS, JOB_LOUDNESS, JOB_MARKERS, JOB_THUMBNAILS)
+JOB_HEAR = "hear"
+JOB_TYPES = (JOB_ANALYSIS, JOB_LOUDNESS, JOB_MARKERS, JOB_THUMBNAILS, JOB_HEAR)
+# a second and a half a song: a worker may hold this many of them at once
+HEAR_AT_ONCE = 8
 VIDEO_JOBS = (JOB_MARKERS, JOB_THUMBNAILS)
 LEASE_SECONDS = 600
 
@@ -196,9 +199,11 @@ def ensure_tables(cursor: sqlite3.Cursor) -> None:
     # one live lease per worker (§5.2), enforced by the database too;
     # a database that already holds a duplicate pair from before this
     # rule keeps working without the index rather than failing setup
+    # hear jobs are the exception, a worker does several of those at once
     try:
-        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_live_worker "
-                       "ON worker_jobs (worker_id) WHERE state = 'claimed'")
+        cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_worker_jobs_one_at_a_time "
+                       "ON worker_jobs (worker_id) WHERE state = 'claimed' AND job_type <> 'hear'")
+        cursor.execute("DROP INDEX IF EXISTS idx_worker_jobs_live_worker")
     except sqlite3.Error:
         pass
     # spent request nonces, one per (key, nonce): a signed request is
@@ -594,6 +599,27 @@ def live_job_for_worker(db, worker_id: int, *, now: float) -> Optional[sqlite3.R
             (int(worker_id), now)).fetchone()
 
 
+def live_jobs_for_worker(db, worker_id: int, *, now: float) -> list[sqlite3.Row]:
+    """everything it holds: more than one only of the kind it does several of"""
+    with db._get_connection() as conn:
+        ensure_tables(conn.cursor())
+        return conn.execute(
+            "SELECT * FROM worker_jobs WHERE worker_id = ? AND state = 'claimed' "
+            "AND lease_expires_at > ? ORDER BY claimed_at", (int(worker_id), now)).fetchall()
+
+
+def helping(conn: sqlite3.Connection, job_type: str, *, now: float) -> Optional[dict[str, Any]]:
+    """which machine has this kind of work in hand, and the newest song of it"""
+    try:
+        row = conn.execute(
+            "SELECT j.track_id, w.name FROM worker_jobs j JOIN workers w ON w.id = j.worker_id "
+            "WHERE j.state = 'claimed' AND j.lease_expires_at > ? AND j.job_type = ? "
+            "ORDER BY j.claimed_at DESC LIMIT 1", (now, job_type)).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return {"track_id": row[0], "name": row[1] or "another computer"} if row else None
+
+
 def claim_job(db, *, worker_id: int, job_type: str, file_id: int = 0, track_id: int = 0,
               media_file_id: Optional[int] = None, item_key: Optional[str] = None,
               params: Optional[dict] = None,
@@ -611,10 +637,10 @@ def claim_job(db, *, worker_id: int, job_type: str, file_id: int = 0, track_id: 
     with db._get_connection() as conn:
         ensure_tables(conn.cursor())
         expire_leases(conn, now=now)
-        held = conn.execute(
-            "SELECT 1 FROM worker_jobs WHERE worker_id = ? AND state = 'claimed'",
-            (int(worker_id),)).fetchone()
-        if held is not None:
+        held = [r[0] for r in conn.execute(
+            "SELECT job_type FROM worker_jobs WHERE worker_id = ? AND state = 'claimed'",
+            (int(worker_id),)).fetchall()]
+        if held and (job_type != JOB_HEAR or set(held) != {JOB_HEAR} or len(held) >= HEAR_AT_ONCE):
             conn.commit()
             return None  # §5.2: this worker already holds a live job
         try:

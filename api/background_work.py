@@ -11,6 +11,7 @@ POST /api/background-work/<lane>/pause|resume   music or video (enrichment
 from __future__ import annotations
 
 import os
+import time
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify
@@ -87,6 +88,24 @@ def _track_label(track_id: Optional[int]) -> Dict[str, Any]:
         return {}
 
 
+def _with_help(job: Dict[str, Any], kind: str) -> Dict[str, Any]:
+    """this server waits (somebody's watching), and a processync is at it all
+    the same: then it isn't waiting"""
+    if job["state"] not in ("waiting", "idle"):
+        return job
+    try:
+        from core.workers import store
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            other = store.helping(conn, kind, now=time.time())
+    except Exception:  # noqa: BLE001 - the strip is a nicety
+        return job
+    if other is None:
+        return job
+    return {**job, "state": "working", "why": None, "verb": f"On {other['name']}",
+            "item": _track_label(other["track_id"])}
+
+
 def music_lane() -> Dict[str, Any]:
     jobs: List[Dict[str, Any]] = []
     try:
@@ -95,10 +114,10 @@ def music_lane() -> Dict[str, Any]:
         if w is not None:
             st = _live_status(w)
             cur = st.get("current") or {}
-            jobs.append({"key": "music-analysis", "label": "Song analysis", "state": _job_state(st),
+            jobs.append(_with_help({"key": "music-analysis", "label": "Song analysis", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
                          "eta_s": st.get("eta_s"), "per_hour": st.get("per_hour"),
-                         "verb": "Analysing", "item": _track_label(cur.get("track_id"))})
+                         "verb": "Analysing", "item": _track_label(cur.get("track_id"))}, "analysis"))
     except Exception:  # noqa: BLE001
         logger.debug("music analysis status failed", exc_info=True)
     try:
@@ -107,9 +126,9 @@ def music_lane() -> Dict[str, Any]:
         if lw is not None:
             st = lw.status()
             st["current"] = st.get("current_album")
-            jobs.append({"key": "loudness", "label": "Loudness", "state": _job_state(st),
+            jobs.append(_with_help({"key": "loudness", "label": "Loudness", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("measured"), "total": None,
-                         "verb": "Measuring", "item": {}})
+                         "verb": "Measuring", "item": {}}, "loudness"))
     except Exception:  # noqa: BLE001
         logger.debug("loudness status failed", exc_info=True)
     try:
@@ -118,10 +137,10 @@ def music_lane() -> Dict[str, Any]:
         if hw is not None:
             st = _live_status(hw)
             cur = st.get("current") or {}
-            jobs.append({"key": "hear-fingerprints", "label": "Hear fingerprints", "state": _job_state(st),
+            jobs.append(_with_help({"key": "hear-fingerprints", "label": "Hear fingerprints", "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
                          "eta_s": st.get("eta_s"), "per_hour": st.get("per_hour"),
-                         "verb": "Fingerprinting", "item": _track_label(cur.get("track_id"))})
+                         "verb": "Fingerprinting", "item": _track_label(cur.get("track_id"))}, "hear"))
     except Exception:  # noqa: BLE001
         logger.debug("hear fingerprint status failed", exc_info=True)
     return _lane("music", "Music", jobs)

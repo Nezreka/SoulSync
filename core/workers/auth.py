@@ -32,6 +32,8 @@ MAX_BODY = 1024 * 1024
 # the body before it can check the signature over it, so only a key that is
 # paired gets this much read into memory (web_server's gate)
 MAX_RESULT_FILE_BODY = 32 * 1024 * 1024
+# and a finished job: the fingerprint of an hour-long mix is 2.7 mb
+MAX_RESULT_BODY = 4 * 1024 * 1024
 
 
 import re
@@ -42,12 +44,15 @@ import re
 # (a heartbeat lookalike, a claim path with the words in it) must not
 # widen the cap a stranger's body is read under
 _RESULT_FILE_PATH = re.compile(r"^/api/workers/jobs/[^/]+/result-file/\d+\.jpg$")
+_RESULT_PATH = re.compile(r"^/api/workers/jobs/[^/]+/result$")
 
 
 def body_cap(path: str) -> int:
     """the body cap for one worker-channel path."""
     if _RESULT_FILE_PATH.match(path or ""):
         return MAX_RESULT_FILE_BODY
+    if _RESULT_PATH.match(path or ""):
+        return MAX_RESULT_BODY
     return MAX_BODY
 
 # what a paired worker may ask for. everything else under /api/workers is

@@ -813,14 +813,14 @@ Person invites are the same as Settings > People > Invites: `GET/POST /api/profi
 
 ### Workers: background work on another computer (`/api/workers`)
 
-A worker is a program on another computer (Processync) that takes song analysis, loudness, intro marker and preview thumbnail jobs. It has its own Ed25519 key, and pairing it is the owner's yes in Settings > Devices > Workers.
+A worker is a program on another computer (Processync) that takes song analysis, loudness, intro marker, preview thumbnail and Hear fingerprint jobs. It has its own Ed25519 key, and pairing it is the owner's yes in Settings > Devices > Workers.
 
 Every request but the first is signed. The signature is over `METHOD`, the path, a unix timestamp, a nonce and the lowercase hex SHA-256 of the raw body, one per line:
 
 - `X-Worker-Id`: the SHA-256 hex of the public key. `X-Worker-Pubkey`: the key, base64url without padding.
 - `X-Worker-Timestamp`, `X-Worker-Nonce`, `X-Worker-Signature` (base64url).
 
-The clock may be 5 minutes off, a signed request counts once (`401 replayed_request`), and a body may be 1 MB (`413`), a thumbnail sheet 32 MB. A worker's key reaches the routes below and nothing else (`403 worker_not_allowed`).
+The clock may be 5 minutes off, a signed request counts once (`401 replayed_request`), and a body may be 1 MB (`413`), a result 4 MB, a thumbnail sheet 32 MB. A worker's key reaches the routes below and nothing else (`403 worker_not_allowed`).
 
 Pairing:
 
@@ -830,8 +830,8 @@ Pairing:
 Work:
 
 - `POST /api/workers/heartbeat` `{worker_version, capabilities}`: `{enabled, server_time}`. `enabled` is false while the owner has it or all workers switched off, or every kind of work it does. `capabilities` says what it can do: `job_types` (the kinds it takes, `["analysis"]` when missing), `ffmpeg`, `fpcalc`, and `video_codecs` `{hevc: false, ...}`, where `false` means it's given no films in that format.
-- `POST /api/workers/jobs/claim` `{types: ["analysis", "loudness", "markers", "thumbnails"]}`: `{job_id, type, version, lease_seconds, item, input: {url, size_bytes}, params}`, the first of those types with something to do, or `204`. `item` is `{file_id, track_id}` for a song, `{media_file_id}` for a film or episode. The job is this worker's for 10 minutes, one at a time: asking again before it's done gives the same job.
-- `GET /api/workers/jobs/<job_id>/input`: the file, ranges work. Films are sent slower while a stream is struggling.
+- `POST /api/workers/jobs/claim` `{types: ["analysis", "loudness", "markers", "thumbnails", "hear"], max_jobs?}`: `{job_id, type, version, lease_seconds, item, input: {url, size_bytes}, params}`, the first of those types with something to do, or `204`. `item` is `{file_id, track_id}` for a song, `{media_file_id}` for a film or episode. The job is this worker's for 10 minutes, one at a time: asking again before it's done gives the same job. A fingerprint is a second or two of work, so with `max_jobs` over 1 a `hear` answer is `{jobs: [...]}`, up to 8 of them.
+- `GET /api/workers/jobs/<job_id>/input`: the file, ranges work. Films are sent slower while somebody plays something.
 - `POST /api/workers/jobs/<job_id>/heartbeat`: 10 more minutes.
 - `POST /api/workers/jobs/<job_id>/result-file/<name>`: one thumbnail sheet, the raw jpeg, named `0.jpg`, `1.jpg` and so on. All of them go up before the result. `400 sheet_refused` for a bad name, `413` for one that's too big.
 - `POST /api/workers/jobs/<job_id>/result`: `400 invalid_result` when it doesn't check out. Five of those or failed jobs in an hour, and the worker gets no jobs for an hour. By type:
@@ -839,13 +839,14 @@ Work:
   - loudness: `{loudness: {integrated_lufs, true_peak_db, analyzer_version}}`. The server works out the gain.
   - markers: `{markers: {duration, algo, prints: {head, tail, body}, visual}}`. A print is `{fp_b64, env_b64, offset}`, or left out when there's no sound. `body` only when `params.recaps` asks for it. A film has no prints, only `visual` `{start, end, confidence}` for its credits, or `null`.
   - thumbnails: `{thumbnails: {duration_s, total_bytes, sheets: [{name, size_bytes, sha256}]}}`.
+  - hear: `{hear: {format_version, blob}}`, `blob` being the fingerprint in base64, of the kind `params.format_version` names. The server hands it to MetaSync.
 - `POST /api/workers/jobs/<job_id>/fail` `{error}`: gives the file back. It isn't offered to that worker again for a week, the server and other workers still take it. An error that starts with `the worker's channel failed` or `the result couldn't be delivered` counts against nobody, and the file comes back to the same worker after an hour.
 
 The owner (admin):
 
-- `GET /api/workers`: `{enabled, analysis_on, loudness_enabled, markers_enabled, thumbnails_enabled, workers: [{id, name, fingerprint, platform, worker_version, enabled, revoked, flagged, flagged_reason, flagged_until, jobs_completed, jobs_failed, last_seen_at, created_at}]}`. `analysis_on` is whether song analysis runs on this server at all.
+- `GET /api/workers`: `{enabled, analysis_on, loudness_enabled, markers_enabled, thumbnails_enabled, hear_enabled, workers: [{id, name, fingerprint, platform, worker_version, enabled, revoked, flagged, flagged_reason, flagged_until, jobs_completed, jobs_failed, last_seen_at, created_at}]}`. `analysis_on` is whether song analysis runs on this server at all.
 - `PATCH /api/workers/<id>` `{enabled?, name?}`, `DELETE /api/workers/<id>`: revoke it, for good.
-- `PATCH /api/workers/settings` `{enabled?, loudness_enabled?, markers_enabled?, thumbnails_enabled?}`: all workers on or off, or one kind of work.
+- `PATCH /api/workers/settings` `{enabled?, loudness_enabled?, markers_enabled?, thumbnails_enabled?, hear_enabled?}`: all workers on or off, or one kind of work.
 - `GET /api/workers/claims`, `POST /api/workers/claims/<claim_id>/approve`, `POST /api/workers/claims/<claim_id>/deny`.
 
 ### Soul City for the TV apps (`/static/screensaver/roku/`)

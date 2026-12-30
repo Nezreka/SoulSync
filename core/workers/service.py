@@ -15,8 +15,14 @@ validated, then saved exactly the way a local run's numbers are saved.
 a result that fails validation is thrown away and the lease released;
 the song is not blamed for a worker's bad arithmetic.
 
-loudness, markers and preview thumbnails go the same way, each through
-its own local job: what that one would do next is what a worker gets.
+loudness, markers, preview thumbnails and the hear fingerprints go the
+same way, each through its own local job: what that one would do next is
+what a worker gets.
+
+what anybody watches is no reason to hold a job back. this server's own
+background work stops for a stream; taking it over then is what the other
+machine is there for. only the bytes of a whole film go out slower while
+somebody plays something (paced).
 """
 
 from __future__ import annotations
@@ -158,6 +164,21 @@ def thumbs_on(config_manager) -> bool:
     return config_manager is None or _on(config_manager.get("video_thumbs.enabled", True))
 
 
+def _hear_worker():
+    """the hear job of this server, whose list and whose saving these go
+    through. None before it's there"""
+    from core.hear.worker import get_worker
+    return get_worker()
+
+
+def hear_on(config_manager) -> bool:
+    """the hear fingerprints themselves: MetaSync is connected, nobody switched
+    them off or paused them, and a big library got its yes"""
+    from core import sides
+    own = _hear_worker()
+    return own is not None and not sides.is_off("music") and not own.paused and own.enabled()
+
+
 def _type_on(config_manager, job_type: str) -> bool:
     """this kind of work is on: its switch for workers, and the thing itself"""
     if not type_config_enabled(config_manager, job_type):
@@ -170,6 +191,8 @@ def _type_on(config_manager, job_type: str) -> bool:
         return markers_on()
     if job_type == store.JOB_THUMBNAILS:
         return thumbs_on(config_manager)
+    if job_type == store.JOB_HEAR:
+        return hear_on(config_manager)
     return False
 
 
@@ -243,9 +266,6 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
     or None when there is nothing it may have: the master switch off,
     the worker's own switch off, or the backlog empty/resolved."""
     if not worker_effective_enabled(config_manager, worker_row):
-        return None
-    from core.background_work.governor import playback_under_pressure
-    if playback_under_pressure():
         return None
     worker_id = int(worker_row["id"])
     with closing(db._get_connection()) as conn:
@@ -524,6 +544,8 @@ def record_result(db, worker_row, job_row, body: dict, *, now: float, config_man
     if job_type == store.JOB_THUMBNAILS:
         return _record_thumbnails_result(db, worker_row, job_row, body, now=now,
                                          config_manager=config_manager)
+    if job_type == store.JOB_HEAR:
+        return _record_hear_result(db, worker_row, job_row, body, now=now)
     return _record_analysis_result(db, worker_row, job_row, body, now=now,
                                    config_manager=config_manager)
 
@@ -599,7 +621,7 @@ _ON_THE_WAY = ("the worker's channel failed", "the result couldn't be delivered"
 
 
 def _record_other_failure(db, worker_row, job_row, error: str, *, now: float) -> None:
-    """loudness, markers and thumbnails: what one machine can't do says
+    """loudness, markers, thumbnails and hear: what one machine can't do says
     little about the file (its ffmpeg may lack the codec, as fedora's own
     does for h.265). the file stays in this server's own queue, which counts
     its own attempts, and this worker isn't given it again for a week"""
@@ -697,20 +719,11 @@ def _unreadable(vdb, worker_row) -> set[int]:
             (json.dumps(names),))}
 
 
-def _not_now() -> bool:
-    """a stream is under pressure, or the owner keeps background work to the
-    night or to when nobody plays. the other machine does the thinking, but
-    a whole film still comes off these disks"""
-    from core.background_work import governor
-    if governor.playback_under_pressure():
-        return True
-    running = governor.current_governor()
-    return running is not None and running.kept_for_later()
-
-
-# the bytes of a film go out in these steps, and while a stream is under
-# pressure one goes out in this many seconds: enough to keep the connection
+# the bytes of a film go out in these steps. while somebody plays something it's
+# this many a second at most, and when their player ran dry one step in this many
+# seconds: enough to keep the connection
 _STEP_BYTES = 512 * 1024
+_BESIDE_A_STREAM = 20 * 1024 * 1024
 _TRICKLE_S = 20.0
 
 
@@ -718,14 +731,16 @@ def paced(path: str, start: int, length: int) -> Iterator[bytes]:
     """a film's bytes for a worker, as fast as the streams leave room for. the
     server's own run is suspended on the spot when someone's picture stalls;
     this is the same for one that's only being read here"""
-    from core.background_work.governor import playback_under_pressure
+    from core.background_work import governor
     with open(path, "rb") as fh:
         fh.seek(start)
         left = length
         while left > 0:
             until = time.monotonic() + _TRICKLE_S
-            while playback_under_pressure() and time.monotonic() < until:
+            while governor.playback_struggling() and time.monotonic() < until:
                 time.sleep(0.5)
+            if governor.somebody_plays():
+                time.sleep(_STEP_BYTES / _BESIDE_A_STREAM)
             chunk = fh.read(min(_STEP_BYTES, left))
             if not chunk:
                 return
@@ -755,6 +770,8 @@ def offer_job(db, config_manager, worker_row, job_type: str, *, now: float) -> O
         return offer_markers_job(db, config_manager, worker_row, now=now)
     if job_type == store.JOB_THUMBNAILS:
         return offer_thumbnails_job(db, config_manager, worker_row, now=now)
+    if job_type == store.JOB_HEAR:
+        return next(iter(offer_hear_jobs(db, config_manager, worker_row, 1, now=now)), None)
     return None
 
 
@@ -767,8 +784,6 @@ def _offer(db, config_manager, worker_row, job_type: str, find, *, now: float) -
         return None
     if _worker_capabilities(worker_row).get("ffmpeg") is False:
         return None  # every one of these needs it, and each try would be a mark
-    if _not_now():
-        return None
     worker_id = int(worker_row["id"])
     held = store.live_job_for_worker(db, worker_id, now=now)
     if held is not None:  # §5.2: one at a time
@@ -932,6 +947,68 @@ def _record_silence(db, worker_row, job_row, *, now: float) -> None:
         lw.store_failure(conn, int(job_row["file_id"]), int(job_row["track_id"]), words)
         conn.commit()
     store.finish_job(db, job_row["id"], int(worker_row["id"]), state="failed", error=words, now=now)
+
+
+# ── hear ──────────────────────────────────────────────────────────────
+
+def offer_hear_jobs(db, config_manager, worker_row, many: int, *, now: float) -> list[dict[str, Any]]:
+    """the next songs that need a fingerprint for Hear, off the list this
+    server's own job goes down. a song is a second or two of work, so a machine
+    gets several at once. what it still holds comes first: it only asks when it
+    has nothing in hand"""
+    if (not type_effective_enabled(config_manager, worker_row, store.JOB_HEAR)
+            or _worker_capabilities(worker_row).get("ffmpeg") is False):
+        return []
+    from core.hear.fpv1 import FORMAT_VERSION
+    worker_id, own, out = int(worker_row["id"]), _hear_worker(), []
+    many = max(1, min(int(many), store.HEAR_AT_ONCE))
+    for held in store.live_jobs_for_worker(db, worker_id, now=now):
+        job = _hand_again(db, config_manager, held, now)
+        if job is not None and _job_type(held) != store.JOB_HEAR:
+            return [job]
+        if job is not None:
+            out.append(job)
+    if len(out) >= many or not own.open_for_others():
+        return out[:many]
+    not_these = _set_aside(db, worker_row, store.JOB_HEAR, now)
+    while len(out) < many:
+        row = own.next_for_others(not_these)
+        if row is None:
+            break
+        params = {"format_version": FORMAT_VERSION}
+        item = {"file_id": row["id"], "track_id": row["track_id"]}
+        job_id = store.claim_job(db, worker_id=worker_id, job_type=store.JOB_HEAR, **item, params=params, now=now)
+        if job_id is None:
+            break               # another one got it, or this one has enough
+        out.append(_job_doc(job_id, store.JOB_HEAR, item, _size_of(row["local"]), params))
+    return out
+
+
+def _record_hear_result(db, worker_row, job_row, body: dict, *, now: float) -> None:
+    from core.hear.fpv1 import FORMAT_VERSION
+    from core.hear.worker import read_blob, track_identity
+    data = body.get("hear") if isinstance(body, dict) else None
+    try:
+        if not isinstance(data, dict) or data.get("format_version") != FORMAT_VERSION:
+            raise ValueError("the fingerprint is missing, or of a kind this server doesn't use")
+        blob, count = read_blob(data.get("blob"))
+    except ValueError as e:
+        _refuse_result(db, worker_row, job_row, now, str(e))
+    file_id, track_id, own = int(job_row["file_id"]), int(job_row["track_id"]), _hear_worker()
+    with closing(db._get_connection()) as conn:
+        there = conn.execute("SELECT 1 FROM lib2_track_files WHERE id = ? AND track_id = ?",
+                             (file_id, track_id)).fetchone()
+        ident = track_identity(conn, track_id) if there else None
+    if ident is None or own is None or not hear_on(None):
+        return _let_go(db, worker_row, job_row, now, "that song is gone, or this work was switched off")
+    try:
+        why = own.hand_over(track_id, file_id, ident, blob, count)
+    except Exception:  # noqa: BLE001 - whatever it is, the lease goes back
+        _could_not_save(db, worker_row, job_row, now)
+    if why:
+        # MetaSync went away meanwhile. the machine did its part
+        return _let_go(db, worker_row, job_row, now, why)
+    store.finish_job(db, job_row["id"], int(worker_row["id"]), state="done", error=None, now=now)
 
 
 # ── markers ───────────────────────────────────────────────────────────

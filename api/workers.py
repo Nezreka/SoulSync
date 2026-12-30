@@ -165,6 +165,8 @@ def create_blueprint() -> Blueprint:
                             _config_manager, store.JOB_MARKERS),
                         "thumbnails_enabled": service.type_config_enabled(
                             _config_manager, store.JOB_THUMBNAILS),
+                        "hear_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_HEAR),
                         "workers": [_worker_public(r) for r in store.all_workers(_db())]})
 
     @bp.patch("/api/workers/<int:worker_id>")
@@ -206,7 +208,8 @@ def create_blueprint() -> Blueprint:
         # one switch per job type, beside the master switch
         for field, job_type in (("loudness_enabled", store.JOB_LOUDNESS),
                                 ("markers_enabled", store.JOB_MARKERS),
-                                ("thumbnails_enabled", store.JOB_THUMBNAILS)):
+                                ("thumbnails_enabled", store.JOB_THUMBNAILS),
+                                ("hear_enabled", store.JOB_HEAR)):
             if field in body and _config_manager is not None:
                 _config_manager.set(f"workers.{job_type}.enabled", bool(body.get(field)))
         return jsonify({"success": True,
@@ -216,7 +219,9 @@ def create_blueprint() -> Blueprint:
                         "markers_enabled": service.type_config_enabled(
                             _config_manager, store.JOB_MARKERS),
                         "thumbnails_enabled": service.type_config_enabled(
-                            _config_manager, store.JOB_THUMBNAILS)})
+                            _config_manager, store.JOB_THUMBNAILS),
+                        "hear_enabled": service.type_config_enabled(
+                            _config_manager, store.JOB_HEAR)})
 
     # ── the channel: heartbeat ────────────────────────────────────
 
@@ -260,8 +265,15 @@ def create_blueprint() -> Blueprint:
             logger.exception("staging sweep failed on the claim route")
         # the worker's order is the server's order: the first type that
         # leases wins; a type this worker may not have is skipped
+        many = body.get("max_jobs")
+        many = many if isinstance(many, int) and not isinstance(many, bool) else 1
         for job_type in types:
             if job_type not in store.JOB_TYPES:
+                continue
+            if job_type == store.JOB_HEAR and many > 1:
+                docs = service.offer_hear_jobs(_db(), _config_manager, worker, many, now=time.time())
+                if docs:
+                    return jsonify({"jobs": docs})
                 continue
             doc = service.offer_job(_db(), _config_manager, worker, str(job_type),
                                     now=time.time())

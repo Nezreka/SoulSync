@@ -45,11 +45,16 @@ export interface Workers {
   loudness_enabled?: boolean;
   markers_enabled?: boolean;
   thumbnails_enabled?: boolean;
+  hear_enabled?: boolean;
   workers: Worker[];
 }
 
 /** the settings fields that switch one kind of worker job on or off */
-export type WorkerJobTypeField = 'loudness_enabled' | 'markers_enabled' | 'thumbnails_enabled';
+export type WorkerJobTypeField =
+  | 'loudness_enabled'
+  | 'markers_enabled'
+  | 'thumbnails_enabled'
+  | 'hear_enabled';
 
 const post = (body?: unknown): RequestInit => ({
   method: 'POST',

@@ -25,7 +25,7 @@ from typing import Any, Callable, Dict, List, Optional
 from core.background_work.live_counts import CAUGHT_UP
 from core.hear import client as hear_client
 from core.hear import store
-from core.hear.fpv1 import FORMAT_VERSION
+from core.hear.fpv1 import FORMAT_VERSION, decode_blob
 from utils.logging_config import get_logger
 
 logger = get_logger("hear.worker")
@@ -49,6 +49,7 @@ SWEEP_BATCH = 200
 BYTES_PER_SONG = 140 * 1024
 ON_BY_ITSELF = 50_000        # songs: 7 GB
 SIZE_GOOD_FOR_S = 1800
+MOST_BLOB = 12 + 8 * 250_000   # what MetaSync takes for one song
 
 NOT_SET_UP = "MetaSync isn't set up on this server yet"
 TOO_OLD = "this MetaSync doesn't know Hear yet, it needs an update"
@@ -160,6 +161,7 @@ class HearFingerprintWorker:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._picking = threading.Lock()        # processync takes from the same list
         self._seen_up_to: Optional[int] = None
         self._cursor: Optional[int] = None
         self.stats = {"fingerprinted": 0, "failed": 0, "unreachable": 0,
@@ -249,8 +251,15 @@ class HearFingerprintWorker:
                 self._unreachable.pop(fid, None)
         return list(self._unreachable)
 
-    def _pick(self, conn) -> Optional[Dict[str, Any]]:
-        skip = self._skip()
+    def _pick(self, conn, also_not: Any = ()) -> Optional[Dict[str, Any]]:
+        with self._picking:
+            return self._next(conn, also_not)
+
+    def _next(self, conn, also_not: Any) -> Optional[Dict[str, Any]]:
+        from core.workers.store import JOB_HEAR, live_claimed_file_ids
+        skip = {*self._skip(), *live_claimed_file_ids(conn, job_type=JOB_HEAR), *also_not}
+        if self.current:
+            skip.add(int(self.current["file_id"]))
         if self._seen_up_to is None:
             top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
             self._seen_up_to = int(top)
@@ -348,6 +357,12 @@ class HearFingerprintWorker:
                 self.stats["unreachable"] += 1
                 return True
             return self._failed(track_id, file_id, f"{type(exc).__name__}: {exc}")
+        return self.hand_over(track_id, file_id, ident, blob, int(count)) is None
+
+    def hand_over(self, track_id: int, file_id: int, ident: Dict[str, Any], blob: bytes, count: int) -> Optional[str]:
+        """a finished fingerprint, made here or by a processync, goes to
+        MetaSync. None: it's done with. else why MetaSync can't take any now,
+        and the song is the next one again"""
         ingest = self._ingest or (lambda **kw: hear_client.ingest(self.config_manager, **kw))
         ok, answer = ingest(track_id=track_id, blob=blob, **ident)
         if not ok:
@@ -358,15 +373,45 @@ class HearFingerprintWorker:
                 self._put_back(file_id)
                 self._rest(why, REST_S)
                 self.waiting = why
-                return False
-            return self._failed(track_id, file_id, f"MetaSync: {hear_client.said_no(answer)}")
+                return why
+            self._failed(track_id, file_id, f"MetaSync: {hear_client.said_no(answer)}")
+            return None
         with self.db._get_connection() as conn:
             store.save_done(conn, track_id, file_id, landmarks=int(count),
                             blob_digest=hear_client.blob_digest_hex(blob))
             conn.commit()
         self.stats["fingerprinted"] += 1
         self._fail_streak = 0
-        return True
+        return None
+
+    # ── a processync does some of it ──
+
+    def open_for_others(self) -> bool:
+        """may another machine take songs off the list. why this one waits (it's
+        busy, its ffmpeg is broken) doesn't matter to that one; MetaSync being
+        away does"""
+        if self.paused or self.why_off():
+            return False
+        if self._rest_until > time.time() and self._rest_why in (NOT_THERE, TOO_OLD):
+            return False
+        why = self.node_there()
+        if why:
+            self._rest(why, REST_MAX_S if why == TOO_OLD else REST_S)
+        return why is None
+
+    def next_for_others(self, also_not: Any = ()) -> Optional[Dict[str, Any]]:
+        """the next song that has a name and a file: {id, track_id, local}"""
+        for _ in range(200):
+            with self.db._get_connection() as conn:
+                row = self._pick(conn, also_not)
+                ident = track_identity(conn, int(row["track_id"])) if row else None
+            if not row:
+                return None
+            local = (self._resolve or _default_resolve)(row["path"]) if ident["title"] and ident["artist"] else None
+            if local:
+                return {"id": int(row["id"]), "track_id": int(row["track_id"]), "local": local}
+            self._unreachable[int(row["id"])] = time.time()
+        return None
 
     def _failed(self, track_id: int, file_id: int, why: str) -> bool:
         logger.debug("no fingerprint for track %s: %s", track_id, why)
@@ -461,6 +506,23 @@ class HearFingerprintWorker:
 def _default_resolve(stored: str) -> Optional[str]:
     from core.library2.paths import resolve_lib2_path
     return resolve_lib2_path(stored)
+
+
+def read_blob(raw: Any) -> tuple:
+    """(the blob, how many landmarks) of what another machine sent. ValueError
+    says what's wrong with it"""
+    import base64
+    import binascii
+    if not isinstance(raw, str) or not raw or len(raw) > MOST_BLOB * 4 // 3 + 4:
+        raise ValueError("there is no fingerprint in it, or one that's too big")
+    try:
+        blob = base64.b64decode(raw, validate=True)
+        if len(blob) < 12:
+            raise ValueError("it's too short")
+        hashes, _offsets = decode_blob(blob)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"that isn't a fingerprint: {exc}") from None
+    return blob, len(hashes)
 
 
 _worker: Optional[HearFingerprintWorker] = None
