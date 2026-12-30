@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { Template } from './types';
 
@@ -27,19 +28,34 @@ type Load =
   | { status: 'ready'; data: PlexImportList };
 
 const STATUS_WORD: Record<PlexImportResult['status'], string> = {
-  created: 'Added',
-  linked: 'Linked',
-  exists: 'Already here',
-  skipped: 'Skipped',
-  failed: "Didn't work",
+  get created() {
+    return i18nT('settings.people.plex.statusCreated', { defaultValue: 'Added' });
+  },
+  get linked() {
+    return i18nT('settings.people.plex.statusLinked', { defaultValue: 'Linked' });
+  },
+  get exists() {
+    return i18nT('settings.people.plex.statusExists', { defaultValue: 'Already here' });
+  },
+  get skipped() {
+    return i18nT('settings.people.plex.statusSkipped', { defaultValue: 'Skipped' });
+  },
+  get failed() {
+    return i18nT('settings.people.plex.statusFailed', { defaultValue: "Didn't work" });
+  },
 };
 
 function subLine(u: PlexImportUser): string {
   const bits: string[] = [];
   if (u.title && u.username && u.title !== u.username) bits.push(u.title);
   if (u.email) bits.push(u.email);
-  if (u.managed) bits.push('Managed home user, signs in with a password instead');
-  else if (u.home) bits.push('Home user');
+  if (u.managed)
+    bits.push(
+      i18nT('settings.people.plex.managedHome', {
+        defaultValue: 'Managed home user, signs in with a password instead',
+      }),
+    );
+  else if (u.home) bits.push(i18nT('settings.people.plex.homeUser', { defaultValue: 'Home user' }));
   return bits.join(' · ');
 }
 
@@ -69,6 +85,7 @@ export function PlexImportDialog({
   signupTemplateId: number | null;
   onImported?: () => void;
 }) {
+  const { t } = useTranslation();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   // per guessed match: true = link that profile, false = a new profile
@@ -96,7 +113,7 @@ export function PlexImportDialog({
           return;
         }
         setLoad({ status: 'ready', data: r.data });
-        setTemplateId((t) => t ?? r.data.signup_template_id);
+        setTemplateId((cur) => cur ?? r.data.signup_template_id);
       })
       .catch(() => {
         // closed first
@@ -150,8 +167,12 @@ export function PlexImportDialog({
     const added = r.data.results.filter((x) => x.status === 'created' || x.status === 'linked');
     window.showToast?.(
       added.length
-        ? `${added.length} ${added.length === 1 ? 'person' : 'people'} imported from Plex`
-        : 'Nobody new to import',
+        ? t('settings.people.plex.importedCount', {
+            count: added.length,
+            defaultValue_one: '{{count}} person imported from Plex',
+            defaultValue_other: '{{count}} people imported from Plex',
+          })
+        : t('settings.people.plex.nobodyNew', { defaultValue: 'Nobody new to import' }),
       added.length ? 'success' : 'info',
     );
     if (added.length) onImported?.();
@@ -162,29 +183,44 @@ export function PlexImportDialog({
 
   return (
     <DialogFrame open={open} onOpenChange={(o) => (o ? undefined : onClose())}>
-      <DialogHeader title="Import Plex users" closeLabel="Close">
-        Everyone your Plex server is shared with. Each one gets a profile linked to their Plex
-        account, so Sign in with Plex lands on it.
+      <DialogHeader
+        title={t('settings.people.plex.dialogTitle', { defaultValue: 'Import Plex users' })}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+      >
+        {t('settings.people.plex.dialogSub', {
+          defaultValue:
+            'Everyone your Plex server is shared with. Each one gets a profile linked to their Plex account, so Sign in with Plex lands on it.',
+        })}
       </DialogHeader>
       <DialogBody>
         {signinOff ? (
           <p className={css.paneSub} role="note">
-            Sign in with Plex is off. Turn it on under System, Security so they can sign in. New
-            Plex sign-ups can stay off: imported people get in either way.
+            {t('settings.people.plex.signinOff', {
+              defaultValue:
+                'Sign in with Plex is off. Turn it on under System, Security so they can sign in. New Plex sign-ups can stay off: imported people get in either way.',
+            })}
           </p>
         ) : null}
         {load.status === 'loading' ? (
-          <p className={css.empty}>Asking Plex who has access...</p>
+          <p className={css.empty}>
+            {t('settings.people.plex.asking', { defaultValue: 'Asking Plex who has access...' })}
+          </p>
         ) : load.status === 'error' ? (
           <p className={css.error} role="alert">
             {load.message}
           </p>
         ) : results ? (
-          <ul className={`${css.rows} ${css.scrollRows}`} aria-label="Import results">
+          <ul
+            className={`${css.rows} ${css.scrollRows}`}
+            aria-label={t('settings.people.plex.resultsAria', { defaultValue: 'Import results' })}
+          >
             {results.map((x) => (
               <li key={x.plex_id} className={css.lrow}>
                 <div className={css.lrowMain}>
-                  <div className={css.t1}>{x.name || 'Plex user'}</div>
+                  <div className={css.t1}>
+                    {x.name ||
+                      t('settings.people.plex.userFallback', { defaultValue: 'Plex user' })}
+                  </div>
                   <div className={css.t2}>{x.message}</div>
                 </div>
                 <span
@@ -196,15 +232,23 @@ export function PlexImportDialog({
             ))}
           </ul>
         ) : !users.length ? (
-          <p className={css.empty}>Your Plex server isn&apos;t shared with anyone yet.</p>
+          <p className={css.empty}>
+            {t('settings.people.plex.noUsers', {
+              defaultValue: "Your Plex server isn't shared with anyone yet.",
+            })}
+          </p>
         ) : (
           <>
             <div className={css.bar} style={{ marginTop: 0 }}>
               <label className={css.search}>
-                <span className={css.srOnly}>Find a Plex user</span>
+                <span className={css.srOnly}>
+                  {t('settings.people.plex.findUser', { defaultValue: 'Find a Plex user' })}
+                </span>
                 <input
                   type="search"
-                  placeholder="Find a Plex user"
+                  placeholder={t('settings.people.plex.findUser', {
+                    defaultValue: 'Find a Plex user',
+                  })}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   autoComplete="off"
@@ -218,10 +262,13 @@ export function PlexImportDialog({
                   disabled={!importable.length}
                   onChange={toggleAll}
                 />{' '}
-                Pick everyone new
+                {t('settings.people.plex.pickAll', { defaultValue: 'Pick everyone new' })}
               </label>
             </div>
-            <ul className={`${css.rows} ${css.scrollRows}`} aria-label="Plex users">
+            <ul
+              className={`${css.rows} ${css.scrollRows}`}
+              aria-label={t('settings.people.plex.usersAria', { defaultValue: 'Plex users' })}
+            >
               {shown.map((u) => {
                 const linked = u.match === 'linked';
                 const guess = !linked && u.profile;
@@ -229,7 +276,10 @@ export function PlexImportDialog({
                   <li key={u.id} className={`${css.lrow} ${linked ? css.quiet : ''}`}>
                     <input
                       type="checkbox"
-                      aria-label={`Import ${u.name}`}
+                      aria-label={t('settings.people.plex.importUserAria', {
+                        name: u.name,
+                        defaultValue: 'Import {{name}}',
+                      })}
                       checked={linked || picked.has(u.id)}
                       disabled={linked || busy}
                       onChange={() => toggle(u.id)}
@@ -240,21 +290,38 @@ export function PlexImportDialog({
                       <div className={css.t2}>{subLine(u)}</div>
                     </div>
                     {linked && u.profile ? (
-                      <span className={css.state}>In SoulSync as {u.profile.name}</span>
+                      <span className={css.state}>
+                        {t('settings.people.plex.inSoulsync', {
+                          name: u.profile.name,
+                          defaultValue: 'In SoulSync as {{name}}',
+                        })}
+                      </span>
                     ) : guess && u.profile ? (
                       <select
-                        aria-label={`What to do with ${u.name}`}
+                        aria-label={t('settings.people.plex.linkAria', {
+                          name: u.name,
+                          defaultValue: 'What to do with {{name}}',
+                        })}
                         value={(linkGuess[u.id] ?? true) ? 'link' : 'new'}
                         disabled={busy}
                         onChange={(e) =>
                           setLinkGuess((g) => ({ ...g, [u.id]: e.target.value === 'link' }))
                         }
                       >
-                        <option value="link">Link to {u.profile.name}</option>
-                        <option value="new">New profile</option>
+                        <option value="link">
+                          {t('settings.people.plex.linkTo', {
+                            name: u.profile.name,
+                            defaultValue: 'Link to {{name}}',
+                          })}
+                        </option>
+                        <option value="new">
+                          {t('settings.people.plex.newProfile', { defaultValue: 'New profile' })}
+                        </option>
                       </select>
                     ) : (
-                      <span className={`${css.state} ${css.stateOpen}`}>New</span>
+                      <span className={`${css.state} ${css.stateOpen}`}>
+                        {t('settings.people.plex.newBadge', { defaultValue: 'New' })}
+                      </span>
                     )}
                   </li>
                 );
@@ -271,29 +338,37 @@ export function PlexImportDialog({
       <DialogFooter>
         {results || load.status !== 'ready' ? (
           <button type="button" className={`${css.btn} ${css.secondary}`} onClick={onClose}>
-            {results ? 'Done' : 'Close'}
+            {results
+              ? t('settings.people.plex.done', { defaultValue: 'Done' })
+              : t('common.action.close', { defaultValue: 'Close' })}
           </button>
         ) : (
           <>
             <label className={css.t2}>
-              New profiles follow{' '}
+              {t('settings.people.plex.followLabel', { defaultValue: 'New profiles follow' })}{' '}
               <select
-                aria-label="New profiles follow"
+                aria-label={t('settings.people.plex.followLabel', {
+                  defaultValue: 'New profiles follow',
+                })}
                 value={templateId ?? ''}
                 disabled={busy}
                 onChange={(e) => setTemplateId(e.target.value ? Number(e.target.value) : null)}
               >
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                    {t.id === signupTemplateId ? ' (new people start as)' : ''}
+                {templates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name}
+                    {tpl.id === signupTemplateId
+                      ? t('settings.people.plex.signupSuffix', {
+                          defaultValue: ' (new people start as)',
+                        })
+                      : ''}
                   </option>
                 ))}
               </select>
             </label>
             <span className={css.spacer} />
             <button type="button" className={`${css.btn} ${css.secondary}`} onClick={onClose}>
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               type="button"
@@ -301,7 +376,14 @@ export function PlexImportDialog({
               disabled={!count || busy}
               onClick={() => void run()}
             >
-              {busy ? 'Importing...' : count ? `Import ${count}` : 'Import'}
+              {busy
+                ? t('settings.people.plex.importing', { defaultValue: 'Importing...' })
+                : count
+                  ? t('settings.people.plex.importCount', {
+                      count,
+                      defaultValue: 'Import {{count}}',
+                    })
+                  : t('settings.people.plex.importButton', { defaultValue: 'Import' })}
             </button>
           </>
         )}

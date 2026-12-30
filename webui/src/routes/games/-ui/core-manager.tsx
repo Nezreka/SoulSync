@@ -19,6 +19,7 @@ import { useRef, useState } from 'react';
 import { DialogBody, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { Badge, Notice } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { CoreSetting, CoreVersion } from '../-games.types';
 
@@ -70,6 +71,7 @@ export function SettingsEditor({
   busy?: boolean;
   onChange: (next: Record<string, string>) => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const list = useQuery({
     queryKey: ['games', 'cores', coreId, 'settings', version ?? ''],
@@ -78,9 +80,25 @@ export function SettingsEditor({
     // Settings changes these with a client of its own: never trust a kept answer
     refetchOnMount: 'always',
   });
-  if (list.isLoading) return <p className={s.dim}>Reading the emulator&apos;s settings…</p>;
+  if (list.isLoading)
+    return (
+      <p className={s.dim}>
+        {t('settings.common.coreManager.reading', {
+          defaultValue: "Reading the emulator's settings…",
+        })}
+      </p>
+    );
   if (list.isError || !list.data?.settings)
-    return <Notice tone="warning">{words(list.error, 'Couldn’t read the settings.')}</Notice>;
+    return (
+      <Notice tone="warning">
+        {words(
+          list.error,
+          i18nT('settings.common.coreManager.readError', {
+            defaultValue: 'Couldn’t read the settings.',
+          }),
+        )}
+      </Notice>
+    );
 
   const { settings, auto = {}, saved = {} } = list.data;
   const shown = pickSettings(settings, value, query);
@@ -93,14 +111,22 @@ export function SettingsEditor({
         <input
           className={s.search}
           type="search"
-          aria-label="Find a setting"
-          placeholder={`Find one of ${settings.length} settings`}
+          aria-label={t('settings.common.coreManager.searchAria', {
+            defaultValue: 'Find a setting',
+          })}
+          placeholder={t('settings.common.coreManager.searchPlaceholder', {
+            count: settings.length,
+            defaultValue: 'Find one of {{count}} settings',
+          })}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
         {changed ? (
           <Button variant="ghost" disabled={busy} onClick={() => onChange({})}>
-            {`Reset ${changed} changed`}
+            {t('settings.common.coreManager.resetChanged', {
+              count: changed,
+              defaultValue: 'Reset {{count}} changed',
+            })}
           </Button>
         ) : null}
       </div>
@@ -120,7 +146,12 @@ export function SettingsEditor({
                 onChange(next);
               }}
             >
-              <option value="">{`Default (${left(o)})`}</option>
+              <option value="">
+                {t('settings.common.coreManager.defaultOption', {
+                  value: left(o),
+                  defaultValue: 'Default ({{value}})',
+                })}
+              </option>
               {o.values.map((v) => (
                 <option key={v} value={v}>
                   {v}
@@ -130,7 +161,11 @@ export function SettingsEditor({
           </li>
         ))}
       </ul>
-      {!shown.length ? <p className={s.dim}>No setting matches that.</p> : null}
+      {!shown.length ? (
+        <p className={s.dim}>
+          {t('settings.common.coreManager.noMatch', { defaultValue: 'No setting matches that.' })}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -148,30 +183,42 @@ function VersionRow({
   onDefault: () => void;
   onRemove: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <li className={s.version}>
       <div className={s.versionInfo}>
         <span className={s.versionName}>
-          {v.label} {v.is_default ? <Badge tone="success">Default</Badge> : null}
+          {v.label}{' '}
+          {v.is_default ? (
+            <Badge tone="success">
+              {t('settings.common.coreManager.defaultLabel', { defaultValue: 'Default' })}
+            </Badge>
+          ) : null}
         </span>
         <span className={s.dim}>
           {formatBytes(v.size_bytes)}
-          {v.games.length ? ` · held for ${v.games.map((g) => g.name).join(', ')}` : ''}
+          {v.games.length
+            ? t('settings.common.coreManager.heldFor', {
+                games: v.games.map((g) => g.name).join(', '),
+                defaultValue: ' · held for {{games}}',
+              })
+            : ''}
         </span>
       </div>
       {v.is_default ? null : (
         <Button variant="secondary" disabled={busy} onClick={onDefault}>
-          Make default
+          {t('settings.common.coreManager.makeDefault', { defaultValue: 'Make default' })}
         </Button>
       )}
       <Button variant="ghost" disabled={busy || only || v.games.length > 0} onClick={onRemove}>
-        Remove
+        {t('settings.common.coreManager.remove', { defaultValue: 'Remove' })}
       </Button>
     </li>
   );
 }
 
 export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose: () => void }) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const file = useRef<HTMLInputElement | null>(null);
   const [release, setRelease] = useState('');
@@ -199,7 +246,14 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
     // until the new settings are here: a second change is made from them, and
     // from the old ones it took the first back
     onSuccess: () => client.invalidateQueries({ queryKey: ['games'] }),
-    onError: (e) => window.showToast?.(words(e, 'That didn’t work.'), 'error'),
+    onError: (e) =>
+      window.showToast?.(
+        words(
+          e,
+          i18nT('settings.common.coreManager.actionFailed', { defaultValue: 'That didn’t work.' }),
+        ),
+        'error',
+      ),
   });
 
   const list = versions.data?.versions ?? [];
@@ -208,14 +262,28 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
 
   return (
     <DialogFrame open onOpenChange={(o) => !o && onClose()} className={s.popup}>
-      <DialogHeader title={versions.data?.display_name ?? 'Emulator'} />
+      <DialogHeader
+        title={
+          versions.data?.display_name ??
+          t('settings.common.coreManager.emulator', { defaultValue: 'Emulator' })
+        }
+      />
       <DialogBody>
         <div className={s.body}>
-          <section className={s.block} aria-label="Versions">
-            <h4 className={s.heading}>Versions</h4>
+          <section
+            className={s.block}
+            aria-label={t('settings.common.coreManager.versionsTitle', {
+              defaultValue: 'Versions',
+            })}
+          >
+            <h4 className={s.heading}>
+              {t('settings.common.coreManager.versionsTitle', { defaultValue: 'Versions' })}
+            </h4>
             <p className={s.dim}>
-              Every game uses the default. To run one game on another version, open the game&apos;s
-              page. Save states only load on the version that made them.
+              {t('settings.common.coreManager.versionsHint', {
+                defaultValue:
+                  "Every game uses the default. To run one game on another version, open the game's page. Save states only load on the version that made them.",
+              })}
             </p>
             <ul className={s.versions}>
               {list.map((v) => (
@@ -232,16 +300,29 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
             <div className={s.add}>
               <select
                 className={s.select}
-                aria-label="An older release"
+                aria-label={t('settings.common.coreManager.olderReleaseAria', {
+                  defaultValue: 'An older release',
+                })}
                 value={release}
                 disabled={fetching || !releases.data}
                 onChange={(e) => setRelease(e.target.value)}
               >
                 <option value="">
-                  {releases.isError ? 'Releases can’t be read right now' : 'An older release…'}
+                  {releases.isError
+                    ? t('settings.common.coreManager.releasesError', {
+                        defaultValue: 'Releases can’t be read right now',
+                      })
+                    : t('settings.common.coreManager.olderRelease', {
+                        defaultValue: 'An older release…',
+                      })}
                 </option>
                 {(releases.data?.releases ?? []).map((r) => (
-                  <option key={r} value={r}>{`RetroArch ${r}`}</option>
+                  <option key={r} value={r}>
+                    {t('settings.common.coreManager.retroArchRelease', {
+                      release: r,
+                      defaultValue: 'RetroArch {{release}}',
+                    })}
+                  </option>
                 ))}
               </select>
               <Button
@@ -249,21 +330,28 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
                 disabled={!release || fetching || act.isPending}
                 onClick={() => act.mutate(() => addCoreRelease(coreId, release))}
               >
-                {fetching ? `Getting it… ${Math.round((job?.progress ?? 0) * 100)}%` : 'Get it'}
+                {fetching
+                  ? t('settings.common.coreManager.getting', {
+                      percent: Math.round((job?.progress ?? 0) * 100),
+                      defaultValue: 'Getting it… {{percent}}%',
+                    })
+                  : t('settings.common.coreManager.getIt', { defaultValue: 'Get it' })}
               </Button>
               <Button
                 variant="ghost"
                 disabled={act.isPending}
                 onClick={() => file.current?.click()}
               >
-                Use a file
+                {t('settings.common.coreManager.useFile', { defaultValue: 'Use a file' })}
               </Button>
               <input
                 ref={file}
                 type="file"
                 hidden
                 accept=".dll,.so,.dylib,.zip"
-                aria-label="A core file"
+                aria-label={t('settings.common.coreManager.coreFileAria', {
+                  defaultValue: 'A core file',
+                })}
                 onChange={(e) => {
                   const picked = e.target.files?.[0];
                   e.target.value = '';
@@ -272,16 +360,25 @@ export function CoreManagerDialog({ coreId, onClose }: { coreId: string; onClose
               />
             </div>
             <p className={s.dim}>
-              A release comes in one big set of every core, a few hundred MB. Only this one is kept.
-              A file you add runs with this server&apos;s rights, so only use one you trust.
+              {t('settings.common.coreManager.releaseNote', {
+                defaultValue:
+                  "A release comes in one big set of every core, a few hundred MB. Only this one is kept. A file you add runs with this server's rights, so only use one you trust.",
+              })}
             </p>
             {job?.state === 'failed' && job.error ? (
               <Notice tone="danger">{job.error}</Notice>
             ) : null}
           </section>
 
-          <section className={s.block} aria-label="Settings">
-            <h4 className={s.heading}>Settings for every game on it</h4>
+          <section
+            className={s.block}
+            aria-label={t('settings.common.coreManager.settingsAria', { defaultValue: 'Settings' })}
+          >
+            <h4 className={s.heading}>
+              {t('settings.common.coreManager.settingsHeading', {
+                defaultValue: 'Settings for every game on it',
+              })}
+            </h4>
             <SettingsEditor
               coreId={coreId}
               value={settings.data?.saved ?? {}}
@@ -317,6 +414,7 @@ export function GameEmulator({
   version: string | null;
   settings: Record<string, string>;
 }) {
+  const { t } = useTranslation();
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const versions = useQuery({
@@ -330,7 +428,14 @@ export function GameEmulator({
     // until the new settings are here: a second change is made from them, and
     // from the old ones it took the first back
     onSuccess: () => client.invalidateQueries({ queryKey: ['games'] }),
-    onError: (e) => window.showToast?.(words(e, 'That didn’t save.'), 'error'),
+    onError: (e) =>
+      window.showToast?.(
+        words(
+          e,
+          i18nT('settings.common.coreManager.saveFailed', { defaultValue: 'That didn’t save.' }),
+        ),
+        'error',
+      ),
   });
   const list = versions.data?.versions ?? [];
   const changed = Object.keys(settings).length;
@@ -339,14 +444,21 @@ export function GameEmulator({
   return (
     <div className={s.game}>
       <label className={s.field}>
-        Emulator version
+        {t('settings.common.coreManager.emulatorVersion', { defaultValue: 'Emulator version' })}
         <select
           className={s.select}
           value={version ?? ''}
           disabled={save.isPending || !list.length}
           onChange={(e) => save.mutate({ core_version_hash: e.target.value || null })}
         >
-          <option value="">{current ? `Default (${current.label})` : 'Default'}</option>
+          <option value="">
+            {current
+              ? t('settings.common.coreManager.defaultWithName', {
+                  name: current.label,
+                  defaultValue: 'Default ({{name}})',
+                })
+              : t('settings.common.coreManager.defaultLabel', { defaultValue: 'Default' })}
+          </option>
           {list.map((v) => (
             <option key={v.hash} value={v.hash}>
               {v.label}
@@ -355,11 +467,29 @@ export function GameEmulator({
         </select>
       </label>
       <p className={s.dim}>
-        For everyone who plays this game. Save states made on another version won&apos;t load on
-        this one; memory cards and battery saves will.
+        {t('settings.common.coreManager.gameVersionHint', {
+          defaultValue:
+            "For everyone who plays this game. Save states made on another version won't load on this one; memory cards and battery saves will.",
+        })}
       </p>
       <Button variant="ghost" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        {`${open ? 'Hide' : 'Show'} emulator settings for this game${changed ? ` (${changed} changed)` : ''}`}
+        {open
+          ? changed
+            ? t('settings.common.coreManager.toggleHideChanged', {
+                count: changed,
+                defaultValue: 'Hide emulator settings for this game ({{count}} changed)',
+              })
+            : t('settings.common.coreManager.toggleHide', {
+                defaultValue: 'Hide emulator settings for this game',
+              })
+          : changed
+            ? t('settings.common.coreManager.toggleShowChanged', {
+                count: changed,
+                defaultValue: 'Show emulator settings for this game ({{count}} changed)',
+              })
+            : t('settings.common.coreManager.toggleShow', {
+                defaultValue: 'Show emulator settings for this game',
+              })}
       </Button>
       {open ? (
         <SettingsEditor

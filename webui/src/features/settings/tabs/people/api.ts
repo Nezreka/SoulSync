@@ -4,6 +4,7 @@
  * P0's routes answer {success: false, error: <code>, message: <words>}.
  */
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -26,9 +27,21 @@ export type Result<T> =
   | { ok: false; status: number; code: string; message: string };
 
 const FALLBACK: Record<number, string> = {
-  0: "Couldn't reach SoulSync. Check the connection and try again.",
-  403: 'People and access are for admins.',
-  503: "Permissions can't be read right now, so nothing was changed.",
+  get 0() {
+    return i18nT('settings.people.api.unreachable', {
+      defaultValue: "Couldn't reach SoulSync. Check the connection and try again.",
+    });
+  },
+  get 403() {
+    return i18nT('settings.people.api.adminsOnly', {
+      defaultValue: 'People and access are for admins.',
+    });
+  },
+  get 503() {
+    return i18nT('settings.people.api.permissionsUnreadable', {
+      defaultValue: "Permissions can't be read right now, so nothing was changed.",
+    });
+  },
 };
 
 async function call<T>(path: string, init?: RequestInit): Promise<Result<T>> {
@@ -57,7 +70,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<Result<T>> {
     const message =
       (typeof body.message === 'string' && body.message) ||
       FALLBACK[response.status] ||
-      (code !== 'error' && !/^[a-z_]+$/.test(code) ? code : "That didn't work.");
+      (code !== 'error' && !/^[a-z_]+$/.test(code)
+        ? code
+        : i18nT('settings.people.api.genericError', { defaultValue: "That didn't work." }));
     return { ok: false, status: response.status, code, message };
   }
   return { ok: true, data: body as T };

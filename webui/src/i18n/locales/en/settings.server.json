@@ -1,6 +1,41 @@
 {
   "settings": {
     "server": {
+      "bios": {
+        "files": {
+          "bios7_bin": "Nintendo DS ARM7 BIOS",
+          "bios9_bin": "Nintendo DS ARM9 BIOS",
+          "bios_cd_e_bin": "Mega-CD BIOS (Europe), for European games",
+          "bios_cd_j_bin": "Mega-CD BIOS (Japan), for Japanese games",
+          "bios_cd_u_bin": "Sega CD BIOS (USA), for American games",
+          "complex_4627v1_03_bin": "Xbox flash ROM (the BIOS), 256 KiB or 1 MiB. Checked by size",
+          "dc_boot_bin": "Dreamcast System BIOS",
+          "firmware_bin": "Nintendo DS Firmware (optional)",
+          "gba_bios_bin": "Game Boy Advance BIOS (optional for mGBA HLE)",
+          "mcpx_1_0_bin": "MCPX 1.0 boot ROM dumped from your Xbox, exactly 512 bytes. Checked by size",
+          "mpr_17933_bin": "Sega Saturn BIOS (USA/Europe v1.01a)",
+          "ps3updat_pup": "PS3 system software update file, 100 to 512 MB. RPCS3 installs it on first launch. Checked by its SCEUF header and size",
+          "scph39001_bin": "PlayStation 2 BIOS (USA/EUR/JPN — any verified 4 MB retail PS2 BIOS)",
+          "scph5500_bin": "PlayStation BIOS (Japan v3.0)",
+          "scph5501_bin": "PlayStation BIOS (North America v3.0 — or any verified retail PS1 BIOS)",
+          "scph5502_bin": "PlayStation BIOS (Europe v3.0)",
+          "sega_101_bin": "Sega Saturn BIOS (Japan v1.01), for Japanese games",
+          "syscard3_pce": "PC Engine Super CD-ROM2 System v3.0 (CD titles)",
+          "xbox_hdd_qcow2": "Optional xemu hard disk image to start from. It is copied once, then your saves live in the copy"
+        },
+        "systems": {
+          "dc": "Sega Dreamcast",
+          "gba": "Game Boy Advance",
+          "nds": "Nintendo DS",
+          "pce": "TurboGrafx-16 / PC Engine",
+          "ps2": "Sony PlayStation 2",
+          "ps3": "Sony PlayStation 3",
+          "psx": "Sony PlayStation",
+          "saturn": "Sega Saturn",
+          "segacd": "Sega CD / Mega-CD",
+          "xbox": "Microsoft Xbox"
+        }
+      },
       "conn": {
         "acoustidError": "AcoustID test error: {{error}}",
         "acoustidFingerprintReady": "Fingerprint backend available",
@@ -160,12 +195,457 @@
         "unreachableIsItRunning": "MetaSync is unreachable at {{url}}. Is it running?",
         "urlNotSet": "MetaSync URL is not set yet."
       },
+      "people": {
+        "cats": {
+          "admin": {
+            "help": "These belong to admins. Members never get them.",
+            "label": "Administration"
+          },
+          "anime": {
+            "help": "Anime shows, held apart from TV once an anime library is set.",
+            "label": "Anime"
+          },
+          "books": {
+            "help": "Books and shows to listen to.",
+            "label": "Audiobooks & podcasts"
+          },
+          "games": {
+            "help": "Retro games library, downloads, watching and server-hosted play.",
+            "label": "Games"
+          },
+          "general": {
+            "help": "Their own account, chat and their own automations.",
+            "label": "General & account"
+          },
+          "look": {
+            "help": "What shows in their sidebar. It only changes what shows, never what they may do.",
+            "label": "Sidebar & look"
+          },
+          "movies": {
+            "help": "Movies, plus the Movies & TV pages they share with TV shows.",
+            "label": "Movies"
+          },
+          "music": {
+            "help": "Library, discover, playlists and downloads.",
+            "label": "Music"
+          },
+          "requests": {
+            "help": "Whose requests they see, and who may answer them. Each kind's request limit sits with it.",
+            "label": "Requests & moderation"
+          },
+          "tv": {
+            "help": "Shows and seasons.",
+            "label": "TV shows"
+          }
+        },
+        "errors": {
+          "adminProfile": "Admins can use everything; there's nothing to set.",
+          "bodyNotObject": "The body is a JSON object.",
+          "duplicateName": "There's already a template called that.",
+          "lastAdmin": "SoulSync needs at least one admin.",
+          "nameRequired": "A template needs a name (60 characters at most).",
+          "noTemplate": "No such template.",
+          "noTemplateCopy": "No such template to copy.",
+          "noTemplateStart": "No template to start from.",
+          "notDeleted": "Couldn't delete it.",
+          "ownerAdmin": "The main admin profile stays an admin.",
+          "reassignTarget": "Pick another template to move them to.",
+          "signupTemplateInUse": "New people start on this template. Pick another one for them first.",
+          "unavailable": "Couldn't read permissions right now. Try again in a moment."
+        },
+        "groups": {
+          "games_pages": "Games pages",
+          "movies___tv_pages": "Movies & TV pages",
+          "parts_of_music": "Parts of music"
+        },
+        "modes": {
+          "ask": "Require approval",
+          "download": "Auto-approve",
+          "none": "Requests off"
+        },
+        "ratingAny": "Any",
+        "rowValues": {
+          "podcasts_get": {
+            "ask": "Require approval",
+            "download": "Auto-approve",
+            "none": "Follow only"
+          }
+        },
+        "rows": {
+          "account_admin": {
+            "help": "Everything, including settings and people.",
+            "label": "Admin"
+          },
+          "account_connect": {
+            "help": "Spotify, Tidal, ListenBrainz, Last.fm, their Plex user or Navidrome login.",
+            "label": "Connect their own accounts"
+          },
+          "account_own_library": {
+            "help": "Their downloads go to their own folder and server library.",
+            "label": "Own library"
+          },
+          "admin_everything": {
+            "help": "Admins only, always.",
+            "label": "Settings, people, tools jobs, automations for everyone, server activity"
+          },
+          "admin_games_tools": {
+            "help": "Shows the Games Tools page. Core downloads and library jobs still need an admin.",
+            "label": "Games tools page"
+          },
+          "admin_tools": {
+            "help": "Shows the Tools page. Jobs that change the library still need an admin.",
+            "label": "Tools page"
+          },
+          "admin_video_tools": {
+            "help": "Shows the video Tools page. Jobs that change the library still need an admin.",
+            "label": "Movies & TV tools page"
+          },
+          "anime_access": {
+            "help": "Browse, search, watch and ask for anime.",
+            "label": "Anime"
+          },
+          "anime_get": {
+            "help": "Auto-approve, Require approval or Requests off. A season or a whole series is one request.",
+            "label": "Anime requests"
+          },
+          "anime_max_rating": {
+            "help": "Anime ratings follow the movie one unless you set their own: PG-13 allows up to TV-14.",
+            "label": "Maximum content rating"
+          },
+          "anime_quality": {
+            "help": "Only profiles for anime or shows.",
+            "label": "Allowed quality profiles"
+          },
+          "anime_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "anime_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "anime_request_limit": {
+            "help": "Anime show, season and episode asks. A season or a whole series is one ask.",
+            "label": "Request limit"
+          },
+          "automations_personal": {
+            "help": "Playlist pulls, their own scans and notes to themselves. System jobs stay with admins.",
+            "label": "Their own automations"
+          },
+          "books_access": {
+            "help": "Browse Audible, follow authors and get books.",
+            "label": "Audiobooks"
+          },
+          "books_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Audiobook requests"
+          },
+          "chat_use": {
+            "help": "Talk with other people here and play games.",
+            "label": "Chat & Arcade"
+          },
+          "games_access": {
+            "help": "Browse the retro games library, watch sessions and play.",
+            "label": "Games"
+          },
+          "games_coop": {
+            "help": "Bind a P2–P4 controller slot in multiplayer games.",
+            "label": "Join co-op"
+          },
+          "games_dashboard": {
+            "help": "The Games home page.",
+            "label": "Dashboard"
+          },
+          "games_downloads": {
+            "help": "The Games download queue.",
+            "label": "Downloads"
+          },
+          "games_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Game requests"
+          },
+          "games_handoff": {
+            "help": "Request or accept controller handoff during a live session.",
+            "label": "Controller handoff"
+          },
+          "games_library": {
+            "help": "Browse and launch owned games.",
+            "label": "Library"
+          },
+          "games_max_rating": {
+            "help": "Game ratings follow movies unless you set their own: PG allows up to E10+, PG-13 allows up to T.",
+            "label": "Maximum game rating"
+          },
+          "games_play": {
+            "help": "Launch games and play on the server.",
+            "label": "Start & play sessions"
+          },
+          "games_search": {
+            "help": "Search DAT game catalogs across all systems.",
+            "label": "Search"
+          },
+          "games_watch": {
+            "help": "Spectate live game sessions from Watching now, on any device. Doesn't need Games access.",
+            "label": "Watch live sessions"
+          },
+          "games_watchlist": {
+            "help": "Follow franchises and systems.",
+            "label": "Watchlist"
+          },
+          "games_wishlist": {
+            "help": "Track missing games to acquire.",
+            "label": "Wishlist"
+          },
+          "issues_report": {
+            "help": "Issues is always there for everyone.",
+            "label": "Report problems"
+          },
+          "movies_access": {
+            "help": "Browse, search, watch and ask for movies.",
+            "label": "Movies"
+          },
+          "movies_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Movie requests"
+          },
+          "movies_max_rating": {
+            "help": "Titles above it, or with no rating, stay out of sight.",
+            "label": "Maximum content rating"
+          },
+          "movies_quality": {
+            "help": "Only profiles for movies.",
+            "label": "Allowed quality profiles"
+          },
+          "movies_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "movies_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "movies_request_limit": {
+            "help": "Movie asks. Movies they get right away are never capped.",
+            "label": "Request limit"
+          },
+          "music_access": {
+            "help": "Library, search and discover.",
+            "label": "Music side"
+          },
+          "music_apps": {
+            "help": "Listen from music apps paired in Settings > Devices.",
+            "label": "Use music apps"
+          },
+          "music_dashboard": {
+            "help": "The music home page.",
+            "label": "Dashboard"
+          },
+          "music_discover": {
+            "help": "Picks, mixes and new music made from what they play.",
+            "label": "Discover"
+          },
+          "music_downloads": {
+            "help": "The music download queue page.",
+            "label": "Downloads"
+          },
+          "music_explorer": {
+            "help": "Every playlist from every source in one tree.",
+            "label": "Playlist Explorer"
+          },
+          "music_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Music requests"
+          },
+          "music_hide_explicit": {
+            "help": "Albums and tracks marked explicit are left out.",
+            "label": "Hide explicit music"
+          },
+          "music_import": {
+            "help": "Bring in music from disk.",
+            "label": "Import"
+          },
+          "music_library": {
+            "help": "What's already on the server.",
+            "label": "Library"
+          },
+          "music_playlist_sync": {
+            "help": "Mirror playlists from Spotify, Tidal, YouTube and more.",
+            "label": "Playlist sync"
+          },
+          "music_plugins": {
+            "help": "What installed plugins add to the player: rows, pages, menu entries.",
+            "label": "Use plugins"
+          },
+          "music_quality": {
+            "help": "Music quality profiles.",
+            "label": "Allowed quality profiles"
+          },
+          "music_quality_default": {
+            "help": "What an add gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "music_request_limit": {
+            "help": "Album, track and music video asks. Music they get right away is never capped.",
+            "label": "Request limit"
+          },
+          "music_sample_studio": {
+            "help": "Split songs into stems and chop samples.",
+            "label": "Sample Studio"
+          },
+          "music_search": {
+            "help": "Find artists, albums and tracks.",
+            "label": "Search"
+          },
+          "music_social": {
+            "help": "A profile other SoulSync servers can see, with friends and taste matches.",
+            "label": "Friends on other servers"
+          },
+          "music_stats": {
+            "help": "Charts of what they play.",
+            "label": "Listening stats"
+          },
+          "music_videos": {
+            "help": "The Videos tab in search and on artist pages.",
+            "label": "Music videos"
+          },
+          "music_watchlist": {
+            "help": "Follow artists for new releases.",
+            "label": "Watchlist"
+          },
+          "music_wishlist": {
+            "help": "What they're waiting for.",
+            "label": "Wishlist"
+          },
+          "podcasts_access": {
+            "help": "Subscribe to shows; new episodes arrive on their own.",
+            "label": "Podcasts"
+          },
+          "podcasts_get": {
+            "help": "Auto-approve, Require approval or Follow only. Subscribing to shows is always allowed.",
+            "label": "Podcast episode requests"
+          },
+          "requests_cancel_own": {
+            "help": "Always on.",
+            "label": "Cancel their own downloads"
+          },
+          "requests_moderate": {
+            "help": "Approve, decline and manage other people's requests and issues. Never settings, people or tools.",
+            "label": "Moderator"
+          },
+          "requests_see_all": {
+            "help": "Members see only their own unless this is on.",
+            "label": "See everyone's requests"
+          },
+          "share_files": {
+            "help": "Switch on downloads for a music link they share: whoever opens it can save the files.",
+            "label": "Downloads from share links"
+          },
+          "share_links": {
+            "help": "Make one-time links that let someone without an account watch or listen to what this person can see here.",
+            "label": "Share links"
+          },
+          "tv_access": {
+            "help": "Browse, search, watch and ask for shows.",
+            "label": "TV shows"
+          },
+          "tv_get": {
+            "help": "Auto-approve, Require approval or Requests off. A season or a whole series is one request.",
+            "label": "TV show requests"
+          },
+          "tv_max_rating": {
+            "help": "TV ratings follow the movie one unless you set their own: PG-13 allows up to TV-14.",
+            "label": "Maximum content rating"
+          },
+          "tv_quality": {
+            "help": "Only profiles for shows.",
+            "label": "Allowed quality profiles"
+          },
+          "tv_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "tv_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "tv_request_limit": {
+            "help": "Show, season, episode and YouTube asks. A season or a whole series is one ask.",
+            "label": "Request limit"
+          },
+          "ui_home_page": {
+            "help": "Only pages they can use.",
+            "label": "Opens on"
+          },
+          "ui_locked": {
+            "help": "Off: they see exactly this and Customize goes away for them.",
+            "label": "Let them change it"
+          },
+          "ui_sidebar": {
+            "help": "Everything or Simple, then one switch per part. Only parts they can use are offered.",
+            "label": "Start from"
+          },
+          "video_calendar": {
+            "help": "Air dates and releases, plus the iCal feed.",
+            "label": "Calendar"
+          },
+          "video_dashboard": {
+            "help": "The movies & TV home page.",
+            "label": "Dashboard"
+          },
+          "video_discover": {
+            "help": "Trending, upcoming and recommended.",
+            "label": "Discover"
+          },
+          "video_downloads": {
+            "help": "The movies & tv download queue.",
+            "label": "Downloads"
+          },
+          "video_library": {
+            "help": "What's already on the server.",
+            "label": "Library"
+          },
+          "video_search": {
+            "help": "Find movies and shows.",
+            "label": "Search"
+          },
+          "video_watchlist": {
+            "help": "Follow people, studios and channels.",
+            "label": "Watchlist"
+          },
+          "video_wishlist": {
+            "help": "What they're waiting for.",
+            "label": "Wishlist"
+          },
+          "video_youtube": {
+            "help": "Follow channels and get new uploads.",
+            "label": "YouTube channels"
+          }
+        }
+      },
       "verify": {
         "failed": "Verification failed",
         "noServiceSpecified": "No service specified.",
         "noServices": "No services specified",
         "unknownError": "Unknown error",
         "unknownService": "Unknown service: {{service}}"
+      },
+      "whisper": {
+        "blurbs": {
+          "base": "~148 MB · quick, fine for clear english",
+          "distil_large_v3": "~1.5 GB · english only, quick on a graphics card",
+          "large_v3": "~3.1 GB · the most accurate, best for song lyrics. slow without a graphics card",
+          "large_v3_turbo": "~1.6 GB · the best, and fast on an NVIDIA graphics card",
+          "medium": "~1.5 GB · better on accents and other languages, needs a strong CPU",
+          "small": "~486 MB · the usual pick for a server without a graphics card",
+          "tiny": "~78 MB · fastest, roughest. good for a raspberry pi"
+        },
+        "cudaProblem": {
+          "card": "your NVIDIA card is visible, but {{missing}} isn't installed, so the CPU does the work",
+          "cuda": "the CUDA libraries aren't installed, so the CPU does the work"
+        },
+        "engineMissing": "the faster-whisper package is missing on the server",
+        "hwSummary": "CPU{{arm}}, {{cores}} cores, {{gb}} GB",
+        "hwSummaryNoMem": "CPU{{arm}}, {{cores}} cores"
       }
     }
   }

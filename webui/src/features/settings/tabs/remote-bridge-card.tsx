@@ -7,6 +7,7 @@
 import clsx from 'clsx';
 import { type CSSProperties, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { CONSOLE_BRAND_RGB } from '@/routes/games/-ui/console-logos';
 
 import { Btn, Card, Switch, Tag } from '../ui/parts';
@@ -61,6 +62,7 @@ function HostCard({
   onChanged: () => void;
   onError: (e: unknown) => void;
 }) {
+  const { t } = useTranslation();
   const model = modelOf(host);
   const [pairing, setPairing] = useState(false);
   const [access, setAccess] = useState(false);
@@ -78,9 +80,17 @@ function HostCard({
         <HostPhoto model={model} />
       </div>
       <div className={s.hostBody}>
-        {!host.paired ? <p className={s.hint}>Not paired yet.</p> : null}
+        {!host.paired ? (
+          <p className={s.hint}>
+            {t('settings.common.remote.bridge.notPaired', { defaultValue: 'Not paired yet.' })}
+          </p>
+        ) : null}
         {host.paired && !canStream ? (
-          <p className={s.hint}>Update the remote bridge above to play it.</p>
+          <p className={s.hint}>
+            {t('settings.common.remote.bridge.bridgeUpdateToPlay', {
+              defaultValue: 'Update the remote bridge above to play it.',
+            })}
+          </p>
         ) : null}
         {pairing ? (
           <PairForm
@@ -93,16 +103,23 @@ function HostCard({
           />
         ) : sure ? (
           <div className={s.actions}>
-            <span className={s.hint}>It has to be paired again after this.</span>
+            <span className={s.hint}>
+              {t('settings.common.remote.bridge.pairAgainNote', {
+                defaultValue: 'It has to be paired again after this.',
+              })}
+            </span>
             <button
               type="button"
               className={s.danger}
               onClick={() => void deleteRemoteHost(host.id).then(onChanged, onError)}
             >
-              Remove {host.name}
+              {t('settings.common.remote.bridge.removeNamed', {
+                name: host.name,
+                defaultValue: 'Remove {{name}}',
+              })}
             </button>
             <button type="button" onClick={() => setSure(false)}>
-              Keep it
+              {t('settings.common.remote.bridge.keepIt', { defaultValue: 'Keep it' })}
             </button>
           </div>
         ) : (
@@ -115,26 +132,28 @@ function HostCard({
                   onClick={() => setAccess(true)}
                 >
                   <CogIcon />
-                  Who can play
+                  {t('settings.common.remote.bridge.whoCanPlay', { defaultValue: 'Who can play' })}
                 </button>
                 <button
                   type="button"
                   onClick={() => void wakeRemoteHost(host.id).then(() => setWoken(true), onError)}
                 >
-                  {woken ? 'Wake sent' : 'Wake'}
+                  {woken
+                    ? t('settings.common.remote.bridge.wakeSent', { defaultValue: 'Wake sent' })
+                    : t('settings.common.remote.bridge.wake', { defaultValue: 'Wake' })}
                 </button>
                 <button type="button" onClick={() => setPairing(true)}>
-                  Pair again
+                  {t('settings.common.remote.bridge.pairAgain', { defaultValue: 'Pair again' })}
                 </button>
               </>
             ) : (
               <button type="button" className={s.primary} onClick={() => setPairing(true)}>
-                Pair
+                {t('settings.common.remote.bridge.pair', { defaultValue: 'Pair' })}
               </button>
             )}
             <span className={s.spacer} />
             <button type="button" onClick={() => setSure(true)}>
-              Remove
+              {t('settings.common.remote.bridge.remove', { defaultValue: 'Remove' })}
             </button>
           </div>
         )}
@@ -145,6 +164,7 @@ function HostCard({
 }
 
 export default function RemoteBridgeCard() {
+  const { t } = useTranslation();
   const [bridge, setBridge] = useState<RemoteBridgeStatus | null>(null);
   const [hosts, setHosts] = useState<RemoteGameHost[]>([]);
   const [found, setFound] = useState<RemoteDiscoveredHost[] | null>(null);
@@ -153,7 +173,12 @@ export default function RemoteBridgeCard() {
   const [error, setError] = useState('');
   const [byHand, setByHand] = useState({ what: 'PS5', host: '', name: '' });
 
-  const wrong = (e: unknown) => setError(e instanceof Error ? e.message : 'That didn’t work.');
+  const wrong = (e: unknown) =>
+    setError(
+      e instanceof Error
+        ? e.message
+        : t('settings.common.remote.bridge.wrongGeneric', { defaultValue: 'That didn’t work.' }),
+    );
   const loadHosts = () =>
     void fetchRemoteHosts()
       .then((r) => setHosts(r.hosts ?? []))
@@ -203,30 +228,43 @@ export default function RemoteBridgeCard() {
   const fresh = found?.filter((d) => !d.saved_id) ?? [];
   return (
     <Card
-      title="Remote play"
-      hint="Play your PS5, PS4 or PC from the Games page, a TV or a phone. The picture comes straight from the machine, untouched."
+      title={t('settings.common.remote.bridge.title', { defaultValue: 'Remote play' })}
+      hint={t('settings.common.remote.bridge.hint', {
+        defaultValue:
+          'Play your PS5, PS4 or PC from the Games page, a TV or a phone. The picture comes straight from the machine, untouched.',
+      })}
       actions={
         <div className={s.actions}>
           <Tag accent={ready}>
             {!bridge
-              ? 'Checking…'
+              ? t('settings.common.remote.bridge.checking', { defaultValue: 'Checking…' })
               : !bridge.installed
-                ? 'Bridge not installed'
+                ? t('settings.common.remote.bridge.notInstalled', {
+                    defaultValue: 'Bridge not installed',
+                  })
                 : bridge.outdated
-                  ? 'Update ready'
-                  : 'Bridge ready'}
+                  ? t('settings.common.remote.bridge.updateReady', { defaultValue: 'Update ready' })
+                  : t('settings.common.remote.bridge.ready', { defaultValue: 'Bridge ready' })}
           </Tag>
           {bridge?.can_install && !ready ? (
             <Btn small kind="primary" busy={installing} onClick={install}>
               {installing
-                ? 'Installing…'
+                ? t('settings.common.remote.bridge.installing', { defaultValue: 'Installing…' })
                 : bridge.installed
-                  ? 'Update remote bridge'
-                  : 'Install remote bridge'}
+                  ? t('settings.common.remote.bridge.updateBridge', {
+                      defaultValue: 'Update remote bridge',
+                    })
+                  : t('settings.common.remote.bridge.installBridge', {
+                      defaultValue: 'Install remote bridge',
+                    })}
             </Btn>
           ) : null}
           <Btn small busy={scanning} onClick={scan}>
-            {scanning ? 'Looking…' : 'Find consoles and PCs'}
+            {scanning
+              ? t('settings.common.remote.bridge.looking', { defaultValue: 'Looking…' })
+              : t('settings.common.remote.bridge.findConsoles', {
+                  defaultValue: 'Find consoles and PCs',
+                })}
           </Btn>
         </div>
       }
@@ -239,7 +277,12 @@ export default function RemoteBridgeCard() {
         ) : null}
         {found && !scanning ? (
           fresh.length ? (
-            <ul className={s.found} aria-label="Found on your network">
+            <ul
+              className={s.found}
+              aria-label={t('settings.common.remote.bridge.foundOnNetwork', {
+                defaultValue: 'Found on your network',
+              })}
+            >
               {fresh.map((d) => (
                 <li key={d.kind + d.host}>
                   <span>
@@ -259,7 +302,7 @@ export default function RemoteBridgeCard() {
                       })
                     }
                   >
-                    Add
+                    {t('settings.common.remote.bridge.add', { defaultValue: 'Add' })}
                   </button>
                 </li>
               ))}
@@ -267,8 +310,13 @@ export default function RemoteBridgeCard() {
           ) : (
             <p className={s.hint} role="status">
               {found.length
-                ? 'Nothing new: everything that answered is here already.'
-                : 'Nothing answered. A console has to be on or in rest mode with Remote Play enabled, a PC has to run Sunshine or Apollo.'}
+                ? t('settings.common.remote.bridge.nothingNew', {
+                    defaultValue: 'Nothing new: everything that answered is here already.',
+                  })
+                : t('settings.common.remote.bridge.nothingAnswered', {
+                    defaultValue:
+                      'Nothing answered. A console has to be on or in rest mode with Remote Play enabled, a PC has to run Sunshine or Apollo.',
+                  })}
             </p>
           )
         ) : null}
@@ -286,18 +334,30 @@ export default function RemoteBridgeCard() {
           </div>
         ) : (
           <div className={s.empty}>
-            <strong>No console or PC yet</strong>
+            <strong>
+              {t('settings.common.remote.bridge.emptyTitle', {
+                defaultValue: 'No console or PC yet',
+              })}
+            </strong>
             <p className={s.hint}>
-              Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC, then find
-              it here.
+              {t('settings.common.remote.bridge.emptyHint', {
+                defaultValue:
+                  'Turn on Remote Play on the PlayStation, or run Sunshine or Apollo on the PC, then find it here.',
+              })}
             </p>
             <button type="button" className={s.primary} disabled={scanning} onClick={scan}>
-              Find consoles and PCs
+              {t('settings.common.remote.bridge.findConsoles', {
+                defaultValue: 'Find consoles and PCs',
+              })}
             </button>
           </div>
         )}
         <details className={s.byHand}>
-          <summary>Add one by its address</summary>
+          <summary>
+            {t('settings.common.remote.bridge.addByAddress', {
+              defaultValue: 'Add one by its address',
+            })}
+          </summary>
           <form
             className={s.fields}
             onSubmit={(e) => {
@@ -312,18 +372,22 @@ export default function RemoteBridgeCard() {
             }}
           >
             <label>
-              What it is
+              {t('settings.common.remote.bridge.whatItIs', { defaultValue: 'What it is' })}
               <select
                 value={byHand.what}
                 onChange={(e) => setByHand({ ...byHand, what: e.target.value })}
               >
                 <option value="PS5">PS5</option>
                 <option value="PS4">PS4</option>
-                <option value="PC">PC with Sunshine or Apollo</option>
+                <option value="PC">
+                  {t('settings.common.remote.bridge.pcWithSunshine', {
+                    defaultValue: 'PC with Sunshine or Apollo',
+                  })}
+                </option>
               </select>
             </label>
             <label>
-              Address
+              {t('settings.common.remote.bridge.address', { defaultValue: 'Address' })}
               <input
                 value={byHand.host}
                 placeholder="192.168.1.50"
@@ -331,26 +395,34 @@ export default function RemoteBridgeCard() {
               />
             </label>
             <label>
-              Name
+              {t('settings.common.remote.bridge.nameLabel', { defaultValue: 'Name' })}
               <input
                 value={byHand.name}
-                placeholder="Optional"
+                placeholder={t('settings.common.remote.bridge.optional', {
+                  defaultValue: 'Optional',
+                })}
                 onChange={(e) => setByHand({ ...byHand, name: e.target.value })}
               />
             </label>
             <div className={s.actions}>
               <button type="submit" disabled={!byHand.host.trim()}>
-                Add
+                {t('settings.common.remote.bridge.add', { defaultValue: 'Add' })}
               </button>
             </div>
           </form>
         </details>
         <label htmlFor="remote-play-devices" className={s.devices}>
           <span>
-            <strong>Play on TV and phone apps</strong>
+            <strong>
+              {t('settings.common.remote.bridge.devicesTitle', {
+                defaultValue: 'Play on TV and phone apps',
+              })}
+            </strong>
             <span className={s.hint}>
-              They show under Games there, for whoever may play them. A profile without a PIN is
-              open to whoever holds that remote.
+              {t('settings.common.remote.bridge.devicesHint', {
+                defaultValue:
+                  'They show under Games there, for whoever may play them. A profile without a PIN is open to whoever holds that remote.',
+              })}
             </span>
           </span>
           <Switch

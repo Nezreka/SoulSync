@@ -10,6 +10,8 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { PeopleData } from './data';
 import type { FeatureCatalogue, PermMap, PermValue, Sidebar, Template } from './types';
 
@@ -31,7 +33,7 @@ import { useDryRun } from './use-dry-run';
 const toast = (message: string, type = 'success') => window.showToast?.(message, type);
 
 function uniqueName(base: string, templates: Template[]): string {
-  const names = new Set(templates.map((t) => t.name.toLowerCase()));
+  const names = new Set(templates.map((tpl) => tpl.name.toLowerCase()));
   if (!names.has(base.toLowerCase())) return base;
   for (let i = 2; i < 100; i += 1) {
     const name = `${base} ${i}`;
@@ -40,41 +42,60 @@ function uniqueName(base: string, templates: Template[]): string {
   return `${base} ${Date.now()}`;
 }
 
-function followersLine(t: Template, data: PeopleData): string {
-  const names = t.followers.map((f) => f.name);
-  if (!names.length) return 'Nobody follows it yet. Changes reach new people who start on it.';
+function followersLine(template: Template, data: PeopleData): string {
+  const names = template.followers.map((f) => f.name);
+  if (!names.length)
+    return i18nT('settings.people.templates.followersNone', {
+      defaultValue: 'Nobody follows it yet. Changes reach new people who start on it.',
+    });
   const who =
     names.length > 4
-      ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} others`
+      ? i18nT('settings.people.templates.andOthers', {
+          list: names.slice(0, 3).join(', '),
+          count: names.length - 3,
+          defaultValue: '{{list}} and {{count}} others',
+        })
       : listWords(names);
-  const own = t.followers.reduce((n, f) => {
+  const own = template.followers.reduce((n, f) => {
     const row = data.people.find((p) => p.person.id === f.id);
     return (
       n + (row?.perms?.mode === 'template' ? Object.keys(row.perms.overrides || {}).length : 0)
     );
   }, 0);
-  const kept = own
-    ? ` ${own} personal ${own === 1 ? 'change stays' : 'changes stay'} as ${own === 1 ? 'it is' : 'they are'}.`
-    : '';
-  return `Changes reach ${who} now.${kept}`;
+  if (own)
+    return i18nT('settings.people.templates.followersReachOwn', {
+      count: own,
+      who,
+      defaultValue_one: 'Changes reach {{who}} now. {{count}} personal change stays as it is.',
+      defaultValue_other: 'Changes reach {{who}} now. {{count}} personal changes stay as they are.',
+    });
+  return i18nT('settings.people.templates.followersReach', {
+    who,
+    defaultValue: 'Changes reach {{who}} now.',
+  });
 }
 
-function Faces({ t, data }: { t: Template; data: PeopleData }) {
+function Faces({ template, data }: { template: Template; data: PeopleData }) {
+  const { t } = useTranslation();
   const color = (id: number) => data.people.find((p) => p.person.id === id)?.person.avatar_color;
   return (
     <span className={css.tcardF}>
-      {t.followers.length ? (
+      {template.followers.length ? (
         <span className={css.faces} aria-hidden="true">
-          {t.followers.slice(0, 4).map((f) => (
+          {template.followers.slice(0, 4).map((f) => (
             <span key={f.id} style={{ ['--av' as string]: color(f.id) || undefined }}>
               {f.name.charAt(0).toUpperCase()}
             </span>
           ))}
         </span>
       ) : null}
-      {t.followers.length
-        ? `${t.followers.length} ${t.followers.length === 1 ? 'person' : 'people'}`
-        : 'Nobody yet'}
+      {template.followers.length
+        ? t('settings.people.templates.peopleCount', {
+            count: template.followers.length,
+            defaultValue_one: '{{count}} person',
+            defaultValue_other: '{{count}} people',
+          })
+        : t('settings.people.templates.facesNone', { defaultValue: 'Nobody yet' })}
     </span>
   );
 }
@@ -87,10 +108,11 @@ const sameSidebar = (a: Sidebar, b: Sidebar) =>
   a.locked === b.locked && sameValue(a.off as PermValue, b.off as PermValue);
 
 export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: () => void }) {
+  const { t } = useTranslation();
   const { catalogue, templates } = data;
   const categories = useMemo(() => categoriesFor(catalogue, 'T'), [catalogue]);
   const [selectedId, setSelectedId] = useState<number | null>(templates[0]?.id ?? null);
-  const selected = templates.find((t) => t.id === selectedId) ?? templates[0];
+  const selected = templates.find((tpl) => tpl.id === selectedId) ?? templates[0];
   const [category, setCategory] = useState('movies');
   const [draft, setDraft] = useState<PermMap>(selected?.perms ?? {});
   const [sidebar, setSidebar] = useState<Sidebar>(sidebarOf(selected));
@@ -156,9 +178,16 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
     if (id === selected?.id) return;
     if (dirty) {
       const ok = await (window.showConfirmDialog?.({
-        title: `Leave ${selected?.name} without saving?`,
-        message: 'The changes you made to it are dropped.',
-        confirmText: 'Drop them',
+        title: t('settings.people.templates.leaveTitle', {
+          name: selected?.name ?? '',
+          defaultValue: 'Leave {{name}} without saving?',
+        }),
+        message: t('settings.people.templates.leaveMessage', {
+          defaultValue: 'The changes you made to it are dropped.',
+        }),
+        confirmText: t('settings.people.templates.leaveConfirm', {
+          defaultValue: 'Drop them',
+        }),
         destructive: true,
       }) ?? Promise.resolve(true));
       if (!ok) return;
@@ -169,7 +198,15 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
   };
 
   const create = async (from?: Template) => {
-    const name = uniqueName(from ? `${from.name} copy` : 'New template', templates);
+    const name = uniqueName(
+      from
+        ? t('settings.people.templates.copyName', {
+            name: from.name,
+            defaultValue: '{{name}} copy',
+          })
+        : t('settings.people.templates.newTemplate', { defaultValue: 'New template' }),
+      templates,
+    );
     const r = await createTemplate({
       name,
       ...(from ? { from_template_id: from.id, description: from.description ?? undefined } : {}),
@@ -178,7 +215,13 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
       toast(r.message, 'error');
       return;
     }
-    toast(from ? `Made ${name}` : 'New template made from Adult');
+    toast(
+      from
+        ? t('settings.people.templates.madeName', { name, defaultValue: 'Made {{name}}' })
+        : t('settings.people.templates.madeFromAdult', {
+            defaultValue: 'New template made from Adult',
+          }),
+    );
     setSelectedId(r.data.template.id);
     setRenaming({ name: r.data.template.name, description: r.data.template.description ?? '' });
     onSaved();
@@ -188,13 +231,20 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
     if (!selected || !renaming) return;
     const name = renaming.name.trim();
     if (!name) {
-      setRenameError('Give it a name.');
+      setRenameError(
+        t('settings.people.templates.renameEmpty', { defaultValue: 'Give it a name.' }),
+      );
       return;
     }
     const r = await putTemplate(selected.id, { name, description: renaming.description.trim() });
     if (!r.ok) {
       setRenameError(
-        r.code === 'duplicate_name' ? `There's already a template called ${name}.` : r.message,
+        r.code === 'duplicate_name'
+          ? t('settings.people.templates.renameDuplicate', {
+              name,
+              defaultValue: "There's already a template called {{name}}.",
+            })
+          : r.message,
       );
       return;
     }
@@ -208,11 +258,19 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
     const r = await deleteTemplate(selected.id, reassignTo);
     if (!r.ok) {
       if (r.code === 'has_followers') {
-        setDeleting({ to: null, error: 'People still follow it. Pick where they go first.' });
+        setDeleting({
+          to: null,
+          error: t('settings.people.templates.hasFollowers', {
+            defaultValue: 'People still follow it. Pick where they go first.',
+          }),
+        });
       } else if (r.code === 'signup_template') {
         setDeleting({
           to: null,
-          error: `New people start as ${selected.name}. Pick another sign-up template first.`,
+          error: t('settings.people.templates.isSignupTemplate', {
+            name: selected.name,
+            defaultValue: 'New people start as {{name}}. Pick another sign-up template first.',
+          }),
         });
       } else setDeleting({ to: deleting?.to ?? null, error: r.message });
       return;
@@ -220,11 +278,18 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
     const moved = r.data.moved.map((m) => m.name);
     toast(
       moved.length
-        ? `Deleted ${selected.name}. ${listWords(moved)} moved.`
-        : `Deleted ${selected.name}`,
+        ? t('settings.people.templates.deletedMoved', {
+            name: selected.name,
+            list: listWords(moved),
+            defaultValue: 'Deleted {{name}}. {{list}} moved.',
+          })
+        : t('settings.people.templates.deleted', {
+            name: selected.name,
+            defaultValue: 'Deleted {{name}}',
+          }),
     );
     setDeleting(null);
-    setSelectedId(templates.find((t) => t.id !== selected.id)?.id ?? null);
+    setSelectedId(templates.find((tpl) => tpl.id !== selected.id)?.id ?? null);
     onSaved();
   };
 
@@ -233,18 +298,26 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
     if (selected.id === data.signupTemplateId) {
       setDeleting({
         to: null,
-        error: `New people start as ${selected.name}. Pick another sign-up template first.`,
+        error: t('settings.people.templates.isSignupTemplate', {
+          name: selected.name,
+          defaultValue: 'New people start as {{name}}. Pick another sign-up template first.',
+        }),
       });
       return;
     }
     if (selected.followers.length) {
-      setDeleting({ to: templates.find((t) => t.id !== selected.id)?.id ?? null, error: null });
+      setDeleting({ to: templates.find((tpl) => tpl.id !== selected.id)?.id ?? null, error: null });
       return;
     }
     const ok = await (window.showConfirmDialog?.({
-      title: `Delete ${selected.name}?`,
-      message: 'Nobody follows it, so nobody changes. This cannot be undone.',
-      confirmText: 'Delete',
+      title: t('settings.people.templates.deleteTitle', {
+        name: selected.name,
+        defaultValue: 'Delete {{name}}?',
+      }),
+      message: t('settings.people.templates.deleteMessage', {
+        defaultValue: 'Nobody follows it, so nobody changes. This cannot be undone.',
+      }),
+      confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
       destructive: true,
     }) ?? Promise.resolve(true));
     if (ok) await remove();
@@ -257,7 +330,15 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
       setSignupError(r.message);
       return;
     }
-    toast(`New people start as ${templates.find((t) => t.id === id)?.name ?? 'that'}`);
+    const name =
+      templates.find((tpl) => tpl.id === id)?.name ??
+      t('settings.people.templates.that', { defaultValue: 'that' });
+    toast(
+      t('settings.people.templates.signupSet', {
+        name,
+        defaultValue: 'New people start as {{name}}',
+      }),
+    );
     onSaved();
   };
 
@@ -271,32 +352,42 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
       setSaveError(r.message);
       return;
     }
-    toast(`${selected.name} saved`);
+    toast(
+      t('settings.people.templates.savedTemplate', {
+        name: selected.name,
+        defaultValue: '{{name}} saved',
+      }),
+    );
     onSaved();
   };
 
   const currentCat = categories.find((c) => c.id === category) ?? categories[0];
-  const others = templates.filter((t) => t.id !== selected?.id);
+  const others = templates.filter((tpl) => tpl.id !== selected?.id);
 
   return (
     <>
       <div className={css.tcards}>
-        {templates.map((t) => (
+        {templates.map((tpl) => (
           <button
-            key={t.id}
+            key={tpl.id}
             type="button"
             className={css.tcard}
-            aria-pressed={t.id === selected?.id}
-            onClick={() => void pick(t.id)}
+            aria-pressed={tpl.id === selected?.id}
+            onClick={() => void pick(tpl.id)}
           >
             <span className={css.tcardN}>
-              {t.name}
-              {t.id === data.signupTemplateId ? (
-                <span className={`${css.tag} ${css.tagAccent}`}>Sign-up</span>
+              {tpl.name}
+              {tpl.id === data.signupTemplateId ? (
+                <span className={`${css.tag} ${css.tagAccent}`}>
+                  {t('settings.people.templates.signupTag', { defaultValue: 'Sign-up' })}
+                </span>
               ) : null}
             </span>
-            <span className={css.tcardD}>{t.description || 'Your own template.'}</span>
-            <Faces t={t} data={data} />
+            <span className={css.tcardD}>
+              {tpl.description ||
+                t('settings.people.templates.ownTemplate', { defaultValue: 'Your own template.' })}
+            </span>
+            <Faces template={tpl} data={data} />
           </button>
         ))}
         <button
@@ -305,28 +396,36 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
           onClick={() => void create()}
         >
           <Icon name="plus" />
-          New template
+          {t('settings.people.templates.newTemplate', { defaultValue: 'New template' })}
         </button>
       </div>
 
       <div className={css.starts}>
         <label>
-          <b>New people start as</b>
+          <b>
+            {t('settings.people.templates.signupLabel', { defaultValue: 'New people start as' })}
+          </b>
           <select
             className={css.sel}
             value={data.signupTemplateId ?? ''}
             onChange={(e) => void setSignup(Number(e.target.value))}
           >
-            {data.signupTemplateId == null ? <option value="">Pick one</option> : null}
-            {templates.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
+            {data.signupTemplateId == null ? (
+              <option value="">
+                {t('settings.people.templates.signupPick', { defaultValue: 'Pick one' })}
+              </option>
+            ) : null}
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={tpl.id}>
+                {tpl.name}
               </option>
             ))}
           </select>
         </label>
         <span className={`${css.t2} ${css.wrap}`}>
-          when they sign in with Plex or OIDC. Invites pick their own template.
+          {t('settings.people.templates.signupHint', {
+            defaultValue: 'when they sign in with Plex or OIDC. Invites pick their own template.',
+          })}
         </span>
         {signupError ? <span className={css.error}>{signupError}</span> : null}
       </div>
@@ -334,12 +433,14 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
       {selected && currentCat ? (
         <div className={css.split}>
           <Rail
-            label="Template categories"
+            label={t('settings.people.templates.railLabel', {
+              defaultValue: 'Template categories',
+            })}
             idPrefix="ppl-tpl"
             categories={categories}
             current={currentCat.id}
             marked={unsaved}
-            markTitle="Not saved yet"
+            markTitle={t('settings.people.templates.notSaved', { defaultValue: 'Not saved yet' })}
             onSelect={setCategory}
           />
           <div id="ppl-tpl-pane" role="tabpanel" aria-labelledby={`ppl-tpl-tab-${currentCat.id}`}>
@@ -349,7 +450,9 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                   <input
                     ref={renameRef}
                     className={css.field}
-                    aria-label="Template name"
+                    aria-label={t('settings.people.templates.nameAria', {
+                      defaultValue: 'Template name',
+                    })}
                     maxLength={60}
                     value={renaming.name}
                     onChange={(e) => setRenaming({ ...renaming, name: e.target.value })}
@@ -360,8 +463,12 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                   />
                   <input
                     className={css.field}
-                    aria-label="What it's for"
-                    placeholder="What it's for (optional)"
+                    aria-label={t('settings.people.templates.descAria', {
+                      defaultValue: "What it's for",
+                    })}
+                    placeholder={t('settings.people.templates.descPlaceholder', {
+                      defaultValue: "What it's for (optional)",
+                    })}
                     maxLength={200}
                     style={{ flex: '1 1 260px' }}
                     value={renaming.description}
@@ -376,7 +483,7 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                     className={`${css.btn} ${css.primary}`}
                     onClick={() => void rename()}
                   >
-                    Save name
+                    {t('settings.people.templates.saveName', { defaultValue: 'Save name' })}
                   </button>
                   <button
                     type="button"
@@ -386,7 +493,7 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                       setRenameError(null);
                     }}
                   >
-                    Cancel
+                    {t('common.action.cancel', { defaultValue: 'Cancel' })}
                   </button>
                   {renameError ? (
                     <span className={css.error} role="alert">
@@ -407,13 +514,13 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                       setRenaming({ name: selected.name, description: selected.description ?? '' })
                     }
                   >
-                    Rename
+                    {t('settings.people.templates.renameButton', { defaultValue: 'Rename' })}
                   </button>
                   <button type="button" className={css.link} onClick={() => void create(selected)}>
-                    Duplicate
+                    {t('settings.people.templates.duplicate', { defaultValue: 'Duplicate' })}
                   </button>
                   <button type="button" className={css.link} onClick={() => void startDelete()}>
-                    Delete
+                    {t('common.action.delete', { defaultValue: 'Delete' })}
                   </button>
                 </>
               )}
@@ -427,20 +534,27 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                   <>
                     <span>
                       {deleting.error ? `${deleting.error} ` : ''}
-                      <b>{listWords(selected.followers.map((f) => f.name))}</b>{' '}
-                      {selected.followers.length === 1 ? 'follows' : 'follow'} {selected.name}. Move{' '}
-                      {selected.followers.length === 1 ? 'them' : 'them all'} to another template
-                      first; their own changes go with them.
+                      <b>{listWords(selected.followers.map((f) => f.name))}</b>
+                      {t('settings.people.templates.followsMove', {
+                        count: selected.followers.length,
+                        template: selected.name,
+                        defaultValue_one:
+                          ' follows {{template}}. Move them to another template first; their own changes go with them.',
+                        defaultValue_other:
+                          ' follow {{template}}. Move them all to another template first; their own changes go with them.',
+                      })}
                     </span>
                     <select
                       className={css.sel}
-                      aria-label="Move them to"
+                      aria-label={t('settings.people.templates.moveAria', {
+                        defaultValue: 'Move them to',
+                      })}
                       value={deleting.to ?? ''}
                       onChange={(e) => setDeleting({ ...deleting, to: Number(e.target.value) })}
                     >
-                      {others.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
+                      {others.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
                         </option>
                       ))}
                     </select>
@@ -450,7 +564,9 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                       disabled={!deleting.to}
                       onClick={() => void remove(deleting.to ?? undefined)}
                     >
-                      Move and delete
+                      {t('settings.people.templates.moveAndDelete', {
+                        defaultValue: 'Move and delete',
+                      })}
                     </button>
                   </>
                 )}
@@ -459,7 +575,7 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
                   className={`${css.btn} ${css.secondary}`}
                   onClick={() => setDeleting(null)}
                 >
-                  Cancel
+                  {t('common.action.cancel', { defaultValue: 'Cancel' })}
                 </button>
               </div>
             ) : null}
@@ -468,9 +584,15 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
               <div className={`${css.note} ${css.noteInfo}`}>
                 <Icon name="warn" />
                 <span>
-                  <b>This template can&apos;t be read.</b> Its followers can&apos;t be given
-                  anything until it is fixed, so they get nothing for now. Move them to another
-                  template, then delete it.
+                  <b>
+                    {t('settings.people.templates.unreadableTitle', {
+                      defaultValue: "This template can't be read.",
+                    })}
+                  </b>{' '}
+                  {t('settings.people.templates.unreadableBody', {
+                    defaultValue:
+                      "Its followers can't be given anything until it is fixed, so they get nothing for now. Move them to another template, then delete it.",
+                  })}
                 </span>
               </div>
             ) : currentCat.id === 'look' ? (
@@ -504,7 +626,10 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
               scope="template"
               error={saveError ?? dry.error}
               saving={saving}
-              saveLabel={`Save ${selected.name}`}
+              saveLabel={t('settings.people.templates.saveTemplate', {
+                name: selected.name,
+                defaultValue: 'Save {{name}}',
+              })}
               onDiscard={() => {
                 setDraft(selected.perms ?? {});
                 setSidebar(sidebarOf(selected));
@@ -515,7 +640,11 @@ export function TemplatesScreen({ data, onSaved }: { data: PeopleData; onSaved: 
           </div>
         </div>
       ) : (
-        <p className={css.empty}>No templates yet. Make one to start.</p>
+        <p className={css.empty}>
+          {t('settings.people.templates.empty', {
+            defaultValue: 'No templates yet. Make one to start.',
+          })}
+        </p>
       )}
     </>
   );

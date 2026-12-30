@@ -7,6 +7,8 @@
 
 import { type KeyboardEvent, type ReactNode, useId, useRef } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   Catalogue,
   CatalogueRow,
@@ -202,6 +204,7 @@ function CountControl({
   disabled?: boolean;
   onChange: (v: Count) => void;
 }) {
+  const { t } = useTranslation();
   const ns = COUNT_N.includes(value.n) ? COUNT_N : [...COUNT_N, value.n].sort((a, b) => a - b);
   const days = COUNT_DAYS.includes(value.days)
     ? COUNT_DAYS
@@ -210,28 +213,46 @@ function CountControl({
     <>
       <select
         className={css.sel}
-        aria-label={`${row.label}: how many`}
+        aria-label={t('settings.people.controls.countHowManyAria', {
+          label: row.label,
+          defaultValue: '{{label}}: how many',
+        })}
         value={value.n}
         disabled={disabled}
         onChange={(e) => onChange({ ...value, n: Number(e.target.value) })}
       >
         {ns.map((n) => (
           <option key={n} value={n}>
-            {n === 0 ? 'No limit' : `${n} ${n === 1 ? 'ask' : 'asks'}`}
+            {n === 0
+              ? t('settings.people.controls.countNoLimit', { defaultValue: 'No limit' })
+              : t('settings.people.controls.countAsksOption', {
+                  count: n,
+                  defaultValue_one: '{{count}} ask',
+                  defaultValue_other: '{{count}} asks',
+                })}
           </option>
         ))}
       </select>
       {value.n ? (
         <select
           className={css.sel}
-          aria-label={`${row.label}: per`}
+          aria-label={t('settings.people.controls.countPerAria', {
+            label: row.label,
+            defaultValue: '{{label}}: per',
+          })}
           value={value.days}
           disabled={disabled}
           onChange={(e) => onChange({ ...value, days: Number(e.target.value) })}
         >
           {days.map((d) => (
             <option key={d} value={d}>
-              {d === 1 ? 'per day' : d === 7 ? 'per week' : d === 30 ? 'per month' : periodWords(d)}
+              {d === 1
+                ? t('settings.people.controls.perDay', { defaultValue: 'per day' })
+                : d === 7
+                  ? t('settings.people.controls.perWeek', { defaultValue: 'per week' })
+                  : d === 30
+                    ? t('settings.people.controls.perMonth', { defaultValue: 'per month' })
+                    : periodWords(d)}
             </option>
           ))}
         </select>
@@ -241,16 +262,40 @@ function CountControl({
 }
 
 const MODE_HELP: Record<string, string> = {
-  download: 'Auto-approve: it downloads as soon as they pick it.',
-  ask: 'Require approval: what they pick lands in your Requests.',
-  none: 'Requests off: they can look, but not ask.',
+  get download() {
+    return i18nT('settings.people.controls.helpAutoApprove', {
+      defaultValue: 'Auto-approve: it downloads as soon as they pick it.',
+    });
+  },
+  get ask() {
+    return i18nT('settings.people.controls.helpRequireApproval', {
+      defaultValue: 'Require approval: what they pick lands in your Requests.',
+    });
+  },
+  get none() {
+    return i18nT('settings.people.controls.helpRequestsOff', {
+      defaultValue: 'Requests off: they can look, but not ask.',
+    });
+  },
 };
 
 /** a podcast's own words: following is always allowed, episodes are asked for */
 const PODCAST_HELP: Record<string, string> = {
-  download: 'Auto-approve: new episodes of shows they follow download on their own.',
-  ask: 'Require approval: they ask for episodes, and each one lands in your Requests.',
-  none: 'Follow only: they follow shows and play episodes, nothing downloads for them.',
+  get download() {
+    return i18nT('settings.people.controls.helpPodcastAutoApprove', {
+      defaultValue: 'Auto-approve: new episodes of shows they follow download on their own.',
+    });
+  },
+  get ask() {
+    return i18nT('settings.people.controls.helpPodcastRequireApproval', {
+      defaultValue: 'Require approval: they ask for episodes, and each one lands in your Requests.',
+    });
+  },
+  get none() {
+    return i18nT('settings.people.controls.helpPodcastFollowOnly', {
+      defaultValue: 'Follow only: they follow shows and play episodes, nothing downloads for them.',
+    });
+  },
 };
 
 function modeHelpFor(row: CatalogueRow, value: PermValue): string {
@@ -259,28 +304,59 @@ function modeHelpFor(row: CatalogueRow, value: PermValue): string {
 }
 
 const POLICY_TITLE: Partial<Record<string, (row: CatalogueRow) => string>> = {
-  rating: () => 'Maximum content rating',
-  count: () => 'Maximum request limit',
+  rating: () =>
+    i18nT('settings.people.controls.policyTitleRating', {
+      defaultValue: 'Maximum content rating',
+    }),
+  count: () =>
+    i18nT('settings.people.controls.policyTitleCount', {
+      defaultValue: 'Maximum request limit',
+    }),
 };
 
 function policyHelp(row: CatalogueRow): string {
   switch (row.kind) {
     case 'mode':
       return row.id === 'podcasts.get'
-        ? 'Require approval sends every episode to your Requests. Follow only: they follow shows, nothing downloads for them.'
-        : 'Require approval sends every one to your Requests, even for people whose template says Auto-approve.';
+        ? i18nT('settings.people.controls.helpPolicyModePodcasts', {
+            defaultValue:
+              'Require approval sends every episode to your Requests. Follow only: they follow shows, nothing downloads for them.',
+          })
+        : i18nT('settings.people.controls.helpPolicyMode', {
+            defaultValue:
+              'Require approval sends every one to your Requests, even for people whose template says Auto-approve.',
+          });
     case 'rating':
-      return row.id.startsWith('games.')
-        ? 'Same as movies keeps games at the movie limit for every member.'
-        : showRated(row)
-          ? `Same as movies keeps ${row.id.startsWith('anime.') ? 'anime' : 'shows'} at the movie limit for every member.`
-          : 'Titles above it, or with no rating, stay out of sight for every member.';
+      if (row.id.startsWith('games.'))
+        return i18nT('settings.people.controls.helpPolicyRatingGames', {
+          defaultValue: 'Same as movies keeps games at the movie limit for every member.',
+        });
+      if (showRated(row)) {
+        const subject = row.id.startsWith('anime.')
+          ? i18nT('settings.people.controls.subjectAnime', { defaultValue: 'anime' })
+          : i18nT('settings.people.controls.subjectShows', { defaultValue: 'shows' });
+        return i18nT('settings.people.controls.helpPolicyRatingShows', {
+          subject,
+          defaultValue: 'Same as movies keeps {{subject}} at the movie limit for every member.',
+        });
+      }
+      return i18nT('settings.people.controls.helpPolicyRating', {
+        defaultValue: 'Titles above it, or with no rating, stay out of sight for every member.',
+      });
     case 'count':
-      return 'No template or person can go above this. An album, a movie or a season is one ask.';
+      return i18nT('settings.people.controls.helpPolicyCount', {
+        defaultValue:
+          'No template or person can go above this. An album, a movie or a season is one ask.',
+      });
     case 'restrict':
-      return 'On: left out for every member, whatever their template says.';
+      return i18nT('settings.people.controls.helpPolicyRestrict', {
+        defaultValue: 'On: left out for every member, whatever their template says.',
+      });
     case 'bool':
-      return `${row.help} Off: only admins get it.`;
+      return i18nT('settings.people.controls.helpPolicyBool', {
+        help: row.help,
+        defaultValue: '{{help}} Off: only admins get it.',
+      });
     default:
       return row.help;
   }
@@ -409,6 +485,7 @@ function QualityGroup({
   disabled: boolean;
   onChange: (id: string, v: PermValue) => void;
 }) {
+  const { t } = useTranslation();
   const options = qualityFor(setRow, quality);
   const value = values[setRow.id];
   const chosen = ids(value, options);
@@ -440,7 +517,11 @@ function QualityGroup({
       <div className={css.row}>
         <div>
           <div className={css.rowT}>{setRow.label}</div>
-          <div className={css.rowD}>No quality profiles for this kind of title yet.</div>
+          <div className={css.rowD}>
+            {t('settings.people.controls.qualityNoProfiles', {
+              defaultValue: 'No quality profiles for this kind of title yet.',
+            })}
+          </div>
         </div>
       </div>
     );
@@ -466,32 +547,49 @@ function QualityGroup({
               <div>
                 <div className={css.qn}>
                   {o.name}
-                  {(o.tags ?? []).map((t) => (
-                    <span key={t} className={`${css.tag} ${tagClass(t)}`}>
-                      {t === '4k' ? '4K' : t.charAt(0).toUpperCase() + t.slice(1)}
+                  {(o.tags ?? []).map((tag) => (
+                    <span key={tag} className={`${css.tag} ${tagClass(tag)}`}>
+                      {tag === '4k' ? '4K' : tag.charAt(0).toUpperCase() + tag.slice(1)}
                     </span>
                   ))}
                   {o.is_default || (o.id === 0 && o.name === 'Default') ? (
-                    <span className={`${css.tag} ${css.tagAccent}`}>Default</span>
+                    <span className={`${css.tag} ${css.tagAccent}`}>
+                      {t('settings.people.controls.qualityDefault', { defaultValue: 'Default' })}
+                    </span>
                   ) : null}
                 </div>
                 {o.range ? <div className={css.qRange}>{o.range}</div> : null}
-                {outside ? <LockLine>Global policy: admins only</LockLine> : null}
+                {outside ? (
+                  <LockLine>
+                    {t('settings.people.controls.lockAdminsOnly', {
+                      defaultValue: 'Global policy: admins only',
+                    })}
+                  </LockLine>
+                ) : null}
               </div>
               {flagRow && on ? (
                 <span className={css.qAsk}>
-                  {asks ? 'Global policy asks' : 'Needs my OK'}
+                  {asks
+                    ? t('settings.people.controls.policyAsks', {
+                        defaultValue: 'Global policy asks',
+                      })
+                    : t('settings.people.controls.needsMyOk', { defaultValue: 'Needs my OK' })}
                   <Switch
                     small
                     warn
                     checked={asks || flagList.includes(o.id)}
-                    label={`${o.name} needs your OK`}
+                    label={t('settings.people.controls.switchNeedsOkAria', {
+                      name: o.name,
+                      defaultValue: '{{name}} needs your OK',
+                    })}
                     disabled={disabled || asks}
                     onChange={(next) => flag(o.id, next)}
                   />
                 </span>
               ) : !on && layer === 'P' ? (
-                <span className={css.t2}>Admins only</span>
+                <span className={css.t2}>
+                  {t('settings.people.controls.adminsOnly', { defaultValue: 'Admins only' })}
+                </span>
               ) : (
                 <span />
               )}
@@ -502,7 +600,9 @@ function QualityGroup({
       {choiceRow ? (
         <div className={css.qFoot}>
           <label>
-            Default quality profile
+            {t('settings.people.controls.defaultQualityProfile', {
+              defaultValue: 'Default quality profile',
+            })}
             <select
               className={css.sel}
               aria-label={choiceRow.label}
@@ -512,7 +612,9 @@ function QualityGroup({
                 onChange(choiceRow.id, e.target.value === '' ? null : Number(e.target.value))
               }
             >
-              <option value="">Server default</option>
+              <option value="">
+                {t('settings.people.controls.serverDefault', { defaultValue: 'Server default' })}
+              </option>
               {allowed.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name}
@@ -522,10 +624,17 @@ function QualityGroup({
           </label>
           <span className={`${css.t2} ${css.wrap}`}>
             {allowed.length === 0
-              ? 'Nothing ticked: they can still ask, and get the server default.'
+              ? t('settings.people.controls.qualityNothingTicked', {
+                  defaultValue: 'Nothing ticked: they can still ask, and get the server default.',
+                })
               : allowed.length === 1
-                ? 'With one allowed there is no menu.'
-                : `With ${allowed.length} allowed they get a short menu of just these.`}
+                ? t('settings.people.controls.qualityOneAllowed', {
+                    defaultValue: 'With one allowed there is no menu.',
+                  })
+                : t('settings.people.controls.qualityAllowedCount', {
+                    count: allowed.length,
+                    defaultValue: 'With {{count}} allowed they get a short menu of just these.',
+                  })}
           </span>
         </div>
       ) : null}
@@ -577,6 +686,7 @@ export function CategoryRows({
   quality: QualityOptions | null;
   onChange: (id: string, v: PermValue) => void;
 }) {
+  const { t } = useTranslation();
   const byId = rowById(catalogue);
   const rows = rowsFor(catalogue, category, layer);
   const plainRows: CatalogueRow[] = [];
@@ -592,7 +702,11 @@ export function CategoryRows({
   const renderRow = (row: CatalogueRow) => {
     if (row.kind === 'fixed') {
       const always =
-        row.id === 'admin.everything' ? 'Admins only, always' : 'Always on, for everyone';
+        row.id === 'admin.everything'
+          ? t('settings.people.controls.fixedAdminAlways', { defaultValue: 'Admins only, always' })
+          : t('settings.people.controls.fixedAlwaysOn', {
+              defaultValue: 'Always on, for everyone',
+            });
       return <RowShell key={row.id} title={row.label} lock={always} dim />;
     }
     const value = values[row.id];
@@ -643,7 +757,11 @@ export function CategoryRows({
     const needs = layer === 'T' ? needsLine(setRow, values, byId) : null;
     sections.push(
       <div key={setRow.id}>
-        <div className={css.sect}>Allowed quality profiles</div>
+        <div className={css.sect}>
+          {t('settings.people.controls.allowedQualityProfiles', {
+            defaultValue: 'Allowed quality profiles',
+          })}
+        </div>
         <div className={`${css.group} ${needs ? css.dim : ''}`}>
           {needs ? <RowShell title={setRow.label} lock={needs} dim /> : null}
           <QualityGroup
@@ -671,7 +789,9 @@ export function CategoryRows({
   for (const [group, list] of groups) {
     const sharedNote =
       list.some((r) => r.also_in.length) && category !== 'movies'
-        ? ', the same as under Movies'
+        ? t('settings.people.controls.sharedNote', {
+            defaultValue: ', the same as under Movies',
+          })
         : '';
     sections.push(
       <div key={group}>
@@ -696,19 +816,30 @@ function PolicyFlags({
   value: PermValue;
   onChange: (v: PermValue) => void;
 }) {
+  const { t } = useTranslation();
   const list = Array.isArray(value) ? value : [];
   const on = list.includes('4k');
   return (
     <>
-      <div className={css.sect}>Always needs your OK</div>
+      <div className={css.sect}>
+        {t('settings.people.controls.alwaysNeedsOk', { defaultValue: 'Always needs your OK' })}
+      </div>
       <div className={css.group}>
         <RowShell
-          title="4K for anyone allowed it"
-          help="A profile marked 4K always comes to you first, whatever someone's template says."
+          title={t('settings.people.controls.title4k', {
+            defaultValue: '4K for anyone allowed it',
+          })}
+          help={t('settings.people.controls.help4k', {
+            defaultValue:
+              "A profile marked 4K always comes to you first, whatever someone's template says.",
+          })}
         >
           <Switch
             checked={on}
-            label={`${row.label}: 4K always asks`}
+            label={t('settings.people.controls.switch4kAria', {
+              label: row.label,
+              defaultValue: '{{label}}: 4K always asks',
+            })}
             onChange={(next) =>
               onChange(
                 next ? [...list.filter((x) => x !== '4k'), '4k'] : list.filter((x) => x !== '4k'),
@@ -748,6 +879,7 @@ export function SaveBar({
   onDiscard: () => void;
   onSave: () => void;
 }) {
+  const { t } = useTranslation();
   const id = useId();
   if (!dirty) {
     return (
@@ -764,7 +896,9 @@ export function SaveBar({
         {error ? (
           <span className={css.error}>{error}</span>
         ) : checking || !line ? (
-          'Working out who this reaches...'
+          t('settings.people.controls.workingOut', {
+            defaultValue: 'Working out who this reaches...',
+          })
         ) : (
           <>
             {line.lead}
@@ -774,7 +908,12 @@ export function SaveBar({
                 <b>{p.name}</b>: {p.text}.
               </span>
             ))}
-            {line.more ? ` And ${line.more} more.` : null}
+            {line.more
+              ? t('settings.people.controls.saveMore', {
+                  count: line.more,
+                  defaultValue: ' And {{count}} more.',
+                })
+              : null}
             {line.tail ? ` ${line.tail}` : null}
           </>
         )}
@@ -786,7 +925,7 @@ export function SaveBar({
           onClick={onDiscard}
           disabled={saving}
         >
-          Discard
+          {t('settings.people.controls.discard', { defaultValue: 'Discard' })}
         </button>
         <button
           type="button"
@@ -794,7 +933,7 @@ export function SaveBar({
           onClick={onSave}
           disabled={saving || checking || !!error}
         >
-          {saving ? 'Saving...' : saveLabel}
+          {saving ? t('settings.people.controls.saving', { defaultValue: 'Saving...' }) : saveLabel}
         </button>
       </span>
     </div>

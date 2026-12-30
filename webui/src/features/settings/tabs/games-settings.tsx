@@ -1766,20 +1766,32 @@ function GamesPathField({
 }
 
 function SharedDownloadFolderRow({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const download = text(settings.soulseek?.download_path) || './downloads';
   return (
     <Row
       wide
-      label="Download folder, shared with Music"
+      label={t('settings.common.games.lib.sharedDownloadLabel', {
+        defaultValue: 'Download folder, shared with Music',
+      })}
       htmlFor="games-download-path"
-      help="Point this at the same folder as your slskd, torrent and usenet clients."
-      more="It is the same setting as the Music and Video download folder, so it is locked here too: change it and Music/Video change with it. Each folder gets a live check under it: whether SoulSync can write there and how much room is left."
+      help={t('settings.common.games.lib.sharedDownloadHelp', {
+        defaultValue: 'Point this at the same folder as your slskd, torrent and usenet clients.',
+      })}
+      more={t('settings.common.games.lib.sharedDownloadMore', {
+        defaultValue:
+          'It is the same setting as the Music and Video download folder, so it is locked here too: change it and Music/Video change with it. Each folder gets a live check under it: whether SoulSync can write there and how much room is left.',
+      })}
     >
       <LibPath
         store={store}
         id="games-download-path"
-        check={checkAttrs('games', 'Download folder', 'input')}
+        check={checkAttrs(
+          'games',
+          t('settings.common.games.lib.downloadFolderCheck', { defaultValue: 'Download folder' }),
+          'input',
+        )}
         placeholder="./downloads"
         value={download}
         onChange={(v) => store.set('soulseek', 'download_path', v)}
@@ -1795,6 +1807,7 @@ export function GamesLibraryFolders({
   store?: SettingsStore;
   open?: boolean;
 }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const folders = snap.setup?.folders;
   const play = snap.setup?.play;
@@ -1865,31 +1878,55 @@ export function GamesLibraryFolders({
         <Note
           action={
             <Btn small kind="primary" onClick={swapFolders}>
-              Swap Library &amp; BIOS folders
+              {t('settings.common.games.lib.swapFoldersBtn', {
+                defaultValue: 'Swap Library & BIOS folders',
+              })}
             </Btn>
           }
         >
-          <strong>Double-check your folder paths:</strong> Your Games library folder looks like a
-          BIOS folder (or your BIOS folder looks like a ROMs folder). Click Swap to fix them.
+          <strong>
+            {t('settings.common.games.lib.swapNoteStrong', {
+              defaultValue: 'Double-check your folder paths:',
+            })}
+          </strong>{' '}
+          {t('settings.common.games.lib.swapNoteBody', {
+            defaultValue:
+              'Your Games library folder looks like a BIOS folder (or your BIOS folder looks like a ROMs folder). Click Swap to fix them.',
+          })}
         </Note>
       ) : null}
 
       <SectionLabel
-        title="Where downloads arrive"
-        hint="Files land here first, then are DAT hash-verified and filed into your Games library below"
+        title={t('settings.common.games.lib.arriveTitle', {
+          defaultValue: 'Where downloads arrive',
+        })}
+        hint={t('settings.common.games.lib.arriveHint', {
+          defaultValue:
+            'Files land here first, then are DAT hash-verified and filed into your Games library below',
+        })}
       />
       <Card>
         {store ? <SharedDownloadFolderRow store={store} /> : null}
         <Row
           wide
-          label="Import folder"
+          label={t('settings.common.games.lib.importFolderLabel', {
+            defaultValue: 'Import folder',
+          })}
           htmlFor="games-import-folder-setting"
-          help="Optional. ROMs or disc images dropped here show on the Games Import page."
-          more="They're hash-verified against No-Intro & Redump DAT catalogs and filed into your Games library with your naming template, exactly like a download. Keep it apart from the download folder."
+          help={t('settings.common.games.lib.importFolderHelp', {
+            defaultValue:
+              'Optional. ROMs or disc images dropped here show on the Games Import page.',
+          })}
+          more={t('settings.common.games.lib.importFolderMore', {
+            defaultValue:
+              "They're hash-verified against No-Intro & Redump DAT catalogs and filed into your Games library with your naming template, exactly like a download. Keep it apart from the download folder.",
+          })}
         >
           <GamesPathField
             id="games-import-folder-setting"
-            label="Import folder"
+            label={t('settings.common.games.lib.importFolderLabel', {
+              defaultValue: 'Import folder',
+            })}
             role="input"
             value={importDir}
             savedValue={(folders?.import_folder ?? '').trim()}
@@ -1901,28 +1938,48 @@ export function GamesLibraryFolders({
       </Card>
 
       <SectionLabel
-        title="Libraries"
-        hint="Where verified ROMs, BIOS files, downloaded cores, and per-profile saves live"
+        title={t('settings.common.games.lib.librariesTitle', { defaultValue: 'Libraries' })}
+        hint={t('settings.common.games.lib.librariesHint', {
+          defaultValue:
+            'Where verified ROMs, BIOS files, downloaded cores, and per-profile saves live',
+        })}
       />
       <Card
         actions={
           biosWithFiles.length > 0 ? (
             <Btn small kind="ghost" onClick={() => nav.go('library', 'emulation')}>
-              Open Emulation &amp; BIOS ({biosReadyCount}/{biosWithFiles.length} ready)
+              {t('settings.common.games.lib.openEmulationReady', {
+                ready: biosReadyCount,
+                total: biosWithFiles.length,
+                defaultValue: 'Open Emulation & BIOS ({{ready}}/{{total}} ready)',
+              })}
             </Btn>
           ) : undefined
         }
       >
         <Row
           wide
-          label="Games library folder (ROMs)"
+          label={t('settings.common.games.lib.gamesFolderLabel', {
+            defaultValue: 'Games library folder (ROMs)',
+          })}
           htmlFor="games-lib-folder"
-          help="Where SoulSync stores verified ROMs and disc images organized by console."
-          warn={snap.loaded && !libDir.trim() ? 'No Games library folder is set yet.' : undefined}
+          help={t('settings.common.games.lib.gamesFolderHelp', {
+            defaultValue:
+              'Where SoulSync stores verified ROMs and disc images organized by console.',
+          })}
+          warn={
+            snap.loaded && !libDir.trim()
+              ? t('settings.common.games.lib.gamesFolderWarn', {
+                  defaultValue: 'No Games library folder is set yet.',
+                })
+              : undefined
+          }
         >
           <GamesPathField
             id="games-lib-folder"
-            label="Games library folder"
+            label={t('settings.common.games.lib.gamesFolderField', {
+              defaultValue: 'Games library folder',
+            })}
             value={libDir}
             savedValue={(folders?.library_folder ?? '').trim()}
             onChange={setLibDir}
@@ -1932,21 +1989,39 @@ export function GamesLibraryFolders({
         </Row>
         <Row
           wide
-          label="BIOS root folder"
+          label={t('settings.common.games.lib.biosRootLabel', {
+            defaultValue: 'BIOS root folder',
+          })}
           htmlFor="games-bios-folder"
           help={
             snap.biosChecklist
               ? snap.biosChecklist.folder_reachable
-                ? `Reachable · ${biosReadyCount} of ${biosWithFiles.length} BIOS consoles verified. Put BIOS dumps directly in this folder, per-system subfolders, or .zips.`
+                ? t('settings.common.games.lib.biosHelpReachable', {
+                    ready: biosReadyCount,
+                    total: biosWithFiles.length,
+                    defaultValue:
+                      'Reachable · {{ready}} of {{total}} BIOS consoles verified. Put BIOS dumps directly in this folder, per-system subfolders, or .zips.',
+                  })
                 : snap.biosChecklist.configured
-                  ? 'Configured path is not reachable from the SoulSync server — check mounts/permissions.'
-                  : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
-              : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
+                  ? t('settings.common.games.lib.biosHelpUnreachable', {
+                      defaultValue:
+                        'Configured path is not reachable from the SoulSync server — check mounts/permissions.',
+                    })
+                  : t('settings.common.games.lib.biosHelpPlace', {
+                      defaultValue:
+                        'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.',
+                    })
+              : t('settings.common.games.lib.biosHelpPlace', {
+                  defaultValue:
+                    'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.',
+                })
           }
         >
           <GamesPathField
             id="games-bios-folder"
-            label="BIOS root folder"
+            label={t('settings.common.games.lib.biosRootLabel', {
+              defaultValue: 'BIOS root folder',
+            })}
             role="existing"
             value={biosDir}
             savedValue={(folders?.bios_folder ?? '').trim()}
@@ -1957,51 +2032,76 @@ export function GamesLibraryFolders({
         </Row>
         <Row
           wide
-          label="Cores folder"
+          label={t('settings.common.games.lib.coresFolderLabel', {
+            defaultValue: 'Cores folder',
+          })}
           htmlFor="games-cores-folder"
-          help="Optional — SoulSync stores downloaded cores in config/games_cores automatically unless you override it here."
+          help={t('settings.common.games.lib.coresFolderHelp', {
+            defaultValue:
+              'Optional — SoulSync stores downloaded cores in config/games_cores automatically unless you override it here.',
+          })}
         >
           <GamesPathField
             id="games-cores-folder"
-            label="Cores folder"
+            label={t('settings.common.games.lib.coresFolderLabel', {
+              defaultValue: 'Cores folder',
+            })}
             value={coresDir}
             savedValue={(play?.cores_folder ?? '').trim()}
             onChange={setCoresDir}
             onCommit={(val) => commitField('cores_folder', val)}
-            placeholder="Automatic (config/games_cores)"
+            placeholder={t('settings.common.games.lib.coresPlaceholder', {
+              defaultValue: 'Automatic (config/games_cores)',
+            })}
           />
         </Row>
         <Row
           wide
-          label="Saves & states folder"
+          label={t('settings.common.games.lib.savesLabel', {
+            defaultValue: 'Saves & states folder',
+          })}
           htmlFor="games-saves-folder"
-          help="Optional. In-game saves and save states go into games_saves in the data folder, unless you pick another one here."
+          help={t('settings.common.games.lib.savesHelp', {
+            defaultValue:
+              'Optional. In-game saves and save states go into games_saves in the data folder, unless you pick another one here.',
+          })}
         >
           <GamesPathField
             id="games-saves-folder"
-            label="Saves folder"
+            label={t('settings.common.games.lib.savesField', { defaultValue: 'Saves folder' })}
             value={savesDir}
             savedValue={(play?.saves_folder ?? '').trim()}
             onChange={setSavesDir}
             onCommit={(val) => commitField('saves_folder', val)}
-            placeholder="Automatic (games_saves in the data folder)"
+            placeholder={t('settings.common.games.lib.savesPlaceholder', {
+              defaultValue: 'Automatic (games_saves in the data folder)',
+            })}
           />
         </Row>
         <Row
           wide
-          label="Custom DAT folder (optional)"
+          label={t('settings.common.games.lib.customDatLabel', {
+            defaultValue: 'Custom DAT folder (optional)',
+          })}
           htmlFor="games-dat-folder"
-          help="Standard DAT catalogs ship with SoulSync; point here only to ingest extra DATs."
+          help={t('settings.common.games.lib.customDatHelp', {
+            defaultValue:
+              'Standard DAT catalogs ship with SoulSync; point here only to ingest extra DATs.',
+          })}
         >
           <GamesPathField
             id="games-dat-folder"
-            label="Custom DAT folder"
+            label={t('settings.common.games.lib.customDatField', {
+              defaultValue: 'Custom DAT folder',
+            })}
             role="existing"
             value={datDir}
             savedValue={(folders?.dat_folder ?? '').trim()}
             onChange={setDatDir}
             onCommit={(val) => commitField('dat_folder', val)}
-            placeholder="Optional"
+            placeholder={t('settings.common.games.lib.optionalPlaceholder', {
+              defaultValue: 'Optional',
+            })}
           />
         </Row>
       </Card>
@@ -2063,6 +2163,7 @@ function renderGameTemplatePreview(
 }
 
 export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const acq = snap.setup?.acquisition;
 
@@ -2123,21 +2224,31 @@ export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
   return (
     <div className={s.cards} data-games-settings="library-naming">
       <SectionLabel
-        title="Path templates"
-        hint="Folders split on /, the last part is the file name"
+        title={t('settings.common.games.lib.templatesTitle', { defaultValue: 'Path templates' })}
+        hint={t('settings.common.games.lib.templatesHint', {
+          defaultValue: 'Folders split on /, the last part is the file name',
+        })}
         action={
           <Btn kind="ghost" small icon="undo" onClick={resetDefaults}>
-            Reset to defaults
+            {t('settings.common.games.lib.resetDefaults', { defaultValue: 'Reset to defaults' })}
           </Btn>
         }
       />
       <Card>
         <Row
           stack
-          label="Game ROM path template"
+          label={t('settings.common.games.lib.romTemplateLabel', {
+            defaultValue: 'Game ROM path template',
+          })}
           htmlFor="games-org-template"
-          help="Filled in with Legend of Zelda: A Link to the Past (USA) as the example."
-          more="Variables: $system (snes), $system_name (Super Nintendo), $game, $title, $region (USA), $revision (Rev 1), $rom (canonical DAT filename with extension)."
+          help={t('settings.common.games.lib.romTemplateHelp', {
+            defaultValue:
+              'Filled in with Legend of Zelda: A Link to the Past (USA) as the example.',
+          })}
+          more={t('settings.common.games.lib.romTemplateMore', {
+            defaultValue:
+              'Variables: $system (snes), $system_name (Super Nintendo), $game, $title, $region (USA), $revision (Rev 1), $rom (canonical DAT filename with extension).',
+          })}
         >
           <div onBlur={commitTemplate}>
             <TemplateField
@@ -2151,39 +2262,77 @@ export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
         </Row>
 
         <Row
-          label="Colons in titles"
+          label={t('settings.common.games.lib.colonsLabel', { defaultValue: 'Colons in titles' })}
           htmlFor="games-colon-rule"
-          help="File systems don't allow a colon, so it is replaced in game titles and folder names."
+          help={t('settings.common.games.lib.colonsHelp', {
+            defaultValue:
+              "File systems don't allow a colon, so it is replaced in game titles and folder names.",
+          })}
         >
           <Select
             id="games-colon-rule"
             value={colonRule}
             onChange={(e) => changeColon(e.target.value)}
             options={[
-              { value: 'delete', label: 'Delete (Legend of Zelda A Link to the Past)' },
-              { value: 'space', label: 'Space (Legend of Zelda A Link to the Past)' },
+              {
+                value: 'delete',
+                label: t('settings.common.games.lib.colonDelete', {
+                  defaultValue: 'Delete (Legend of Zelda A Link to the Past)',
+                }),
+              },
+              {
+                value: 'space',
+                label: t('settings.common.games.lib.colonSpace', {
+                  defaultValue: 'Space (Legend of Zelda A Link to the Past)',
+                }),
+              },
               {
                 value: 'space_dash',
-                label: 'Space dash space (Legend of Zelda - A Link to the Past)',
+                label: t('settings.common.games.lib.colonSpaceDash', {
+                  defaultValue: 'Space dash space (Legend of Zelda - A Link to the Past)',
+                }),
               },
-              { value: 'dash', label: 'Dash (Legend of Zelda- A Link to the Past)' },
-              { value: 'underscore', label: 'Underscore (Legend of Zelda_A Link to the Past)' },
+              {
+                value: 'dash',
+                label: t('settings.common.games.lib.colonDash', {
+                  defaultValue: 'Dash (Legend of Zelda- A Link to the Past)',
+                }),
+              },
+              {
+                value: 'underscore',
+                label: t('settings.common.games.lib.colonUnderscore', {
+                  defaultValue: 'Underscore (Legend of Zelda_A Link to the Past)',
+                }),
+              },
             ]}
           />
         </Row>
 
         <Row
-          label="Disc & multi-disc layout"
-          help={`Multi-disc games (e.g. ${discPreview.folders.join('/')}/${discPreview.file}) automatically get a unified .m3u playlist alongside their discs so memory-card saves stay shared.`}
+          label={t('settings.common.games.lib.discLayoutLabel', {
+            defaultValue: 'Disc & multi-disc layout',
+          })}
+          help={t('settings.common.games.lib.discLayoutHelp', {
+            example: `${discPreview.folders.join('/')}/${discPreview.file}`,
+            defaultValue:
+              'Multi-disc games (e.g. {{example}}) automatically get a unified .m3u playlist alongside their discs so memory-card saves stay shared.',
+          })}
         >
-          <Tag accent>Automatic .m3u</Tag>
+          <Tag accent>
+            {t('settings.common.games.lib.autoM3u', { defaultValue: 'Automatic .m3u' })}
+          </Tag>
         </Row>
 
         <Row
-          label="Verified-only canonical DAT names"
-          help="Unverified dumps, hacks, bad dumps and fan translations are classified separately and never filed under canonical DAT names."
+          label={t('settings.common.games.lib.canonicalLabel', {
+            defaultValue: 'Verified-only canonical DAT names',
+          })}
+          help={t('settings.common.games.lib.canonicalHelp', {
+            defaultValue:
+              'Unverified dumps, hacks, bad dumps and fan translations are classified separately and never filed under canonical DAT names.',
+          })}
         >
-          <Tag accent>Enforced</Tag>
+          <Tag accent>{t('settings.common.games.lib.enforced', { defaultValue: 'Enforced' })}</Tag>
         </Row>
       </Card>
     </div>
@@ -2191,41 +2340,72 @@ export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
 }
 
 export function GamesLibraryArtwork({ open = false }: { open?: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const cfg = snap.setup?.configured;
   if (!open) return null;
   return (
     <div className={s.cards} data-games-settings="library-tags">
       <Card
-        title="Games metadata & artwork waterfall"
-        hint="Every verified catalog title is enriched automatically in priority order and cached locally."
+        title={t('settings.common.games.lib.metaTitle', {
+          defaultValue: 'Games metadata & artwork waterfall',
+        })}
+        hint={t('settings.common.games.lib.metaHint', {
+          defaultValue:
+            'Every verified catalog title is enriched automatically in priority order and cached locally.',
+        })}
       >
         <Row
-          label="Metadata provider (IGDB)"
-          help="Provides summaries, storylines, genres, ratings, ESRB/PEGI age ratings, screenshots, trailers and co-op player counts."
+          label={t('settings.common.games.lib.metaProviderLabel', {
+            defaultValue: 'Metadata provider (IGDB)',
+          })}
+          help={t('settings.common.games.lib.metaProviderHelp', {
+            defaultValue:
+              'Provides summaries, storylines, genres, ratings, ESRB/PEGI age ratings, screenshots, trailers and co-op player counts.',
+          })}
         >
-          <Tag accent={Boolean(cfg?.igdb)}>{cfg?.igdb ? 'Connected' : 'Required'}</Tag>
-        </Row>
-        <Row
-          label="Primary artwork (ScreenScraper)"
-          help="Matched by exact ROM SHA-1/MD5/CRC32 hash for boxart, 3D covers, wheels, screenshots and title screens."
-        >
-          <Tag accent={Boolean(cfg?.screenscraper)}>
-            {cfg?.screenscraper ? 'Connected' : 'Required'}
+          <Tag accent={Boolean(cfg?.igdb)}>
+            {cfg?.igdb
+              ? t('settings.common.games.lib.connected', { defaultValue: 'Connected' })
+              : t('settings.common.games.lib.required', { defaultValue: 'Required' })}
           </Tag>
         </Row>
         <Row
-          label="Artwork fallbacks"
-          help="Falls back to Libretro thumbnail packs and IGDB covers automatically whenever ScreenScraper has no asset."
+          label={t('settings.common.games.lib.artworkLabel', {
+            defaultValue: 'Primary artwork (ScreenScraper)',
+          })}
+          help={t('settings.common.games.lib.artworkHelp', {
+            defaultValue:
+              'Matched by exact ROM SHA-1/MD5/CRC32 hash for boxart, 3D covers, wheels, screenshots and title screens.',
+          })}
+        >
+          <Tag accent={Boolean(cfg?.screenscraper)}>
+            {cfg?.screenscraper
+              ? t('settings.common.games.lib.connected', { defaultValue: 'Connected' })
+              : t('settings.common.games.lib.required', { defaultValue: 'Required' })}
+          </Tag>
+        </Row>
+        <Row
+          label={t('settings.common.games.lib.fallbacksLabel', {
+            defaultValue: 'Artwork fallbacks',
+          })}
+          help={t('settings.common.games.lib.fallbacksHelp', {
+            defaultValue:
+              'Falls back to Libretro thumbnail packs and IGDB covers automatically whenever ScreenScraper has no asset.',
+          })}
         >
           <Tag>ScreenScraper → Libretro → IGDB</Tag>
         </Row>
         <Row
-          label="Manage credentials"
-          help="Update Twitch IGDB or ScreenScraper credentials in Connections → Games."
+          label={t('settings.common.games.lib.manageCredsLabel', {
+            defaultValue: 'Manage credentials',
+          })}
+          help={t('settings.common.games.lib.manageCredsHelp', {
+            defaultValue: 'Update Twitch IGDB or ScreenScraper credentials in Connections → Games.',
+          })}
         >
           <Btn small kind="ghost" onClick={() => nav.go('connections', 'games')}>
-            Open Connections
+            {t('settings.common.games.lib.openConnections', { defaultValue: 'Open Connections' })}
           </Btn>
         </Row>
       </Card>
@@ -2234,6 +2414,7 @@ export function GamesLibraryArtwork({ open = false }: { open?: boolean }) {
 }
 
 export function GamesLibraryImport({ open = false }: { open?: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const savedSkip = snap.setup?.acquisition?.scan_exclusions ?? '';
   const [skip, setSkip] = useState(savedSkip);
@@ -2247,29 +2428,55 @@ export function GamesLibraryImport({ open = false }: { open?: boolean }) {
   return (
     <div className={s.cards} data-games-settings="library-import">
       <Card
-        title="DAT verification & ROM import"
-        hint="Every imported or downloaded ROM is hashed (SHA-1 / MD5 / CRC32) against shipped No-Intro and Redump DAT catalogs before filing."
+        title={t('settings.common.games.lib.datImportTitle', {
+          defaultValue: 'DAT verification & ROM import',
+        })}
+        hint={t('settings.common.games.lib.datImportHint', {
+          defaultValue:
+            'Every imported or downloaded ROM is hashed (SHA-1 / MD5 / CRC32) against shipped No-Intro and Redump DAT catalogs before filing.',
+        })}
       >
         <Row
-          label="Shipped DAT catalogs"
-          help="Included automatically with SoulSync — no external DAT accounts required."
+          label={t('settings.common.games.lib.shippedDatLabel', {
+            defaultValue: 'Shipped DAT catalogs',
+          })}
+          help={t('settings.common.games.lib.shippedDatHelp', {
+            defaultValue:
+              'Included automatically with SoulSync — no external DAT accounts required.',
+          })}
         >
           <Tag accent={datSystems.length > 0}>
-            {datSystems.length > 0 ? `${datSystems.length} systems loaded` : 'Ready'}
+            {datSystems.length > 0
+              ? t('settings.common.games.lib.datSystemsLoaded', {
+                  count: datSystems.length,
+                  defaultValue: '{{count}} systems loaded',
+                })
+              : t('settings.common.games.lib.ready', { defaultValue: 'Ready' })}
           </Tag>
         </Row>
         <Row
-          label="Strict hash verification"
-          help="Bad dumps, hacks, trained ROMs and fan translations are classified separately and never filed as verified retail dumps."
+          label={t('settings.common.games.lib.strictHashLabel', {
+            defaultValue: 'Strict hash verification',
+          })}
+          help={t('settings.common.games.lib.strictHashHelp', {
+            defaultValue:
+              'Bad dumps, hacks, trained ROMs and fan translations are classified separately and never filed as verified retail dumps.',
+          })}
         >
-          <Tag accent>Enforced</Tag>
+          <Tag accent>{t('settings.common.games.lib.enforced', { defaultValue: 'Enforced' })}</Tag>
         </Row>
         <Row
           stack
-          label="Skip during scans"
+          label={t('settings.common.games.lib.skipLabel', { defaultValue: 'Skip during scans' })}
           htmlFor="games-scan-exclusions"
-          help="Artwork, video, manual and NAS folders (images, videos, manuals, @eaDir, #recycle) and picture, video and document files are always skipped. Add your own here, separated by commas."
-          more="A folder name (extras), a path pattern from the scanned folder (snes/media/*), or an extension (.lnk). Skipped files are never opened, moved or counted."
+          help={t('settings.common.games.lib.skipHelp', {
+            defaultValue:
+              'Artwork, video, manual and NAS folders (images, videos, manuals, @eaDir, #recycle) and picture, video and document files are always skipped. Add your own here, separated by commas.',
+          })}
+          more={t('settings.common.games.lib.skipMore', {
+            defaultValue:
+              'A folder name (extras), a path pattern from the scanned folder (snes/media/*), or an extension (.lnk). Skipped files are never opened, moved or counted.',
+          })}
         >
           <TextField
             id="games-scan-exclusions"
@@ -2281,11 +2488,18 @@ export function GamesLibraryImport({ open = false }: { open?: boolean }) {
           />
         </Row>
         <Row
-          label="Emulator cores & BIOS files"
-          help="Download libretro cores and verify or upload your own console BIOS dumps."
+          label={t('settings.common.games.lib.coresBiosLabel', {
+            defaultValue: 'Emulator cores & BIOS files',
+          })}
+          help={t('settings.common.games.lib.coresBiosHelp', {
+            defaultValue:
+              'Download libretro cores and verify or upload your own console BIOS dumps.',
+          })}
         >
           <Btn small kind="ghost" onClick={() => nav.go('library', 'emulation')}>
-            Open Emulation &amp; BIOS
+            {t('settings.common.games.lib.openEmulation', {
+              defaultValue: 'Open Emulation & BIOS',
+            })}
           </Btn>
         </Row>
       </Card>
@@ -2296,15 +2510,15 @@ export function GamesLibraryImport({ open = false }: { open?: boolean }) {
 function biosStatusLabel(status: string): string {
   switch (status) {
     case 'verified':
-      return 'Verified';
+      return i18nT('settings.common.games.emu.biosVerified', { defaultValue: 'Verified' });
     case 'not_required':
-      return 'Optional';
+      return i18nT('settings.common.games.emu.biosOptional', { defaultValue: 'Optional' });
     case 'present_but_wrong':
-      return 'Wrong hash';
+      return i18nT('settings.common.games.emu.biosWrongHash', { defaultValue: 'Wrong hash' });
     case 'folder_unreachable':
-      return 'Folder unset';
+      return i18nT('settings.common.games.emu.biosFolderUnset', { defaultValue: 'Folder unset' });
     default:
-      return 'Missing';
+      return i18nT('settings.common.games.emu.biosMissing', { defaultValue: 'Missing' });
   }
 }
 
@@ -2314,6 +2528,7 @@ function biosStatusLabel(status: string): string {
  * the build made for its own version here, in one click.
  */
 function GameHostCard() {
+  const { t } = useTranslation();
   const [host, setHost] = useState<GameHostStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2324,7 +2539,13 @@ function GameHostCard() {
         setError(null);
       })
       .catch((e: unknown) =>
-        setError(e instanceof Error ? e.message : "Couldn't check the game host."),
+        setError(
+          e instanceof Error
+            ? e.message
+            : t('settings.common.games.emu.hostCheckError', {
+                defaultValue: "Couldn't check the game host.",
+              }),
+        ),
       );
   };
   useEffect(load, []);
@@ -2333,32 +2554,50 @@ function GameHostCard() {
     setError(null);
     installGameHost()
       .then(setHost)
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'The install failed.'))
+      .catch((e: unknown) =>
+        setError(
+          e instanceof Error
+            ? e.message
+            : t('settings.common.games.emu.hostInstallError', {
+                defaultValue: 'The install failed.',
+              }),
+        ),
+      )
       .finally(() => setBusy(false));
   };
   const ready = Boolean(host?.installed) && !host?.outdated;
   return (
     <Card
-      title="Game host"
-      hint="Runs each game on this server and streams it to your screen. Play needs it."
+      title={t('settings.common.games.emu.hostTitle', { defaultValue: 'Game host' })}
+      hint={t('settings.common.games.emu.hostHint', {
+        defaultValue: 'Runs each game on this server and streams it to your screen. Play needs it.',
+      })}
       actions={
         <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Tag accent={ready}>
             {!host
-              ? 'Checking…'
+              ? t('settings.common.games.emu.checking', { defaultValue: 'Checking…' })
               : !host.installed
-                ? 'Not installed'
+                ? t('settings.common.games.emu.notInstalled', { defaultValue: 'Not installed' })
                 : host.outdated
-                  ? 'Update ready'
-                  : 'Ready'}
+                  ? t('settings.common.games.emu.updateReady', { defaultValue: 'Update ready' })
+                  : t('settings.common.games.emu.ready', { defaultValue: 'Ready' })}
           </Tag>
           {host?.can_install && (!host.installed || host.outdated) ? (
             <Btn small kind="primary" busy={busy} onClick={install}>
-              {busy ? 'Installing…' : host.installed ? 'Update game host' : 'Install game host'}
+              {busy
+                ? t('settings.common.games.emu.installing', { defaultValue: 'Installing…' })
+                : host.installed
+                  ? t('settings.common.games.emu.updateHost', {
+                      defaultValue: 'Update game host',
+                    })
+                  : t('settings.common.games.emu.installHost', {
+                      defaultValue: 'Install game host',
+                    })}
             </Btn>
           ) : null}
           <Btn small onClick={load}>
-            Recheck
+            {t('settings.common.games.emu.recheck', { defaultValue: 'Recheck' })}
           </Btn>
         </div>
       }
@@ -2376,23 +2615,42 @@ function GameHostCard() {
             {error}
           </span>
         ) : !host ? (
-          'Checking for the game host…'
+          t('settings.common.games.emu.hostChecking', {
+            defaultValue: 'Checking for the game host…',
+          })
         ) : ready ? (
           host.vulkan === false ? (
-            "Ready: games play on this server. It has no Vulkan, so Xbox 360 games can't start and PS3 and Xbox games draw through OpenGL."
+            t('settings.common.games.emu.hostReadyNoVulkan', {
+              defaultValue:
+                "Ready: games play on this server. It has no Vulkan, so Xbox 360 games can't start and PS3 and Xbox games draw through OpenGL.",
+            })
           ) : (
-            'Ready: games play on this server.'
+            t('settings.common.games.emu.hostReady', {
+              defaultValue: 'Ready: games play on this server.',
+            })
           )
         ) : host.installed && host.outdated ? (
           host.installed_fingerprint ? (
-            'This game host was built for another version of SoulSync. Update it so the two match.'
+            t('settings.common.games.emu.hostOutdated', {
+              defaultValue:
+                'This game host was built for another version of SoulSync. Update it so the two match.',
+            })
           ) : (
-            "This game host's version can't be checked (it was built by hand or before versions were stamped). Update it to the one made for this SoulSync."
+            t('settings.common.games.emu.hostVersionUnknown', {
+              defaultValue:
+                "This game host's version can't be checked (it was built by hand or before versions were stamped). Update it to the one made for this SoulSync.",
+            })
           )
         ) : host.can_install ? (
-          'Install downloads the game host built for this version of SoulSync (about 60 MB) and checks it before putting it in place.'
+          t('settings.common.games.emu.hostInstallInfo', {
+            defaultValue:
+              'Install downloads the game host built for this version of SoulSync (about 60 MB) and checks it before putting it in place.',
+          })
         ) : (
-          "This server can't install it in one click. The Docker image has it built in; on Linux, build it with make in services/emu_host."
+          t('settings.common.games.emu.hostManualInstall', {
+            defaultValue:
+              "This server can't install it in one click. The Docker image has it built in; on Linux, build it with make in services/emu_host.",
+          })
         )}
       </div>
     </Card>
@@ -2402,6 +2660,7 @@ function GameHostCard() {
 const RemoteBridgeCard = lazy(() => import('./remote-bridge-card'));
 
 export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
+  const { t } = useTranslation();
   const snap = useGamesSettings(open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -2432,23 +2691,35 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
         <RemoteBridgeCard />
       </Suspense>
       <Card
-        title="Disc tools (chdman)"
-        hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."
+        title={t('settings.common.games.emu.chdmanTitle', { defaultValue: 'Disc tools (chdman)' })}
+        hint={t('settings.common.games.emu.chdmanHint', {
+          defaultValue:
+            'Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD.',
+        })}
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={Boolean(chdman?.installed)}>
               {chdman
                 ? chdman.installed
                   ? chdman.version
-                    ? `Ready · v${chdman.version}`
-                    : 'Ready'
-                  : 'Not installed'
+                    ? t('settings.common.games.emu.chdmanReadyVersion', {
+                        version: chdman.version,
+                        defaultValue: 'Ready · v{{version}}',
+                      })
+                    : t('settings.common.games.emu.ready', { defaultValue: 'Ready' })
+                  : t('settings.common.games.emu.notInstalled', { defaultValue: 'Not installed' })
                 : snap.loading
-                  ? 'Checking…'
-                  : 'Unavailable'}
+                  ? t('settings.common.games.emu.checking', { defaultValue: 'Checking…' })
+                  : t('settings.common.games.emu.unavailable', { defaultValue: 'Unavailable' })}
             </Tag>
             {chdman?.installed && chdman.source ? (
-              <Tag>{chdman.source === 'managed' ? 'SoulSync managed' : 'System PATH'}</Tag>
+              <Tag>
+                {chdman.source === 'managed'
+                  ? t('settings.common.games.emu.sourceManaged', {
+                      defaultValue: 'SoulSync managed',
+                    })
+                  : t('settings.common.games.emu.sourcePath', { defaultValue: 'System PATH' })}
+              </Tag>
             ) : null}
             {chdman && !chdman.installed && chdman.can_install ? (
               <Btn
@@ -2457,11 +2728,17 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                 busy={snap.installingChdman}
                 onClick={() => void gamesSettingsStore.installChdman()}
               >
-                {snap.installingChdman ? 'Downloading chdman…' : 'Download chdman'}
+                {snap.installingChdman
+                  ? t('settings.common.games.emu.downloadingChdman', {
+                      defaultValue: 'Downloading chdman…',
+                    })
+                  : t('settings.common.games.emu.downloadChdman', {
+                      defaultValue: 'Download chdman',
+                    })}
               </Btn>
             ) : null}
             <Btn small busy={snap.loading} onClick={() => void gamesSettingsStore.load(true)}>
-              Recheck
+              {t('settings.common.games.emu.recheck', { defaultValue: 'Recheck' })}
             </Btn>
           </div>
         }
@@ -2471,12 +2748,22 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
         >
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
             {chdman?.installed
-              ? 'chdman is ready — Redump .chd disc verification and ISO/BIN → CHD conversion are enabled automatically.'
+              ? t('settings.common.games.emu.chdmanReadyText', {
+                  defaultValue:
+                    'chdman is ready — Redump .chd disc verification and ISO/BIN → CHD conversion are enabled automatically.',
+                })
               : chdman?.can_install
-                ? 'Click Download chdman above to fetch the official MAME release and extract only chdman.exe into config/tools/. Docker installs include mame-tools automatically.'
+                ? t('settings.common.games.emu.chdmanCanInstallText', {
+                    defaultValue:
+                      'Click Download chdman above to fetch the official MAME release and extract only chdman.exe into config/tools/. Docker installs include mame-tools automatically.',
+                  })
                 : chdman?.install_hint
-                  ? `Install mame-tools on this host to enable .chd verification: `
-                  : 'Checking whether chdman is available on this server…'}
+                  ? t('settings.common.games.emu.chdmanInstallHint', {
+                      defaultValue: 'Install mame-tools on this host to enable .chd verification: ',
+                    })
+                  : t('settings.common.games.emu.chdmanChecking', {
+                      defaultValue: 'Checking whether chdman is available on this server…',
+                    })}
             {chdman && !chdman.installed && !chdman.can_install && chdman.install_hint ? (
               <code>{chdman.install_hint}</code>
             ) : null}
@@ -2486,18 +2773,29 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
       </Card>
 
       <Card
-        title="BIOS verification"
-        hint="SoulSync never downloads or links to BIOS files. Drop your self-dumped BIOS files anywhere inside your BIOS folder (root, system subfolder, or .zip) — or upload them directly below."
+        title={t('settings.common.games.emu.biosTitle', { defaultValue: 'BIOS verification' })}
+        hint={t('settings.common.games.emu.biosHint', {
+          defaultValue:
+            'SoulSync never downloads or links to BIOS files. Drop your self-dumped BIOS files anywhere inside your BIOS folder (root, system subfolder, or .zip) — or upload them directly below.',
+        })}
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={biosReachable}>
               {biosReachable
-                ? `${readyCount} / ${biosSystems.length} ready`
+                ? t('settings.common.games.emu.biosReadyCount', {
+                    ready: readyCount,
+                    total: biosSystems.length,
+                    defaultValue: '{{ready}} / {{total}} ready',
+                  })
                 : biosConfigured && !checklist
-                  ? 'Checking BIOS…'
+                  ? t('settings.common.games.emu.checkingBios', { defaultValue: 'Checking BIOS…' })
                   : biosConfigured
-                    ? 'Folder unreachable'
-                    : 'Folder not set'}
+                    ? t('settings.common.games.emu.folderUnreachable', {
+                        defaultValue: 'Folder unreachable',
+                      })
+                    : t('settings.common.games.emu.folderNotSet', {
+                        defaultValue: 'Folder not set',
+                      })}
             </Tag>
             {checklist?.needs_organize ? (
               <Btn
@@ -2505,14 +2803,16 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                 busy={snap.organizingBios}
                 onClick={() => void gamesSettingsStore.organizeBios()}
               >
-                Organize into subfolders
+                {t('settings.common.games.emu.organizeBtn', {
+                  defaultValue: 'Organize into subfolders',
+                })}
               </Btn>
             ) : null}
             <Btn small busy={snap.loading} onClick={() => void gamesSettingsStore.load(true)}>
-              Rescan folder
+              {t('settings.common.games.emu.rescanBtn', { defaultValue: 'Rescan folder' })}
             </Btn>
             <Btn small kind="ghost" onClick={() => nav.go('library', 'folders')}>
-              Change folder
+              {t('settings.common.games.emu.changeFolderBtn', { defaultValue: 'Change folder' })}
             </Btn>
           </div>
         }
@@ -2522,15 +2822,31 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
         >
           {snap.setup?.folders?.bios_folder ? (
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              Scanning: <code>{snap.setup.folders.bios_folder}</code>
+              {t('settings.common.games.emu.scanning', { defaultValue: 'Scanning:' })}{' '}
+              <code>{snap.setup.folders.bios_folder}</code>
             </div>
           ) : null}
           <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-            PS3 (RPCS3) needs <code>PS3UPDAT.PUP</code>, the PS3 system software update file.
-            Original Xbox (xemu) needs <code>mcpx_1.0.bin</code> (512 bytes) and{' '}
-            <code>Complex_4627v1.03.bin</code> (256 KiB or 1 MiB); an <code>xbox_hdd.qcow2</code> is
-            optional. These are checked by name, size and header, not by hash, so they show no MD5.
-            Xbox 360 (Xenia Edge) needs no BIOS.
+            {t('settings.common.games.emu.biosNotePs3Needs', {
+              defaultValue: 'PS3 (RPCS3) needs',
+            })}{' '}
+            <code>PS3UPDAT.PUP</code>
+            {t('settings.common.games.emu.biosNoteXboxNeeds', {
+              defaultValue: ', the PS3 system software update file. Original Xbox (xemu) needs',
+            })}{' '}
+            <code>mcpx_1.0.bin</code>
+            {t('settings.common.games.emu.biosNoteBytesAnd', {
+              defaultValue: ' (512 bytes) and',
+            })}{' '}
+            <code>Complex_4627v1.03.bin</code>
+            {t('settings.common.games.emu.biosNoteMibAn', {
+              defaultValue: ' (256 KiB or 1 MiB); an',
+            })}{' '}
+            <code>xbox_hdd.qcow2</code>
+            {t('settings.common.games.emu.biosNoteRest', {
+              defaultValue:
+                ' is optional. These are checked by name, size and header, not by hash, so they show no MD5. Xbox 360 (Xenia Edge) needs no BIOS.',
+            })}
           </div>
 
           <div
@@ -2539,7 +2855,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
             }`}
             role="button"
             tabIndex={biosConfigured ? 0 : -1}
-            aria-label="Upload your own BIOS files"
+            aria-label={t('settings.common.games.emu.uploadAria', {
+              defaultValue: 'Upload your own BIOS files',
+            })}
             onClick={() => {
               if (biosConfigured) fileInputRef.current?.click();
             }}
@@ -2575,14 +2893,23 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
             />
             <span className={biosStyles.dropTitle}>
               {snap.uploadingBios
-                ? 'Verifying uploaded BIOS files…'
+                ? t('settings.common.games.emu.verifyingBios', {
+                    defaultValue: 'Verifying uploaded BIOS files…',
+                  })
                 : biosConfigured
-                  ? 'Drop your BIOS files or .zip here — or click to browse'
-                  : 'Set your BIOS root folder under Library → Folders → Games first'}
+                  ? t('settings.common.games.emu.dropHint', {
+                      defaultValue: 'Drop your BIOS files or .zip here — or click to browse',
+                    })
+                  : t('settings.common.games.emu.dropDisabled', {
+                      defaultValue:
+                        'Set your BIOS root folder under Library → Folders → Games first',
+                    })}
             </span>
             <span className={biosStyles.dropHint}>
-              Verified PS1, PS2, PS3, Xbox, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine
-              dumps are filed automatically into the right subfolder.
+              {t('settings.common.games.emu.dropSubhint', {
+                defaultValue:
+                  'Verified PS1, PS2, PS3, Xbox, Dreamcast, Saturn, Sega CD, DS, GBA & PC Engine dumps are filed automatically into the right subfolder.',
+              })}
             </span>
           </div>
 
@@ -2591,8 +2918,10 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
               {snap.lastBiosUpload.accepted.map((a) => (
                 <div key={`${a.saved_as}-${a.md5}`} className={biosStyles.reportRow}>
                   <span>
-                    <Tag accent>Verified</Tag> <strong>{a.uploaded_name}</strong> →{' '}
-                    <code>{a.saved_as}</code> ({a.note})
+                    <Tag accent>
+                      {t('settings.common.games.emu.biosVerified', { defaultValue: 'Verified' })}
+                    </Tag>{' '}
+                    <strong>{a.uploaded_name}</strong> → <code>{a.saved_as}</code> ({a.note})
                   </span>
                   <span className={biosStyles.mono}>MD5 {a.md5}</span>
                 </div>
@@ -2600,7 +2929,10 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
               {snap.lastBiosUpload.rejected.map((r, i) => (
                 <div key={`${r.filename}-${i}`} className={biosStyles.reportRow}>
                   <span>
-                    <Tag danger>Rejected</Tag> <strong>{r.filename}</strong> — {r.reason}
+                    <Tag danger>
+                      {t('settings.common.games.emu.rejected', { defaultValue: 'Rejected' })}
+                    </Tag>{' '}
+                    <strong>{r.filename}</strong> — {r.reason}
                   </span>
                   {r.md5 ? <span className={biosStyles.mono}>MD5 {r.md5}</span> : null}
                 </div>
@@ -2647,7 +2979,12 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         <div key={f.filename} className={biosStyles.biosFile}>
                           <div className={biosStyles.biosFileTop}>
                             <span className={biosStyles.biosFileName}>
-                              {f.filename} {!f.required ? '(optional)' : ''}
+                              {f.filename}{' '}
+                              {!f.required
+                                ? t('settings.common.games.emu.optionalFile', {
+                                    defaultValue: '(optional)',
+                                  })
+                                : ''}
                             </span>
                             <Tag
                               accent={f.status === 'verified'}
@@ -2659,11 +2996,18 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                           <span className={biosStyles.biosFileDesc}>{f.description}</span>
                           {f.status === 'verified' && f.matched_location ? (
                             <span className={biosStyles.biosFileMatch}>
-                              Matched <code>{f.matched_location}</code>
+                              {t('settings.common.games.emu.matchedLabel', {
+                                defaultValue: 'Matched',
+                              })}{' '}
+                              <code>{f.matched_location}</code>
                             </span>
                           ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
                             <span className={biosStyles.biosFileMatch}>
-                              Found <code>{f.matched_location}</code> (MD5{' '}
+                              {t('settings.common.games.emu.foundLabel', {
+                                defaultValue: 'Found',
+                              })}{' '}
+                              <code>{f.matched_location}</code>{' '}
+                              {t('settings.common.games.emu.md5Prefix', { defaultValue: '(MD5' })}{' '}
                               <code>{f.actual_md5}</code>)
                             </span>
                           ) : null}
@@ -2674,7 +3018,12 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                                 className={biosStyles.hashBtn}
                                 onClick={() => {
                                   void navigator.clipboard?.writeText(f.expected_md5);
-                                  window.showToast?.('Expected MD5 copied', 'success');
+                                  window.showToast?.(
+                                    t('settings.common.games.emu.expectedMd5Copied', {
+                                      defaultValue: 'Expected MD5 copied',
+                                    }),
+                                    'success',
+                                  );
                                 }}
                               >
                                 MD5 {f.expected_md5}
@@ -2693,7 +3042,10 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
           {unrecognized.length > 0 ? (
             <div className={biosStyles.diagBox}>
               <h4 className={biosStyles.diagTitle}>
-                Unrecognized files in your BIOS folder ({unrecognized.length})
+                {t('settings.common.games.emu.unrecognizedTitle', {
+                  count: unrecognized.length,
+                  defaultValue: 'Unrecognized files in your BIOS folder ({{count}})',
+                })}
               </h4>
               <div className={biosStyles.diagList}>
                 {unrecognized.map((u) => (
@@ -2711,25 +3063,49 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
       </Card>
 
       <Card
-        title="Emulator cores"
-        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder. Updating keeps the version before it: open Versions & settings to go back, or to change what the emulator does."
+        title={t('settings.common.games.emu.coresTitle', { defaultValue: 'Emulator cores' })}
+        hint={t('settings.common.games.emu.coresHint', {
+          defaultValue:
+            'Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder. Updating keeps the version before it: open Versions & settings to go back, or to change what the emulator does.',
+        })}
         actions={
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <Tag accent={snap.cores.some((c) => c.status !== 'missing')}>
-              {snap.cores.filter((c) => c.status !== 'missing').length} / {snap.cores.length}{' '}
-              installed
+              {t('settings.common.games.emu.coresInstalled', {
+                installed: snap.cores.filter((c) => c.status !== 'missing').length,
+                total: snap.cores.length,
+                defaultValue: '{{installed}} / {{total}} installed',
+              })}
             </Tag>
-            <div className={biosStyles.filterRow} role="group" aria-label="Filter emulator cores">
+            <div
+              className={biosStyles.filterRow}
+              role="group"
+              aria-label={t('settings.common.games.emu.filterAria', {
+                defaultValue: 'Filter emulator cores',
+              })}
+            >
               {(
                 [
-                  ['all', `All (${snap.cores.length})`],
+                  [
+                    'all',
+                    t('settings.common.games.emu.filterAll', {
+                      count: snap.cores.length,
+                      defaultValue: 'All ({{count}})',
+                    }),
+                  ],
                   [
                     'installed',
-                    `Installed (${snap.cores.filter((c) => c.status !== 'missing').length})`,
+                    t('settings.common.games.emu.filterInstalled', {
+                      count: snap.cores.filter((c) => c.status !== 'missing').length,
+                      defaultValue: 'Installed ({{count}})',
+                    }),
                   ],
                   [
                     'missing',
-                    `Available (${snap.cores.filter((c) => c.status === 'missing').length})`,
+                    t('settings.common.games.emu.filterAvailable', {
+                      count: snap.cores.filter((c) => c.status === 'missing').length,
+                      defaultValue: 'Available ({{count}})',
+                    }),
                   ],
                 ] as const
               ).map(([key, label]) => (
@@ -2786,8 +3162,12 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                       }
                     >
                       {picked.size === compatible.length
-                        ? 'Clear selection'
-                        : 'Select all compatible'}
+                        ? t('settings.common.games.emu.clearSelection', {
+                            defaultValue: 'Clear selection',
+                          })
+                        : t('settings.common.games.emu.selectAllCompatible', {
+                            defaultValue: 'Select all compatible',
+                          })}
                     </Btn>
                     <Btn
                       small
@@ -2797,23 +3177,40 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         void gamesSettingsStore.installCores(toInstall.map((c) => c.core_id))
                       }
                     >
-                      Install selected ({toInstall.length})
+                      {t('settings.common.games.emu.installSelected', {
+                        count: toInstall.length,
+                        defaultValue: 'Install selected ({{count}})',
+                      })}
                     </Btn>
                     <Btn
                       small
                       disabled={running || toUpdate.length === 0}
-                      title="Battery saves are kept. An Instant Resume state from the old version may not load in the new one."
+                      title={t('settings.common.games.emu.updateSelectedTitle', {
+                        defaultValue:
+                          'Battery saves are kept. An Instant Resume state from the old version may not load in the new one.',
+                      })}
                       onClick={() =>
                         void gamesSettingsStore.installCores(toUpdate.map((c) => c.core_id))
                       }
                     >
-                      Update selected ({toUpdate.length})
+                      {t('settings.common.games.emu.updateSelected', {
+                        count: toUpdate.length,
+                        defaultValue: 'Update selected ({{count}})',
+                      })}
                     </Btn>
                     {bulk ? (
                       <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                         {running
-                          ? `Installing ${done + failed.length + 1} of ${bulk.length}…`
-                          : `${done} of ${bulk.length} done${failed.length ? `, ${failed.length} failed: ${failed.map((f) => `${f.id} (${f.error})`).join(', ')}` : ''}`}
+                          ? t('settings.common.games.emu.bulkInstalling', {
+                              current: done + failed.length + 1,
+                              total: bulk.length,
+                              defaultValue: 'Installing {{current}} of {{total}}…',
+                            })
+                          : `${t('settings.common.games.emu.bulkDone', {
+                              done,
+                              total: bulk.length,
+                              defaultValue: '{{done}} of {{total}} done',
+                            })}${failed.length ? t('settings.common.games.emu.bulkFailedSuffix', { count: failed.length, list: failed.map((f) => `${f.id} (${f.error})`).join(', '), defaultValue: ', {{count}} failed: {{list}}' }) : ''}`}
                       </span>
                     ) : null}
                     {!running && failed.length ? (
@@ -2824,7 +3221,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                           void gamesSettingsStore.installCores(failed.map((f) => f.id))
                         }
                       >
-                        Retry failed
+                        {t('settings.common.games.emu.retryFailed', {
+                          defaultValue: 'Retry failed',
+                        })}
                       </Btn>
                     ) : null}
                   </div>
@@ -2833,7 +3232,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
             : null}
           {snap.cores.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-              Fetching available libretro cores from this server…
+              {t('settings.common.games.emu.fetchingCores', {
+                defaultValue: 'Fetching available libretro cores from this server…',
+              })}
             </div>
           ) : (
             <div className={biosStyles.coreGrid}>
@@ -2862,10 +3263,16 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         <div className={biosStyles.bannerRight}>
                           <Tag accent={core.status === 'installed'}>
                             {core.status === 'installed'
-                              ? 'Installed'
+                              ? t('settings.common.games.emu.coreInstalled', {
+                                  defaultValue: 'Installed',
+                                })
                               : core.status === 'update_available'
-                                ? 'Update'
-                                : 'Available'}
+                                ? t('settings.common.games.emu.coreUpdate', {
+                                    defaultValue: 'Update',
+                                  })
+                                : t('settings.common.games.emu.coreAvailable', {
+                                    defaultValue: 'Available',
+                                  })}
                           </Tag>
                         </div>
                       </div>
@@ -2883,19 +3290,33 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         </div>
 
                         <div className={biosStyles.coreSpecs}>
-                          <span>{core.tier === 'tier1' ? 'Tier 1' : 'Tier 2'}</span>
+                          <span>
+                            {core.tier === 'tier1'
+                              ? t('settings.common.games.emu.tier1', { defaultValue: 'Tier 1' })
+                              : t('settings.common.games.emu.tier2', { defaultValue: 'Tier 2' })}
+                          </span>
                           <span className={biosStyles.specDot}>·</span>
                           <span>{core.license}</span>
                           {core.supports_run_ahead ? (
                             <>
                               <span className={biosStyles.specDot}>·</span>
-                              <span>Run-Ahead ({core.default_run_ahead_frames}f)</span>
+                              <span>
+                                {t('settings.common.games.emu.runAhead', {
+                                  frames: core.default_run_ahead_frames,
+                                  defaultValue: 'Run-Ahead ({{frames}}f)',
+                                })}
+                              </span>
                             </>
                           ) : null}
                           {core.arch_floor !== 'any' ? (
                             <>
                               <span className={biosStyles.specDot}>·</span>
-                              <span>{core.arch_floor} only</span>
+                              <span>
+                                {t('settings.common.games.emu.archOnly', {
+                                  arch: core.arch_floor,
+                                  defaultValue: '{{arch}} only',
+                                })}
+                              </span>
                             </>
                           ) : null}
                         </div>
@@ -2904,8 +3325,14 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                         {core.vulkan && core.host_vulkan === false ? (
                           <p className={biosStyles.coreNote} role="note">
                             {core.vulkan === 'required'
-                              ? "This server's game host has no Vulkan, so this core can't start yet. Install or update the game host above on a server with a Vulkan GPU driver."
-                              : "This server's game host has no Vulkan, so this core draws through OpenGL. Vulkan is faster."}
+                              ? t('settings.common.games.emu.vulkanRequiredNote', {
+                                  defaultValue:
+                                    "This server's game host has no Vulkan, so this core can't start yet. Install or update the game host above on a server with a Vulkan GPU driver.",
+                                })
+                              : t('settings.common.games.emu.vulkanOptionalNote', {
+                                  defaultValue:
+                                    "This server's game host has no Vulkan, so this core draws through OpenGL. Vulkan is faster.",
+                                })}
                           </p>
                         ) : null}
 
@@ -2937,9 +3364,14 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                                     else next.delete(core.core_id);
                                     setPicked(next);
                                   }}
-                                  aria-label={`Select ${core.display_name}`}
+                                  aria-label={t('settings.common.games.emu.selectCoreAria', {
+                                    name: core.display_name,
+                                    defaultValue: 'Select {{name}}',
+                                  })}
                                 />
-                                Select
+                                {t('settings.common.games.emu.selectLabel', {
+                                  defaultValue: 'Select',
+                                })}
                               </label>
                             ) : null}
                             <Btn
@@ -2949,11 +3381,19 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                               busy={snap.installingCore === core.core_id}
                               onClick={() => void gamesSettingsStore.installCore(core.core_id)}
                             >
-                              {isInstalled ? 'Update' : 'Download'}
+                              {isInstalled
+                                ? t('settings.common.games.emu.updateBtn', {
+                                    defaultValue: 'Update',
+                                  })
+                                : t('settings.common.games.emu.downloadBtn', {
+                                    defaultValue: 'Download',
+                                  })}
                             </Btn>
                             {isInstalled ? (
                               <Btn small kind="ghost" onClick={() => setManaging(core.core_id)}>
-                                Versions & settings
+                                {t('settings.common.games.emu.versionsSettings', {
+                                  defaultValue: 'Versions & settings',
+                                })}
                               </Btn>
                             ) : null}
                             {isInstalled ? (
@@ -2963,7 +3403,9 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                                 disabled={snap.installingCore === core.core_id}
                                 onClick={() => void gamesSettingsStore.removeCore(core.core_id)}
                               >
-                                Remove
+                                {t('settings.common.games.emu.removeBtn', {
+                                  defaultValue: 'Remove',
+                                })}
                               </Btn>
                             ) : null}
                           </div>

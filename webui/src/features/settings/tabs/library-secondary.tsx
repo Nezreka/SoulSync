@@ -11,6 +11,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import { Btn, Card, Row, SectionLabel, Switch, TextField } from '../ui';
@@ -59,21 +61,39 @@ export type MoveResult = {
 };
 
 const WHY: Record<string, string> = {
-  holiday: 'holiday music',
-  genre: 'genre',
-  'album title': 'album title',
+  get holiday() {
+    return i18nT('settings.library.secondary.whyHoliday', { defaultValue: 'holiday music' });
+  },
+  get genre() {
+    return i18nT('settings.library.secondary.whyGenre', { defaultValue: 'genre' });
+  },
+  get 'album title'() {
+    return i18nT('settings.library.secondary.whyAlbumTitle', { defaultValue: 'album title' });
+  },
 };
 
 /** what a finished move says beyond the count: old files it could not
  *  remove yet (retried at the next start or scan), and files that arrived
  *  or changed while it moved (left where they were) */
 export function moveNotes(data: MoveResult): string {
-  const n = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
   return (
     (data.pending
-      ? ` Couldn't remove the old copy of ${n(data.pending)} yet, it's open somewhere. It'll retry.`
+      ? i18nT('settings.library.secondary.pendingNote', {
+          count: data.pending,
+          defaultValue_one:
+            " Couldn't remove the old copy of {{count}} file yet, it's open somewhere. It'll retry.",
+          defaultValue_other:
+            " Couldn't remove the old copy of {{count}} files yet, it's open somewhere. It'll retry.",
+        })
       : '') +
-    (data.left ? ` ${n(data.left)} that arrived while it moved stayed where they were.` : '')
+    (data.left
+      ? i18nT('settings.library.secondary.leftNote', {
+          count: data.left,
+          defaultValue_one: ' {{count}} file that arrived while it moved stayed where they were.',
+          defaultValue_other:
+            ' {{count}} files that arrived while it moved stayed where they were.',
+        })
+      : '')
   );
 }
 
@@ -97,7 +117,10 @@ export async function previewMove(body: { library?: string }): Promise<MoveResul
     body: JSON.stringify({ apply: false, ...body }),
   });
   const data = (await response.json()) as MoveResult;
-  if (!data.success) throw new Error(data.error || 'failed');
+  if (!data.success)
+    throw new Error(
+      data.error || i18nT('settings.library.secondary.errorFailed', { defaultValue: 'failed' }),
+    );
   return data;
 }
 
@@ -113,17 +136,32 @@ export async function moveAlbums(
     body: JSON.stringify({ apply: true, ...body }),
   });
   const data = (await response.json()) as { success?: boolean; error?: string; job?: MoveJob };
-  if (!data.success) throw new Error(data.error || 'failed');
+  if (!data.success)
+    throw new Error(
+      data.error || i18nT('settings.library.secondary.errorFailed', { defaultValue: 'failed' }),
+    );
   let job: MoveJob = data.job || {};
   while (job.state === 'running') {
-    onStep(job.waiting ? `${job.waiting}…` : `Moving: ${job.done || 0} of ${job.total || 0} done.`);
+    onStep(
+      job.waiting
+        ? `${job.waiting}…`
+        : i18nT('settings.library.secondary.moving', {
+            defaultValue: 'Moving: {{done}} of {{total}} done.',
+            done: job.done || 0,
+            total: job.total || 0,
+          }),
+    );
     await new Promise((resolve) => setTimeout(resolve, MOVE_POLL_MS));
     const polled = (await (await fetch('/api/secondary-library/move')).json()) as {
       job?: MoveJob;
     };
     job = polled.job || {};
   }
-  if (job.state !== 'done') throw new Error(job.result?.error || 'the move stopped');
+  if (job.state !== 'done')
+    throw new Error(
+      job.result?.error ||
+        i18nT('settings.library.secondary.stopped', { defaultValue: 'the move stopped' }),
+    );
   return { ...job.result, success: true };
 }
 
@@ -165,6 +203,7 @@ export function SecondaryLibrary({
    *  it was added, false when the list already had it */
   onFolder?: (path: string, replaces: string | null) => boolean;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const values = secondaryValues((settings.library || {}) as Record<string, unknown>);
@@ -220,8 +259,15 @@ export function SecondaryLibrary({
           busy: false,
           items,
           say: todo
-            ? `${todo} album${todo === 1 ? '' : 's'} would move to ${values.name}.`
-            : 'Nothing to move: no album in your main library matches.',
+            ? t('settings.library.secondary.wouldMove', {
+                count: todo,
+                defaultValue_one: '{{count}} album would move to {{name}}.',
+                defaultValue_other: '{{count}} albums would move to {{name}}.',
+                name: values.name,
+              })
+            : t('settings.library.secondary.nothingToMove', {
+                defaultValue: 'Nothing to move: no album in your main library matches.',
+              }),
         });
         return;
       }
@@ -230,17 +276,39 @@ export function SecondaryLibrary({
         busy: false,
         items,
         say:
-          `Moved ${moved} album${moved === 1 ? '' : 's'}.` +
-          (data.failed ? ` ${data.failed} failed, see below.` : '') +
+          t('settings.library.secondary.moved', {
+            count: moved,
+            defaultValue_one: 'Moved {{count}} album.',
+            defaultValue_other: 'Moved {{count}} albums.',
+          }) +
+          (data.failed
+            ? t('settings.library.secondary.failedBelow', {
+                defaultValue: ' {{count}} failed, see below.',
+                count: data.failed,
+              })
+            : '') +
           moveNotes(data) +
-          ' Your media server was asked to rescan.',
+          t('settings.library.secondary.rescanAsked', {
+            defaultValue: ' Your media server was asked to rescan.',
+          }),
       });
-      toast(`Moved ${moved} album${moved === 1 ? '' : 's'} to ${values.name}`, 'success');
+      toast(
+        t('settings.library.secondary.movedToast', {
+          count: moved,
+          defaultValue_one: 'Moved {{count}} album to {{name}}',
+          defaultValue_other: 'Moved {{count}} albums to {{name}}',
+          name: values.name,
+        }),
+        'success',
+      );
     } catch (error) {
       setPlan({
         busy: false,
         items: null,
-        say: 'Could not move: ' + (error instanceof Error ? error.message : String(error)),
+        say: t('settings.library.secondary.couldNotMove', {
+          defaultValue: 'Could not move: {{error}}',
+          error: error instanceof Error ? error.message : String(error),
+        }),
       });
     }
   }
@@ -250,11 +318,18 @@ export function SecondaryLibrary({
     const confirm = shell().showConfirmDialog;
     if (confirm) {
       const ok = await confirm({
-        title: `Move ${todo} album${todo === 1 ? '' : 's'} to ${values.name}?`,
-        message:
-          'Each album folder moves to the same place inside the secondary folder. Nothing is overwritten, and your media server is asked to rescan.',
-        confirmText: 'Move',
-        cancelText: 'Not now',
+        title: t('settings.library.secondary.confirmMoveTitle', {
+          count: todo,
+          defaultValue_one: 'Move {{count}} album to {{name}}?',
+          defaultValue_other: 'Move {{count}} albums to {{name}}?',
+          name: values.name,
+        }),
+        message: t('settings.library.secondary.confirmMoveMessage', {
+          defaultValue:
+            'Each album folder moves to the same place inside the secondary folder. Nothing is overwritten, and your media server is asked to rescan.',
+        }),
+        confirmText: t('settings.library.secondary.confirmMove', { defaultValue: 'Move' }),
+        cancelText: t('settings.library.secondary.notNow', { defaultValue: 'Not now' }),
       });
       if (!ok) return;
     }
@@ -262,34 +337,56 @@ export function SecondaryLibrary({
   }
 
   const toMove = (plan.items || []).filter((i) => i.action === 'move').length;
+  const serverLabel = (
+    check?.server ||
+    t('settings.library.secondary.yourMediaServer', { defaultValue: 'Your media server' })
+  ).replace(/^\w/, (c) => c.toUpperCase());
 
   return (
     <>
       <SectionLabel
-        title="Secondary library"
-        hint="Holiday music, kids' music or anything else in a folder of its own"
+        title={t('settings.library.secondary.title', { defaultValue: 'Secondary library' })}
+        hint={t('settings.library.secondary.hint', {
+          defaultValue: "Holiday music, kids' music or anything else in a folder of its own",
+        })}
       />
       <Card id="secondary-library">
         {check?.hidden ? (
           <div className={s.rowSay} data-tone="bad" role="alert" id="secondary-library-hidden">
             {check.message ||
-              `${(check.server || 'Your media server').replace(/^\w/, (c) => c.toUpperCase())} returned none of the music in ${check.folder}. Give SoulSync's account access to that library again.`}
+              t('settings.library.secondary.hiddenSay', {
+                defaultValue:
+                  "{{server}} returned none of the music in {{folder}}. Give SoulSync's account access to that library again.",
+                server: serverLabel,
+                folder: check.folder,
+              })}
           </div>
         ) : null}
         <Row
-          label="File matching albums in their own folder"
+          label={t('settings.library.secondary.matchLabel', {
+            defaultValue: 'File matching albums in their own folder',
+          })}
           htmlFor="secondary-enabled"
-          help="Albums a rule below matches go to the secondary folder instead of your music library folder."
+          help={t('settings.library.secondary.matchHelp', {
+            defaultValue:
+              'Albums a rule below matches go to the secondary folder instead of your music library folder.',
+          })}
           more={
             <>
-              Add that folder to your media server as its own library. Listener accounts can lose
-              access to it off season, so it stays out of their mixes.{' '}
+              {t('settings.library.secondary.matchMore', {
+                defaultValue:
+                  'Add that folder to your media server as its own library. Listener accounts can lose access to it off season, so it stays out of their mixes.',
+              })}{' '}
               <strong>
-                SoulSync&apos;s own media server account must keep access to it all year.
+                {t('settings.library.secondary.matchMoreStrong', {
+                  defaultValue:
+                    "SoulSync's own media server account must keep access to it all year.",
+                })}
               </strong>{' '}
-              Otherwise those albums look missing to the server. SoulSync still counts them as owned
-              from its own files, and warns you after a scan when the server returns none of them.
-              On Navidrome an admin account always sees every library.
+              {t('settings.library.secondary.matchMoreTail', {
+                defaultValue:
+                  'Otherwise those albums look missing to the server. SoulSync still counts them as owned from its own files, and warns you after a scan when the server returns none of them. On Navidrome an admin account always sees every library.',
+              })}
             </>
           }
         >
@@ -303,20 +400,32 @@ export function SecondaryLibrary({
           wide
           sub
           off={!values.enabled}
-          label="Secondary folder"
+          label={t('settings.library.secondary.folderLabel', { defaultValue: 'Secondary folder' })}
           htmlFor="secondary-path"
-          help="Outside your music library folder, not inside it. Files keep your naming template."
+          help={t('settings.library.secondary.folderHelp', {
+            defaultValue:
+              'Outside your music library folder, not inside it. Files keep your naming template.',
+          })}
         >
           <LibPath
             store={store}
             id="secondary-path"
-            check={checkAttrs('music', 'Secondary folder')}
+            check={checkAttrs(
+              'music',
+              t('settings.library.secondary.folderLabel', { defaultValue: 'Secondary folder' }),
+            )}
             placeholder="/music-holiday"
             value={values.path}
             onChange={(v) => set('path', v)}
           />
         </Row>
-        <Row sub field off={!values.enabled} label="Name" htmlFor="secondary-name">
+        <Row
+          sub
+          field
+          off={!values.enabled}
+          label={t('settings.library.secondary.nameLabel', { defaultValue: 'Name' })}
+          htmlFor="secondary-name"
+        >
           <TextField
             id="secondary-name"
             placeholder="Holiday"
@@ -327,10 +436,16 @@ export function SecondaryLibrary({
         <Row
           sub
           off={!values.enabled}
-          label="Holiday music"
+          label={t('settings.library.secondary.holidayLabel', { defaultValue: 'Holiday music' })}
           htmlFor="secondary-match-holiday"
-          help="Albums that are holiday music: a Christmas or holiday genre, a title like A Very Special Christmas, or your Holiday music flag."
-          more="Only what is true of the whole album counts, so one carol on a pop record leaves the record where it is. Billie Holiday, Madonna's Holiday and other names never count."
+          help={t('settings.library.secondary.holidayHelp', {
+            defaultValue:
+              'Albums that are holiday music: a Christmas or holiday genre, a title like A Very Special Christmas, or your Holiday music flag.',
+          })}
+          more={t('settings.library.secondary.holidayMore', {
+            defaultValue:
+              "Only what is true of the whole album counts, so one carol on a pop record leaves the record where it is. Billie Holiday, Madonna's Holiday and other names never count.",
+          })}
         >
           <Switch
             id="secondary-match-holiday"
@@ -342,9 +457,12 @@ export function SecondaryLibrary({
           sub
           field
           off={!values.enabled}
-          label="Genre contains"
+          label={t('settings.library.secondary.genresLabel', { defaultValue: 'Genre contains' })}
           htmlFor="secondary-genres"
-          help="Words split by | or commas, like children|kids. Checks the album's genres and the artist's main genre."
+          help={t('settings.library.secondary.genresHelp', {
+            defaultValue:
+              "Words split by | or commas, like children|kids. Checks the album's genres and the artist's main genre.",
+          })}
         >
           <TextField
             id="secondary-genres"
@@ -358,12 +476,18 @@ export function SecondaryLibrary({
           sub
           field
           off={!values.enabled}
-          label="Album title matches"
+          label={t('settings.library.secondary.titlesLabel', {
+            defaultValue: 'Album title matches',
+          })}
           htmlFor="secondary-album-titles"
-          help="Whole words split by | or commas, like christmas|xmas."
+          help={t('settings.library.secondary.titlesHelp', {
+            defaultValue: 'Whole words split by | or commas, like christmas|xmas.',
+          })}
           warn={
             values.enabled && noRule
-              ? 'No rule is on, so nothing goes to the secondary folder.'
+              ? t('settings.library.secondary.noRuleWarn', {
+                  defaultValue: 'No rule is on, so nothing goes to the secondary folder.',
+                })
               : undefined
           }
         >
@@ -378,9 +502,17 @@ export function SecondaryLibrary({
         <Row
           sub
           off={!values.enabled}
-          label="Albums you already have"
-          help="Move the albums in your music library folder that match to the secondary folder. You see the list first."
-          more="An album already in your library stays where it is when more of its tracks download, so it is never split. This is how you move it."
+          label={t('settings.library.secondary.ownedLabel', {
+            defaultValue: 'Albums you already have',
+          })}
+          help={t('settings.library.secondary.ownedHelp', {
+            defaultValue:
+              'Move the albums in your music library folder that match to the secondary folder. You see the list first.',
+          })}
+          more={t('settings.library.secondary.ownedMore', {
+            defaultValue:
+              'An album already in your library stays where it is when more of its tracks download, so it is never split. This is how you move it.',
+          })}
         >
           <Btn
             small
@@ -389,7 +521,7 @@ export function SecondaryLibrary({
             disabled={!values.enabled}
             onClick={() => void move(false)}
           >
-            Preview
+            {t('settings.library.secondary.preview', { defaultValue: 'Preview' })}
           </Btn>
           {toMove ? (
             <Btn
@@ -399,7 +531,10 @@ export function SecondaryLibrary({
               busy={plan.busy}
               onClick={() => void confirmMove()}
             >
-              Move {toMove}
+              {t('settings.library.secondary.moveCount', {
+                defaultValue: 'Move {{count}}',
+                count: toMove,
+              })}
             </Btn>
           ) : null}
         </Row>
@@ -413,7 +548,14 @@ export function SecondaryLibrary({
                   {item.action === 'move' || item.action === 'moved' ? '' : `: ${item.action}`}
                 </li>
               ))}
-              {plan.items.length > 50 ? <li>and {plan.items.length - 50} more</li> : null}
+              {plan.items.length > 50 ? (
+                <li>
+                  {t('settings.library.secondary.andMore', {
+                    defaultValue: 'and {{count}} more',
+                    count: plan.items.length - 50,
+                  })}
+                </li>
+              ) : null}
             </ul>
           ) : null}
         </div>

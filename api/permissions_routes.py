@@ -12,6 +12,7 @@ import json
 
 from flask import Blueprint, jsonify, request
 
+from core import people_i18n
 from core import permission_store as store
 from core import permissions as P
 from core.permissions import self_only
@@ -45,13 +46,15 @@ def create_blueprint():
 
 
 def _err(exc: store.PermissionRequestError):
-    return jsonify({"success": False, "error": exc.code, "message": str(exc)}), exc.status
+    return jsonify({"success": False, "error": exc.code,
+                    "message": people_i18n.error_message(str(exc))}), exc.status
 
 
 def _unavailable(exc):
     logger.error("permissions unavailable: %s", exc)
     return jsonify({"success": False, "error": "permissions_unavailable",
-                    "message": "Couldn't read permissions right now. Try again in a moment."}), 503
+                    "message": people_i18n.error_message(
+                        "Couldn't read permissions right now. Try again in a moment.")}), 503
 
 
 def _body():
@@ -79,7 +82,8 @@ def _audit(action, target_id=None, target_name=None, detail=None):
 @bp.route("/api/permissions/catalogue", methods=["GET"])
 @admin_only
 def catalogue():
-    return jsonify(dict(P.catalogue_payload(anime=store.anime_rows_live(get_database())), success=True))
+    payload = P.catalogue_payload(anime=store.anime_rows_live(get_database()))
+    return jsonify(dict(people_i18n.localize_catalogue(payload), success=True))
 
 
 @bp.route("/api/permissions/quality-options", methods=["GET"])

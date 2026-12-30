@@ -573,10 +573,22 @@ export function etaWords(seconds: number | null | undefined) {
 
 export function whisperBytes(n: unknown) {
   const v = Number(n) || 0;
-  if (v >= 1e9) return (v / 1e9).toFixed(1) + ' GB';
-  if (v >= 1e6) return Math.round(v / 1e6) + ' MB';
-  if (v >= 1e3) return Math.round(v / 1e3) + ' KB';
-  return v + ' B';
+  if (v >= 1e9)
+    return i18nT('settings.common.libraryVideoOrg.bytesGb', {
+      size: (v / 1e9).toFixed(1),
+      defaultValue: '{{size}} GB',
+    });
+  if (v >= 1e6)
+    return i18nT('settings.common.libraryVideoOrg.bytesMb', {
+      size: Math.round(v / 1e6),
+      defaultValue: '{{size}} MB',
+    });
+  if (v >= 1e3)
+    return i18nT('settings.common.libraryVideoOrg.bytesKb', {
+      size: Math.round(v / 1e3),
+      defaultValue: '{{size}} KB',
+    });
+  return i18nT('settings.common.libraryVideoOrg.bytesB', { size: v, defaultValue: '{{size}} B' });
 }
 
 /** renderMissingSubsJob: the job's status line */
