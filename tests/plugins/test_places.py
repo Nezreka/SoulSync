@@ -370,6 +370,21 @@ def test_events_say_names_and_never_where_a_file_is(db, plugin, monkeypatch):
     assert background._line.empty()
 
 
+def test_a_deleted_playlist_and_a_note_are_heard_for_their_person(db, plugin, monkeypatch):
+    from core import profile_notify
+    from core.playlists import user_playlists
+    monkeypatch.setattr(background, "start", lambda: None)
+    monkeypatch.setattr(profile_notify, "_journal", lambda *a: None)
+    plugin("def event(ctx, name, data):\n    pass\n", can=["events"], events=["playlist_removed", "notification"])
+    background.changed()
+    pid = user_playlists.create_playlist(db, 1, "Night Bus")
+    user_playlists.delete_playlist(db, db.get_mirrored_playlist(pid, profile_id=1), None)
+    profile_notify.notify_profile(3, "Your request was approved", "success", link="requests")
+    assert [background._line.get_nowait() for _ in range(2)] == [
+        ("playlist_removed", {"playlist_name": "Night Bus", "playlist_id": str(pid)}, 1),
+        ("notification", {"message": "Your request was approved", "kind": "success"}, 3)]
+
+
 def test_the_server_passes_its_events_on(monkeypatch):
     from core.automation_engine import AutomationEngine
     heard = []

@@ -810,6 +810,14 @@ def rename_playlist(db: Any, playlist: Dict[str, Any], name: Any) -> str:
     return cleaned
 
 
+def tell_removed(playlist: Optional[Dict[str, Any]]) -> None:
+    """somebody deleted it: plugins that listen for that hear it"""
+    if playlist:
+        from core.plugins.background import heard
+        heard("playlist_removed", {"playlist_name": playlist.get('custom_name') or playlist.get('name'),
+                                   "playlist_id": playlist.get('id')}, playlist.get('profile_id'))
+
+
 def delete_playlist(db: Any, playlist: Dict[str, Any], base_dir: Optional[str]) -> None:
     """the playlist and its cover go. no song's file does."""
     if is_liked_playlist(playlist):
@@ -817,6 +825,7 @@ def delete_playlist(db: Any, playlist: Dict[str, Any], base_dir: Optional[str]) 
     if not db.delete_mirrored_playlist(playlist['id'], profile_id=playlist.get('profile_id')):
         raise RuntimeError('could not delete the playlist')
     remove_cover_file(playlist['id'], base_dir)
+    tell_removed(playlist)
 
 
 def set_description(db: Any, playlist: Dict[str, Any], description: Any) -> str:

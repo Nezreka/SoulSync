@@ -2486,6 +2486,8 @@ def delete_playlist(ctx):
     p = _writable(ctx, L.parse_id(_required("id"), L.PLAYLIST)[1])
     if not ctx.db.delete_mirrored_playlist(p["id"], profile_id=ctx.profile_id):
         raise R.not_found("Playlist")
+    from core.playlists.user_playlists import tell_removed
+    tell_removed(p)
     _forget_playlist_cache()
 
 

@@ -194,7 +194,7 @@ An empty folder means it doesn't have the album, and the next source is asked. S
 
 ## By itself
 
-`event(ctx, name, data)` hears about `track_downloaded`, `download_failed`, `import_completed`, `batch_complete`, `watchlist_new_release`, `wishlist_item_added`, `mirrored_playlist_created`, `playlist_synced`, `playlist_changed` and `library_scan_completed`. `data` has names and counts, never where a file is.
+`event(ctx, name, data)` hears about `track_downloaded`, `download_failed`, `import_completed`, `batch_complete`, `watchlist_new_release`, `watchlist_artist_added`, `watchlist_artist_removed`, `wishlist_item_added`, `mirrored_playlist_created`, `playlist_synced`, `playlist_changed`, `playlist_removed`, `library_scan_completed` and `notification`, a note SoulSync has for a person (`message` and `kind`), like an answer to a request. `data` has names and counts, never where a file is.
 
 With `playing` in `asks` it can also hear what people do at their players:
 

@@ -55,8 +55,8 @@ ABOUT = ("song", "songs", "album", "artist", "playlist", "movie", "show", "episo
 # somebody at a player. a plugin only hears these when it was allowed "playing"
 PLAYBACK = ("playback_changed", "played")
 EVENTS = (*PLAYBACK, "track_downloaded", "download_failed", "import_completed", "batch_complete", "watchlist_new_release",
-          "wishlist_item_added", "mirrored_playlist_created", "playlist_synced", "playlist_changed",
-          "library_scan_completed")
+          "watchlist_artist_added", "watchlist_artist_removed", "wishlist_item_added", "mirrored_playlist_created",
+          "playlist_synced", "playlist_changed", "playlist_removed", "library_scan_completed", "notification")
 EVERY = {"15m": 15 * 60, "1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
 FIELDS = ("text", "number", "switch", "secret", "choice", "tags")
 TAGS = 100                       # words in one field of the type tags
