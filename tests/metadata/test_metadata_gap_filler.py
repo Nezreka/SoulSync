@@ -1,7 +1,9 @@
-import sqlite3
 import sys
+import time
 import types
 from types import SimpleNamespace
+
+import pytest
 
 # Stub optional Spotify dependency so the metadata package can import in tests.
 if 'spotipy' not in sys.modules:
@@ -57,70 +59,72 @@ class _FakeTrackClient:
 
 
 class _FakeMBClient:
-    def __init__(self):
+    """MusicBrainz itself: the matching in between is the real one"""
+
+    def __init__(self, recordings=(), by_isrc=()):
+        self.recordings, self.by_isrc = list(recordings), list(by_isrc)
         self.calls = []
 
-    def search_recording(self, title, artist_name=None, limit=1):
-        self.calls.append((title, artist_name, limit))
-        return [{'id': 'mb-recording'}]
+    def search_recording(self, title, artist_name=None, limit=1, **_):
+        self.calls.append((title, artist_name))
+        return self.recordings
+
+    def search_recording_by_artist_mbid(self, *_args, **_kwargs):
+        return []
+
+    def search_artist(self, *_args, **_kwargs):
+        return []
+
+    def lookup_recordings_by_isrc(self, _isrc, **_):
+        return self.by_isrc
 
 
-def _make_db():
-    """A Library-v2 catalogue with one file, because that is what the scan reads.
-
-    This fixture used to hand-roll ``artists``/``albums``/``tracks``. The job
-    stopped reading those when its native scan replaced the legacy projection,
-    and an empty ``lib2_track_files`` yields no subjects at all — the tests then
-    asserted against a scan that had walked nothing.
-    """
-    from core.library2.schema import ensure_library_v2_schema
-
-    conn = sqlite3.connect(':memory:')
-    conn.row_factory = sqlite3.Row
-    ensure_library_v2_schema(conn)
-    conn.execute(
-        "INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'Artist', 'Artist')")
-    conn.execute(
-        "INSERT INTO lib2_albums (id, primary_artist_id, title) VALUES (1, 1, 'Album')")
-    conn.execute(
-        "INSERT INTO lib2_tracks (id, album_id, title, isrc, external_ids) "
-        "VALUES (1, 1, 'Track Title', '', ?)",
-        ('{"spotify": "sp-1", "deezer": "dz-1"}',),
-    )
-    conn.execute(
-        "INSERT INTO lib2_track_files (track_id, path, format, is_primary) "
-        "VALUES (1, '/music/Artist/Album/01 - Track Title.flac', 'flac', 1)")
-    conn.commit()
-    return conn
+def _recording(mbid, title='Track Title', artist='Artist', length=200000, score=100):
+    return {'id': mbid, 'title': title, 'length': length, 'score': score,
+            'artist-credit': [{'name': artist, 'artist': {'id': f'id-{artist}', 'name': artist}}]}
 
 
-class _Config:
-    """``features.library_v2`` off means ``active_file_subjects`` returns [] —
-    the switch every native scan is behind."""
+@pytest.fixture
+def db(tmp_path):
+    """one song on disk, 3:20 long, matched at two sources"""
+    from database.music_database import MusicDatabase
+    from tests.lib2_seed import track
 
-    def get(self, key, default=None):
-        return True if key == 'features.library_v2' else default
+    db = MusicDatabase(str(tmp_path / 'music.db'))
+    with db._get_connection() as conn:
+        track(conn, 'Artist', 'Album', 'Track Title', duration=200000,
+              external_ids='{"spotify": "sp-1", "deezer": "dz-1"}')
+        conn.commit()
+    return db
 
 
-def _make_context(conn):
+def _make_context(db, *recordings, by_isrc=()):
     findings = []
     return SimpleNamespace(
-        db=SimpleNamespace(_get_connection=lambda: conn),
-        config_manager=_Config(),
+        db=db,
+        config_manager=SimpleNamespace(get=lambda _key, default=None: default),
         check_stop=lambda: False,
         wait_if_paused=lambda: False,
         update_progress=lambda *args, **kwargs: None,
         report_progress=lambda *args, **kwargs: None,
         sleep_or_stop=lambda seconds: False,
-        mb_client=_FakeMBClient(),
+        mb_client=_FakeMBClient(recordings, by_isrc),
         create_finding=lambda **kwargs: (findings.append(kwargs) or True),
         findings=findings,
     )
 
 
-def test_metadata_gap_filler_prefers_primary_track_source(monkeypatch):
-    conn = _make_db()
-    context = _make_context(conn)
+def _found(context):
+    """the MusicBrainz ids a run proposes for songs no other source knows"""
+    with context.db._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET external_ids='{}'")
+        conn.commit()
+    mgf.MetadataGapFillerJob().scan(context)
+    return [one['details']['found_fields'].get('musicbrainz_recording_id') for one in context.findings]
+
+
+def test_metadata_gap_filler_prefers_primary_track_source(monkeypatch, db):
+    context = _make_context(db, _recording('mb-recording'))
 
     spotify_client = _FakeTrackClient('spotify', isrc='SP-ISRC')
     deezer_client = _FakeTrackClient('deezer', isrc='DZ-ISRC')
@@ -143,9 +147,8 @@ def test_metadata_gap_filler_prefers_primary_track_source(monkeypatch):
     assert context.findings[0]['details']['resolved_track_id'] == 'dz-1'
 
 
-def test_metadata_gap_filler_skips_track_detail_lookup_when_isrc_disabled(monkeypatch):
-    conn = _make_db()
-    context = _make_context(conn)
+def test_metadata_gap_filler_skips_track_detail_lookup_when_isrc_disabled(monkeypatch, db):
+    context = _make_context(db, _recording('mb-recording'))
 
     spotify_client = _FakeTrackClient('spotify', isrc='SP-ISRC')
     deezer_client = _FakeTrackClient('deezer', isrc='DZ-ISRC')
@@ -166,3 +169,128 @@ def test_metadata_gap_filler_skips_track_detail_lookup_when_isrc_disabled(monkey
     assert spotify_client.calls == []
     assert deezer_client.calls == []
     assert context.findings[0]['details']['found_fields']['musicbrainz_recording_id'] == 'mb-recording'
+
+
+@pytest.mark.parametrize('stranger', [
+    _recording('live', title='Track Title (Live)'),
+    _recording('remix', title='Track Title (Someone Remix)'),
+    _recording('cover', artist='Somebody Else', score=60),
+    _recording('long-cut', length=260000),
+    _recording('other-song', title='Another Song Entirely'),
+])
+def test_the_first_hit_is_not_the_song_for_being_first(db, stranger):
+    assert _found(_make_context(db, stranger)) == []
+
+
+def test_the_right_one_behind_a_stranger_is_found(db):
+    assert _found(_make_context(db, _recording('live', title='Track Title (Live)'), _recording('right'))) == ['right']
+
+
+def test_the_code_of_the_file_goes_before_the_name(db):
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET isrc='GBAHS1300498'")
+        conn.commit()
+    context = _make_context(db, _recording('same-name'), by_isrc=[_recording('by-code')])
+    assert _found(context) == ['by-code']
+
+
+def test_the_singer_is_asked_before_the_artist_of_the_album(db):
+    from tests.lib2_seed import track
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='has-one'")
+        track(conn, 'Composer', 'Soundtrack', 'Song Of The Film', credit='Singer', duration=100000)
+        conn.commit()
+    context = _make_context(db)
+    assert _found(context) == []
+    assert context.mb_client.calls == [('Song Of The Film', 'Singer'), ('Song Of The Film', 'Composer')]
+
+
+def test_an_isrc_comes_only_from_a_match_that_is_the_song(monkeypatch, db):
+    """the stored match is a live take: its code would name that take from now on"""
+    details = {'dz-1': {'id': 'dz-1', 'name': 'Track Title (Live)', 'artists': ['Artist'],
+                        'duration_ms': 200000, 'external_ids': {'isrc': 'USAAA0000001'}},
+               'sp-1': {'id': 'sp-1', 'name': 'Track Title', 'artists': ['Artist'],
+                        'duration_ms': 200000, 'external_ids': {'isrc': 'USAAA0000002'}}}
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET tags_json=?",
+                     ('{"title": "Track Title", "artist": "Artist", "duration_ms": 200000}',))
+        conn.commit()
+    monkeypatch.setattr(mgf, 'get_primary_source', lambda: 'deezer')
+    monkeypatch.setattr(mgf, 'get_client_for_source',
+                        lambda source: SimpleNamespace(get_track_details=lambda its_id: details[its_id]))
+    context = _make_context(db)
+    mgf.MetadataGapFillerJob().scan(context)
+    assert [(one['details']['found_fields'], one['details']['resolved_source']) for one in context.findings] == [
+        ({'isrc': 'USAAA0000002'}, 'spotify')]
+
+
+@pytest.fixture
+def worker(db):
+    from core.repair_worker import RepairWorker
+    return RepairWorker(db)
+
+
+def _open(worker, mbid):
+    worker._create_finding(
+        job_id='metadata_gap_filler', finding_type='metadata_gap', severity='info', entity_type='track',
+        entity_id='lib2:1', file_path=None, title='Missing metadata', description='',
+        details={'found_fields': {'musicbrainz_recording_id': mbid}})
+
+
+def _pending(db):
+    with db._get_connection() as conn:
+        return conn.execute("SELECT COUNT(*) FROM repair_findings WHERE status='pending'").fetchone()[0]
+
+
+def test_a_proposal_that_no_longer_holds_is_closed(db, worker):
+    """filed when the first hit was taken as it came"""
+    _open(worker, 'first-hit')
+    assert _found(_make_context(db, _recording('live', title='Track Title (Live)'))) == []
+    assert _pending(db) == 0
+
+
+def test_a_source_that_is_paused_closes_nothing(db, worker):
+    """nothing goes out to a paused service, so there is no failed request to
+    count: the pause itself says that nobody was asked"""
+    from core.outage import Breaker, BreakerConfig, ServicePausedError
+    _open(worker, 'an-answer')
+    context = _make_context(db)
+    breaker = Breaker('test', BreakerConfig('Test'))
+    breaker._open, breaker._until, breaker._reason = True, time.time() + 3600, 'server error'
+    with pytest.raises(ServicePausedError):
+        breaker.check()
+    context.mb_client.search_recording = lambda *_args, **_kwargs: breaker.check()
+    assert _found(context) == []
+    assert _pending(db) == 1
+
+
+def test_a_run_that_did_not_ask_closes_nothing(db, worker):
+    """its MusicBrainz half is switched off"""
+    _open(worker, 'an-answer')
+    context = _make_context(db)
+    context.config_manager = SimpleNamespace(get=lambda key, default=None: (
+        {'fill_musicbrainz_id': False} if key == 'repair.jobs.metadata_gap_filler.settings' else default))
+    assert _found(context) == []
+    assert _pending(db) == 1
+
+
+def test_a_proposal_fills_a_gap_and_replaces_nothing(db, worker):
+    details = {'found_fields': {'musicbrainz_recording_id': 'proposed', 'isrc': 'USAAA0000001'}}
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='matched-since'")
+        conn.commit()
+    assert worker._fix_metadata_gap('track', 'lib2:1', None, details)['success']
+    assert worker._fix_metadata_gap('track', 'lib2:1', None, details)['action'] == 'already_filled'
+    with db._get_connection() as conn:
+        assert tuple(conn.execute("SELECT musicbrainz_id, isrc FROM lib2_tracks").fetchone()) == (
+            'matched-since', 'USAAA0000001')
+
+
+def test_an_applied_id_is_a_match_like_any_other(db, worker):
+    """the queue's ledger knows it too"""
+    from core.library2.worker_support import stored_provider_id
+    worker._fix_metadata_gap('track', 'lib2:1', None, {'found_fields': {'musicbrainz_recording_id': 'right'}})
+    with db._get_connection() as conn:
+        assert stored_provider_id(conn, 'track', 1, 'musicbrainz') == 'right'
+        assert conn.execute("SELECT status FROM lib2_provider_attempts WHERE entity_type='track'"
+                            " AND service='musicbrainz'").fetchone()[0] == 'matched'

@@ -32,14 +32,15 @@ def library(tmp_path, monkeypatch):
 
 
 def _context(db, asked=None, progress=None, scope=None):
-    def search_recording(title, artist_name=None, limit=1):
+    def search_recording(title, artist_name=None, limit=1, **_):
         if asked is not None:
             asked.append(title)
         return []
     return JobContext(
         db=db, transfer_folder="", scope=scope,
         config_manager=SimpleNamespace(get=lambda _key, default=None: default),
-        mb_client=SimpleNamespace(search_recording=search_recording),
+        mb_client=SimpleNamespace(search_recording=search_recording, search_artist=lambda *_a, **_k: [],
+                                  lookup_recordings_by_isrc=lambda *_a, **_k: []),
         update_progress=(lambda done, total: progress.append((done, total))) if progress is not None else None)
 
 
@@ -73,8 +74,9 @@ def test_the_pages_are_those_of_the_full_read_and_wrap(library):
             assert [s["title"] for s in full] == [f"gap {n}" for n in range(PAGE)]
     asked = []
     for _ in range(5):
-        mgf.MetadataGapFillerJob().scan(_context(library, asked))
-    assert asked == [f"gap {n}" for n in (*range(20), *range(PAGE))]
+        result = mgf.MetadataGapFillerJob().scan(_context(library, asked))
+    # the fifth run is back at the first page, and "not there" was remembered
+    assert result.scanned == PAGE and asked == [f"gap {n}" for n in range(20)]
 
 
 def test_a_short_page_asks_for_more_candidates(library, monkeypatch):
