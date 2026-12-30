@@ -146,6 +146,8 @@ it('keeps remote transport timing separate from an emulated input acknowledgemen
         bridgeFrameMs: 24,
         bridgeFrameP95Ms: 42,
         bridgeFrameP99Ms: 56,
+        submittedFps: 120,
+        callbackFps: 60,
         frameGapP95Ms: 16.7,
         newDrops: 1,
       }}
@@ -155,7 +157,8 @@ it('keeps remote transport timing separate from an emulated input acknowledgemen
   expect(container.textContent).toContain('Relay UDP');
   expect(container.textContent).toContain('p95 42');
   expect(container.textContent).toContain('p99 56');
-  expect(container.textContent).toContain('Frame interval p95');
+  expect(container.textContent).toContain('Callback interval p95');
+  expect(container.textContent).toContain('compositor 120.0 fps · 60.0 callbacks/s');
   expect(container.querySelector('[data-hud="bridge-frame"]')).not.toBeNull();
   expect(container.querySelector('[data-hud="input"]')).toBeNull();
 });

@@ -56,6 +56,82 @@ describe('press to screen', () => {
     expect(meter.percentile(0.99)).toBe(99);
   });
 
+  it.each([true, false])(
+    'uses the first subsequent display across RTP wrap (echo first %s)',
+    (early) => {
+      const m = new InputLatencyMeter();
+      m.noteSent(1, 100);
+      m.notePresented(0xfffff900, 110);
+      if (early) m.noteAck(1, 0xffffff00);
+      m.notePresented(494, 130);
+      m.notePresented(1994, 148);
+      if (!early) m.noteAck(1, 0xffffff00);
+      m.noteAck(1, 0xffffff00);
+      expect(m.count).toBe(1);
+      expect(m.percentile(0.5)).toBe(30);
+    },
+  );
+
+  it('does not carry an acknowledged change across a stall to another press', () => {
+    const m = new InputLatencyMeter();
+    m.noteSent(1, 10);
+    m.noteAck(1, 1000);
+    m.notePresented(5501, 80);
+    m.noteSent(2, 200);
+    m.noteAck(2, 18000);
+    m.notePresented(18000, 240);
+    expect(m.count).toBe(1);
+    expect(m.percentile(0.99)).toBe(40);
+  });
+
+  it('accepts 50 ms exactly and resolves coalesced inputs across sequence wrap', () => {
+    const m = new InputLatencyMeter();
+    m.noteSent(0xffffffff, 10);
+    m.noteSent(1, 25);
+    m.noteAck(1, 9000);
+    m.notePresented(13500, 80);
+    expect(m.count).toBe(2);
+    expect(m.percentile(0)).toBe(55);
+    expect(m.percentile(1)).toBe(70);
+  });
+
+  it('resolves a 120 fps source on a 60 Hz callback schedule without timing the next change', () => {
+    const m = new InputLatencyMeter(240);
+    for (let i = 0; i < 120; i++) {
+      const pts = i * 15000;
+      m.noteSent(i + 1, i * 166);
+      m.noteAck(i + 1, pts + 750);
+      m.notePresented(pts + 1500, i * 166 + 34);
+    }
+    expect(m.count).toBe(120);
+    expect(m.percentile(0.99)).toBe(34);
+  });
+
+  it('keeps exact and skipped acknowledgements independent even when they share one presentation', () => {
+    const m = new InputLatencyMeter();
+    m.noteSent(1, 100);
+    m.noteAck(1, 750);
+    m.noteSent(2, 110);
+    m.noteAck(2, 1500);
+    m.notePresented(1500, 140);
+    expect(m.count).toBe(2);
+    expect(m.percentile(0)).toBe(30);
+    expect(m.percentile(1)).toBe(40);
+  });
+
+  it('does not use an old presentation or a distant one for a late acknowledgement', () => {
+    const m = new InputLatencyMeter();
+    m.noteSent(1, 0);
+    m.notePresented(11000, 15);
+    m.notePresented(17000, 85);
+    m.noteAck(1, 12000);
+    m.noteSent(2, 105);
+    m.noteAck(2, 19000);
+    m.notePresented(19000, 125);
+    expect(m.count).toBe(1);
+    expect(m.percentile(0.99)).toBe(20);
+  });
+
   it('keeps the recent window', () => {
     const m = new InputLatencyMeter(3);
     for (let i = 1; i <= 5; i++) {
