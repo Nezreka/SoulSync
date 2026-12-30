@@ -421,7 +421,7 @@ def active_file_subject_chunks(
 
 
 # albums per chunk of active_album_subject_chunks
-ALBUM_CHUNK = 2000
+ALBUM_CHUNK = 500
 
 
 def _album_file_predicate(owner: str, require_active_files: bool) -> str:
