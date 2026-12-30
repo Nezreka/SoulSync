@@ -33,6 +33,7 @@ LARGEST = 80_000_000            # a file bigger than this isn't a taste map
 CHECK_EVERY_S = 7 * 86400
 AGAIN_AFTER_S = 6 * 3600        # nothing answered: asked again after this
 PLAYED_MOST = 80                # how many of your artists a suggestion is measured against
+KNOWN_COUNTS = 0.8              # less the dial. scripts/measure_picks.py says how good that is
 #: the test suite turns this off
 ONLINE = True
 
@@ -53,7 +54,8 @@ class TasteMap:
         self.vectors = vectors.astype(np.float32)
         self.vectors /= np.linalg.norm(self.vectors, axis=1, keepdims=True) + 1e-9
         self.listeners, self.names = listeners, list(names)
-        self._size = np.maximum(np.asarray(listeners, dtype=np.float32), 1) ** 0.3
+        self._known = np.maximum(np.asarray(listeners, dtype=np.float32), 1)
+        self._size = self._known ** 0.3
         self._mbids = mbids
         # one with the name of somebody better known. what comes after a
         # suggestion goes by name, and would play the other one's songs
@@ -86,27 +88,35 @@ class TasteMap:
     def rare(self, at: int) -> float:
         return at / max(1, len(self.names) - 1)
 
-    def around(self, weights: Mapping[int, float], limit: int, *, leave_out: Iterable[int] = (),
-               only: Optional[Sequence[int]] = None, adventurous: float = 0.0) -> List[Pick]:
-        """the artists closest to these. each one is measured against every
-        artist of yours by itself: the middle between metal and jazz is
-        nobody's taste. and they take turns, or the one corner where everybody
-        is close to everybody fills the list. ``adventurous`` (0 to 1) lifts the
-        ones few people know"""
+    def _near(self, mine: List[int], weight: Any) -> Any:
+        """how close everybody is to each of yours (scripts/measure_picks.py
+        says how good that is)"""
         import numpy as np
-        mine = [i for i, w in weights.items() if w > 0]
-        if not mine or limit <= 0:
-            return []
-        weight = np.array([weights[i] for i in mine], dtype=np.float32)
-        weight /= weight.max()
         near = self.vectors @ self.vectors[mine].T          # everybody x yours
         near = np.maximum(near, 0) ** 4 * weight            # a close one counts, a far one hardly
         # everybody who heard a guest heard the star: closer than anybody, and
         # known for one song. how much smaller they are than yours counts
         near *= np.minimum(1, self._size[:, None] / self._size[mine])
+        return near
+
+    def around(self, weights: Mapping[int, float], limit: int, *, leave_out: Iterable[int] = (),
+               only: Optional[Sequence[int]] = None, adventurous: Optional[float] = None) -> List[Pick]:
+        """the artists closest to these. each one is measured against every
+        artist of yours by itself: the middle between metal and jazz is
+        nobody's taste. and they take turns, or the one corner where everybody
+        is close to everybody fills the list. ``adventurous`` (0 to 1) says how
+        much it counts that many people know somebody: they're who listeners go
+        on to play, until the dial asks for the ones few know. left out, only
+        how close they are counts"""
+        import numpy as np
+        mine = [i for i, w in weights.items() if w > 0]
+        if not mine or limit <= 0:
+            return []
+        weight = np.array([weights[i] for i in mine], dtype=np.float32)
+        near = self._near(mine, weight / weight.max())
         score = near.sum(axis=1)
-        if adventurous > 0:
-            score *= 1 + float(adventurous) * np.linspace(0, 1, len(score), dtype=np.float32)
+        if adventurous is not None:
+            score *= self._known ** (KNOWN_COUNTS - float(adventurous))
         skip = self._doubles.copy()
         skip[mine] = True
         skip[[i for i in leave_out if 0 <= i < len(score)]] = True
@@ -274,15 +284,19 @@ def plays_of(conn: Any, owner: int, *, days: int = 60) -> List[Tuple[str, int, i
         "GROUP BY LOWER(artist)", (f"-{int(days)} days", int(owner))).fetchall()]
 
 
+def counts_for(total: float, lately: float) -> float:
+    from math import log1p
+    return log1p(total) + 6 * log1p(lately)
+
+
 def weigh(chart: TasteMap, plays: Iterable[Tuple[str, int, int]]) -> Dict[int, float]:
     """how much each of your artists counts: every play a little, a recent one
     a lot, and the hundredth hardly more than the ninetieth"""
-    from math import log1p
     out: Dict[int, float] = {}
     for name, total, lately in plays:
         at = chart.find(name)
         if at is not None:
-            out[at] = max(out.get(at, 0.0), log1p(total) + 6 * log1p(lately))
+            out[at] = max(out.get(at, 0.0), counts_for(total, lately))
     return dict(sorted(out.items(), key=lambda kv: -kv[1])[:PLAYED_MOST])
 
 
