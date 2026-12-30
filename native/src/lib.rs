@@ -6,7 +6,9 @@ use pyo3::prelude::*;
 mod audio;
 mod detection;
 mod matching;
+mod names;
 mod poll;
+mod tags;
 mod video;
 
 #[pymodule]
@@ -23,5 +25,7 @@ fn soulsync_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detection::key_scores, m)?)?;
     m.add_function(wrap_pyfunction!(poll::poll_directory, m)?)?;
     m.add_function(wrap_pyfunction!(video::marker_runs, m)?)?;
+    m.add_function(wrap_pyfunction!(names::artist_name_key, m)?)?;
+    m.add_function(wrap_pyfunction!(tags::flac_tags, m)?)?;
     Ok(())
 }
