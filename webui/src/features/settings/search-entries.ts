@@ -343,7 +343,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'advanced',
-    anchor: heading('Now playing'),
+    anchor: heading('Now playing', 'settings.page.headings.nowPlaying'),
     file: 'server-activity-settings.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.advanced.whoIsPlayingWhatUploadSpeedHint', {
@@ -2541,7 +2541,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'appearance',
-    anchor: heading('Show only what you use'),
+    anchor: heading('Show only what you use', 'settings.page.headings.showOnlyWhatYouUse'),
     file: 'appearance-tab.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.appearance.hidePagesYouNeverOpenHint', {
@@ -2601,7 +2601,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'advanced',
-    anchor: heading('Outside services'),
+    anchor: heading('Outside services', 'settings.page.headings.outsideServices'),
     file: 'system/tasks-view.tsx',
     get hint() {
       return i18nT(
@@ -2668,7 +2668,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       return i18nT('settings.page.searchEntries.advanced.apiKeys', { defaultValue: 'API keys' });
     },
     tab: 'advanced',
-    anchor: heading('API keys'),
+    anchor: heading('API keys', 'settings.page.headings.apiKeys'),
     file: 'system-tab.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.advanced.restKeysAndInboundEndpointsHint', {
@@ -2684,7 +2684,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'advanced',
-    anchor: heading('Artwork cache'),
+    anchor: heading('Artwork cache', 'settings.page.headings.artworkCache'),
     file: 'system-tab.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.advanced.localCopiesOfCoverArtHint', {
@@ -2700,7 +2700,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'advanced',
-    anchor: heading('Developer mode'),
+    anchor: heading('Developer mode', 'settings.page.headings.developerMode'),
     file: 'system-tab.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.advanced.advancedLogViewerHint', {
@@ -2718,7 +2718,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'advanced',
-    anchor: heading('Sign-in'),
+    anchor: heading('Sign-in', 'settings.page.headings.signIn'),
     file: 'system-security.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.advanced.pinPasswordsSignInHint', {

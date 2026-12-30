@@ -104,7 +104,10 @@ describe('where sections live', () => {
     const page = read('system/system-page.tsx');
     expect(page).toContain("const TAB = 'advanced';");
     expect(page).toContain('<MaintenanceView store={store}');
-    expect(read('system-tab.tsx')).toContain('title="Database"');
+    // the card title is translated now: the tab asks for the catalog key whose
+    // English default is the word it showed before
+    expect(read('system-tab.tsx')).toContain('settings.system.maintenance.db.title');
+    expect(read('system-tab.tsx')).toContain("defaultValue: 'Database'");
     expect(read('system-tab.tsx')).toContain('id="quarantine-clear-btn"');
     // it left the AcoustID sheet
     expect(read('connections-extras.tsx')).not.toContain('/api/quarantine/clear');

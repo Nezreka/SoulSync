@@ -1,5 +1,6 @@
 /** plugins (api/plugins.py, the admin's side), drawn in Settings > Plugins. */
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import { call, type Result } from '../devices/api';
@@ -56,7 +57,9 @@ const OURS = 'soulsync:';
 export const isOurs = (source: string | null) => !!source?.startsWith(OURS);
 /** where it's from, in words */
 export const from = (source: string | null) =>
-  isOurs(source) ? 'comes with SoulSync' : (source ?? 'from a file');
+  isOurs(source)
+    ? i18nT('settings.plugins.api.comesWith', { defaultValue: 'comes with SoulSync' })
+    : (source ?? i18nT('settings.plugins.api.fromFile', { defaultValue: 'from a file' }));
 
 /** a plugin that was looked at. nothing is installed yet */
 export interface Seen {
@@ -142,9 +145,20 @@ export async function lookAtFile(file: File): Promise<Result<Seen>> {
     });
     const body = (await r.json().catch(() => ({}))) as Seen & { success?: boolean; error?: string };
     if (!r.ok || body.success === false)
-      return { ok: false, status: r.status, message: body.error || "That didn't work." };
+      return {
+        ok: false,
+        status: r.status,
+        message:
+          body.error || i18nT('settings.plugins.api.failed', { defaultValue: "That didn't work." }),
+      };
     return { ok: true, data: body };
   } catch {
-    return { ok: false, status: 0, message: "SoulSync can't be reached right now." };
+    return {
+      ok: false,
+      status: 0,
+      message: i18nT('settings.plugins.api.unreachable', {
+        defaultValue: "SoulSync can't be reached right now.",
+      }),
+    };
   }
 }

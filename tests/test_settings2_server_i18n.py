@@ -61,8 +61,17 @@ def test_the_en_and_ru_catalogs_carry_the_same_keys():
     assert all(isinstance(value, str) and value for value in en.values())
     assert all(isinstance(value, str) and value for value in ru.values())
     same = sorted(key for key in en if en[key] == ru[key])
-    for key in same:  # console names and a couple of BIOS lines are product names both ways
-        assert key.startswith(('settings.server.bios.systems.', 'settings.server.bios.files.')), key
+    # console names, a couple of BIOS lines and the reach guide's tool names are
+    # product names both ways; one placeholder-only template has no words at all
+    allowed_same = (
+        'settings.server.bios.systems.',
+        'settings.server.bios.files.',
+        'settings.server.devices.reach.guidance.cloudflareTunnel.title',
+        'settings.server.devices.reach.guidance.tailscale.title',
+        'settings.server.devices.addresses.itemWhy',
+    )
+    for key in same:
+        assert key.startswith(allowed_same), key
 
 
 def test_every_key_the_people_catalogue_needs_exists_in_both_catalogs():

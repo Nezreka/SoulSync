@@ -39,6 +39,8 @@ from .ctwatch import check_ct_log
 from .identity import ServerIdentity
 from .presence import PresenceClient
 
+from core.devices_i18n import _t
+
 log = logging.getLogger("soulsync.connect.rendezvous")
 
 DEFAULT_SERVICE_URL = "https://connect.ssync.net"
@@ -569,7 +571,8 @@ def _start_https_listener(app, store: CertificateStore, host: str, port: int) ->
     try:
         srv = _make_connect_https_server(host, port, mark_connect(app), ctx)
     except OSError as exc:
-        _listener_error = f"port {port} could not be opened: {exc}"[:200]
+        _listener_error = _t("pairing.listenerError", f"port {port} could not be opened: {exc}",
+                             port=port, exc=exc)[:200]
         raise
     _listener_error = None
     _https_server = srv
@@ -817,16 +820,22 @@ def _wait_words(wait: dict | None, *, now: float | None = None) -> str:
     left = max(0.0, float(wait["until"]) - now)
     when = _dt.datetime.fromtimestamp(float(wait["until"]), _dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if left >= 5400:
-        span = f"about {round(left / 3600)} hours"
+        hours = round(left / 3600)
+        span = _t("pairing.status.wait.spanHours", f"about {hours} hours", hours=hours)
     elif left >= 90:
-        span = f"about {round(left / 60)} minutes"
+        minutes = round(left / 60)
+        span = _t("pairing.status.wait.spanMinutes", f"about {minutes} minutes", minutes=minutes)
     else:
-        span = "a minute"
+        span = _t("pairing.status.wait.spanMinute", "a minute")
     if wait.get("source") == "broker":
-        who = "The pairing service asked SoulSync to slow down getting its public certificate"
+        who = _t("pairing.status.wait.who.broker",
+                 "The pairing service asked SoulSync to slow down getting its public certificate")
     else:
-        who = "Let's Encrypt's weekly limit for new ssync.net certificates was reached"
-    return f"{who}, so SoulSync asks again in {span} ({when}). It does that by itself."
+        who = _t("pairing.status.wait.who.letsEncrypt",
+                 "Let's Encrypt's weekly limit for new ssync.net certificates was reached")
+    return _t("pairing.status.wait.sentence",
+              f"{who}, so SoulSync asks again in {span} ({when}). It does that by itself.",
+              who=who, span=span, when=when)
 
 
 def service_url(config_manager) -> str:
@@ -863,14 +872,21 @@ def browser_from_outside(config_manager, certificate: str | None, waiting: str =
     if login and public:
         return {"ready": True, "words": ""}
     if not login:
-        words = "To use a browser from outside, turn on Require sign-in in Settings > Security."
+        words = _t("pairing.status.browser.signIn",
+                   "To use a browser from outside, turn on Require sign-in in Settings > Security.")
         if not public:
-            words += " A browser also needs the public certificate, which isn't issued yet"
-            words += (" (until then it shows a certificate warning). " + waiting) if waiting else \
-                " (until then it shows a certificate warning)."
+            words += _t("pairing.status.browser.needsCert",
+                        " A browser also needs the public certificate, which isn't issued yet")
+            if waiting:
+                words += (_t("pairing.status.browser.warningThenWithWait",
+                             " (until then it shows a certificate warning). ") + waiting)
+            else:
+                words += _t("pairing.status.browser.warningThen",
+                            " (until then it shows a certificate warning).")
         return {"ready": False, "words": words.strip()}
-    words = ("Browser access from outside waits for the public certificate "
-             "(until then a browser shows a certificate warning).")
+    words = _t("pairing.status.browser.waitingForCert",
+               "Browser access from outside waits for the public certificate "
+               "(until then a browser shows a certificate warning).")
     if waiting:
         words += " " + waiting
     return {"ready": False, "words": words}
@@ -907,31 +923,35 @@ def pairing_status(get_database, config_manager) -> dict:
             "public_wait_source": (wait.get("source") or None) if wait else None}
     if os.environ.get("SOULSYNC_CONNECT_DISABLE") == "1":
         return {**base, "state": "off", "ready": False, "home_ready": False,
-                "words": "Pairing is turned off on this server (SOULSYNC_CONNECT_DISABLE=1). "
-                         "Remove that setting and restart SoulSync."}
+                "words": _t("pairing.status.offDisabled",
+                            "Pairing is turned off on this server (SOULSYNC_CONNECT_DISABLE=1). "
+                            "Remove that setting and restart SoulSync.")}
     waiting = _wait_words(wait)
     browser = browser_from_outside(config_manager, base["certificate"], waiting)
     base["browser_ready"] = browser["ready"]
     local_note = ""
     if base["certificate"] == "local":
-        local_note = " The app works from anywhere now."
+        local_note = _t("pairing.status.localNoteAppAnywhere", " The app works from anywhere now.")
     if browser["words"] and base["certificate"]:
         local_note += " " + browser["words"]
     if _client is not None:
         st = _client.state()
         if st["state"] == "connected":
             return {**base, "state": "connected", "ready": True,
-                    "words": "Connected to the pairing service." + local_note}
+                    "words": _t("pairing.status.connected", "Connected to the pairing service.") + local_note}
         if st["state"] == "displaced":
             return {**base, "state": "displaced", "ready": False,
-                    "words": "Another copy of this server took over pairing (a restored backup "
-                             "running alongside this one?). Stop the other copy, then restart SoulSync."}
-        home = " At home the app still finds it directly." if base["home_ready"] else ""
+                    "words": _t("pairing.status.displaced",
+                                "Another copy of this server took over pairing (a restored backup "
+                                "running alongside this one?). Stop the other copy, then restart SoulSync.")}
+        home = (_t("pairing.status.connectingHome", " At home the app still finds it directly.")
+                if base["home_ready"] else "")
         return {**base, "state": "connecting", "ready": False, "error": st.get("error"),
-                "words": "Not connected to the pairing service right now, so away from home the app "
-                         "can't find this server. SoulSync keeps trying; codes made now start working "
-                         f"once it connects. Check this server can reach connect.ssync.net.{home}"
-                         + local_note}
+                "words": _t("pairing.status.connecting",
+                            "Not connected to the pairing service right now, so away from home the app "
+                            "can't find this server. SoulSync keeps trying; codes made now start working "
+                            "once it connects. Check this server can reach connect.ssync.net.")
+                         + home + local_note}
     has_cert = False
     try:
         has_cert = bool(store and store.fingerprint())
@@ -939,18 +959,21 @@ def pairing_status(get_database, config_manager) -> dict:
         has_cert = False
     if _runtime_thread is None and not has_cert and not base["home_ready"]:
         return {**base, "state": "off", "ready": False,
-                "words": "Pairing hasn't started on this server. Restart SoulSync."}
+                "words": _t("pairing.status.notStarted",
+                            "Pairing hasn't started on this server. Restart SoulSync.")}
     if base["home_ready"] and base["certificate"] == "local":
         # presence is starting (or retrying) on the local certificate
         return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
-                "words": "Home pairing works now. It uses a local certificate until the public one "
-                         "is issued." + local_note}
+                "words": _t("pairing.status.usingLocalCert",
+                            "Home pairing works now. It uses a local certificate until the public one "
+                            "is issued.") + local_note}
     if waiting:
         return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
                 "words": waiting}
     return {**base, "state": "setting_up", "ready": False, "error": _runtime_error,
-            "words": "Still setting up pairing: getting this server's certificate. This takes a "
-                     "minute after the first start; it needs to reach connect.ssync.net."}
+            "words": _t("pairing.status.settingUp",
+                        "Still setting up pairing: getting this server's certificate. This takes a "
+                        "minute after the first start; it needs to reach connect.ssync.net.")}
 
 
 def app_targets(config_manager) -> list[dict]:

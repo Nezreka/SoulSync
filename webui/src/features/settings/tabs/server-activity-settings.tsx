@@ -12,6 +12,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import type { ServerActivitySettings } from '@/shell/server-activity-types';
 
 import { clearPlays, getSettings, saveSettings } from '@/features/server-activity/api';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import {
   Btn,
@@ -31,12 +32,54 @@ import s from '../ui/settings.module.css';
 const MAX_PRESETS = 12;
 
 export const RETENTION = [
-  { value: 0, label: 'Forever' },
-  { value: 30, label: '30 days' },
-  { value: 90, label: '90 days' },
-  { value: 180, label: '6 months' },
-  { value: 365, label: '1 year' },
-  { value: 730, label: '2 years' },
+  {
+    value: 0,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.forever', {
+        defaultValue: 'Forever',
+      });
+    },
+  },
+  {
+    value: 30,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.days30', {
+        defaultValue: '30 days',
+      });
+    },
+  },
+  {
+    value: 90,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.days90', {
+        defaultValue: '90 days',
+      });
+    },
+  },
+  {
+    value: 180,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.months6', {
+        defaultValue: '6 months',
+      });
+    },
+  },
+  {
+    value: 365,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.year1', {
+        defaultValue: '1 year',
+      });
+    },
+  },
+  {
+    value: 730,
+    get label() {
+      return i18nT('settings.system.activity.retentionChoices.years2', {
+        defaultValue: '2 years',
+      });
+    },
+  },
 ];
 
 const toast = (message: string, type: string) => window.showToast?.(message, type);
@@ -46,6 +89,7 @@ export function ServerActivitySettingsCard({
 }: {
   denied?: ReactNode;
 } = {}) {
+  const { t } = useTranslation();
   const [settings, setSettings] = useState<ServerActivitySettings | null>(null);
   const [hidden, setHidden] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -73,14 +117,23 @@ export function ServerActivitySettingsCard({
   if (hidden) return denied ?? null;
   if (failed)
     return (
-      <Note>Server Activity's settings did not load. Open this page again to try once more.</Note>
+      <Note>
+        {t('settings.system.activity.error.loadFailed', {
+          defaultValue:
+            "Server Activity's settings did not load. Open this page again to try once more.",
+        })}
+      </Note>
     );
   if (!settings) return null;
 
   const save = async (patch: Partial<ServerActivitySettings>, done?: string) => {
     const result = await saveSettings(patch);
     if (!result.ok || !result.data.ok) {
-      toast((result.ok ? result.data.error : result.error) || "Couldn't save that.", 'error');
+      toast(
+        (result.ok ? result.data.error : result.error) ||
+          t('settings.system.activity.error.saveFailed', { defaultValue: "Couldn't save that." }),
+        'error',
+      );
       // put the field back to what is saved
       setUpload(settings.upload_mbps ? String(settings.upload_mbps) : '');
       return;
@@ -112,45 +165,71 @@ export function ServerActivitySettingsCard({
   const clear = async () => {
     const yes = window.showConfirmDialog
       ? await window.showConfirmDialog({
-          title: 'Clear the play log?',
-          message:
-            "Every finished play goes, and History and Stats start again from now. Streams playing right now carry on. Plex's own history is not imported again.",
-          confirmText: 'Clear play log',
-          cancelText: 'Keep it',
+          title: t('settings.system.activity.plays.confirmTitle', {
+            defaultValue: 'Clear the play log?',
+          }),
+          message: t('settings.system.activity.plays.confirmMessage', {
+            defaultValue:
+              "Every finished play goes, and History and Stats start again from now. Streams playing right now carry on. Plex's own history is not imported again.",
+          }),
+          confirmText: t('settings.system.activity.plays.confirmAction', {
+            defaultValue: 'Clear play log',
+          }),
+          cancelText: t('settings.system.activity.plays.confirmCancel', {
+            defaultValue: 'Keep it',
+          }),
           destructive: true,
         })
       : false;
     if (!yes) return;
     const result = await clearPlays();
     if (!result.ok || !result.data.ok) {
-      toast(result.ok ? "Couldn't clear the play log." : result.error, 'error');
+      toast(
+        result.ok
+          ? t('settings.system.activity.error.clearFailed', {
+              defaultValue: "Couldn't clear the play log.",
+            })
+          : result.error,
+        'error',
+      );
       return;
     }
     toast(
-      result.data.removed === 1
-        ? 'Cleared 1 play from the log.'
-        : `Cleared ${result.data.removed.toLocaleString('en-US')} plays from the log.`,
+      t('settings.system.activity.toast.cleared', {
+        count: result.data.removed,
+        formatted: result.data.removed.toLocaleString('en-US'),
+        defaultValue_one: 'Cleared {{formatted}} play from the log.',
+        defaultValue_other: 'Cleared {{formatted}} plays from the log.',
+      }),
       'success',
     );
   };
 
   return (
     <div data-server-activity-settings="" data-ui="">
-      <SectionLabel title="Now playing" hint="What the drawer measures and shows" />
+      <SectionLabel
+        title={t('settings.page.headings.nowPlaying', { defaultValue: 'Now playing' })}
+        hint={t('settings.system.activity.card.nowPlayingHint', {
+          defaultValue: 'What the drawer measures and shows',
+        })}
+      />
       <Card>
         <Row
-          label="Upload speed"
+          label={t('settings.system.activity.upload.label', { defaultValue: 'Upload speed' })}
           htmlFor="sa-upload-mbps"
           field
-          help="Your internet upload. Now playing shows remote streams as a share of it, so you see when people away from home are close to the limit. Leave it empty for no bar."
+          help={t('settings.system.activity.upload.help', {
+            defaultValue:
+              'Your internet upload. Now playing shows remote streams as a share of it, so you see when people away from home are close to the limit. Leave it empty for no bar.',
+          })}
         >
           <NumberField
             id="sa-upload-mbps"
             min="0"
             step="any"
             inputMode="decimal"
-            placeholder="Not set"
-            unit="Mbps"
+            placeholder={t('settings.system.activity.upload.notSet', { defaultValue: 'Not set' })}
+            unit={t('settings.system.activity.upload.unit', { defaultValue: 'Mbps' })}
             value={upload}
             onChange={(event) => setUpload(event.target.value)}
             onBlur={saveUpload}
@@ -160,9 +239,14 @@ export function ServerActivitySettingsCard({
           />
         </Row>
         <Row
-          label="Show where remote viewers are"
+          label={t('settings.system.activity.card.geoLabel', {
+            defaultValue: 'Show where remote viewers are',
+          })}
           htmlFor="sa-geo-lookup"
-          help="Looks up the city of a remote address at plex.tv with your Plex token, the way Tautulli does, and remembers it for 30 days. Home addresses are never looked up. Off keeps every address on this server."
+          help={t('settings.system.activity.card.geoHelp', {
+            defaultValue:
+              'Looks up the city of a remote address at plex.tv with your Plex token, the way Tautulli does, and remembers it for 30 days. Home addresses are never looked up. Off keeps every address on this server.',
+          })}
         >
           <Switch
             id="sa-geo-lookup"
@@ -172,13 +256,21 @@ export function ServerActivitySettingsCard({
         </Row>
       </Card>
 
-      <SectionLabel title="Play log" hint="SoulSync's own history, which History and Stats read" />
+      <SectionLabel
+        title={t('settings.system.activity.retention.sectionTitle', { defaultValue: 'Play log' })}
+        hint={t('settings.system.activity.retention.sectionHint', {
+          defaultValue: "SoulSync's own history, which History and Stats read",
+        })}
+      />
       <Card>
         <Row
-          label="Keep plays for"
+          label={t('settings.system.activity.retention.label', { defaultValue: 'Keep plays for' })}
           htmlFor="sa-retention"
           field
-          help="It is small, so forever is the default. Older plays are removed once an hour."
+          help={t('settings.system.activity.retention.help', {
+            defaultValue:
+              'It is small, so forever is the default. Older plays are removed once an hour.',
+          })}
         >
           <Select
             id="sa-retention"
@@ -186,7 +278,12 @@ export function ServerActivitySettingsCard({
             onChange={(event) => void save({ retention_days: Number(event.target.value) })}
           >
             {RETENTION.some((r) => r.value === settings.retention_days) ? null : (
-              <option value={settings.retention_days}>{settings.retention_days} days</option>
+              <option value={settings.retention_days}>
+                {t('settings.system.activity.retention.days', {
+                  count: settings.retention_days,
+                  defaultValue: '{{count}} days',
+                })}
+              </option>
             )}
             {RETENTION.map((r) => (
               <option key={r.value} value={r.value}>
@@ -196,21 +293,37 @@ export function ServerActivitySettingsCard({
           </Select>
         </Row>
         <DangerRow
-          label="Clear the play log"
-          help="Every finished play goes; History and Stats start again from now."
-          action="Clear play log"
+          label={t('settings.system.activity.plays.clearLabel', {
+            defaultValue: 'Clear the play log',
+          })}
+          help={t('settings.system.activity.plays.clearHelp', {
+            defaultValue: 'Every finished play goes; History and Stats start again from now.',
+          })}
+          action={t('settings.system.activity.plays.clearAction', {
+            defaultValue: 'Clear play log',
+          })}
           onAction={() => void clear()}
         />
       </Card>
 
       <SectionLabel
-        title="Stop messages"
-        hint="Ready-made messages the Stop sheet offers. The viewer sees the one you pick when their stream ends."
+        title={t('settings.system.activity.presets.sectionTitle', {
+          defaultValue: 'Stop messages',
+        })}
+        hint={t('settings.system.activity.presets.sectionHint', {
+          defaultValue:
+            'Ready-made messages the Stop sheet offers. The viewer sees the one you pick when their stream ends.',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
           {presets.length ? (
-            <ul className={s.items} aria-label="Stop messages">
+            <ul
+              className={s.items}
+              aria-label={t('settings.system.activity.presets.sectionTitle', {
+                defaultValue: 'Stop messages',
+              })}
+            >
               {presets.map((preset) => (
                 <li key={preset} className={s.item}>
                   <span className={itemClass.main}>{preset}</span>
@@ -219,24 +332,33 @@ export function ServerActivitySettingsCard({
                     small
                     iconOnly
                     icon="x"
-                    aria-label={`Remove "${preset}"`}
-                    title="Remove"
+                    aria-label={t('settings.system.activity.presets.removeAria', {
+                      preset,
+                      defaultValue: 'Remove "{{preset}}"',
+                    })}
+                    title={t('settings.system.activity.presets.remove', { defaultValue: 'Remove' })}
                     onClick={() => void save({ stop_presets: presets.filter((p) => p !== preset) })}
                   />
                 </li>
               ))}
             </ul>
           ) : (
-            <p className={s.listEmpty}>No messages yet.</p>
+            <p className={s.listEmpty}>
+              {t('settings.system.activity.presets.empty', { defaultValue: 'No messages yet.' })}
+            </p>
           )}
           {presets.length < MAX_PRESETS ? (
             <FieldLine>
               <TextField
                 full
                 id="sa-preset-new"
-                aria-label="A new stop message"
+                aria-label={t('settings.system.activity.presets.newAria', {
+                  defaultValue: 'A new stop message',
+                })}
                 maxLength={240}
-                placeholder="Add a message"
+                placeholder={t('settings.system.activity.presets.placeholder', {
+                  defaultValue: 'Add a message',
+                })}
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 onKeyDown={(event) => {
@@ -247,11 +369,16 @@ export function ServerActivitySettingsCard({
                 }}
               />
               <Btn small icon="plus" disabled={!draft.trim()} onClick={addPreset}>
-                Add
+                {t('settings.system.activity.presets.add', { defaultValue: 'Add' })}
               </Btn>
             </FieldLine>
           ) : (
-            <p className={s.listEmpty}>That's the most it keeps ({MAX_PRESETS}).</p>
+            <p className={s.listEmpty}>
+              {t('settings.system.activity.presets.max', {
+                max: MAX_PRESETS,
+                defaultValue: "That's the most it keeps ({{max}}).",
+              })}
+            </p>
           )}
         </div>
       </Card>

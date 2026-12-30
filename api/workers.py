@@ -26,6 +26,7 @@ import time
 from flask import Blueprint, g, jsonify, request, send_file
 
 from core.connect.identity import b64url_decode
+from core.devices_i18n import _t
 from core.permissions import public, worker_only
 from core.profile_context import admin_only
 from core.workers import service, store
@@ -61,6 +62,14 @@ def _refuse(status: int, code: str, words: str):
     return jsonify({"error": code, "message": words}), status
 
 
+def _flag_reason(stored):
+    """the reason stored on the row is the store's own English constant; say it
+    in the reader's language (anything else on the row is data and stays)"""
+    if stored == store.FLAG_REASON:
+        return _t("workers.flagReason", store.FLAG_REASON)
+    return stored
+
+
 def _worker_public(row) -> dict:
     flagged = store.worker_flagged(row, now=time.time())
     return {
@@ -74,7 +83,7 @@ def _worker_public(row) -> dict:
         # the §10 flag: the server stopped offering this worker jobs
         # for a while because its work was not checking out
         "flagged": flagged,
-        "flagged_reason": row["flagged_reason"] if flagged else None,
+        "flagged_reason": _flag_reason(row["flagged_reason"]) if flagged else None,
         "flagged_until": row["flagged_until"] if flagged else None,
         "jobs_completed": store.count_completed(_db(), int(row["id"])),
         "jobs_failed": int(row["jobs_failed"] or 0),
@@ -97,7 +106,8 @@ def create_blueprint() -> Blueprint:
         except Exception:  # noqa: BLE001
             public_key = b""
         if len(public_key) != 32:
-            return _refuse(400, "bad_key", "that public key does not check out")
+            return _refuse(400, "bad_key", _t("workers.badKey",
+                                              "that public key does not check out"))
         # who is asking, by the codebase's own reckoning (the connect
         # stack's client_ip): the per-address claim caps in the store
         # are what stop one caller minting keys to hold every slot
@@ -108,9 +118,10 @@ def create_blueprint() -> Blueprint:
             worker_version=str(body.get("worker_version") or ""), now=time.time(),
             source_ip=client_ip(request.remote_addr or "", request.headers))
         if made is None:
-            return _refuse(429, "too_many_claims",
-                           "too many pairing asks are waiting on this server; "
-                           "approve or deny some in Settings first")
+            return _refuse(429, "too_many_claims", _t(
+                "workers.tooManyClaims",
+                "too many pairing asks are waiting on this server; "
+                "approve or deny some in Settings first"))
         return jsonify({"claim_id": made["claim_id"], "short_code": made["code"],
                         "expires_in": store.CLAIM_LIFETIME_S})
 
@@ -121,7 +132,8 @@ def create_blueprint() -> Blueprint:
         # left the claim on g; anything else reaching here is refused
         claim = getattr(g, "worker_claim", None)
         if claim is None or claim["id"] != claim_id:
-            return _refuse(403, "not_your_claim", "that pairing ask is not this key's")
+            return _refuse(403, "not_your_claim", _t(
+                "workers.notYourClaim", "that pairing ask is not this key's"))
         return jsonify({"status": store.claim_status(claim, now=time.time())})
 
     # ── admin: pairing asks ───────────────────────────────────────
@@ -137,16 +149,17 @@ def create_blueprint() -> Blueprint:
     def approve_claim(claim_id):
         worker = store.approve_claim(_db(), claim_id, now=time.time())
         if worker is None:
-            return _refuse(404, "no_such_claim",
-                           "that pairing ask is gone, already answered, or expired")
+            return _refuse(404, "no_such_claim", _t(
+                "workers.claimGoneExpired",
+                "that pairing ask is gone, already answered, or expired"))
         return jsonify({"success": True, "worker": _worker_public(worker)})
 
     @bp.post("/api/workers/claims/<claim_id>/deny")
     @admin_only
     def deny_claim(claim_id):
         if not store.deny_claim(_db(), claim_id):
-            return _refuse(404, "no_such_claim",
-                           "that pairing ask is gone or already answered")
+            return _refuse(404, "no_such_claim", _t(
+                "workers.claimGone", "that pairing ask is gone or already answered"))
         return jsonify({"success": True})
 
     # ── admin: the workers themselves ─────────────────────────────
@@ -180,14 +193,15 @@ def create_blueprint() -> Blueprint:
             changed = store.rename(_db(), worker_id, str(body.get("name") or "")) or changed
         row = store.worker_by_id(_db(), worker_id)
         if row is None:
-            return _refuse(404, "no_such_worker", "no worker by that id")
+            return _refuse(404, "no_such_worker", _t("workers.noWorker", "no worker by that id"))
         return jsonify({"success": True, "changed": changed, "worker": _worker_public(row)})
 
     @bp.delete("/api/workers/<int:worker_id>")
     @admin_only
     def revoke_worker(worker_id):
         if not store.revoke(_db(), worker_id, now=time.time()):
-            return _refuse(404, "no_such_worker", "no live worker by that id")
+            return _refuse(404, "no_such_worker", _t(
+                "workers.noLiveWorker", "no live worker by that id"))
         # revocation ends the worker's leases in the store; its staged
         # sheets are filesystem, so the sweep takes them with it. the
         # revocation has already committed: a sweep that fails (the
@@ -230,7 +244,7 @@ def create_blueprint() -> Blueprint:
     def heartbeat():
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         body = _body()
         caps = body.get("capabilities")
         store.touch(_db(), int(worker["id"]),
@@ -250,7 +264,7 @@ def create_blueprint() -> Blueprint:
     def claim_job():
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         body = _body()
         types = body.get("types") or [store.JOB_ANALYSIS]
         if not isinstance(types, list):
@@ -286,13 +300,15 @@ def create_blueprint() -> Blueprint:
     def job_input(job_id):
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         job = store.job_by_id(_db(), job_id)
         if not store.job_held_by(job, int(worker["id"]), now=time.time()):
-            return _refuse(403, "not_your_job", "that job is not this worker's to read")
+            return _refuse(403, "not_your_job", _t(
+                "workers.jobNotYoursRead", "that job is not this worker's to read"))
         local = service.resolve_job_input(_db(), _config_manager, job)
         if not local:
-            return _refuse(404, "input_gone", "that file is not on this server anymore")
+            return _refuse(404, "input_gone", _t(
+                "workers.fileGone", "that file is not on this server anymore"))
         answer = send_file(local, conditional=True)
         if job["job_type"] in store.VIDEO_JOBS and request.method == "GET" and answer.status_code in (200, 206):
             # a whole film, not one song: it makes way for the streams as it goes
@@ -307,9 +323,10 @@ def create_blueprint() -> Blueprint:
     def job_heartbeat(job_id):
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         if not store.extend_lease(_db(), job_id, int(worker["id"]), now=time.time()):
-            return _refuse(403, "not_your_job", "that job's lease is not this worker's to extend")
+            return _refuse(403, "not_your_job", _t(
+                "workers.leaseNotYours", "that job's lease is not this worker's to extend"))
         return jsonify({"success": True})
 
     @bp.post("/api/workers/jobs/<job_id>/result-file/<name>")
@@ -322,12 +339,14 @@ def create_blueprint() -> Blueprint:
         only that upload — the job and its earlier sheets stand."""
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         job = store.job_by_id(_db(), job_id)
         if not store.job_held_by(job, int(worker["id"]), now=time.time()):
-            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+            return _refuse(403, "not_your_job", _t(
+                "workers.jobNotYoursFinish", "that job is not this worker's to finish"))
         if job["job_type"] != store.JOB_THUMBNAILS:
-            return _refuse(400, "wrong_job_type", "only a thumbnails job takes sheet uploads")
+            return _refuse(400, "wrong_job_type", _t(
+                "workers.thumbnailOnly", "only a thumbnails job takes sheet uploads"))
         try:
             size = service.save_result_file(job, name, request.get_data(cache=True) or b"")
         except service.SheetTooLarge as e:
@@ -342,10 +361,11 @@ def create_blueprint() -> Blueprint:
     def job_result(job_id):
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         job = store.job_by_id(_db(), job_id)
         if not store.job_held_by(job, int(worker["id"]), now=time.time()):
-            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+            return _refuse(403, "not_your_job", _t(
+                "workers.jobNotYoursFinish", "that job is not this worker's to finish"))
         try:
             service.record_result(_db(), worker, job, _body(), now=time.time(),
                                   config_manager=_config_manager)
@@ -358,10 +378,11 @@ def create_blueprint() -> Blueprint:
     def job_fail(job_id):
         worker = getattr(g, "worker", None)
         if worker is None:
-            return _refuse(401, "worker_unknown", "this worker is not paired with this server")
+            return _refuse(401, "worker_unknown", _t("workers.notPaired", "this worker is not paired with this server"))
         job = store.job_by_id(_db(), job_id)
         if not store.job_held_by(job, int(worker["id"]), now=time.time()):
-            return _refuse(403, "not_your_job", "that job is not this worker's to finish")
+            return _refuse(403, "not_your_job", _t(
+                "workers.jobNotYoursFinish", "that job is not this worker's to finish"))
         service.record_failure(_db(), worker, job,
                                str(_body().get("error") or "worker failed"),
                                now=time.time())

@@ -23,11 +23,14 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import re
 import socket
 import struct
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core.devices_i18n import _t
 
 log = logging.getLogger("soulsync.connect.remote_guide")
 
@@ -190,33 +193,43 @@ def verdict(*, router: Dict[str, Any], public_ip: Optional[str], upnp: Dict[str,
     kind = wan_kind(router_ip)
     pub = _ip(public_ip)
     if kind == "cgnat":
-        reasons.append({"id": "cgnat", "words":
-                        f"Your internet provider shares one public address between many homes "
-                        f"(CGNAT: your router's internet address is {router_ip}). Opening a port "
-                        "on your router can't help. Ask your provider for a public IPv4 address, "
-                        "or use one of the free ways below."})
+        reasons.append({"id": "cgnat", "words": _t(
+            "reach.reasons.cgnat",
+            "Your internet provider shares one public address between many homes "
+            "(CGNAT: your router's internet address is {{router_ip}}). Opening a port "
+            "on your router can't help. Ask your provider for a public IPv4 address, "
+            "or use one of the free ways below.",
+            router_ip=router_ip)})
     elif kind == "private":
-        reasons.append({"id": "double_nat", "words":
-                        f"Your router sits behind another router (its internet address is "
-                        f"{router_ip}, a home one). A port opened on yours stops at the one in "
-                        "front. Put the front one in bridge mode, open the port on both, or use "
-                        "one of the free ways below."})
+        reasons.append({"id": "double_nat", "words": _t(
+            "reach.reasons.doubleNat",
+            "Your router sits behind another router (its internet address is "
+            "{{router_ip}}, a home one). A port opened on yours stops at the one in "
+            "front. Put the front one in bridge mode, open the port on both, or use "
+            "one of the free ways below.",
+            router_ip=router_ip)})
     elif (kind == "public" and isinstance(pub, ipaddress.IPv4Address) and pub.is_global
           and str(pub) != str(router_ip)):
-        reasons.append({"id": "cgnat", "words":
-                        f"Your router's internet address ({router_ip}) isn't the one the internet "
-                        f"sees ({public_ip}), so something in between shares it. A port forward "
-                        "can't get through that. Use one of the free ways below."})
+        reasons.append({"id": "cgnat", "words": _t(
+            "reach.reasons.sharedAddress",
+            "Your router's internet address ({{router_ip}}) isn't the one the internet "
+            "sees ({{public_ip}}), so something in between shares it. A port forward "
+            "can't get through that. Use one of the free ways below.",
+            router_ip=router_ip, public_ip=public_ip)})
     if upnp.get("enabled") and not upnp.get("active") and not reasons:
-        reasons.append({"id": "port_closed", "words":
-                        f"Automatic remote access is on, but no router opened port "
-                        f"{upnp.get('internal_port') or 8443}. Forward it yourself, or use one "
-                        "of the free ways below."})
+        reasons.append({"id": "port_closed", "words": _t(
+            "reach.reasons.portClosed",
+            "Automatic remote access is on, but no router opened port "
+            "{{port}}. Forward it yourself, or use one "
+            "of the free ways below.",
+            port=upnp.get('internal_port') or 8443)})
     if not upnp.get("enabled") and not remote_url and not reasons:
-        reasons.append({"id": "upnp_off", "words":
-                        "Nothing opens a way in yet: automatic remote access is off and no remote "
-                        "address is saved. Turn it on above, forward port "
-                        f"{upnp.get('internal_port') or 8443}, or use one of the free ways below."})
+        reasons.append({"id": "upnp_off", "words": _t(
+            "reach.reasons.upnpOff",
+            "Nothing opens a way in yet: automatic remote access is off and no remote "
+            "address is saved. Turn it on above, forward port "
+            "{{port}}, or use one of the free ways below.",
+            port=upnp.get('internal_port') or 8443)})
 
     via: List[str] = []
     if tailscale.get("state") == "running":
@@ -226,35 +239,54 @@ def verdict(*, router: Dict[str, Any], public_ip: Optional[str], upnp: Dict[str,
 
     outside = _outside_hit(probe)
     if outside:
-        return {"state": "direct", "title": "Yes, it reaches this server",
-                "words": f"A phone reached this server from {outside.get('ip')}, outside your "
-                         "network. The app and your browser can get in from anywhere.",
+        return {"state": "direct",
+                "title": _t("reach.direct.title", "Yes, it reaches this server"),
+                "words": _t(
+                    "reach.direct.words",
+                    "A phone reached this server from {{ip}}, outside your "
+                    "network. The app and your browser can get in from anywhere.",
+                    ip=outside.get('ip')),
                 "reasons": [], "via": via}
     blocking = [r for r in reasons if r["id"] in ("cgnat", "double_nat")]
     if via:
-        names = {"tailscale": "Tailscale", "tunnel": "your Cloudflare Tunnel"}
-        joined = " and ".join(names[v] for v in via)
-        short = {"cgnat": "your internet provider shares its public address (CGNAT)",
-                 "double_nat": "a second router sits in front of yours"}
-        why = f"Not directly, since {short[blocking[0]['id']]}. " if blocking else ""
-        return {"state": "via", "title": f"Yes, through {joined}",
-                "words": why + "Devices that use it get in from anywhere.",
+        names = {"tailscale": "Tailscale",
+                 "tunnel": _t("reach.via.name.tunnel", "your Cloudflare Tunnel")}
+        joined = _t("reach.via.join", " and ").join(names[v] for v in via)
+        short = {
+            "cgnat": _t("reach.short.cgnat", "your internet provider shares its public address (CGNAT)"),
+            "double_nat": _t("reach.short.doubleNat", "a second router sits in front of yours"),
+        }
+        why = (_t("reach.via.notDirectly", "Not directly, since {{short}}. ",
+                  short=short[blocking[0]['id']]) if blocking else "")
+        return {"state": "via",
+                "title": _t("reach.via.title", "Yes, through {{names}}", names=joined),
+                "words": why + _t("reach.via.tail", "Devices that use it get in from anywhere."),
                 "reasons": blocking, "via": via}
     if blocking:
-        return {"state": "blocked", "title": "No, not from outside your home",
+        return {"state": "blocked",
+                "title": _t("reach.blocked.title", "No, not from outside your home"),
                 "words": blocking[0]["words"], "reasons": reasons, "via": via}
     if kind == "public" and upnp.get("active"):
-        return {"state": "unknown", "title": "Probably, check from your phone",
-                "words": f"Your router opened port {upnp.get('external_port')} on {router_ip}. "
-                         "Open the test link on your phone with wifi off to be sure.",
+        return {"state": "unknown",
+                "title": _t("reach.unknown.portOpen.title", "Probably, check from your phone"),
+                "words": _t(
+                    "reach.unknown.portOpen.words",
+                    "Your router opened port {{port}} on {{router_ip}}. "
+                    "Open the test link on your phone with wifi off to be sure.",
+                    port=upnp.get('external_port'), router_ip=router_ip),
                 "reasons": reasons, "via": via}
     # no port open that we know of. a port forwarded by hand is invisible from
     # here, so this stays a maybe until a phone says otherwise
     return {"state": "unknown",
-            "title": "Not checked yet" if not reasons else "Probably not, check from your phone",
+            "title": (_t("reach.unknown.notChecked.title", "Not checked yet") if not reasons
+                      else _t("reach.unknown.probablyNot.title", "Probably not, check from your phone")),
             "words": reasons[0]["words"] if reasons else
-            "Open the test link on your phone with wifi off and this says for sure.",
+            _t("reach.unknown.phoneHint",
+               "Open the test link on your phone with wifi off and this says for sure."),
             "reasons": reasons, "via": via}
+
+
+_SAVED_ANSWERED = re.compile(r"^(?P<url>\S+) answered as this server in (?P<ms>\d+) ms\.$")
 
 
 def tunnel_state(get, remote_url: str) -> Optional[Dict[str, Any]]:
@@ -264,8 +296,13 @@ def tunnel_state(get, remote_url: str) -> Optional[Dict[str, Any]]:
     saved = get(VERIFIED_KEY, None) or None
     if not isinstance(saved, dict) or not remote_url or saved.get("url") != remote_url:
         return None
+    words = str(saved.get("words") or "")
+    match = _SAVED_ANSWERED.match(words)
+    if match:
+        words = _t("reach.tunnel.answered", "{{url}} answered as this server in {{ms}} ms.",
+                   url=match.group("url"), ms=int(match.group("ms")))
     return {"url": saved.get("url"), "ok": bool(saved.get("ok")), "at": saved.get("at"),
-            "words": str(saved.get("words") or "")}
+            "words": words}
 
 
 def environment() -> Dict[str, Any]:

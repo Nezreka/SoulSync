@@ -23,6 +23,7 @@ from flask import Blueprint, jsonify, request
 
 from core.permissions import public
 from core.profile_context import admin_only
+from core.devices_i18n import _t
 from utils.logging_config import get_logger
 
 logger = get_logger("api.remote_access")
@@ -163,7 +164,8 @@ def check_tunnel():
     raw = str(body.get("url") or "").strip()
     url, why = clean_url(raw)
     if why or not url:
-        return jsonify({"success": False, "error": why or "Type the tunnel's address first."}), 400
+        return jsonify({"success": False, "error": why or _t(
+            "reach.tunnel.typeAddress", "Type the tunnel's address first.")}), 400
     result = P.check(url, _identity())
     if result.get("ok"):
         config_manager.set(REMOTE_KEY, url)

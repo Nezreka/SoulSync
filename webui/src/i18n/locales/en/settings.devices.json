@@ -1,0 +1,643 @@
+{
+  "settings": {
+    "devices": {
+      "api": {
+        "fallbackAdmins": "Devices are for admins.",
+        "fallbackUnknown": "That didn't work.",
+        "fallbackUnreachable": "Couldn't reach SoulSync. Check the connection and try again."
+      },
+      "apps": {
+        "card": {
+          "hint": "Listen in a music app that speaks the Subsonic or OpenSubsonic API. It plays one profile's music, can only play, and gets its own password. Unpair it under Paired devices and it stops.",
+          "loading": "Loading…",
+          "moreLabel": "How music apps are served",
+          "moreNames": "converting, media servers, Daily Mixes, on the fly",
+          "title": "Set up a music app"
+        },
+        "empty": {
+          "noProfiles": "No profile may use music apps yet. Turn on Use music apps for a profile in People."
+        },
+        "form": {
+          "done": "Done",
+          "nameHelp": "So you can tell it apart later.",
+          "nameLabel": "Name",
+          "namePlaceholder": "Phone, car, kitchen speaker",
+          "profileHelp": "Only profiles with Use music apps are here.",
+          "profileLabel": "Whose music",
+          "setUp": "Set it up"
+        },
+        "note": {
+          "copyOnce": "Copy these now. The password and API key are shown this once."
+        },
+        "row": {
+          "addAria": "How to add it",
+          "apiKey": "API key",
+          "appApiKeyApps": "Apps that take an API key",
+          "hintApiKeyApps": "Paste the API key and leave the username and password empty.",
+          "hintMusicAssistant": "Add the Subsonic music provider with the server, username and password.",
+          "hintOpenSubsonic": "Add a server, pick OpenSubsonic, and use the server, username and password.",
+          "hintSubsonic": "Add a server of the Subsonic kind. Server, username and password from here.",
+          "otherAddresses": "Other addresses for this server: {{addresses}}. At home the local one is faster.",
+          "password": "Password",
+          "qrLabel": "Music app sign-in QR code",
+          "server": "Server",
+          "signInAria": "Music app sign-in",
+          "username": "Username"
+        },
+        "settings": {
+          "bridgeHelp": "Off: songs whose files SoulSync can't open say so. On: SoulSync plays them from {{server}}, music only, and still records every play. A folder override in Settings > Library is the better fix when you can.",
+          "bridgeLabel": "Stream files SoulSync can't read through {{server}}",
+          "catalogueHelp": "Search lists artists and albums from Deezer too, an artist's page lists every release with their top songs, and an album you don't have plays on the fly. Opening one never downloads anything or changes your Watchlist.",
+          "catalogueLabel": "Show artists and albums you don't have",
+          "convertHelp": "When an app asks for a lower bitrate, songs are converted to this on the fly.",
+          "convertLabel": "Convert to",
+          "convertWarn": "ffmpeg isn't installed, so songs always go out as they are.",
+          "dailyMixesHelp": "Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice.",
+          "dailyMixesLabel": "Show Daily Mixes as playlists",
+          "dailyMixesMore": "More Discover lists, like On Repeat, your blends, the mood mixes and Because You Listen To, come to your apps from Playlists, Add playlist, SoulSync Discovery. They renew every day.",
+          "formatAac": "AAC (best for iPhone apps)",
+          "missingTracksHelp": "An album's tracks you don't have show in it too, and stream on the fly like any unowned song. Off, an album shows only what you have.",
+          "missingTracksLabel": "Show missing album tracks",
+          "otfHelp": "Show songs from mirrored or discover playlists and search results even when not in your library yet, downloading a temporary copy when played.",
+          "otfLabel": "Show unowned songs and stream on the fly",
+          "promoteHelp": "When you replay, star, or add an on-the-fly song to a playlist, add it to the wishlist so your main download source grabs a permanent high-quality copy.",
+          "promoteLabel": "Promote appreciated songs to wishlist",
+          "slotsHelp": "A song past this waits up to 20 seconds for its turn, then the app is told to try again. It never gets the bigger file instead. More uses more CPU.",
+          "slotsLabel": "Songs converted at once",
+          "ttlDays_one": "{{count}} day",
+          "ttlDays_other": "{{count}} days",
+          "ttlHelp": "Temporary on-the-fly files are cleaned up after this many days unless replayed, starred, or added to a playlist.",
+          "ttlLabel": "Keep temporary files for"
+        }
+      },
+      "fingerprint": {
+        "help": "A paired app shows the same 12 characters, so you can check it found this server.",
+        "hintFrom": "From the ",
+        "hintRest": " file next to the database. A database backup holds it too, so keep backups private and never run a restored copy next to the original.",
+        "label": "Server fingerprint",
+        "lookupId": "Lookup ID {{id}}",
+        "title": "Server identity"
+      },
+      "friendShare": {
+        "copies": {
+          "asking": "Asking their server…",
+          "away": "{{name}} isn't answering right now, so this can't be changed.",
+          "fromHeading": "Copies from {{name}}",
+          "getAria": "Copies you get",
+          "groupAria": "Copies",
+          "heading": "Copies they can keep",
+          "hint": "Their server can ask for a copy of what you share and file it in its own library. A movie goes out no faster than it plays, a song at four times that, and people watching from here always come first.",
+          "modeAsk": "Ask me each time",
+          "modeAskHint": "Each ask waits on your Requests page.",
+          "modeAuto": "Automatic",
+          "modeAutoHint": "Up to the daily limits below.",
+          "modeOff": "Off",
+          "modeOffHint": "They can only watch and listen.",
+          "notAllowed": "{{name}} doesn't let you keep copies. Their admin can turn it on.",
+          "search": "Search {{name}} for what's on the wishlist",
+          "searchNoteAsk": "Their admin says yes to each one first. ",
+          "searchNoteLead": "Asked last, after your own sources.",
+          "searchNoteOff": "Their admin turned copies off, so it finds nothing for now. ",
+          "searchNoteTail": "They never see your wishlist, only what you ask for.",
+          "sectionAria": "Copies they keep"
+        },
+        "limits": {
+          "ageAny": "Everything",
+          "ageLabel": "Age limit",
+          "ageUpTo": "Up to {{rating}}",
+          "atOnce": "Copies at once",
+          "copy10": "10 Mbps",
+          "copy20": "20 Mbps",
+          "copy40": "40 Mbps",
+          "copy5": "5 Mbps",
+          "copy80": "80 Mbps",
+          "episodesPerDay": "Episodes a day",
+          "forAllFriends": "For all your friends together:",
+          "mbps": "{{mbps}} Mbps",
+          "moviesPerDay": "Movies a day",
+          "noLimit": "No limit",
+          "notes": "An age limit under R hides explicit songs too. Video bigger than the speed limit is converted on this server first, so it uses your upload and this computer. Your own family always comes first.",
+          "songsPerDay": "Songs a day",
+          "speed1080": "8 Mbps (1080p)",
+          "speed4k": "40 Mbps (4K)",
+          "speed720": "3 Mbps (720p)",
+          "speedHigh1080": "20 Mbps (high 1080p)",
+          "speedLabel": "Speed limit",
+          "streamsLabel": "Streams at once",
+          "uploadSpeed": "Upload speed for copies"
+        },
+        "music": {
+          "heading": "{{name}}'s music here",
+          "libName": "Music",
+          "lineAwayNoSongs": "{{name}} isn't answering right now. Their songs show up once it does.",
+          "lineAwayWithSongs": "{{songs}}. {{name}} isn't answering right now.",
+          "lineNoMusic": "{{name}} doesn't share music with you right now.",
+          "lineOld": "{{name}} needs to update SoulSync first.",
+          "lineOnList": "{{songs}} on their list.",
+          "lineReading": "Reading their songs. A big library takes a few minutes.",
+          "sectionAria": "Their music",
+          "showHint": "Artists, albums and songs you don't have, marked with their name. They play from {{name}} and nothing is copied. Your own copy always comes first.",
+          "showInLibrary": "Show their music in our library",
+          "songCount_one": "{{formatted}} song",
+          "songCount_other": "{{formatted}} songs"
+        },
+        "share": {
+          "age": ", up to {{rating}}",
+          "copiesAsk": " They can ask for copies.",
+          "copiesAuto": " They can copy.",
+          "dialogTitle": "{{name}}: sharing",
+          "kindMovies": "Movies",
+          "kindTv": "TV",
+          "loading": "Loading…",
+          "musicHint": "Artists, albums and songs. No playlists, likes or history.",
+          "none": "Nothing shared yet.",
+          "summary": "Sharing {{names}}{{age}}.{{copies}}",
+          "whatTheyGet": "What {{name}} gets",
+          "whatTheyGetAria": "What they get",
+          "whatTheyGetHint": "Their server sees only these. A library you add later isn't shared until you tick it here."
+        },
+        "toast": {
+          "saved": "Saved what {{name}} gets."
+        },
+        "visitors": {
+          "aria": "Who visits",
+          "heading": "Who here can visit {{name}}",
+          "hint": "Everyone here can, people you add later too. Untick anyone who shouldn't. Their own age limit still applies there.",
+          "tellNames": "Tell friends who is watching",
+          "tellNamesHint": "For every friend. Off, they see “Someone”."
+        }
+      },
+      "friends": {
+        "code": {
+          "aria": "Friend code",
+          "cancel": "Cancel this code",
+          "expired": "This code ran out. Make a new one.",
+          "fingerprintLead": "They'll see this server's fingerprint,",
+          "fingerprintTail": "Tell them to link only if it matches.",
+          "send": "Send this to your friend. It links one server, once, for {{time}} more."
+        },
+        "empty": {
+          "body": "Make a code and send it to your friend, or type the one they sent you.",
+          "title": "No friend servers yet."
+        },
+        "found": {
+          "already": "You're already linked with {{name}}. Linking again renews it. ",
+          "linkBtn": "It matches, link them",
+          "server": "Found your friend's server. Ask them for their fingerprint: it should be"
+        },
+        "link": {
+          "find": "Find",
+          "haveCode": "I have a code",
+          "hint": "One of you makes a code and the other types it. The two servers then talk straight to each other. Linking shares nothing by itself, and either of you can end it at any time.",
+          "joinAria": "Type a friend's code",
+          "makeCode": "Make a code",
+          "title": "Link a friend's server"
+        },
+        "list": {
+          "aria": "Friend servers"
+        },
+        "note": {
+          "notConnected": "New links wait until this server is connected to connect.ssync.net. The ones below keep working."
+        },
+        "row": {
+          "checkNow": "Check now",
+          "ended": "They ended the link.",
+          "lastSeen": "Last seen {{when}}. SoulSync keeps looking for it.",
+          "linkedOnline": "Linked and online.",
+          "notSeen": "Not seen yet. SoulSync keeps looking for it.",
+          "offline": "Offline",
+          "online": "Online",
+          "remove": "Remove",
+          "sharing": "Sharing",
+          "sinceDays": "{{count}} days ago",
+          "sinceHours_one": "{{count}} hour ago",
+          "sinceHours_other": "{{count}} hours ago",
+          "sinceJustNow": "just now",
+          "sinceMinutes": "{{count}} min ago",
+          "unlink": "Unlink",
+          "unlinkMessage": "It ends for both of you right away. To link again, one of you makes a new code.",
+          "unlinkTitle": "Unlink {{name}}?"
+        },
+        "toast": {
+          "answered": "{{name}} answered",
+          "codeUsed": "Your friend used the code. The two servers are linked.",
+          "ended": "{{name}} ended the link",
+          "linked": "Linked with {{name}}",
+          "noAnswer": "{{name}} didn't answer",
+          "online": "{{name}} is online. It connects to you, because its own port is closed.",
+          "removed": "{{name}} removed",
+          "unlinked": "{{name}} unlinked"
+        }
+      },
+      "list": {
+        "bulk": {
+          "clear": "Clear",
+          "confirmAction": "Unpair {{n}}",
+          "confirmMessage": "{{names}}. They stop working right away. To use one again, pair it with a new code.",
+          "confirmTitle": "Unpair {{devices}}?",
+          "tickAll": "Tick all {{count}}",
+          "tickAllFound": "Tick all {{count}} found",
+          "ticked": "{{count}} ticked",
+          "tickedAria": "Ticked devices",
+          "toastUnpaired": "{{devices}} unpaired",
+          "unpairCount": "Unpair {{count}}"
+        },
+        "empty": {
+          "noMatch": "No paired device matches that."
+        },
+        "filters": {
+          "everyKind": "Every kind",
+          "everyone": "Everyone",
+          "findAria": "Find a device",
+          "findPlaceholder": "Find by name, person or address",
+          "kindAria": "What kind",
+          "orderAria": "Order",
+          "seenAny": "Used any time",
+          "seenAria": "When it was used",
+          "seenMonth": "Not used in 30 days",
+          "seenStale": "Not used in {{count}} days",
+          "seenWeek": "Used this week",
+          "someone": "Someone",
+          "typeOther": "Other",
+          "whoseAria": "Whose devices"
+        },
+        "row": {
+          "colDevice": "Device",
+          "colLastUsed": "Last used",
+          "colPlaysAs": "Plays as",
+          "lastAddress": "Last address",
+          "nameAria": "Name for {{name}}",
+          "never": "never",
+          "next": "Next",
+          "pageRange": "{{from}} to {{to}} of {{total}}",
+          "pagerAria": "Pages of devices",
+          "paired": "Paired",
+          "prev": "Back",
+          "rename": "Rename",
+          "renamed": "Renamed",
+          "tableAria": "Paired devices",
+          "tickAria": "Tick {{name}}",
+          "tickPageAria": "Tick every device on this page",
+          "unpair": "Unpair",
+          "unpairMessage": "It stops working right away. To use it again, pair it with a new code.",
+          "unpairTitle": "Unpair {{name}}?",
+          "unpairedToast": "{{name}} unpaired",
+          "waiting": "No profile picked yet · {{left}} left",
+          "what": "{{app}} on {{platform}}"
+        },
+        "sort": {
+          "name": "By name",
+          "person": "By person",
+          "recent": "Last used first",
+          "unused": "Longest unused first"
+        },
+        "words": {
+          "and": "{{names}} and {{last}}",
+          "andMore": "{{names}} and {{more}} more",
+          "devices_one": "{{count}} device",
+          "devices_other": "{{count}} devices",
+          "filteredCount": "{{found}} of {{total}}",
+          "showAll": "Show all",
+          "staleHint": "{{count}} not used in {{days}} days"
+        }
+      },
+      "reach": {
+        "aMinute": "a minute",
+        "aboutHours": "about {{count}} hours",
+        "aboutMinutes": "about {{count}} minutes",
+        "and": " and ",
+        "appWorksNote": "The app works now. A browser away from home waits for the public certificate.",
+        "aria": "Can your devices reach this server",
+        "aside": "Away from home",
+        "checkAgain": "Check again",
+        "factBrowserNeedsLogin": "Needs Require sign-in on, in Settings > Security",
+        "factBrowserWaits": "Waits for the public certificate",
+        "factBrowserWorks": "Works: sign-in is on and the certificate is public",
+        "factCertLocal": "Local for now, while the public one is issued. The app is fine with it",
+        "factCertLocalRetry": "Local for now. SoulSync asks for the public one again in {{delay}}",
+        "factCertNone": "None yet",
+        "factCertPublic": "Public. Browsers trust it",
+        "factCertWaiting": "Waiting. SoulSync asks again in {{delay}}",
+        "factCgnat": "Shared with other homes by your provider (CGNAT). A port forward cannot help",
+        "factDoubleRouter": "Behind a second router. A port opened on yours stops at that one",
+        "factPairingConnected": "Connected. The app finds this server wherever it is",
+        "factPairingConnecting": "Not connected right now. SoulSync keeps trying",
+        "factPairingConnectingHome": "Not connected right now. At home the app still finds it; SoulSync keeps trying",
+        "factPairingOff": "Off on this server",
+        "factPairingSettingUp": "Still starting up",
+        "factPairingSettingUpHome": "Home pairing works. The rest is still starting",
+        "factPublicAddr": "A public address of your own",
+        "factRouterSilent": "Your router didn't say",
+        "factSeenAs": "Seen as {{ip}}. Your router didn't say more",
+        "factUpnpNotForwarding": "On, but your router isn't forwarding port {{port}}",
+        "factUpnpOff": "Automatic forwarding is off. Fine if you forward the port yourself",
+        "factUpnpOpen": "Open: {{address}} goes to this server's port {{port}} ({{how}})",
+        "factUpnpWaiting": "On. The port opens once the certificate is ready",
+        "factWaysSetUp": "{{ways}} set up",
+        "factsAria": "What this is based on",
+        "labelBrowserAway": "Browser away from home",
+        "labelCertificate": "Certificate",
+        "labelInternet": "Internet connection",
+        "labelOtherWays": "Other ways in",
+        "labelPairingService": "Pairing service",
+        "labelRouterPort": "Router port",
+        "nextPort": "Router settings",
+        "nextUpnpOn": "Turn on automatic remote access",
+        "nextUpnpRetry": "Ask the router again",
+        "nextWays": "See the free ways around it",
+        "portAt": "port {{port}}",
+        "titleAppPortClosed": "The app's port isn't open on this server",
+        "titleCgnat": "Only at home right now: your internet provider shares its address",
+        "titleChecking": "Checking how your devices reach this server…",
+        "titleDoubleNat": "Only at home right now: a second router sits in front of yours",
+        "titleNoWayIn": "Only at home right now: nothing opens a way in yet",
+        "titleNotChecked": "Not checked yet",
+        "titlePairingOff": "Pairing is off on this server",
+        "titleReachable": "Your devices can reach this server from anywhere",
+        "titleRouterForwards": "Probably from anywhere: your router forwards port {{port}}",
+        "titleRouterNotForwarding": "Only at home right now: your router isn't forwarding the port",
+        "titleTakenOver": "Another copy of this server took over",
+        "titleVia": "Your devices reach this server through {{ways}}",
+        "titleWaitingCert": "Only at home for now: the router port opens once the certificate is ready",
+        "wordsAppPortClosed": "Port {{port}}: {{error}}. Restart SoulSync, or set another port.",
+        "wordsNoWayIn": "Automatic remote access is off and no remote address is saved. Turn it on so your router opens port {{port}}, forward it yourself, or use one of the free ways below.",
+        "wordsPhoneTestSure": "Open the test link on your phone with wifi off to be sure.",
+        "wordsPhoneTestSureAlt": "Open the test link on your phone with wifi off and this says for sure.",
+        "wordsRouterNotForwarding": "Automatic remote access is on, but your router didn't open port {{port}}. Routers drop these after a restart or a while. Ask it again, forward port {{port}} yourself, or use one of the free ways below.",
+        "wordsWaitingCert": "Automatic remote access is on. SoulSync asks your router for the port by itself as soon as it has a certificate to serve.",
+        "yourTunnel": "your Cloudflare Tunnel"
+      },
+      "remote": {
+        "card": {
+          "checkAgain": "Check again",
+          "done": " (done)",
+          "hint": "Whether the app and your browser can get to this server away from home.",
+          "hintEmbedded": "Tailscale or a Cloudflare Tunnel get your devices in with no port open on your router. Free, and nothing to sign up for with us.",
+          "loading": "Looking at this server's connection…",
+          "noPort": "No port to open, no account with us, nothing to pay.",
+          "otherWays": "Other ways in (Tailscale, Cloudflare Tunnel)",
+          "setUpWays": "Set up Tailscale or a Cloudflare Tunnel",
+          "title": "Reach from anywhere",
+          "titleEmbedded": "Ways in without opening a port",
+          "twoWays": "Two free ways around it",
+          "waysAria": "Ways in from outside"
+        },
+        "error": {
+          "read": "Couldn't read this server's connection."
+        },
+        "probe": {
+          "how": "Turn wifi off on your phone and open this link, or scan the square.",
+          "howTailscale": "On your phone, turn wifi off, open Tailscale, then open this link or scan the square.",
+          "linkLabel": "Test link for your phone",
+          "testFromPhone": "Test from your phone",
+          "waiting": "Waiting for your phone…"
+        },
+        "tailscale": {
+          "aria": "Set up Tailscale",
+          "browserLabel": "In a browser or a music app",
+          "dockerIntro": "SoulSync runs in Docker. Easiest: install Tailscale on the machine that runs Docker (not in the container) and sign in. The published ports are then on your tailnet too.",
+          "dockerPorts": "In Docker, keep port {{tls}} published (the app streams from it) as well as {{web}}.",
+          "installHere": "On this machine, install and sign in:",
+          "lookAgain": "Look again",
+          "macDownload": "Get Tailscale from the Mac App Store or tailscale.com/download and sign in. Then click Look again.",
+          "missing": "Not on this server yet",
+          "needsLogin": "Installed, not signed in yet",
+          "none": "No phone or TV on your tailnet yet",
+          "offline": " (offline)",
+          "once": "Once Tailscale runs on this server.",
+          "reached": "Your phone reached this server through Tailscale ({{ip}}).",
+          "running": "Running on this server",
+          "runningAt": "Running on this server: {{address}}",
+          "seen": "Seen on your tailnet: {{peers}}",
+          "sidecar1": "Or run it as a sidecar: a ",
+          "sidecar2": " container with ",
+          "sidecar3": ", ",
+          "sidecar4": " and ",
+          "sidecar5": ", and SoulSync on ",
+          "sidecar6": ". Then click Look again.",
+          "signIn": "Sign it in on this machine:",
+          "step1": "Put Tailscale on this server",
+          "step2": "Put Tailscale on your phone or TV, signed in to the same account",
+          "step2Body": "Get it from the Play Store or App Store (Android TV too) and sign in with the account you used on this server.",
+          "step4": "Use it",
+          "step4Body": "The SoulSync app tries this server's Tailscale address by itself when home doesn't answer, with the same locked-in certificate as at home. Keep Tailscale on when you leave the house.",
+          "stopped": "Installed, but turned off",
+          "winDownload": "Download Tailscale for Windows from tailscale.com/download, install it and sign in. Then click Look again."
+        },
+        "toast": {
+          "tunnelSaved": "Tunnel address saved"
+        },
+        "tunnel": {
+          "accessOff": "Keep Cloudflare Access and bot checks off /api/ and /rest/: the app can't get through them.",
+          "addressAria": "Tunnel address",
+          "answered": "It answered as this server.",
+          "aria": "Set up a Cloudflare Tunnel",
+          "checkAndSave": "Check and save",
+          "checking": "Checking…",
+          "docker1": "In Docker, add a ",
+          "docker2": " container on the same network as SoulSync, running ",
+          "docker3": ".",
+          "loginOff": "Require login is off, so a browser that comes in through the tunnel sees a short notice instead of SoulSync (the app and music apps still work). Turn on Require login to use SoulSync in a browser away from home.",
+          "notSaved": "Not saved.",
+          "reachedFrom": "Reached from {{ip}}, outside your network.",
+          "savedAs": " Saved as the remote address: invites, pairing links and the app use it.",
+          "step1": "A free Cloudflare account with your domain on it",
+          "step1Body": "Any domain you own works (a cheap one is fine). Sign up at dash.cloudflare.com and add the domain there.",
+          "step2": "Make a tunnel and run it next to SoulSync",
+          "step2Body": "In Cloudflare: Zero Trust, Networks, Tunnels, Create a tunnel, Cloudflared. It shows a command with your token; run it on this machine.",
+          "step3": "Add a public hostname for SoulSync",
+          "step3Body": "Pick a name like music.yourdomain.com. Service type HTTP, URL:",
+          "step4": "Paste the address and check it",
+          "stopUsing": "Stop using it",
+          "terms": "Cloudflare's terms don't allow streaming video through a free tunnel. Music, audiobooks and browsing are fine; for movies and shows away from home, use Tailscale. The app only uses the tunnel when nothing better answers."
+        },
+        "verdict": {
+          "notSetUp": "Not set up",
+          "tailscaleSay": "A private network between your own devices. Movies, shows and music.",
+          "tunnelSay": "A public https address through your own Cloudflare account. Music and browsing.",
+          "working": "Working: {{url}}"
+        }
+      },
+      "tab": {
+        "add": {
+          "button": "Add a device"
+        },
+        "cancel": {
+          "thisCode": "Cancel this code"
+        },
+        "code": {
+          "aria": "Pairing code",
+          "done": "Done",
+          "enter": "Type this into the app, or scan the square. Works once, for {{time}} more.",
+          "expired": "This code ran out. Make a new one.",
+          "fingerprintNote": ". The app shows it after the code: only go on there if the two match.",
+          "qrLabel": "Pairing QR code",
+          "runsOut": "runs out in {{time}}",
+          "scanHint": "Scan with your phone's camera to open the SoulSync Player app. No app yet? Get it at",
+          "waitingNote": "A code waiting to be used",
+          "wrongTries": " · {{count}} wrong tries"
+        },
+        "error": {
+          "unknown": "That didn't work."
+        },
+        "outside": {
+          "addressExtra": "extra",
+          "addressHint": "Only if you run your own domain, reverse proxy or tunnel. Devices try home addresses first, then these.",
+          "addressTitle": "Your own address",
+          "afterCode": "After the code, the app connects to ",
+          "answerNote": " That check ran from this server, so it can't prove the internet gets in. Use the phone link below to be sure.",
+          "answered": "It answered.",
+          "appCantFind": "The app can't find this server yet.",
+          "askAgain": "Ask again",
+          "atHomeOr": " at home, or ",
+          "away": " away",
+          "check": "Check reachability",
+          "checkLinkLabel": "Reachability check link",
+          "checking": "Checking…",
+          "connectedForPairing": "Connected for pairing",
+          "docsLink": "Reaching SoulSync from outside",
+          "docsMore": "More in the docs: ",
+          "extraAddresses": "Extra addresses",
+          "extraAddressesHelp": "One per line, a Tailscale name, say.",
+          "forwardDocker": ". In Docker, publish it too ",
+          "forwardLead": "On your router, send ",
+          "forwardTo": " to ",
+          "forwardToServer": " to this server, same port",
+          "forwardYourself": "To forward it yourself",
+          "guideAria": "Ways in from outside",
+          "homeReady": "Home pairing ready",
+          "keepWifiHint": ". Keep the phone on the same wifi as this server. In Docker, publish port {{port}} ({{port}}:{{port}}).",
+          "lastError": " Last error: {{error}}.",
+          "noAnswer": "It did not answer.",
+          "noHomeAddress": "No home address found for this server, so a phone at home can't connect. Open this page at the server's home address (like http://192.168.1.20:8008) and make a new code.",
+          "phoneHint": "Turn wifi off on your phone and open this link, or scan the square.",
+          "portClosed": "The app connects on port {{port}}, and it isn't open on this server",
+          "portNeeded": "Away from home, the app needs port {{port}} open on your router.",
+          "reachability": "Reachability",
+          "reachabilityHelp": "This server fetches a one-time link through the remote address.",
+          "reached": "Reached from {{ip}}{{where}}",
+          "reachedHome": ", inside your network: try it with wifi off.",
+          "reachedOutside": ", outside your network. Devices can reach this server.",
+          "remoteAddress": "Remote address",
+          "remoteAddressHelp": "For outside your home: your own domain, a tunnel or a forwarded port.",
+          "restartHint": "Restart SoulSync, or set another port.",
+          "routerHint": "The app gets in from outside through one port on your router. SoulSync can ask the router to open it, or you can forward it yourself.",
+          "routerTitle": "Your router",
+          "saveAddresses": "Save addresses",
+          "turnOnAuto": "Turn on automatic remote access",
+          "upnpHelp": "Asks your home router to open the port for the app, and keeps asking. Off by default. Leave it off if you forward the port yourself, or use Tailscale or a reverse proxy.",
+          "upnpLabel": "Automatic remote access (UPnP / NAT-PMP)",
+          "upnpNotForwarding": "On, but your router isn't forwarding port {{port}}. Ask it again, or forward TCP {{port}} yourself.",
+          "upnpOff": "Off. Only at home, unless you forward the port yourself",
+          "upnpOpen": "Open: {{address}}:{{port}} goes to port {{internal}} here ({{method}})",
+          "upnpWaiting": "On. The router port opens once the certificate is ready",
+          "waitingPhone": "Waiting for the phone… the link works for {{time}}.",
+          "yourInternetAddress": "your internet address"
+        },
+        "page": {
+          "addresses": "Addresses",
+          "addressesHelp": "What a device tries, in this order.",
+          "detailsNames": "fingerprint, addresses, ports, pairing service",
+          "lastError": "Last error: ",
+          "loading": "Loading devices…",
+          "lookupId": "Lookup ID {{id}}",
+          "noAddresses": "No addresses found yet. Add the remote address above.",
+          "pairingService": "Pairing service",
+          "portApp": "app ",
+          "portRouter": "router ",
+          "portWeb": "web ",
+          "ports": "Ports",
+          "reachFromOutside": "Reach from outside",
+          "serverFingerprint": "Server fingerprint",
+          "serverFingerprintHelp": "A paired app shows the same 12 characters, so you can tell it found this server.",
+          "showDetails": "Show the details",
+          "thisServer": "This server",
+          "thisServerHint": "Its fingerprint, every address a device tries, and the ports. For checking by eye, or for support."
+        },
+        "paired": {
+          "emptyBody": "Press Add a device, then type the code into the app or scan the square.",
+          "emptyTitle": "No devices paired yet.",
+          "hint": "The SoulSync app on a phone, tablet, TV or car, and your music apps. Each plays as one profile, and can never touch settings, downloads or people.",
+          "peopleAsk": "Someone new?",
+          "peopleInvite": "Send them an invite link",
+          "peopleRest": "and they make their own profile first.",
+          "title": "Paired devices",
+          "waitingAria": "Waiting to be paired"
+        },
+        "toast": {
+          "addressesSaved": "Addresses saved",
+          "forwardingNoRouter": "Automatic port forwarding turned on, but no UPnP router answered",
+          "forwardingOff": "Automatic port forwarding turned off",
+          "remoteOpen": "Remote access open on port {{port}}",
+          "upnpCert": "Turned on. The router port opens once the public certificate is issued.",
+          "upnpNoRouter": "Turned on, but no router answered. Forward TCP {{port}} yourself."
+        }
+      },
+      "workers": {
+        "approve": {
+          "button": "Approve",
+          "paired": "Paired, and switched off."
+        },
+        "claim": {
+          "codeKey": "Code {{code}} · key {{key}}",
+          "hint": "Each ask lives for ten minutes. Only approve a machine you recognize: the name and platform are its, and the fingerprint on its screen should match.",
+          "title": "Asking to pair",
+          "unnamed": "Unnamed machine"
+        },
+        "deny": {
+          "button": "Deny"
+        },
+        "empty": {
+          "body": "Pairing never switches a worker on by itself.",
+          "title": "No workers paired yet."
+        },
+        "error": {
+          "generic": "That didn't work."
+        },
+        "list": {
+          "hearHelp": "Workers make the fingerprints Hear recognises a playing song by, several songs at once. They go to your MetaSync.",
+          "hearLabel": "Fingerprint songs for Hear",
+          "loudnessHelp": "Workers measure the loudness of songs whose files carry no ReplayGain, so they can be levelled.",
+          "loudnessLabel": "Measure loudness",
+          "markersHelp": "Workers fingerprint episodes and movies and scan their credits, so intros and credits can be skipped.",
+          "markersLabel": "Find intros and credits",
+          "masterHelp": "The master switch. Off, and no worker is offered anything; their heartbeats still answer so they can see they are off.",
+          "masterLabel": "Let workers take jobs",
+          "pairedTitle": "Paired workers",
+          "thumbnailsHelp": "Workers make the little pictures above the seek bar for videos that do not have them yet.",
+          "thumbnailsLabel": "Make preview thumbnails",
+          "workersHint": "Idle computers in the house, put to work for this server: analyzing songs, measuring loudness, finding intros and credits, making preview thumbnails and Hear fingerprints. They keep going while somebody is watching. A worker keeps nothing of your library: it borrows one file at a time and hands back what it made of it.",
+          "workersTitle": "Workers"
+        },
+        "note": {
+          "analysisOff": "Song analysis is switched off on this server, so workers leave it alone too. Settings > System, Background work turns it on.",
+          "setup": "On the other machine: run Processync (the Docker image, or the Python package), point it at this server, and it will show a short code. The ask appears below; approve it, check the fingerprint matches the one on that machine's screen, then switch the worker on."
+        },
+        "row": {
+          "flagFallback": "its work was not checking out",
+          "flagged": "Held by the server: {{reason}}. It gets no new jobs until the hold passes. {{jobs}}.",
+          "jobsDone_one": "{{count}} job done",
+          "jobsDone_other": "{{count}} jobs done",
+          "letWorkAria": "Let {{name}} take jobs",
+          "off": "Off",
+          "on": "On",
+          "onLastSeen": "On. Last seen {{when}}. {{jobs}}.",
+          "onNotSeen": "On, not seen yet. {{jobs}}.",
+          "revoke": "Revoke",
+          "revokeMessage": "Its key stops working here at once, and whatever it is in the middle of goes back in the pile. Pair it again from the machine itself if that was a mistake.",
+          "revokeTitle": "Revoke {{name}}?",
+          "revoked": "Revoked. Its key opens nothing here anymore.",
+          "sinceDays": "{{count}} days ago",
+          "sinceHours_one": "{{count}} hour ago",
+          "sinceHours_other": "{{count}} hours ago",
+          "sinceJustNow": "just now",
+          "sinceMinutes": "{{count}} min ago",
+          "switchedOff": "Switched off. {{jobs}}."
+        },
+        "toast": {
+          "revoked": "{{name}} revoked."
+        }
+      }
+    }
+  }
+}

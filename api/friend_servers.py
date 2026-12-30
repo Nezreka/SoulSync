@@ -18,6 +18,7 @@ from flask import Blueprint, jsonify, request
 from core.friends import links as F
 from core.friends import store as S
 from core.friends import wire as W
+from core.devices_i18n import _t
 from core.permissions import public
 from core.profile_context import admin_only
 from core.security.rate_limit import AttemptLimiter
@@ -58,7 +59,8 @@ def _unavailable():
     if RV.server_links_available():
         return None
     return jsonify({"success": False, "code": "unavailable",
-                    "error": "Linking servers isn't available right now."}), 503
+                    "error": _t("friends.unavailable",
+                                "Linking servers isn't available right now.")}), 503
 
 
 # ── the admin ────────────────────────────────────────────────────────────
@@ -91,8 +93,9 @@ def create_code():
         code, row = C.create(db, F._identity().key, created_by=get_current_profile_id(), note="Friend server",
                              purpose=F.PURPOSE)
     except C.TooManyLive:
-        return jsonify({"success": False, "error": f"{C.MAX_LIVE} codes are already waiting. "
-                        "Cancel one or let it run out."}), 409
+        return jsonify({"success": False, "error": _t(
+            "friends.codesWaiting", "{{max}} codes are already waiting. "
+            "Cancel one or let it run out.", max=C.MAX_LIVE)}), 409
     RV.register_created(row["code_hash"], int(row["seconds_left"]))
     _audit("friend_code_created")
     return jsonify({"success": True, "id": row["id"], "code": C.display(code), "seconds_left": row["seconds_left"],
@@ -104,7 +107,8 @@ def create_code():
 def cancel_code(code_id):
     from core.connect import invite_codes as C
     if not C.cancel(get_database(), code_id, purpose=F.PURPOSE):
-        return jsonify({"success": False, "error": "Not found, used or already cancelled"}), 404
+        return jsonify({"success": False, "error": _t(
+            "friends.codeNotFound", "Not found, used or already cancelled")}), 404
     return jsonify({"success": True})
 
 
@@ -141,7 +145,7 @@ def link_friend():
 def check_friend(friend_id):
     """say hello now instead of at the next round."""
     if S.get(get_database(), friend_id) is None:
-        return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": False, "error": _t("friends.notFound", "Not found")}), 404
     reached = F.contact(friend_id)
     row = S.get(get_database(), friend_id)
     return jsonify({"success": True, "reached": reached, "friend": F.view(row) if row else None})
@@ -152,7 +156,7 @@ def check_friend(friend_id):
 def unlink_friend(friend_id):
     row = S.get(get_database(), friend_id)
     if row is None or not F.unlink(friend_id):
-        return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": False, "error": _t("friends.notFound", "Not found")}), 404
     _audit("friend_server_unlinked", detail=row["name"])
     return jsonify({"success": True})
 
@@ -166,7 +170,7 @@ def friend_share(friend_id):
     from database.player_database import get_player_database
     row = S.get(get_database(), friend_id)
     if row is None:
-        return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": False, "error": _t("friends.notFound", "Not found")}), 404
     every = [{"id": lib["id"], "kind": lib["kind"], "name": lib["name"]}
              for lib in libs.libraries(get_player_database()) if lib["kind"] in ("movie", "show")]
     return jsonify({"success": True, "share": sharing.share_of(get_database(), row["lookup_id"]),
@@ -183,7 +187,7 @@ def friend_share_save(friend_id):
     db = get_database()
     row = S.get(db, friend_id)
     if row is None or row["state"] != S.LINKED:
-        return jsonify({"success": False, "error": "Not found"}), 404
+        return jsonify({"success": False, "error": _t("friends.notFound", "Not found")}), 404
     try:
         share = sharing.clean(request.get_json(silent=True), libs.libraries(get_player_database()))
     except sharing.ShareError as exc:
