@@ -559,6 +559,23 @@ def _hold_for_cooled(task_id, rank) -> None:
             task['_cooldown_hold'] = tuple(rank)
 
 
+def _is_being_measured(task_id, candidate) -> bool:
+    """Whether another song's upgrade is fetching this release right now, to
+    find out what it is. If not, this one is from here on. Songs of one album
+    start together, and each fetched the whole album (#3175)."""
+    from core.downloads.measured_releases import release_name
+    from core.downloads.source_waits import ACTIVE_STATUSES
+    from core.library2.upgrade_attempts import needs_measuring
+    of = release_name(candidate.username, candidate.filename) if needs_measuring(candidate) else None
+    with tasks_lock:
+        if of and any(other.get('_measuring') == of and other.get('status') in ACTIVE_STATUSES
+                      for tid, other in download_tasks.items() if tid != task_id):
+            return True
+        if task_id in download_tasks:
+            download_tasks[task_id]['_measuring'] = of
+    return False
+
+
 def _note_start_failure(task_id, why):
     """Why a matched candidate didn't start, kept on the task (#1981): the row
     said "No specific failure reason was recorded" because nothing was. The
@@ -664,6 +681,7 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
     # what an upgrade has to beat, worked out once on the first candidate
     upgrade_basis = _UNSET_BASIS
     upgrade_refusals = 0
+    being_measured = 0
     # Endpoint fallback happens WITHIN each ranked release slot. A failed
     # fetch may use another indexer, without spending extra candidate slots.
     walk = []
@@ -757,7 +775,9 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         # file it would replace. Fail-open: a check that cannot be made is not
         # a refusal, the import still measures what arrives.
         if server_upgrade_intent is not None and not user_manual_pick:
+            known = None
             try:
+                from core.downloads import measured_releases
                 from core.library2 import upgrade_attempts
                 if upgrade_basis is _UNSET_BASIS:
                     _basis_conn = deps.get_database()._get_connection()
@@ -766,8 +786,13 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                             _basis_conn, server_upgrade_intent.track_id)
                     finally:
                         _basis_conn.close()
+                # what this release was when it was fetched for another song
+                # of it, or for this one by another indexer (#3175)
+                known = measured_releases.measured(
+                    deps.get_database(), candidate.username, candidate.filename,
+                    getattr(candidate, 'size', 0))
                 refusal = upgrade_attempts.candidate_refusal(
-                    upgrade_basis, candidate, streaming_sources=_STREAMING_USERNAMES)
+                    upgrade_basis, candidate, streaming_sources=_STREAMING_USERNAMES, measured=known)
             except Exception as e:
                 logger.debug("upgrade candidate check failed: %s", e)
                 upgrade_basis, refusal = None, None
@@ -775,6 +800,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 logger.info("[Modal Worker] Skipping %s for the upgrade: %s", source_key, refusal)
                 _note_start_failure(task_id, refusal)
                 upgrade_refusals += 1
+                continue
+            if known is None and _is_being_measured(task_id, candidate):
+                logger.info("[Modal Worker] Not taking %s: another song's upgrade is fetching it", source_key)
+                _note_start_failure(task_id, 'being fetched for another song, what it is counts for this one too')
+                being_measured += 1
                 continue
 
         # a source with a download cooldown that can't start a track now
@@ -1240,7 +1270,7 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
     # #2725: an automatic upgrade whose search turned up only copies no
     # better than the file is done for now: its row leaves the Wishlist and
     # the track waits longer, instead of the same search every Wishlist run
-    if server_upgrade_intent is not None and upgrade_refusals and not user_manual_pick:
+    if server_upgrade_intent is not None and upgrade_refusals and not being_measured and not user_manual_pick:
         try:
             from core.library2 import upgrade_attempts
             _conn = deps.get_database()._get_connection()

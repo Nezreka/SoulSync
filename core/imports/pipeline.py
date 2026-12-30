@@ -828,6 +828,20 @@ def _record_failed_download_blocklist(task_id, reason):
         logger.debug(f"[FailedBlocklist] give-up record failed: {exc}")
 
 
+def _note_measured_release(context: dict) -> None:
+    """An upgrade's download was measured. When it came with a whole release
+    (Usenet, torrent), that counts for the release's other songs (#3175)."""
+    try:
+        with tasks_lock:
+            task = dict(download_tasks.get(context.get('task_id')) or {})
+        from core.downloads import measured_releases
+        measured_releases.remember(
+            get_database(), task.get('username'), task.get('filename'),
+            (task.get('picked_candidate') or {}).get('size'), context.get('_acquired_audio_quality'))
+    except Exception as exc:  # noqa: BLE001 - only a note for later
+        logger.debug("measured release not noted: %s", exc)
+
+
 def import_rejection_reason(context: dict) -> str | None:
     """Human-readable reason if post-processing terminally rejected the file
     (quarantine or race-guard), else ``None`` for a clean import.
@@ -2900,6 +2914,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         if _upgrade_snapshot is not None:
             file_path, _upgrade_companions = _prepare_upgrade_artifact(
                 file_path, context, _upgrade_snapshot.profile)
+            _note_measured_release(context)
             file_ext = os.path.splitext(file_path)[1]
             final_path, _ = build_final_path_for_track(
                 context, artist_context, album_info, file_ext)
