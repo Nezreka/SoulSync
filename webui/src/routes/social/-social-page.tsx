@@ -26,11 +26,8 @@ import { ProfileEditor, type Draft } from '../player/social/-profile-editor';
 import { socialOverviewQuery } from '../player/social/-social.api';
 import { Following } from './-following';
 import { PickPlaylist } from './-pick-playlist';
+import { SOCIAL_TABS, type SocialMedia, type SocialTab } from './-side';
 import s from './-social-page.module.css';
-
-export const SOCIAL_TABS = ['friends', 'catalog', 'following', 'links', 'profile'] as const;
-export type SocialTab = (typeof SOCIAL_TABS)[number];
-export type SocialMedia = 'video' | 'games';
 
 const LEAD: Record<SocialTab, string> = {
   friends: "People on other SoulSync servers, and what they're playing.",

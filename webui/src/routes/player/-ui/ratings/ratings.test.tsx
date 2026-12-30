@@ -526,7 +526,10 @@ describe('the wiring', () => {
     );
     // anywhere but a title page's own ⋯ (that page has Rate with its main buttons)
     expect(menu).toMatch(/const rate = social && !target\.page \? rateFor\(target, info\) : null;/);
-    expect(shell).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
+    // the menu's own windows are one group: the manager's Social page has them too
+    const windows = (await import('../menu-hosts.tsx?raw')).default;
+    expect(windows).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
+    expect(shell).toMatch(/^\s*<MenuHosts \/>\s*$/m);
     expect(shell).toMatch(/^\s*<RatePromptHost \/>\s*$/m);
   });
 });

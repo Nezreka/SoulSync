@@ -3,8 +3,8 @@ import { useEffect } from 'react';
 
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
-import { onItsSide, socialMedia } from './-side';
-import { SOCIAL_TABS, SocialPage, type SocialMedia, type SocialTab } from './-social-page';
+import { onItsSide, SOCIAL_TABS, socialMedia, type SocialMedia, type SocialTab } from './-side';
+import { SocialPage } from './-social-page';
 
 export const Route = createFileRoute('/social/')({
   validateSearch: (raw: Record<string, unknown>): { tab?: SocialTab; media?: SocialMedia } => {

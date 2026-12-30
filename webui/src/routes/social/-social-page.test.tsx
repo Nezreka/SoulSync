@@ -5,8 +5,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
 
+import type { SocialTab } from './-side';
+
 import { managerStage } from '../player/-ui/manager-stage';
-import { SocialPage, type SocialTab } from './-social-page';
+import { SocialPage } from './-social-page';
 
 let friends = true;
 let links = true;

@@ -6,12 +6,10 @@ import { useEffect } from 'react';
 import { PageFrame } from '@/components/page-header';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
-import type { SocialMedia } from './-social-page';
-
 import { ManagerStage, managerStage } from '../player/-ui/manager-stage';
 import { MenuHosts } from '../player/-ui/menu-hosts';
 import { ProfilePage } from '../player/social/-profile-page';
-import { onItsSide, socialMedia } from './-side';
+import { onItsSide, socialMedia, type SocialMedia } from './-side';
 
 export const Route = createFileRoute('/social/$handle')({
   validateSearch: (raw: Record<string, unknown>): { media?: SocialMedia } => {
