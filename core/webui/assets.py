@@ -51,6 +51,31 @@ def _resolve_dev_url(dev_url: str | None) -> str:
     return os.environ.get(DEFAULT_WEBUI_VITE_URL_ENV, DEFAULT_WEBUI_VITE_DEV_URL).rstrip("/")
 
 
+#: what react files import that isn't code
+_IMPORTED_FILES = frozenset({".avif", ".gif", ".jpg", ".jpeg", ".mp3", ".png", ".svg", ".webp", ".woff2"})
+
+
+def serve_dev_files(app: Any, *, dev: bool | None = None) -> bool:
+    """dev.py: a picture a react file imports has an address of vite's
+    (/static/dist/src/...), but the page is ours and the browser asks us for it.
+    nothing is there until a build, so every one of them was broken. a build
+    puts them under /static/dist/assets, and this isn't there"""
+    if not _resolve_dev_mode(dev):
+        return False
+    from flask import abort, send_from_directory
+
+    from core.permissions import public
+    source = Path(__file__).resolve().parents[2] / "webui" / "src"
+
+    @public
+    def webui_dev_file(rel: str) -> Any:
+        if Path(rel).suffix.lower() not in _IMPORTED_FILES:
+            abort(404)
+        return send_from_directory(source, rel, max_age=0)
+    app.add_url_rule(f"{DEFAULT_WEBUI_VITE_BASE}src/<path:rel>", "webui_dev_file", webui_dev_file)
+    return True
+
+
 def load_webui_vite_manifest(manifest_path: str | Path | None = None) -> dict[str, Any]:
     """Load and cache the generated Vite manifest."""
     path = Path(manifest_path) if manifest_path else get_webui_vite_manifest_path()

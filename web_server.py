@@ -144,6 +144,7 @@ from core.metadata import registry as metadata_registry
 from core.metadata import is_internal_image_host
 from core.metadata import normalize_image_url as fix_artist_image_url
 from core.webui import build_webui_vite_assets, should_serve_webui_spa
+from core.webui.assets import serve_dev_files
 from core.metadata.registry import (
     clear_cached_metadata_client,
     get_metadata_source_label,
@@ -4681,6 +4682,9 @@ def screensaver_roku_pack(rel):
         response.headers['Cache-Control'] = 'no-cache'
     response.headers['X-Soul-City-Pack'] = state['status']
     return response
+
+
+serve_dev_files(app)
 
 
 @app.route('/sw.js')

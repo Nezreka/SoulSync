@@ -230,3 +230,33 @@ def test_the_player_starts_ahead_of_the_pages_own_scripts():
     # the vite dev server's client can only sit in the body
     assert build_webui_vite_assets("head", dev=True, first=True) == ""
     assert "@vite/client" in build_webui_vite_assets("body", dev=True, first=True)
+
+
+def _app(**dev):
+    from flask import Flask
+
+    from core.webui.assets import serve_dev_files
+    from core.webui.mimetypes_fix import ensure_web_mimetypes
+    ensure_web_mimetypes()          # as web_server.py does
+    app = Flask(__name__, static_folder=str(Path(__file__).resolve().parents[2] / "webui" / "static"))
+    return app.test_client(), serve_dev_files(app, **dev)
+
+
+def test_dev_py_serves_the_pictures_react_files_import():
+    """the page asks us for them, not vite: every header of a profile template was broken"""
+    client, added = _app(dev=True)
+    where = "/static/dist/src/routes/player/social/banners/"
+    got = client.get(where + "midnight-small.webp")
+    assert added and (got.status_code, got.mimetype) == (200, "image/webp")
+    assert got.data[:4] == b"RIFF"
+    # pictures and sounds. the code comes from vite
+    assert client.get("/static/dist/src/app/main.tsx").status_code == 404
+    assert client.get(where + "../../../../../static/tokens.css").status_code == 404
+    assert client.get(where + "%2e%2e/%2e%2e/%2e%2e/%2e%2e/%2e%2e/static/pwa-icon-192.png").status_code == 404
+
+
+def test_a_built_webui_has_no_such_address(monkeypatch):
+    monkeypatch.delenv("SOULSYNC_WEBUI_VITE_DEV", raising=False)
+    client, added = _app()
+    assert not added
+    assert client.get("/static/dist/src/routes/player/social/banners/midnight-small.webp").status_code == 404

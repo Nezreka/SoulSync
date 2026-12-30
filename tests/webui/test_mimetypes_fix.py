@@ -25,6 +25,13 @@ def test_css_and_manifest_types():
     assert mimetypes.guess_type("app.webmanifest")[0] == "application/manifest+json"
 
 
+def test_pictures_are_pictures_on_windows_too():
+    mimetypes.add_type("application/octet-stream", ".webp")
+    ensure_web_mimetypes()
+    assert mimetypes.guess_type("midnight.webp")[0] == "image/webp"
+    assert mimetypes.guess_type("midnight.avif")[0] == "image/avif"
+
+
 def test_idempotent():
     ensure_web_mimetypes()
     ensure_web_mimetypes()
