@@ -24,7 +24,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Iterable, List, Optional, Sequence, Set, Tuple
 
 from core.archive_pipeline import ARCHIVE_EXTENSIONS, AUDIO_EXTENSIONS
@@ -147,7 +147,7 @@ def song_is_missing(files: Sequence[Tuple[str, int]] | Iterable[str], title: str
             shared = wanted_words & words
             if shared and (len(shared) * 2 >= len(wanted_words) or words <= wanted_words):
                 return False
-            if SequenceMatcher(None, wanted, text).ratio() >= 0.6:
+            if sequence_ratio(wanted, text) >= 0.6:
                 return False
     return True
 

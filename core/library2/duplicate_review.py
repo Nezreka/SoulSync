@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
-from difflib import SequenceMatcher
 import hashlib
 import json
 import os
@@ -29,6 +28,7 @@ from core.library2.track_files import quality_order, quality_tier_columns
 from core.repair_jobs.base import (
     get_scope_file_paths, hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
 )
+from core.text.title_match import bounded_ratio
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.duplicate_review")
@@ -841,6 +841,7 @@ def _album_suspects(rows: list[dict], options: dict) -> set:
     """the files of one album that could be a pair, from a few columns: what
     ``_candidate_pair`` needs first, so only these get their full record"""
     suspects = set()
+    alike = bounded_ratio(options["title_similarity"])
     for row in rows:
         row["norm_title"] = _normalized_title(row["title"])
         row["title_numbers"] = _title_numbers(row["norm_title"])
@@ -853,10 +854,7 @@ def _album_suspects(rows: list[dict], options: dict) -> set:
                 continue
             one, two = a["norm_title"], b["norm_title"]
             if not (_strong_evidence(a, b) or one == two or a["name_key"] == b["name_key"]):
-                matcher = SequenceMatcher(None, one, two)
-                limit = options["title_similarity"]
-                if matcher.real_quick_ratio() < limit or matcher.quick_ratio() < limit \
-                        or matcher.ratio() < limit:
+                if alike(one, two) < options["title_similarity"]:
                     continue
             suspects.update((a["file_id"], b["file_id"]))
     return suspects

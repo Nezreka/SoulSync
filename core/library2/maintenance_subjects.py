@@ -296,8 +296,10 @@ def active_file_subjects(
         return drop_locked_subjects(conn, subjects)
 
 
-# files per chunk of whole albums (active_file_subject_chunks)
-SUBJECT_CHUNK_FILES = 5000
+# files per chunk of whole albums (active_file_subject_chunks). a subject with
+# its metadata contexts takes about 35 KB: a job's peak was 170 to 280 MB with
+# 5000 of them and is 16 to 68 MB with 500, and the run takes just as long
+SUBJECT_CHUNK_FILES = 500
 
 
 def _album_file_chunks(database: Any, *, include_missing: bool, allowed_paths=None,
@@ -419,7 +421,7 @@ def active_file_subject_chunks(
 
 
 # albums per chunk of active_album_subject_chunks
-ALBUM_CHUNK = 2000
+ALBUM_CHUNK = 500
 
 
 def _album_file_predicate(owner: str, require_active_files: bool) -> str:

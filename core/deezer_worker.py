@@ -1,7 +1,7 @@
 import json
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -232,7 +232,7 @@ class DeezerWorker:
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
 
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
 

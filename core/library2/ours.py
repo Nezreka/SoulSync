@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import re
 from contextlib import closing
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Tuple
 
 from core.library2.whose import (
@@ -113,7 +113,7 @@ def _another_version(title: Any, other: str) -> bool:
 
 
 def _alike(title: Any, other: str) -> float:
-    return SequenceMatcher(None, str(title or "").casefold(), other.casefold()).ratio()
+    return sequence_ratio(str(title or "").casefold(), other.casefold())
 
 
 class Ours:

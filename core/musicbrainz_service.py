@@ -3,7 +3,7 @@ import json
 import re
 import threading
 from datetime import datetime, timedelta
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from utils.logging_config import get_logger
 from core.various_artists_ids import VARIOUS_ARTISTS_IDS
 from core.matching.recording_length import same_length
@@ -269,7 +269,7 @@ class MusicBrainzService:
         if s1 == s2:
             return 1.0
         
-        return SequenceMatcher(None, s1, s2).ratio()
+        return sequence_ratio(s1, s2)
     
     def _check_cache(self, entity_type: str, entity_name: str, artist_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
         """Check if we have a cached MusicBrainz result"""

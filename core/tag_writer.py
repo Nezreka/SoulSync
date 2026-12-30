@@ -22,12 +22,13 @@ from typing import Dict, Any, Optional, List, Tuple
 
 from mutagen import File as MutagenFile
 from mutagen.id3 import ID3, TIT2, TPE1, TALB, TDRC, TRCK, TCON, TPE2, TPOS, TXXX, APIC, TBPM
-from mutagen.flac import FLAC, Picture
+from mutagen.flac import FLAC, Picture, StreamInfo, VCFLACDict
 from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
 from mutagen.oggvorbis import OggVorbis
 from mutagen.oggopus import OggOpus
 from mutagen.apev2 import APEv2, APENoHeaderError
 
+from core import acceleration
 from core import mp4_guard as _mp4_guard
 
 # every writer, not just this one: never tags into a fragmented mp4 as it is
@@ -380,6 +381,44 @@ def read_number_pair(audio, kind='track') -> Tuple[Optional[int], Optional[int]]
     return number, total
 
 
+class _ReadComments(VCFLACDict):
+    """a file's comments, looked up through an index. Mutagen walks the whole
+    list for every question, and reading a file asks more than thirty"""
+
+    def __init__(self, pairs):
+        list.__init__(self, pairs)
+        self.vendor = ''
+        self._by_key: Dict[str, List[str]] = {}
+        for key, value in pairs:
+            self._by_key.setdefault(key.lower(), []).append(value)
+
+    def __getitem__(self, key):
+        return list.__getitem__(self, key) if isinstance(key, slice) else list(self._by_key[key.lower()])
+
+    def __contains__(self, key):
+        return key.lower() in self._by_key
+
+
+def _open_to_read(file_path: str, ext: str):
+    """``MutagenFile`` for a reader that writes nothing. An ordinary FLAC comes
+    from the native reader, which steps over its pictures: ``pictures`` says
+    how many there are and holds no image. Every other file is Mutagen's."""
+    read = getattr(acceleration.native, 'flac_tags', None) if ext == '.flac' else None
+    try:
+        found = read(file_path) if read is not None and type(file_path) is str else None
+    except UnicodeEncodeError:  # a filename with surrogate escapes
+        found = None
+    if found is None:
+        return MutagenFile(file_path)
+    comments, samples, rate, pictures = found
+    info = StreamInfo.__new__(StreamInfo)
+    info.total_samples, info.sample_rate, info.length = samples, rate, samples / float(rate)
+    audio = FLAC.__new__(FLAC)
+    audio.filename, audio.tags = file_path, _ReadComments(comments)
+    audio.metadata_blocks = [info, audio.tags, *(Picture() for _ in range(pictures))]
+    return audio
+
+
 def read_file_tags(file_path: str) -> Dict[str, Any]:
     """
     Read current tags from an audio file. Returns a dict of tag values
@@ -420,7 +459,7 @@ def read_file_tags(file_path: str) -> Dict[str, Any]:
 
     audio = None
     try:
-        audio = MutagenFile(file_path)
+        audio = _open_to_read(file_path, ext)
         if audio is None:
             result['error'] = 'Could not read file with Mutagen'
             return result

@@ -121,7 +121,7 @@ def songs_name(conn: Any, artist_id: int, name: str) -> Dict[str, Dict[str, Set[
     match that is the recording on disk is heard, and only an artist of the
     name: the others on the song are its guests"""
     from core.library2.artist_id_names import names_agree
-    from core.library2.worker_support import stored_provider_id
+    from core.library2.worker_support import stored_provider_ids
     from core.worker_utils import normalize_release_title
     said: Dict[str, Dict[str, Set[str]]] = {}
     ours: Dict[str, bool] = {}
@@ -132,12 +132,12 @@ def songs_name(conn: Any, artist_id: int, name: str) -> Dict[str, Dict[str, Set[
             "                       WHERE a2.primary_artist_id=?)"
             "   AND EXISTS(SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
             "               AND COALESCE(f.file_state,'active')='active')", (artist_id, artist_id)).fetchall():
-        held = held_song(conn, track_id)
+        held, stored = held_song(conn, track_id), stored_provider_ids(conn, "track", track_id)
         for service, claim in answers(conn, track_id).items():
             if not isinstance(claim, dict) or its_recording(
                     held, claim.get("title"), claim.get("isrc"), claim.get("duration_ms")) is not True:
                 continue
-            if str(claim.get("provider_entity_id") or "") != stored_provider_id(conn, "track", track_id, service):
+            if str(claim.get("provider_entity_id") or "") != stored(service):
                 continue  # the answer to an older match
             for credit, page in _credited(conn, track_id, service, claim):
                 if credit not in ours:
@@ -199,37 +199,51 @@ def _ids(row: Any) -> Dict[str, str]:
 def held_artist(conn: Any, artist_id: Any, service: str,
                 said: Optional[Dict[str, Dict[str, Set[str]]]] = None) -> Optional[HeldArtist]:
     """the library's side of an artist, None when there is no such artist.
-    ``said``: what ``songs_name`` answered, for who asks about several sources"""
+    ``said``: what ``songs_name`` answered, for who has asked already"""
+    return next(iter(held_artists(conn, artist_id, (service,), said)), None)
+
+
+def held_artists(conn: Any, artist_id: Any, services: Optional[Iterable[str]] = None,
+                 said: Optional[Dict[str, Dict[str, Set[str]]]] = None) -> List[HeldArtist]:
+    """``held_artist`` for several sources, all the artist is matched to unless
+    told. their songs, their releases and what each source lists are read once"""
     from core.library2.hand_back import chosen_by_hand
     from core.library2.worker_support import owned_album_titles
     from core.worker_utils import shared_releases
     row = conn.execute("SELECT name, external_ids, spotify_id, musicbrainz_id FROM lib2_artists WHERE id=?",
                        (artist_id,)).fetchone()
     if row is None:
-        return None
+        return []
     artist_id, name = int(artist_id), str(row[0] or "")
     ids = _ids(row)
+    services = tuple(ids if services is None else services)
+    if not services:
+        return []
     said = songs_name(conn, artist_id, name) if said is None else said
     known = set(_titles(owned_album_titles(conn, artist_id), name))
     own = _titles(owned_album_titles(conn, artist_id, guest=False), name)
-    theirs, proven = set(own), {}
-    for other, titles in _listed(conn, artist_id, name, {k: v for k, v in ids.items() if k != service}).items():
+    # source -> what it lists, where their page there is theirs beyond doubt
+    lists: Dict[str, FrozenSet[str]] = {}
+    for other, titles in _listed(conn, artist_id, name, {k: v for k, v in ids.items() if services != (k,)}).items():
         pages = {page: len(releases) for page, releases in said.get(other, {}).items()}
         mine = pages.get(ids[other], 0)
         if (mine and mine == max(pages.values())) or chosen_by_hand(conn, "artist", artist_id, other) \
                 or not pages and len(shared_releases(own, titles)) >= SURE:
-            theirs |= _titles(titles, name)
-            if other in CAN_LIST:
-                proven[other] = ids[other]
-    stored = ids.get(service, "")
-    return HeldArtist(
-        artist_id, name, service, stored,
-        bool(stored) and chosen_by_hand(conn, "artist", artist_id, service),
-        {page: frozenset(releases) for page, releases in said.get(service, {}).items()},
-        own, frozenset(theirs), frozenset(known | theirs),
-        {str(page): int(named) for page, named in conn.execute(
-            "SELECT page_id, named FROM lib2_artist_pages WHERE artist_id=? AND service=?", (artist_id, service))},
-        proven)
+            lists[other] = _titles(titles, name)
+    held = []
+    for service in services:
+        others = {other: titles for other, titles in lists.items() if other != service}
+        theirs = own.union(*others.values())
+        stored = ids.get(service, "")
+        held.append(HeldArtist(
+            artist_id, name, service, stored,
+            bool(stored) and chosen_by_hand(conn, "artist", artist_id, service),
+            {page: frozenset(releases) for page, releases in said.get(service, {}).items()},
+            own, theirs, frozenset(known | theirs),
+            {str(page): int(named) for page, named in conn.execute(
+                "SELECT page_id, named FROM lib2_artist_pages WHERE artist_id=? AND service=?", (artist_id, service))},
+            {other: ids[other] for other in others if other in CAN_LIST}))
+    return held
 
 
 # ── the answer ───────────────────────────────────────────────────────────────
@@ -269,11 +283,7 @@ def unsure(held: HeldArtist) -> bool:
 def doubts(conn: Any, artist_id: Any) -> Dict[str, bool]:
     """the sources whose page of an artist is worth a look -> does a song of
     ours speak against it? otherwise nothing ever spoke for it"""
-    row = conn.execute("SELECT name, external_ids, spotify_id, musicbrainz_id FROM lib2_artists WHERE id=?",
-                       (artist_id,)).fetchone()
-    said = songs_name(conn, int(artist_id), str(row[0] or "")) if row else {}
-    held = [held_artist(conn, artist_id, service, said) for service in (_ids(row) if row else ())]
-    return {one.service: bool(rivals(one)) for one in held if unsure(one)}
+    return {one.service: bool(rivals(one)) for one in held_artists(conn, artist_id) if unsure(one)}
 
 
 def speaks_for(held: HeldArtist, page: Page) -> Set[str]:
@@ -357,5 +367,6 @@ def remember(conn: Any, held: HeldArtist, pages: Iterable[Page]) -> None:
           None if page.titles is None else len(page.titles)) for page in pages])
 
 
-__all__ = ["CAN_LIST", "HeldArtist", "Page", "also_known", "can_refuse", "clearly", "close_call", "doubts", "held_artist", "of_a_name",
-           "remember", "rivals", "songs_name", "speaks_for", "unsure", "which_page"]
+__all__ = ["CAN_LIST", "HeldArtist", "Page", "also_known", "can_refuse", "clearly", "close_call", "doubts",
+           "held_artist", "held_artists", "of_a_name", "remember", "rivals", "songs_name", "speaks_for", "unsure",
+           "which_page"]

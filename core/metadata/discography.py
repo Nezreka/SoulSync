@@ -374,7 +374,7 @@ def _dedup_variant_releases(releases: List[Dict[str, Any]]) -> List[Dict[str, An
         return []
 
     import re
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
 
     variant_suffix_pattern = re.compile(
         r'\s*[\(\[][^()\[\]]*\b(?:edition|editions|deluxe|remaster|remastered|'
@@ -457,7 +457,7 @@ def _dedup_variant_releases(releases: List[Dict[str, Any]]) -> List[Dict[str, An
 
         # If the cleaned titles are still materially different, keep both.
         existing_clean = _clean_title(_extract_lookup_value(existing, 'name', 'title', default='') or '')
-        if SequenceMatcher(None, cleaned_title, existing_clean).ratio() < 0.85:
+        if sequence_ratio(cleaned_title, existing_clean) < 0.85:
             alt_key = (str(title).strip().lower(), year)
             if alt_key not in grouped:
                 grouped[alt_key] = release

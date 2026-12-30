@@ -5,7 +5,7 @@ Docker builds compile the extension in a separate stage for the target CPU. Only
 For a native install, download the wheel artifact for your OS and CPU from a successful **Native acceleration** GitHub Actions run for the same SoulSync revision. Extract the archive and install the wheel file in the same Python environment as SoulSync.
 
 ```sh
-python -m pip install /path/to/soulsync_native-0.3.0-cp311-abi3-win_amd64.whl
+python -m pip install /path/to/soulsync_native-0.4.0-cp311-abi3-win_amd64.whl
 python -c "from core.acceleration import native; print(native and native.__file__)"
 ```
 
@@ -19,6 +19,8 @@ The filename above is the Windows x64 example. Wheels use the stable CPython ABI
 - The background analysis worker accelerates onset selection, tempo candidate ranking and key profile correlations. Sample Studio shares the tempo ranking and uses its own key profiles. NumPy still interpolates tempo peaks and resolves close scores and ambiguous rounding. The fingerprint format is unchanged.
 - Incremental polling can read a directory and prepare its sorted signatures in Rust. Python schedules visits, applies folder exclusions, controls the rotating size and timestamp checks and protects against a disconnected share. A failed read, symlink, unusual filename or directory above 4,096 entries defers to the existing Python walk. The reader never writes files.
 - Video intro and recap matching in 0.3 uses the original shift voting, tie order and bit thresholds. It releases the GIL and defers to NumPy for older wheels or more than 65,536 fingerprint items. Subtitle scoring uses the same filename similarity as Python. Existing fingerprints remain usable. When recalculating intros, both paths can trim weak matches on background noise when both soundtracks confirm the same cuts.
+- `artist_name_key` in 0.4 builds the key of names that are ASCII once their quotes and hyphens are folded. Every other letter keeps Python's case folding. Changing the fold table in `core/text/normalize.py` means changing `native/src/names.rs` with it; a test compares the two over every character.
+- The tag reader in 0.4 reads the comments, length and number of pictures of an ordinary FLAC file and steps over the image data. Broken lengths, text that isn't UTF-8, repeated blocks, cue sheets, an ID3 header in front and files without comments are read by Mutagen, which also keeps every other format and every write.
 - Native batches, directory reads and audio block processing release the GIL. The extension starts no threads and opens no database connections. Governed song analysis stays in the same child process. Repeat library polls wait up to an hour while the server is busy. The night and idle settings do not hold them back. Initial snapshots, live events and import folders stay responsive.
 
 ## Build and verify from the repository root

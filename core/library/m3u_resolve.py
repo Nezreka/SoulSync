@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, Iterable, List, Optional
 
 try:
@@ -89,7 +89,7 @@ class LibraryIndex:
             return None
         return choose_best_title_candidate(
             norm(name), clean(name), candidates,
-            lambda left, right: SequenceMatcher(None, left, right).ratio())
+            lambda left, right: sequence_ratio(left, right))
 
     def resolve(self, name: str, artist: str) -> Optional[str]:
         """the file for one playlist track, or None."""

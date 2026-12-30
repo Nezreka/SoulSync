@@ -990,13 +990,13 @@ def _names_close(a: str, b: str) -> bool:
     """two artist names that are near enough the same ("The Beatles" /
     "Beatles", "Sigur Ros" / "Sigur Rós"): folded, one inside the other as
     whole words, or nine tenths alike"""
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     x, y = _norm(a), _norm(b)
     if not x or not y:
         return False
     if x == y or f" {x} " in f" {y} " or f" {y} " in f" {x} ":
         return True
-    return SequenceMatcher(None, x, y).ratio() >= 0.9
+    return sequence_ratio(x, y) >= 0.9
 
 
 def artist_by_albums(db, albums: List[Tuple[str, int]], names: List[str],

@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import numpy as np
 import soundfile as sf
+from mutagen.flac import FLAC, Picture
 
 from core import acceleration as acc
 from core.analysis.features import key_of
@@ -19,6 +20,8 @@ from core.analysis.without_compiler import _peak_pick
 from core.library.folder_watch import DirectoryPoller
 from core.matching_engine import MusicMatchingEngine
 from core.sample.analyze import compute_peaks
+from core.tag_writer import read_file_tags
+from core.text.normalize import artist_name_key
 
 
 def timed(fn):
@@ -51,6 +54,7 @@ def main():
     compare("batch normalize", lambda: engine.normalize_many(titles))
     profiles = np.random.default_rng(922).random((48, 12))
     compare("key profiles", lambda: [key_of(c) for c in profiles])
+    compare("artist keys", lambda: [artist_name_key(s) for s in titles])
     scores = compare("title ratios", lambda: [acc.ratio(a, b) for a, b in pairs])
     compare("artist block", lambda: list(acc.similar_names(titles[0], titles, 0, 0.8)))
     x = np.random.default_rng(620).normal(size=10000).astype(np.float32)
@@ -62,6 +66,15 @@ def main():
 
     compare("onset selection", picks)
     with TemporaryDirectory() as folder:
+        song = str(Path(folder) / "tagged.flac")
+        sf.write(song, np.zeros(4410), 44100, subtype="PCM_16")
+        audio = FLAC(song)
+        audio.update({f"tag{i}": "x" * 40 for i in range(40)} | {"title": titles[0], "artist": "A", "isrc": "USRC17607839"})
+        cover = Picture()
+        cover.mime, cover.data = "image/jpeg", bytes(500_000)
+        audio.add_picture(cover)
+        audio.save()
+        compare("flac tags", lambda: [read_file_tags(song) for _ in range(50)])
         library = Path(folder) / "library"
         library.mkdir()
         for i in range(16):

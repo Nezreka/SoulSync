@@ -15,6 +15,8 @@ import re
 import unicodedata
 from functools import lru_cache
 
+from core import acceleration
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -70,6 +72,14 @@ def artist_name_key(name: str) -> str:
     canonical ("Tyler,The Creator" is "Tyler, The Creator"). letters and
     punctuation still count, so two names that differ by a real character
     stay two names. not for display."""
+    native = getattr(acceleration.native, "artist_name_key", None)
+    if native is not None and type(name) is str:
+        try:
+            key = native(name)
+        except UnicodeEncodeError:  # surrogate escapes
+            key = None
+        if key is not None:
+            return key
     text = re.sub(r"\s*,\s*", ", ", fold_marks(name or ""))
     return " ".join(text.split()).casefold()
 
@@ -82,8 +92,10 @@ def credit_name_key(text: str) -> str:
     another script stays itself: 王菲 is not 王非 because both read "Wang Fei".
     for comparing names that both stand for one artist (a tag and the
     catalogue, two spellings of one act), never a dedup key."""
-    decomposed = unicodedata.normalize("NFKD", artist_name_key(text))
-    folded = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+    folded = artist_name_key(text)
+    if not folded.isascii():
+        decomposed = unicodedata.normalize("NFKD", folded)
+        folded = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
     return folded[4:] if folded.startswith("the ") and len(folded) > 4 else folded
 
 

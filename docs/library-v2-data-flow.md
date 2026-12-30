@@ -241,13 +241,14 @@ search for the kernel. The ones that exist:
 | is this MusicBrainz artist the library's artist? | `core/library2/musicbrainz_identity.how_it_answers`: the name of the record, or one it lists. A near miss ("Lucky White", Barry White) only when an album in the library is in that artist's catalogue. Matches made before that rule are checked once at a start (`core/library2/artist_identity_repair`), which also puts an act an old split cut back together. An id taken off stays off, whatever the files still say (`identity_history.was_taken_off`), and so does a link a person removed (`artist_merges.kept_apart`) |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
+| how alike are two strings? | `core/acceleration.ratio` (difflib's number, from Rust where the wheel is installed); against a limit, for many pairs, `core/text/title_match.bounded_ratio`. A bare `SequenceMatcher(None, a, b).ratio()` is refused by `tests/test_native_acceleration.py` |
 | are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
 | which library artists go by this name? | `core/library2/artist_lookup.artist_ids_named` |
 | the same credit, spelling aside (accents, a leading "The")? | `core/text/normalize.credit_name_key` |
 | is this a Various Artists credit? | `core/imports/compilation.is_various_artists_name` |
 | where does this file belong? | `core/imports/paths.build_final_path_for_track` |
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
-| which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
+| which provider id does this entity have? | `core/library2/worker_support.stored_provider_id`, and `stored_provider_ids` for several services of one entity |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
 | is a song from elsewhere one the library has under another name of its cut ("Sandstorm" and "Sandstorm (Radio Edit)")? | `core/library2/same_cut` (`same_cut` for two titles with their lengths, `find_same_cut` for the library). Asked last, when no name fits: both lengths are known and agree. A live version, a remix or an extended mix never is |
 | is one title the other plus a version qualifier ("Song (Instrumental)" and "Song")? re-tag, Make it perfect, a Full Retag and the media server sync never drop it, and the scan gives a library title back its file's qualifier (#2549) | `core/library2/version_words.drops_version_qualifier` |

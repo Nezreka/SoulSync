@@ -31,7 +31,7 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -75,7 +75,7 @@ def _similarity(left: Any, right: Any) -> float:
         return 1.0
     if a in b or b in a:
         return min(len(a), len(b)) / max(len(a), len(b))
-    return SequenceMatcher(None, a, b).ratio()
+    return sequence_ratio(a, b)
 
 
 def _album_title_similarity(expected: str, artist: str, year: str,

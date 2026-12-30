@@ -2359,7 +2359,7 @@ class SoulseekClient(DownloadSourcePlugin):
     @staticmethod
     def _bundle_similarity(expected: Any, actual: Any) -> float:
         import re
-        from difflib import SequenceMatcher
+        from core.acceleration import ratio as sequence_ratio
         left = re.sub(r'[^a-z0-9]+', ' ', str(expected or '').lower()).strip()
         right = re.sub(r'[^a-z0-9]+', ' ', str(actual or '').lower()).strip()
         if not left or not right:
@@ -2374,7 +2374,7 @@ class SoulseekClient(DownloadSourcePlugin):
             return 0.86
         if left in right or right in left:
             return min(len(left), len(right)) / max(len(left), len(right))
-        return SequenceMatcher(None, left, right).ratio()
+        return sequence_ratio(left, right)
 
     def _poll_album_bundle_downloads(self, transfer_keys: Dict[tuple, TrackResult], emit, *,
                                      deadline=None, switch_on_crawl=False,
