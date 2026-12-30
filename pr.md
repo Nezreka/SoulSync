@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2 further down.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.30, roku 0.3.29, metasync 0.4.0 and processync 0.3.2 further down.
 
 ## before you update
 
@@ -8,7 +8,7 @@
 - **your listening history is cleaned once.** plays that came back from listenbrainz or last.fm as a second play are put into the first one at the first start. both listening tables are backed up before that.
 - **if you ever gave somebody a settings export "without credentials", make new keys.** up to 3.7.5 it could still hold the video side's plex token and metadata keys, and a few on the music side (ticketmaster, the chat's). a file from this version has none.
 - **if you only let files in that acoustid confirmed**, one it couldn't be asked about, because it was down or too busy, waits in quarantine now instead of coming in unchecked. the next try of the song asks again.
-- **what belongs together:** android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2.
+- **what belongs together:** android app 1.0.30, roku 0.3.29, metasync 0.4.0 and processync 0.3.2.
 
 ## skins for now playing
 
@@ -90,7 +90,7 @@
 - **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one, and metasync turned the whole profile down over it. they're taken off once and looked up again, and a refusal says what it was about.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.
-- **on the phone, the tv and the roku too**, with the next version of each app: who's listening right now, your friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
+- **on the phone, the tv and the roku too**, with app 1.0.30 and roku 0.3.29: who's listening right now, your friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
 - **nothing leaves until you say so.** no profile until you make one, what you're playing is its own switch and off at first, and if your plays are counted with the rest of the house they aren't sent as yours. deleting the profile takes it off metasync too.
 - **children's profiles don't have it**, and an admin can take it from anybody.
 
@@ -241,7 +241,7 @@
 - **or straight from the browser.** installed from there, the player gets an icon of its own that opens the player, not the manager. when the server doesn't answer you get a page that says so and goes on by itself once it's back (on https).
 - **an update only brings what changed.**
 
-## the android app, 1.0.25 to 1.0.29
+## the android app, 1.0.25 to 1.0.30
 
 for phones and tvs. an older server works too, the app leaves out what it doesn't know.
 
@@ -279,9 +279,9 @@ for phones and tvs. an older server works too, the app leaves out what it doesn'
 - **requesting a show asks which seasons.** a half finished download is skipped, it could freeze the player for good.
 - **a demo** with free films and music, without a server.
 
-**done, not released yet, comes with the next version:** social on phones and tvs, and a new hear page: a button that moves with the music around you, the song on a page in its cover's colours with the line being sung, "play from here", and a list of what you heard before.
+**new in 1.0.30:** social on phones and tvs, and a new hear page: a button that moves with the music around you, the song on a page in its cover's colours with the line being sung, "play from here", and a list of what you heard before.
 
-## the roku channel, 0.3.26 to 0.3.28
+## the roku channel, 0.3.26 to 0.3.29
 
 soulsync on a roku tv or stick.
 
@@ -300,7 +300,7 @@ soulsync on a roku tv or stick.
 - crossfade, gapless and preload left the settings: a roku can't do them.
 - **a demo** without a server.
 
-**done, not released yet:** social with the catalog, an error page that says what the server said, and a roku you took off in the settings asks to be connected again.
+**new in 0.3.29:** social with the catalog, guide channels that go on at night, an error page that says what the server said, and a roku you took off in the settings asks to be connected again.
 
 ## metasync 0.4.0
 
