@@ -330,6 +330,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 - **a picture server that's down** no longer slows the rest. every picture waited up to 50 seconds for it by itself. it's asked once now and left alone for 30 seconds, and pictures you already had stay.
 - **the bell** shows what was counted last at once and counts behind it. on a big library somebody waited 2 to 16 seconds for it every minute.
 - **your graphics card keeps decoding.** one broken file or one interrupted film and every film of that kind was decoded on the processor from then on, for good. the card gets a small test now before that counts, and old marks are checked once after the update.
+- **the discover shelf** on the music page and the tv's home took 2 to 5 seconds on a big library, half a minute right after a restart. it looks up only the cards it shows now, and nobody waits for the list of everything you own.
 
 ## thanks
 
