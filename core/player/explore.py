@@ -19,7 +19,7 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta
-from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from core.discovery import explore_cards as E
 from core.discovery import taste_map as T
@@ -190,24 +190,53 @@ def in_library(db: Any, names: Iterable[str]) -> Dict[str, Here]:
     return out
 
 
-def _owned_places(db: Any, chart: T.TasteMap) -> List[int]:
-    """where on the map the artists you own are. read again every half hour"""
+_reading: Set[Any] = set()
+
+
+def _behind(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, name="explore-shelf", daemon=True).start()
+
+
+def _owned_places(db: Any, chart: T.TasteMap, *, wait: bool = True) -> Optional[List[int]]:
+    """where on the map the artists you own are. read again every half hour,
+    behind whoever asks: on a big library that takes seconds, and after a
+    restart half a minute. None: never read yet, and nobody wanted to ``wait``"""
     from core.library2.sql_util import ambient_scope, owned_sql
     key = (_db_key(db), id(chart), str(ambient_scope()))
+    # whose library it is comes from the request, and a thread has none
+    sql = f"SELECT a.name, a.musicbrainz_id FROM lib2_artists a WHERE {owned_sql('artist', 'a')}"
+
+    def read() -> List[int]:
+        with db._get_connection() as conn:
+            rows = conn.execute(sql).fetchall()
+        # by its id and by its name: an id that isn't on the map can still be a name you have
+        places = sorted({at for n, m in rows for at in (chart.find(n, m), chart.find(n)) if at is not None})
+        with _lock:
+            if len(_shelves) >= 32:
+                _shelves.clear()
+            _shelves[key] = (time.monotonic(), places)
+        return places
+
+    def again() -> None:
+        try:
+            read()
+        except Exception:  # noqa: BLE001 - the ones from before stay
+            logger.debug("couldn't read whose music you own", exc_info=True)
+        finally:
+            with _lock:
+                _reading.discard(key)
+
     with _lock:
         had = _shelves.get(key)
-    if had and time.monotonic() - had[0] < 1800:
+        fresh = had is not None and time.monotonic() - had[0] < 1800
+        start = not fresh and (had is not None or not wait) and key not in _reading
+        if start:
+            _reading.add(key)
+    if start:
+        _behind(again)
+    if had is not None:
         return had[1]
-    with db._get_connection() as conn:
-        rows = conn.execute("SELECT a.name, a.musicbrainz_id FROM lib2_artists a "
-                            f"WHERE {owned_sql('artist', 'a')}").fetchall()
-    # by its id and by its name: an id that isn't on the map can still be a name you have
-    places = sorted({at for n, m in rows for at in (chart.find(n, m), chart.find(n)) if at is not None})
-    with _lock:
-        if len(_shelves) >= 32:
-            _shelves.clear()
-        _shelves[key] = (time.monotonic(), places)
-    return places
+    return read() if wait else None
 
 
 # ── the cards drawn for you ──────────────────────────────────────────────
@@ -226,28 +255,33 @@ def _dial(db: Any, profile_id: int) -> float:
         return 0.5
 
 
-def _new_to_you(db: Any, profile_id: int, taste: Taste) -> List[T.Pick]:
+def _new_to_you(db: Any, profile_id: int, taste: Taste, *, wait: bool = True) -> List[T.Pick]:
     if not taste.chart or len(taste.weights) < FEWEST_PLAYED:
         return []
-    return taste.chart.around(taste.weights, 16, leave_out=_owned_places(db, taste.chart),
-                              adventurous=_dial(db, profile_id))
+    own = _owned_places(db, taste.chart, wait=wait)
+    if own is None:
+        return []
+    return taste.chart.around(taste.weights, 16, leave_out=own, adventurous=_dial(db, profile_id))
 
 
-def _never_played(db: Any, profile_id: int, taste: Taste) -> List[T.Pick]:
+def _never_played(db: Any, profile_id: int, taste: Taste, *, wait: bool = True) -> List[T.Pick]:
     if not taste.chart or len(taste.weights) < FEWEST_PLAYED:
+        return []
+    own = _owned_places(db, taste.chart, wait=wait)
+    if own is None:
         return []
     heard = [at for at in map(taste.chart.find, taste.played) if at is not None]
-    return taste.chart.around(taste.weights, 16, leave_out=heard, only=_owned_places(db, taste.chart))
+    return taste.chart.around(taste.weights, 16, leave_out=heard, only=own)
 
 
-def _yours(db: Any, profile_id: int, taste: Taste) -> List[Tuple[str, str, str, str, List[str]]]:
+def _yours(db: Any, profile_id: int, taste: Taste, *, wait: bool = True) -> List[Tuple[str, str, str, str, List[str]]]:
     """(id, title, blurb, ring, artists)"""
     out: List[Tuple[str, str, str, str, List[str]]] = []
-    fresh = _new_to_you(db, profile_id, taste)
+    fresh = _new_to_you(db, profile_id, taste, wait=wait)
     if len(fresh) >= 4:
         out.append(("new", "New to you", f"Because you play {_listed([p.because for p in fresh])}", "new",
                     [p.name for p in fresh]))
-    shelf = _never_played(db, profile_id, taste)
+    shelf = _never_played(db, profile_id, taste, wait=wait)
     if len(shelf) >= 4:
         out.append(("unheard", "On your shelf, never played", "You own these, and they fit what you play", "step",
                     [p.name for p in shelf]))
@@ -298,9 +332,12 @@ def _without(names: Sequence[str], blocked: Any) -> List[str]:
     return [n for n in names if not blocked.hides({"artist_name": n})]
 
 
-def feed(db: Any, pdb: Any, profile_id: int, *, now: Optional[datetime] = None) -> Dict[str, Any]:
+def feed(db: Any, pdb: Any, profile_id: int, *, now: Optional[datetime] = None,
+         most: Optional[int] = None) -> Dict[str, Any]:
     """every card this profile gets, in its order. the page sorts them by
-    genre and by how close they are itself: it has them all"""
+    genre and by how close they are itself: it has them all. ``most``: only the
+    first of them, for a shelf between others: only their artists are looked up
+    in the library, and it never waits for the list of everything you own"""
     now = now or datetime.now()             # the clock of the house, not utc
     T.keep_fresh()
     taste = taste_of(db, profile_id)
@@ -313,14 +350,20 @@ def feed(db: Any, pdb: Any, profile_id: int, *, now: Optional[datetime] = None) 
         played = sum(1 for a in card.artists if taste.played.get(artist_name_key(a), 0) >= 2)
         rows.append((card, fit, E.ring(fit, played)))
     order = E.rank(rows, seen_by(pdb, profile_id), profile_id=int(profile_id), now=now)
-    yours = [(i, t, b, w, _without(names, blocked)) for i, t, b, w, names in _yours(db, profile_id, taste)]
-    here = in_library(db, [n for *_x, names in yours for n in names] + [a for c, _f, _w in order for a in c.artists])
-    cards = [_shown(i, t, b, "yours", w, (), names, here) for i, t, b, w, names in yours if len(names) >= 4]
+    drawn: List[Tuple[Tuple[Any, ...], List[str], bool]] = []
+    for i, t, b, w, names in _yours(db, profile_id, taste, wait=most is None):
+        names = _without(names, blocked)
+        if len(names) >= 4:
+            drawn.append(((i, t, b, "yours", w, ()), names, False))
     for card, _fit, where in order:
+        if most is not None and len(drawn) >= most:
+            break
         artists = _without(card.artists, blocked)
         if len(artists) >= 3:               # a blocked genre takes its corners along
-            cards.append(_shown(card.id, card.title, card.blurb, card.kind, where, card.genres, artists, here,
-                                suits=E.suits(card, now)))
+            drawn.append(((card.id, card.title, card.blurb, card.kind, where, card.genres), artists, E.suits(card, now)))
+    drawn = drawn[:most]
+    here = in_library(db, [n for _about, names, _suits in drawn for n in names])
+    cards = [_shown(*about, names, here, suits=suits) for about, names, suits in drawn]
     _warm([a for c in cards if len(c["tiles"]) < 4 for a in c["artists"][:4]
            if not (here.get(artist_name_key(a)) and here[artist_name_key(a)].image)])
     held = {g for c in cards for g in c["genres"]}
@@ -361,7 +404,7 @@ def shelf(db: Any, profile_id: int) -> List[Dict[str, Any]]:
     if not taste_of(db, profile_id).played:
         return []
     out = []
-    for c in feed(db, get_player_database(), profile_id)["cards"][:SHELF]:
+    for c in feed(db, get_player_database(), profile_id, most=SHELF)["cards"]:
         card = _card(c["key"], c["title"], c["blurb"], "explore", None, owned=c["have"] * 2 >= c["artist_count"])
         card["cover_tiles"] = c["tiles"]
         out.append(card)
