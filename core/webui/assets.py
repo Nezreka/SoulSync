@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
+
+from markupsafe import Markup
 
 from utils.logging_config import get_logger as _create_logger
 
@@ -229,6 +232,19 @@ def _page_tags(manifest: dict[str, Any], entry: str, path: str, static_url: Call
                 css.append(sheet)
                 tags.append(f'<link rel="stylesheet" href="{static_url(f"dist/{sheet}")}">')
     return tags
+
+
+_SCRIPT_TAG = re.compile(r"<script src=")
+
+
+def hold_manager_scripts(page: str, player_first: bool = False) -> Markup:
+    """jinja filter around the manager's scripts in index.html. a page that
+    opens on the player gets them as text, and static/page-ready.js makes them
+    scripts again once the player has what it shows. thirty files at once took
+    all six of a browser's connections, and the covers waited behind them."""
+    if player_first:
+        page = _SCRIPT_TAG.sub('<script type="text/manager" data-src=', page)
+    return Markup(page)  # noqa: S704 - our own template
 
 
 def build_webui_vite_assets(

@@ -25,10 +25,10 @@ import {
   webBetweenness,
   webCountKinds,
   webDiscoveryStats,
-  webLibsReady,
   webResolveGraph,
   webResolveLens,
 } from './-discover.artist-web.controller';
+import { loadWebLibs } from './-discover.artist-web.libs';
 import {
   webKillLiveLayout,
   webMountSigma,
@@ -145,7 +145,7 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
       if (!Graph) {
         stateCard(
           i18nT('discover.artistWeb.stateNoLibs', {
-            defaultValue: "graphology / sigma didn't load — check the CDN script tags.",
+            defaultValue: "The artist web couldn't load. Check your connection and open it again.",
           }),
         );
         return;
@@ -231,10 +231,12 @@ export function useArtistWeb(ui?: Partial<WebSigmaHandlers>): ArtistWebControlle
       setOpen(true);
       setPhase('loading');
       setErrorMessage(null);
-      if (!webLibsReady()) {
+      const there = await loadWebLibs();
+      if (artistWeb.gen !== gen) return;
+      if (!there) {
         stateCard(
           i18nT('discover.artistWeb.stateNoLibs', {
-            defaultValue: "graphology / sigma didn't load — check the CDN script tags.",
+            defaultValue: "The artist web couldn't load. Check your connection and open it again.",
           }),
         );
         return;

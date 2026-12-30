@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
 import { useTranslation } from '@/i18n';
+import { withVideoScripts } from '@/platform/shell/video-scripts';
 
 import type { VideoEpisode, VideoMedia, VideoMovieItem, VideoShowItem } from './-video.types';
 
@@ -303,18 +304,25 @@ export function useVideoWishlistActions(media: VideoMedia) {
     });
 
   /** the shared release picker (VideoDownload.manualSearch), as the old page opened it. */
-  const pickMovie = (movie: VideoMovieItem) => {
-    const ms = window.VideoDownload?.manualSearch;
-    if (!ms) {
+  const manualSearch = (
+    wanted: Parameters<NonNullable<NonNullable<Window['VideoDownload']>['manualSearch']>>[0],
+  ) =>
+    withVideoScripts(() => {
+      const ms = window.VideoDownload?.manualSearch;
+      if (ms) {
+        ms(wanted);
+        return;
+      }
       toast(
         t('wishlist.videoActions.manualSearchUnavailable', {
           defaultValue: 'Manual search unavailable',
         }),
         'error',
       );
-      return;
-    }
-    ms({
+    });
+
+  const pickMovie = (movie: VideoMovieItem) => {
+    manualSearch({
       title: movie.title || '',
       scope: 'movie',
       year: movie.year || null,
@@ -323,17 +331,7 @@ export function useVideoWishlistActions(media: VideoMedia) {
   };
 
   const pickEpisodes = (show: VideoShowItem, season: number, episode: number | null) => {
-    const ms = window.VideoDownload?.manualSearch;
-    if (!ms) {
-      toast(
-        t('wishlist.videoActions.manualSearchUnavailable', {
-          defaultValue: 'Manual search unavailable',
-        }),
-        'error',
-      );
-      return;
-    }
-    ms({
+    manualSearch({
       title: show.title || '',
       scope: episode == null ? 'season' : 'episode',
       season,

@@ -33,7 +33,10 @@ def test_manual_pick_rendered_on_all_three_surfaces():
 def test_manual_pick_opens_the_shared_release_picker():
     assert "window.VideoDownload?.manualSearch" in _ACTIONS
     # and says so when the modal isn't loaded instead of doing nothing
-    assert _ACTIONS.count("t('wishlist.videoActions.manualSearchUnavailable'") == 2   # movie + episodes
+    assert _ACTIONS.count("t('wishlist.videoActions.manualSearchUnavailable'") == 1
+    assert _ACTIONS.count("    manualSearch({") == 2   # movie + episodes go through it
+    # the movies & tv side's scripts may not be here yet on this page
+    assert "withVideoScripts(() => {\n      const ms = window.VideoDownload?.manualSearch;" in _ACTIONS
     assert _EN["videoActions"]["manualSearchUnavailable"] == "Manual search unavailable"
 
 

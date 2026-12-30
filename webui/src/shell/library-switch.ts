@@ -11,6 +11,7 @@
  */
 
 import { escapeHtml } from './html';
+import { whenPageReady } from './when-page-ready';
 
 export const LIBRARY_SCOPE_CHANGED_EVENT = 'ss:webui-library-scope-changed';
 const PROFILE_CONTEXT_CHANGED_EVENT = 'ss:webui-profile-context-changed';
@@ -313,10 +314,4 @@ function _init(): void {
   });
 }
 
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', _init, { once: true });
-  } else {
-    _init();
-  }
-}
+if (typeof document !== 'undefined') whenPageReady(_init);

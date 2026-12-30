@@ -18,6 +18,7 @@ import type { ApproveAnswer } from './quarantine-approve';
 import { decisionLabel, decisionPill, rejectionSummary } from '../features/downloads/decisions';
 import { escapeHtml } from './html';
 import { approveQuarantined } from './quarantine-approve';
+import { whenPageReady } from './when-page-ready';
 
 declare global {
   /* eslint-disable no-var */
@@ -527,7 +528,7 @@ async function _tdAccept(
 }
 
 // Close on backdrop click + Escape.
-document.addEventListener('DOMContentLoaded', () => {
+whenPageReady(() => {
   const overlay = document.getElementById('track-detail-overlay');
   if (overlay) {
     overlay.addEventListener('mousedown', (e) => {

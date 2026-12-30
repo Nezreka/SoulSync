@@ -249,7 +249,7 @@
       "statPopularity": "Popularity",
       "stateLoadFailed": "Failed to load the artist web.",
       "stateNoCandidates": "No discovery candidates yet — add artists to your Watchlist so SoulSync can fetch similar artists to explore.",
-      "stateNoLibs": "graphology / sigma didn't load — check the CDN script tags.",
+      "stateNoLibs": "The artist web couldn't load. Check your connection and open it again.",
       "statsSettling": "{{stats}} · settling…",
       "title": "Artist Web",
       "toastAddFailed": "Couldn't add: {{error}}",

@@ -17,6 +17,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional
 
+from core.db_columns import add_columns
+
 TABLE = "player_notes"
 KINDS = ("movie", "show", "season", "episode", "track", "album", "audiobook", "youtube", "podcast_episode")
 REVIEW_BODY, REVIEW_REPLY = 1, 2
@@ -47,15 +49,10 @@ def ensure_schema(db: Any) -> None:
                 created_at REAL NOT NULL,
                 edited_at REAL
             )""")
-        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({TABLE})").fetchall()}
-        if "emoji" not in cols:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN emoji TEXT")
-        if "parent_id" not in cols:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN parent_id INTEGER")
-        # 1: the words of a review (core/player/reviews.py), 2: a reply on
-        # one. both live in the Reviews section, not with the comments
-        if "review" not in cols:
-            conn.execute(f"ALTER TABLE {TABLE} ADD COLUMN review INTEGER NOT NULL DEFAULT 0")
+        # review 1: the words of a review (core/player/reviews.py), 2: a reply
+        # on one. both live in the Reviews section, not with the comments
+        add_columns(conn, TABLE, [("emoji", "TEXT"), ("parent_id", "INTEGER"),
+                                  ("review", "INTEGER NOT NULL DEFAULT 0")])
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_item ON {TABLE} (item_type, item_id, created_at)")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_profile ON {TABLE} (profile_id)")
         conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_parent ON {TABLE} (parent_id)")

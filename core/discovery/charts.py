@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from core.db_columns import add_columns
 from utils.logging_config import get_logger
 
 logger = get_logger("discovery.charts")
@@ -130,10 +131,7 @@ def ensure_tables(conn) -> None:
     conn.execute("""CREATE TABLE IF NOT EXISTS chart_fetches (
         region TEXT NOT NULL, kind TEXT NOT NULL, source TEXT, fetched_at REAL NOT NULL,
         playlist_id TEXT, error TEXT, PRIMARY KEY (region, kind))""")
-    cols = {r[1] for r in conn.execute("PRAGMA table_info(chart_entries)")}
-    for name, kind in _LATE_COLUMNS.items():
-        if name not in cols:
-            conn.execute(f"ALTER TABLE chart_entries ADD COLUMN {name} {kind}")
+    add_columns(conn, "chart_entries", _LATE_COLUMNS.items())
 
 
 # ── fetching ────────────────────────────────────────────────────────────────

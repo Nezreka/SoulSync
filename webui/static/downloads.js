@@ -21,11 +21,7 @@ function installDownloadModalScrollLock() {
         document.documentElement.classList.remove('download-modal-open');
     };
 }
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installDownloadModalScrollLock, {once: true});
-} else {
-    installDownloadModalScrollLock();
-}
+whenPageReady(installDownloadModalScrollLock);
 
 // WING IT — Download without metadata discovery
 // ==================================================================================
@@ -6943,8 +6939,7 @@ let _gsController = null;
         if (typeof _seedCollectionArtTask === 'function') _seedCollectionArtTask();
         if (typeof _seedVideoBulkTask === 'function') _seedVideoBulkTask();
     }, 1200);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
-    else run();
+    whenPageReady(run);
 })();
 
 function _gsUpdateVisibility() {

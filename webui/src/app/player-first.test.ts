@@ -6,9 +6,19 @@ import { onceParsed, openTheGate, playerComesFirst, whenThere } from './player-f
 
 const BOOT = { id: 3, is_admin: false, allowed_sides: 'both' };
 let state: DocumentReadyState = 'loading';
+let held = true;
+let after: (() => void)[] = [];
 
 beforeEach(() => {
   state = 'loading';
+  held = true;
+  after = [];
+  window.SoulSyncManagerScripts = {
+    held: () => held,
+    now: async () => {},
+    here: async () => {},
+    before: (run) => void after.push(run),
+  };
   vi.spyOn(document, 'readyState', 'get').mockImplementation(() => state);
   window.SOULSYNC_PLAYER_FIRST = true;
   window.SOULSYNC_BOOT_PROFILE = BOOT;
@@ -18,13 +28,14 @@ afterEach(() => {
   vi.useRealTimers();
   delete window.SOULSYNC_PLAYER_FIRST;
   delete window.SOULSYNC_BOOT_PROFILE;
+  delete window.SoulSyncManagerScripts;
   delete window.SoulSyncProfileGate;
   delete window.SoulSyncWebShellBridge;
   document.body.innerHTML = '';
 });
 
 describe('the player ahead of the manager', () => {
-  it('only when the page says so, for somebody it knows, while it still loads', () => {
+  it('only when the page says so, for somebody it knows, while the manager waits', () => {
     expect(playerComesFirst()).toBe(true);
     window.SOULSYNC_PLAYER_FIRST = false;
     expect(playerComesFirst()).toBe(false);
@@ -32,8 +43,17 @@ describe('the player ahead of the manager', () => {
     window.SOULSYNC_BOOT_PROFILE = null;
     expect(playerComesFirst()).toBe(false);
     window.SOULSYNC_BOOT_PROFILE = BOOT;
-    state = 'interactive';
+    held = false;
     expect(playerComesFirst()).toBe(false);
+  });
+
+  it("the manager's part comes after its scripts, ahead of what they start", () => {
+    const run = vi.fn();
+    onceParsed(run);
+    state = 'complete';
+    document.dispatchEvent(new Event('readystatechange'));
+    expect(run).not.toHaveBeenCalled();
+    expect(after).toEqual([run]);
   });
 
   it('calls are judged by that profile before they go out (#1763)', () => {
@@ -46,7 +66,8 @@ describe('the player ahead of the manager', () => {
     expect(said).toEqual([BOOT, 'open']);
   });
 
-  it("the manager's part waits for the markup, and runs once", () => {
+  it('without anything held it waits for the markup, and runs once', () => {
+    held = false;
     const run = vi.fn();
     onceParsed(run);
     expect(run).not.toHaveBeenCalled();

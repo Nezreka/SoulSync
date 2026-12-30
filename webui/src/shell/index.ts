@@ -109,6 +109,7 @@ import {
   toggleWatchlistHistoryRun,
 } from './watchlist-history';
 import { initWeatherPreviewSettings } from './weather-preview-settings';
+import { whenPageReady } from './when-page-ready';
 
 /** every name the rest of the app may reach through window. */
 export const SHELL_WINDOW_EXPORTS = {
@@ -232,8 +233,4 @@ const onReady = () => {
   initOidcAdminStatus();
   initOidcOnlyAdmin();
 };
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', onReady, { once: true });
-} else {
-  onReady();
-}
+whenPageReady(onReady);

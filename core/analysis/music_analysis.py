@@ -21,6 +21,7 @@ import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.db_columns import add_columns
 from utils.logging_config import get_logger
 
 logger = get_logger("analysis.music")
@@ -78,26 +79,23 @@ def ensure_tables(db: Any) -> None:
         # v3 (core/analysis/features.py + worker.py): where bpm and key came
         # from and how sure, the analysis's own answers beside the chosen
         # ones, retries, and the fingerprint as float32 bytes
-        columns = {}
-        for table, col, decl in (
-            ("lib2_music_analysis", "file_id", "INTEGER"),
-            ("lib2_music_analysis", "bpm_source", "TEXT"),
-            ("lib2_music_analysis", "bpm_confidence", "REAL"),
-            ("lib2_music_analysis", "key_source", "TEXT"),
-            ("lib2_music_analysis", "key_confidence", "REAL"),
-            ("lib2_music_analysis", "analysis_bpm", "REAL"),
-            ("lib2_music_analysis", "analysis_key", "TEXT"),
-            ("lib2_music_analysis", "feature_version", "INTEGER NOT NULL DEFAULT 1"),
-            ("lib2_music_analysis", "attempts", "INTEGER NOT NULL DEFAULT 0"),
-            ("lib2_music_analysis", "error", "TEXT"),
-            ("lib2_music_analysis", "tags_written", "INTEGER NOT NULL DEFAULT 0"),
-            ("sonic_embeddings", "vector_blob", "BLOB"),
-            ("sonic_embeddings", "feature_version", "INTEGER NOT NULL DEFAULT 1"),
-        ):
-            if table not in columns:
-                columns[table] = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-            if col not in columns[table]:
-                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        add_columns(conn, "lib2_music_analysis", (
+            ("file_id", "INTEGER"),
+            ("bpm_source", "TEXT"),
+            ("bpm_confidence", "REAL"),
+            ("key_source", "TEXT"),
+            ("key_confidence", "REAL"),
+            ("analysis_bpm", "REAL"),
+            ("analysis_key", "TEXT"),
+            ("feature_version", "INTEGER NOT NULL DEFAULT 1"),
+            ("attempts", "INTEGER NOT NULL DEFAULT 0"),
+            ("error", "TEXT"),
+            ("tags_written", "INTEGER NOT NULL DEFAULT 0"),
+        ))
+        add_columns(conn, "sonic_embeddings", (
+            ("vector_blob", "BLOB"),
+            ("feature_version", "INTEGER NOT NULL DEFAULT 1"),
+        ))
         from core.library2.schema import ensure_analysis_indexes
         ensure_analysis_indexes(conn.cursor(), empty_only=True)
         conn.commit()

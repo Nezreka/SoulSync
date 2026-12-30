@@ -38,7 +38,6 @@ import {
   WEB_HINT_FADE_MS,
   WEB_HINT_MS,
   WEB_LOAD_FAILED,
-  WEB_NO_LIBS,
   WEB_PATH_NOT_ARTISTS,
   WEB_PATH_PROMPT,
   WEB_PREVIEW_URL,
@@ -97,17 +96,6 @@ describe('copy and endpoints still match discover.js', () => {
     expect(SOURCE).toContain(WEB_PATH_NOT_ARTISTS);
     expect(SOURCE).toContain(WEB_FIRST_RUN_HINT);
     expect(SOURCE).toContain(WEB_FIRST_RUN_KEY);
-  });
-
-  it('keeps the CDN-missing message, entities and all', () => {
-    // It is written into innerHTML, so the escaped angle brackets are part of
-    // the string rather than an accident.
-    expect(WEB_NO_LIBS).toContain('&lt;script&gt;');
-    // The vanilla holds it in a SINGLE-quoted literal, so the apostrophe is
-    // backslash-escaped in the file and a whole-string lookup misses. Compare
-    // the two halves around it instead of weakening the assertion.
-    const [before, after] = WEB_NO_LIBS.split("didn't");
-    expect(SOURCE).toContain(before + "didn\\'t" + after);
   });
 
   it('keeps the web’s endpoints', () => {

@@ -188,8 +188,7 @@ var __t = window.__t || function (key, fallback, params) {
         });
     }
 
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', observe);
-    else observe();
+    whenPageReady(observe);
 
     window.SoulSyncFolderCheck = {
         /** recheck a group now, e.g. after its values were loaded or a row added */

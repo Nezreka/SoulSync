@@ -8,6 +8,7 @@
  */
 
 import { managerRests, whenManagerIsBack } from './manager-rest';
+import { whenPageReady } from './when-page-ready';
 
 const URL_ACT = '/api/server-activity';
 const READY_EVENT = 'ss:server-activity-ready';
@@ -152,8 +153,4 @@ window.ServerActivity = {
   _sawActivity: sawActivity,
 };
 window.addEventListener('ss:webui-profile-context-changed', applyProfile);
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', applyProfile);
-} else {
-  applyProfile();
-}
+whenPageReady(applyProfile);

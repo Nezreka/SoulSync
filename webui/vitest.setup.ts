@@ -7,8 +7,10 @@
 // tests at an offset reproduces the condition real users are in.
 process.env.TZ = 'America/Los_Angeles';
 
-import '@testing-library/jest-dom/vitest';
 import { configure } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import '@testing-library/jest-dom/vitest';
+import { resolve } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from 'vitest';
 
 import { HttpResponse, http, server } from './src/test/msw';
@@ -29,6 +31,11 @@ function testT(key: string, fallback?: string, params?: Record<string, unknown>)
 }
 (globalThis as unknown as { __t: typeof testT }).__t = testT;
 (window as unknown as { __t: typeof testT }).__t = testT;
+
+// every page has whenPageReady before any script of its own (static/page-ready.js),
+// and tests load those scripts one by one
+// eslint-disable-next-line no-eval
+(0, eval)(readFileSync(resolve(process.cwd(), 'static/page-ready.js'), 'utf8'));
 
 // findBy/waitFor give up after 1s by default. a route test on the 4-core ci
 // runner can take longer than that to render, and failed at random on
