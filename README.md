@@ -1119,11 +1119,11 @@ Charts are 25 albums and 50 songs, best songs first, and also come in **genre an
 They show as a **SoulSync Charts** tab on the dashboard and a **SoulSync Charts** shelf on Discover. **Charts are offers, never orders**: opening one gives your profile its own playlist on the Sync page with the matches already in it, and nothing reaches your media server, wishlist or downloads until you press **Sync & download** (or turn on Auto-Sync for it). When the chart updates, your copy updates in place and keeps its matches, and if a chart leaves the network your copy stays yours.
 
 <details>
-<summary><b>What gets shared</b>: the eight signals and their defaults</summary>
+<summary><b>What gets shared</b>: the nine signals and their defaults</summary>
 
 <br>
 
-Eight one-bit signals per album or artist per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
+Nine one-bit signals per album, artist or song per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
 
 | Signal | Means | Default |
 |---|---|---|
@@ -1135,6 +1135,7 @@ Eight one-bit signals per album or artist per week, covering the last full week.
 | `download_grab` | You re-grabbed, upgraded or gap-filled an album you already had | On |
 | `download_churn` | Downloaded 14+ days ago, then removed, confirmed by two weekly checks | **Off** (*Share drop signals*) |
 | `listen_album` | You played 3+ different songs from the album this week, your 50 most played at most | **Off** (*Share listening signals*) |
+| `listen_track` | You played this song on 2+ different days this week, your 50 most played at most | **Off** (*Share track listening signals*) |
 
 - With listening signals off, MetaSync doesn't read your listening history at all.
 - With them on, SoulSync only hands over the shared listening history, so a profile with its own listening account is never included.
