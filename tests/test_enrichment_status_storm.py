@@ -152,9 +152,8 @@ def test_fallback_pollers_are_10s_and_guarded():
     assert not re.search(r"setInterval\(update\w+Status, 2000\)", _ENRICH_JS), \
         "a 2s status poller survived — the fallback must not race the websocket"
     intervals = re.findall(r"setInterval\(update(\w+), (\d+)\)", _ENRICH_JS)
-    assert intervals == [("RepairStatus", "5000"), ("RepairStatus", "5000")], (
-        f"unexpected enrichment pollers (want only the repair 5s poll, both "
-        f"readyState arms): {intervals}"
+    assert intervals == [("RepairStatus", "5000")], (
+        f"unexpected enrichment pollers (want only the repair 5s poll): {intervals}"
     )
     body = _ENRICH_JS.split("async function updateRepairStatus")[1].split("\nfunction ")[0]
     assert "if (socketConnected) return" in body

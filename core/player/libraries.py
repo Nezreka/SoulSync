@@ -44,6 +44,7 @@ import threading
 import time
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
+from core.db_columns import add_columns
 from utils.logging_config import get_logger
 
 logger = get_logger("player.libraries")
@@ -121,10 +122,8 @@ def ensure_schema(db: Any) -> None:
                 profile_id INTEGER NOT NULL,
                 PRIMARY KEY (library_id, profile_id)
             )""")
-        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({LIBS})")}
-        if "in_guide" not in cols:
-            # NULL: the kind's default (home off, the rest on)
-            conn.execute(f"ALTER TABLE {LIBS} ADD COLUMN in_guide INTEGER")
+        # NULL: the kind's default (home off, the rest on)
+        add_columns(conn, LIBS, [("in_guide", "INTEGER")])
         for kind, (lib_id, name) in DEFAULTS.items():
             conn.execute(
                 f"INSERT OR IGNORE INTO {LIBS} (id, kind, name, position, is_default) VALUES (?, ?, ?, 0, 1)",
