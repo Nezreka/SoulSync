@@ -305,6 +305,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 **maintenance and backups**
 
 - **thirteen checks** held every song's details until they were done, 6 gb for days on 312,000 songs. they read a few thousand at a time now (real, #2936).
+- **the same checks again, a third of the memory (#3167, thanks @nick2000713).** 500 songs at a time and not 5,000. the album year check peaks at 72 mb instead of 278, missing lyrics 27 instead of 178, the quality check 83 instead of 232 (real). the metadata check needs a third less cpu, and rust reads the tags of a flac without loading its cover.
 - **backups run in the background**, with their progress, and make room for whoever is playing something (#3091). they're quicker when nobody is, and moving a file to another drive takes half the memory (#3094).
 - **scans and discover's preparing** wait for somebody who's playing something (#3094, #3102).
 - **older music backups can be compressed (#3148, thanks @rogerr90).** a switch in settings > system > backups, off by default. each one is read back before the plain copy goes, and the newest stays as it is. three backups of a 29 gb database went from 87 gb to about 37.

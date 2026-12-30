@@ -259,7 +259,7 @@ export const RELEASES: Release[] = [
       {
         title: 'Lighter and faster',
         icon: 'pulse',
-        desc: 'Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new reads no song again, and checks no longer fill the memory (#2936). The release calendar is there after one request instead of a hundred (#3120).',
+        desc: 'Genre rows open in 0.1 seconds instead of 2 to 5, a Plex update with nothing new reads no song again, and checks no longer fill the memory (#2936, #3167). The release calendar is there after one request instead of a hundred (#3120).',
         page: 'dashboard',
       },
       {
