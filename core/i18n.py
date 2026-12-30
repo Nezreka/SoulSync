@@ -17,6 +17,7 @@ string, never the key itself.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterable, Mapping, Optional
 
+from core.http_compression import compress_bytes
 from utils.logging_config import get_logger
 
 logger = get_logger("i18n")
@@ -543,7 +545,7 @@ def for_client(lang: str, profile_id: Optional[int] = None,
 
 def page_bundle_json(lang: str, profile_id: Optional[int] = None,
                      config_dir: Optional[Path] = None) -> str:
-    """for_client as the JSON the page inlines, built once per disk snapshot.
+    """for_client as the JSON a page starts with, built once per disk snapshot.
 
     Every page load used to rebuild it: list the languages, work out each pack's
     coverage, copy the tree and serialise it, about a quarter second on a slow
@@ -563,6 +565,47 @@ def _page_bundle_cached(lang: str, profile_id: Optional[int], config_dir_key: st
                          ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
         text = text.replace(raw, escaped)
     return text
+
+
+# a name says what's in the file, so a browser keeps it for good
+_SCRIPT_NAME = re.compile(r"([A-Za-z0-9-]{2,35})-([0-9a-f]{16})\.js")
+
+
+def page_script(lang: str, config_dir: Optional[Path] = None) -> "PageScript":
+    """the same words as a script of its own. they are most of a page's weight
+    (260 KB of it packed), and inline they came again with every page"""
+    return _page_script_cached(page_bundle_json(lang, config_dir=config_dir),
+                               resolve_language(lang, config_dir))
+
+
+def script_language(name: str) -> Optional[str]:
+    """whose words a script's name asks for, None when it isn't one"""
+    match = _SCRIPT_NAME.fullmatch(name or "")
+    return match.group(1) if match else None
+
+
+class PageScript:
+    """one language's words, packed once per encoding"""
+
+    def __init__(self, lang: str, bundle: str) -> None:
+        self.body = f"window.__I18N__ = {bundle};\n".encode("utf-8")
+        self.name = f"{lang}-{hashlib.sha256(self.body).hexdigest()[:16]}.js"
+        self._packed: Dict[str, bytes] = {}
+        self._lock = threading.Lock()
+
+    def packed(self, encoding: Optional[str]) -> bytes:
+        if not encoding:
+            return self.body
+        # one at a time: ten tabs opened at once don't pack it ten times
+        with self._lock:
+            if encoding not in self._packed:
+                self._packed[encoding] = compress_bytes(self.body, encoding, static=True)
+            return self._packed[encoding]
+
+
+@lru_cache(maxsize=8)
+def _page_script_cached(bundle: str, lang: str) -> PageScript:
+    return PageScript(lang, bundle)
 
 
 def _build_client(lang: str, profile_id: Optional[int],

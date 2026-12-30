@@ -14,8 +14,14 @@ reconciliation.
 
 The shell is rendered **server-side**: Python reads the same catalog files
 (`webui/src/i18n/locales/<lang>/`) and exposes a `t()` to the Jinja template.
-Legacy JS files receive the resolved strings as one JSON blob injected into the
-page, so they call `t('nav.library.title')` with no fetch and no flash.
+Legacy JS files receive the resolved strings as one JSON blob in
+`window.__I18N__`, so they call `t('nav.library.title')` with no fetch and no
+flash.
+
+The blob is a plain blocking script in the head, `/static/i18n/<lang>-<hash>.js`.
+It used to be inline, which sent it again with every page (260 KB packed). The
+hash is of its content, so a browser keeps it for good. A hash from before a pack
+changed is answered with the current words and `no-store`.
 
 ## Consequences
 

@@ -101,10 +101,9 @@ export function renderIndex(path?: string, first = false) {
   );
   const ctx: Record<string, string> = {
     shell_lang: 'en',
-    'i18n_bundle_json|safe': JSON.stringify({ language: 'en', resources }).replaceAll(
-      '<',
-      '\\u003c',
-    ),
+    words_script: `data:text/javascript,${encodeURIComponent(
+      `window.__I18N__ = ${JSON.stringify({ language: 'en', resources })};`,
+    )}`,
     '(sides_off or []) | tojson': '[]',
     '(music_only_server or false) | tojson': 'false',
     'request.script_root': '',

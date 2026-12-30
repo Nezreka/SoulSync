@@ -1,8 +1,8 @@
 /* Interface translations for the React app.
  *
- * The server already resolved this request's language and inlined the catalogs
- * as window.__I18N__ (docs/adr/0008), so i18next starts synchronously with real
- * resources — no fetch before first paint, no flash of English. English is the
+ * The server already resolved this request's language, and a script in the page's
+ * head put the catalogs in window.__I18N__ (docs/adr/0008), so i18next starts
+ * synchronously with real resources — no flash of English. English is the
  * fallback and is fetched in the background for keys the active language lacks.
  */
 import i18next from 'i18next';

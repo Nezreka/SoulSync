@@ -1,8 +1,8 @@
 /* Shell translations for the legacy JS files.
  *
- * The server already resolved the catalogs for this request (core/i18n.py) and
- * inlined them as window.__I18N__, so nothing here fetches or waits: the first
- * paint is already in the right language. React uses react-i18next over the same
+ * The server already resolved the catalogs for this request (core/i18n.py), and
+ * the script before this one put them in window.__I18N__, so nothing here fetches
+ * or waits: the first paint is already in the right language. React uses react-i18next over the same
  * files — this bridge exists only for the legacy scripts in webui/static.
  */
 (function () {

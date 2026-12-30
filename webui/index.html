@@ -8,9 +8,10 @@
     <meta name="soulsync-url-base" content="{{ request.script_root }}">
     <meta name="soulsync-build" content="{{ soulsync_build }}">
     <script src="{{ url_for('static', filename='url-base.js', v=static_v) }}"></script>
-    <!-- Interface translations: the same catalogs the React app reads, resolved
-         server-side so the shell paints in the right language on first byte. -->
-    <script>window.__I18N__ = {{ i18n_bundle_json|safe }};</script>
+    <!-- Interface translations: the same catalogs the React app reads, for the
+         language this page is in. A plain script, so everything after it has its
+         words, and one a browser keeps: only its name changes with the words. -->
+    <script src="{{ words_script }}"></script>
     <script src="{{ url_for('static', filename='i18n.js', v=static_v) }}"></script>
     <!-- Collapsed sidebar (#1155). Has to run HERE, before the stylesheet
          resolves --sidebar-w, or the sidebar renders full width and snaps to the
