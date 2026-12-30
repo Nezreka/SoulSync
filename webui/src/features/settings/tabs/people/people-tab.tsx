@@ -10,6 +10,8 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../../host';
 
 import { usePeopleData, useViewer } from './data';
@@ -23,12 +25,24 @@ import { TemplatesScreen } from './templates-screen';
 export const PEOPLE_TAB = 'people';
 
 export type Pill = 'people' | 'policy' | 'templates' | 'invites' | 'activity';
+
+/** a pill whose label resolves in the current language whenever it is read */
+function pillEntry(id: Pill, key: string, english: string): [Pill, string] {
+  const entry: [Pill, string] = [id, english];
+  Object.defineProperty(entry, 1, {
+    configurable: true,
+    enumerable: true,
+    get: () => i18nT(key, { defaultValue: english }),
+  });
+  return entry;
+}
+
 const PILLS: Array<[Pill, string]> = [
-  ['people', 'People'],
-  ['policy', 'Global policy'],
-  ['templates', 'Templates'],
-  ['invites', 'Invites'],
-  ['activity', 'Activity'],
+  pillEntry('people', 'settings.people.page.pillPeople', 'People'),
+  pillEntry('policy', 'settings.people.page.pillPolicy', 'Global policy'),
+  pillEntry('templates', 'settings.people.page.pillTemplates', 'Templates'),
+  pillEntry('invites', 'settings.people.page.pillInvites', 'Invites'),
+  pillEntry('activity', 'settings.people.page.pillActivity', 'Activity'),
 ];
 
 // a pill asked for before the tab mounted (openPeopleSettings)
@@ -48,6 +62,7 @@ export function openPeopleSettings(pill: Pill = 'people') {
 }
 
 export function PeopleTab({ active, opened }: SettingsTabProps) {
+  const { t } = useTranslation();
   const me = useViewer();
   const { state, reload } = usePeopleData(me.admin, opened);
   const [pill, setPill] = useState<Pill>(() => pendingPill ?? 'people');
@@ -102,8 +117,19 @@ export function PeopleTab({ active, opened }: SettingsTabProps) {
   };
 
   return (
-    <section className={css.root} data-people="" hidden={!active} aria-label="People and access">
-      <div className={css.pills} role="tablist" aria-label="People and access">
+    <section
+      className={css.root}
+      data-people=""
+      hidden={!active}
+      aria-label={t('settings.people.page.ariaPeopleAccess', { defaultValue: 'People and access' })}
+    >
+      <div
+        className={css.pills}
+        role="tablist"
+        aria-label={t('settings.people.page.ariaPeopleAccess', {
+          defaultValue: 'People and access',
+        })}
+      >
         {PILLS.map(([id, label], i) => (
           <button
             key={id}
@@ -133,11 +159,13 @@ export function PeopleTab({ active, opened }: SettingsTabProps) {
             className={`${css.btn} ${css.secondary}`}
             onClick={() => void reload()}
           >
-            Try again
+            {t('settings.people.page.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : !data ? (
-        <p className={css.empty}>Loading people...</p>
+        <p className={css.empty}>
+          {t('settings.people.page.loading', { defaultValue: 'Loading people...' })}
+        </p>
       ) : (
         PILLS.filter(([id]) => visited.has(id)).map(([id]) => (
           // a screen stays mounted once opened, so an unsaved policy or

@@ -3,52 +3,141 @@
  * (SETTINGS_PORT.md, step 4).
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 /** the server playlist sync modes, each with what it does in a line */
 export const SYNC_MODES = [
   {
     value: 'replace',
-    label: 'Replace',
-    say: 'Deletes the playlist on your server and makes it again each sync. Its image and description go with it.',
+    get label() {
+      return i18nT('settings.discovery.model.syncReplace', { defaultValue: 'Replace' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.syncReplaceSay', {
+        defaultValue:
+          'Deletes the playlist on your server and makes it again each sync. Its image and description go with it.',
+      });
+    },
   },
   {
     value: 'reconcile',
-    label: 'Reconcile',
-    say: 'Edits the playlist in place, so its image and description stay. The default.',
+    get label() {
+      return i18nT('settings.discovery.model.syncReconcile', { defaultValue: 'Reconcile' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.syncReconcileSay', {
+        defaultValue:
+          'Edits the playlist in place, so its image and description stay. The default.',
+      });
+    },
   },
   {
     value: 'append',
-    label: 'Append',
-    say: 'Only ever adds new tracks. Nothing is removed.',
+    get label() {
+      return i18nT('settings.discovery.model.syncAppend', { defaultValue: 'Append' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.syncAppendSay', {
+        defaultValue: 'Only ever adds new tracks. Nothing is removed.',
+      });
+    },
   },
 ] as const;
 
 export const LOOKBACK_PERIODS = [
-  { value: '7', label: 'Last 7 days' },
-  { value: '30', label: 'Last 30 days (default)' },
-  { value: '90', label: 'Last 90 days' },
-  { value: '180', label: 'Last 6 months' },
-  { value: 'all', label: 'Entire discography' },
+  {
+    value: '7',
+    get label() {
+      return i18nT('settings.discovery.model.lookback7', { defaultValue: 'Last 7 days' });
+    },
+  },
+  {
+    value: '30',
+    get label() {
+      return i18nT('settings.discovery.model.lookback30', {
+        defaultValue: 'Last 30 days (default)',
+      });
+    },
+  },
+  {
+    value: '90',
+    get label() {
+      return i18nT('settings.discovery.model.lookback90', { defaultValue: 'Last 90 days' });
+    },
+  },
+  {
+    value: '180',
+    get label() {
+      return i18nT('settings.discovery.model.lookback180', { defaultValue: 'Last 6 months' });
+    },
+  },
+  {
+    value: 'all',
+    get label() {
+      return i18nT('settings.discovery.model.lookbackAll', {
+        defaultValue: 'Entire discography',
+      });
+    },
+  },
 ] as const;
 
 /** discover.pool_keep_days, the days a song stays in the discovery pool (#3068) */
 export const POOL_KEEP_DAYS = [
-  { value: '30', label: '30 days' },
-  { value: '90', label: '3 months' },
-  { value: '180', label: '6 months' },
-  { value: '365', label: '1 year (default)' },
-  { value: '730', label: '2 years' },
-  { value: '3650', label: '10 years' },
+  {
+    value: '30',
+    get label() {
+      return i18nT('settings.discovery.model.keep30', { defaultValue: '30 days' });
+    },
+  },
+  {
+    value: '90',
+    get label() {
+      return i18nT('settings.discovery.model.keep90', { defaultValue: '3 months' });
+    },
+  },
+  {
+    value: '180',
+    get label() {
+      return i18nT('settings.discovery.model.keep180', { defaultValue: '6 months' });
+    },
+  },
+  {
+    value: '365',
+    get label() {
+      return i18nT('settings.discovery.model.keep365', { defaultValue: '1 year (default)' });
+    },
+  },
+  {
+    value: '730',
+    get label() {
+      return i18nT('settings.discovery.model.keep730', { defaultValue: '2 years' });
+    },
+  },
+  {
+    value: '3650',
+    get label() {
+      return i18nT('settings.discovery.model.keep3650', { defaultValue: '10 years' });
+    },
+  },
 ];
 
 /** the choices, with the saved number among them when it was set by hand */
 export function poolKeepChoices(days: number) {
   const value = String(days);
   if (POOL_KEEP_DAYS.some((o) => o.value === value)) return POOL_KEEP_DAYS;
-  return [...POOL_KEEP_DAYS, { value, label: `${days} days` }].sort(
-    (a, b) => Number(a.value) - Number(b.value),
-  );
+  const custom = {
+    value,
+    get label() {
+      return i18nT('settings.discovery.model.poolKeepCustom', {
+        count: days,
+        formatted: days,
+        defaultValue: '{{formatted}} days',
+      });
+    },
+  };
+  return [...POOL_KEEP_DAYS, custom].sort((a, b) => Number(a.value) - Number(b.value));
 }
 
 /** the days the server goes by: 30 to 3650, a year when unset or unreadable */
@@ -58,43 +147,81 @@ export function poolKeepDays(saved: unknown): number {
 }
 
 export const HEMISPHERES = [
-  { value: 'northern', label: 'Northern' },
-  { value: 'southern', label: 'Southern' },
+  {
+    value: 'northern',
+    get label() {
+      return i18nT('settings.discovery.model.hemisphereNorthern', { defaultValue: 'Northern' });
+    },
+  },
+  {
+    value: 'southern',
+    get label() {
+      return i18nT('settings.discovery.model.hemisphereSouthern', { defaultValue: 'Southern' });
+    },
+  },
 ] as const;
 
 /** #2332: when holiday music may play in mixes, radio and generated playlists */
 export const HOLIDAY_MODES = [
   {
     value: 'season',
-    label: 'In season',
-    say: 'Holiday songs play only between the dates below, and a Holiday mix shows up then.',
+    get label() {
+      return i18nT('settings.discovery.model.holidaySeason', { defaultValue: 'In season' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.holidaySeasonSay', {
+        defaultValue:
+          'Holiday songs play only between the dates below, and a Holiday mix shows up then.',
+      });
+    },
   },
   {
     value: 'always',
-    label: 'Always',
-    say: 'Holiday songs can turn up in any mix, all year.',
+    get label() {
+      return i18nT('settings.discovery.model.holidayAlways', { defaultValue: 'Always' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.holidayAlwaysSay', {
+        defaultValue: 'Holiday songs can turn up in any mix, all year.',
+      });
+    },
   },
   {
     value: 'never',
-    label: 'Never',
-    say: 'Holiday songs stay out of every mix and radio, and there is no Holiday mix.',
+    get label() {
+      return i18nT('settings.discovery.model.holidayNever', { defaultValue: 'Never' });
+    },
+    get say() {
+      return i18nT('settings.discovery.model.holidayNeverSay', {
+        defaultValue: 'Holiday songs stay out of every mix and radio, and there is no Holiday mix.',
+      });
+    },
   },
 ] as const;
 
-export const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-] as const;
+/** month names in the language in use, read at the moment a month is shown */
+const MONTH_READERS: ReadonlyArray<() => string> = [
+  () => i18nT('settings.discovery.model.monthJan', { defaultValue: 'January' }),
+  () => i18nT('settings.discovery.model.monthFeb', { defaultValue: 'February' }),
+  () => i18nT('settings.discovery.model.monthMar', { defaultValue: 'March' }),
+  () => i18nT('settings.discovery.model.monthApr', { defaultValue: 'April' }),
+  () => i18nT('settings.discovery.model.monthMay', { defaultValue: 'May' }),
+  () => i18nT('settings.discovery.model.monthJun', { defaultValue: 'June' }),
+  () => i18nT('settings.discovery.model.monthJul', { defaultValue: 'July' }),
+  () => i18nT('settings.discovery.model.monthAug', { defaultValue: 'August' }),
+  () => i18nT('settings.discovery.model.monthSep', { defaultValue: 'September' }),
+  () => i18nT('settings.discovery.model.monthOct', { defaultValue: 'October' }),
+  () => i18nT('settings.discovery.model.monthNov', { defaultValue: 'November' }),
+  () => i18nT('settings.discovery.model.monthDec', { defaultValue: 'December' }),
+];
+
+export const MONTHS: readonly string[] = (() => {
+  const names: string[] = [];
+  MONTH_READERS.forEach((read, index) => {
+    Object.defineProperty(names, index, { enumerable: true, get: read });
+  });
+  return names;
+})();
 
 /** 'MM-DD' as [month, day], a bad value falls back */
 export function parseDay(value: unknown, fallback: string): [number, number] {
@@ -116,7 +243,11 @@ export function formatDay(month: number, day: number): string {
 /** "November 15" */
 export function sayDay(value: string): string {
   const [month, day] = parseDay(value, value);
-  return `${MONTHS[month - 1]} ${day}`;
+  return new Intl.DateTimeFormat(dateLocale() ?? 'en-US', {
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(2021, month - 1, day)));
 }
 
 export interface DiscoveryValues {

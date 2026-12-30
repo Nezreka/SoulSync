@@ -25,7 +25,7 @@ import {
   useState,
 } from 'react';
 
-import { t as i18nT } from '@/i18n';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { REDACTED_SECRET_SENTINEL, helpFirstLine, helpRest } from '../tabs/parts';
 import { Icon, type IconName } from './icons';
@@ -889,6 +889,7 @@ export function TemplateField({
   invalid?: boolean;
   placeholder?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={s.fieldStack}>
       <TextField
@@ -903,7 +904,7 @@ export function TemplateField({
       />
       {preview ? (
         <div className={s.preview} data-template-preview="">
-          Saves as
+          {t('ui.parts.templateSavesAs', { defaultValue: 'Saves as' })}
           {preview.folders.map((folder, index) => (
             // a template can name the same folder twice
             // eslint-disable-next-line react/no-array-index-key

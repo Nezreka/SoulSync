@@ -7,6 +7,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { Btn, Card, Row, SectionLabel, Segmented, Switch, TextField } from '../ui';
 import s from '../ui/settings.module.css';
 import { postJson } from './quality';
@@ -38,6 +40,7 @@ type Result = {
 };
 
 export function LidarrImport() {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -52,7 +55,10 @@ export function LidarrImport() {
     try {
       const got = (await postJson('/api/lidarr-import/preview', {})) as unknown as Preview;
       if (!got.success) {
-        setError(got.error || 'Couldn’t read Lidarr.');
+        setError(
+          got.error ||
+            t('settings.library.lidarrImport.errorRead', { defaultValue: 'Couldn’t read Lidarr.' }),
+        );
         return;
       }
       setPreview(got);
@@ -66,7 +72,9 @@ export function LidarrImport() {
       }
       setPicks(next);
     } catch {
-      setError('Couldn’t reach SoulSync.');
+      setError(
+        t('settings.library.lidarrImport.errorReach', { defaultValue: 'Couldn’t reach SoulSync.' }),
+      );
     } finally {
       setBusy(false);
     }
@@ -83,10 +91,18 @@ export function LidarrImport() {
         folders,
         artists,
       })) as unknown as Result;
-      if (!got.success) setError(got.error || 'Couldn’t bring it in.');
+      if (!got.success)
+        setError(
+          got.error ||
+            t('settings.library.lidarrImport.errorBring', {
+              defaultValue: 'Couldn’t bring it in.',
+            }),
+        );
       else setResult(got);
     } catch {
-      setError('Couldn’t reach SoulSync.');
+      setError(
+        t('settings.library.lidarrImport.errorReach', { defaultValue: 'Couldn’t reach SoulSync.' }),
+      );
     } finally {
       setBusy(false);
     }
@@ -98,29 +114,47 @@ export function LidarrImport() {
   return (
     <>
       <SectionLabel
-        title="Coming from Lidarr"
-        hint="Bring a Lidarr setup's folders and artists in. Lidarr is only read, never changed."
+        title={t('settings.library.lidarrImport.title', { defaultValue: 'Coming from Lidarr' })}
+        hint={t('settings.library.lidarrImport.hint', {
+          defaultValue:
+            "Bring a Lidarr setup's folders and artists in. Lidarr is only read, never changed.",
+        })}
       />
       <Card>
         <div className={s.cardPad} id="lidarr-import">
           {!preview ? (
             <Row
-              label="Look at my Lidarr"
-              help="Uses the Lidarr address and API key from Downloads > Lidarr."
+              label={t('settings.library.lidarrImport.lookLabel', {
+                defaultValue: 'Look at my Lidarr',
+              })}
+              help={t('settings.library.lidarrImport.lookHelp', {
+                defaultValue: 'Uses the Lidarr address and API key from Downloads > Lidarr.',
+              })}
             >
               <Btn id="lidarr-import-look" busy={busy} onClick={() => void look()}>
-                Look at Lidarr
+                {t('settings.library.lidarrImport.lookButton', { defaultValue: 'Look at Lidarr' })}
               </Btn>
             </Row>
           ) : (
             <>
               <p className={s.cardFoot}>
-                Lidarr has <strong>{preview.artists.total}</strong> artists (
-                {preview.artists.monitored} monitored)
+                {t('settings.library.lidarrImport.hasArtists', { defaultValue: 'Lidarr has ' })}
+                <strong>{preview.artists.total}</strong>
+                {t('settings.library.lidarrImport.artistsOpen', { defaultValue: ' artists (' })}
+                {preview.artists.monitored}
+                {t('settings.library.lidarrImport.monitoredClose', {
+                  defaultValue: ' monitored)',
+                })}
                 {preview.missing_albums != null ? (
                   <>
                     {' '}
-                    and is missing <strong>{preview.missing_albums}</strong> monitored albums
+                    {t('settings.library.lidarrImport.missingText', {
+                      defaultValue: 'and is missing ',
+                    })}
+                    <strong>{preview.missing_albums}</strong>
+                    {t('settings.library.lidarrImport.missingTail', {
+                      defaultValue: ' monitored albums',
+                    })}
                   </>
                 ) : null}
                 .
@@ -131,21 +165,35 @@ export function LidarrImport() {
                 return (
                   <Row
                     key={r.lidarr_path}
-                    label={`${r.name} (${r.artists} artists)`}
+                    label={t('settings.library.lidarrImport.rootLabel', {
+                      defaultValue: '{{name}} ({{count}} artists)',
+                      count: r.artists,
+                      name: r.name,
+                    })}
                     help={
                       r.already_added
-                        ? 'Already one of your music folders.'
+                        ? t('settings.library.lidarrImport.rootAlready', {
+                            defaultValue: 'Already one of your music folders.',
+                          })
                         : r.visible
-                          ? 'SoulSync can see this folder.'
-                          : 'SoulSync can’t see this path. In Docker, mount it and type the path inside the container.'
+                          ? t('settings.library.lidarrImport.rootVisible', {
+                              defaultValue: 'SoulSync can see this folder.',
+                            })
+                          : t('settings.library.lidarrImport.rootHidden', {
+                              defaultValue:
+                                'SoulSync can’t see this path. In Docker, mount it and type the path inside the container.',
+                            })
                     }
                     wide
                   >
                     <label className={s.inlineSwitch}>
-                      Add
+                      {t('settings.library.lidarrImport.addLabel', { defaultValue: 'Add' })}
                       <Switch
                         data-lidarr-root={r.lidarr_path}
-                        aria-label={`Add ${r.name}`}
+                        aria-label={t('settings.library.lidarrImport.addAria', {
+                          defaultValue: 'Add {{name}}',
+                          name: r.name,
+                        })}
                         checked={p.on}
                         onChange={(e) => set(r.lidarr_path, { on: e.target.checked })}
                       />
@@ -153,15 +201,23 @@ export function LidarrImport() {
                     <TextField
                       wide
                       mono
-                      aria-label={`Where SoulSync sees ${r.name}`}
+                      aria-label={t('settings.library.lidarrImport.whereAria', {
+                        defaultValue: 'Where SoulSync sees {{name}}',
+                        name: r.name,
+                      })}
                       value={p.path}
                       disabled={!p.on}
                       onChange={(e) => set(r.lidarr_path, { path: e.target.value })}
                     />
                     <label className={s.inlineSwitch}>
-                      Read-only
+                      {t('settings.library.lidarrImport.readOnlyLabel', {
+                        defaultValue: 'Read-only',
+                      })}
                       <Switch
-                        aria-label={`Read-only: ${r.name}`}
+                        aria-label={t('settings.library.lidarrImport.readOnlyAria', {
+                          defaultValue: 'Read-only: {{name}}',
+                          name: r.name,
+                        })}
                         checked={p.readOnly}
                         disabled={!p.on}
                         onChange={(e) => set(r.lidarr_path, { readOnly: e.target.checked })}
@@ -171,29 +227,58 @@ export function LidarrImport() {
                 );
               })}
               <Row
-                label="Artists to your watchlist"
-                help="By their MusicBrainz id. The watchlist's discography backfill fills what's missing."
+                label={t('settings.library.lidarrImport.artistsLabel', {
+                  defaultValue: 'Artists to your watchlist',
+                })}
+                help={t('settings.library.lidarrImport.artistsHelp', {
+                  defaultValue:
+                    "By their MusicBrainz id. The watchlist's discography backfill fills what's missing.",
+                })}
               >
                 <Segmented
                   id="lidarr-import-artists"
-                  label="Artists to your watchlist"
+                  label={t('settings.library.lidarrImport.artistsLabel', {
+                    defaultValue: 'Artists to your watchlist',
+                  })}
                   value={artists}
                   onChange={setArtists}
                   options={[
-                    { value: 'monitored', label: `Monitored (${preview.artists.monitored})` },
-                    { value: 'all', label: `All (${preview.artists.total})` },
-                    { value: 'none', label: 'None' },
+                    {
+                      value: 'monitored',
+                      label: t('settings.library.lidarrImport.optMonitored', {
+                        count: preview.artists.monitored,
+                        defaultValue: 'Monitored ({{count}})',
+                      }),
+                    },
+                    {
+                      value: 'all',
+                      label: t('settings.library.lidarrImport.optAll', {
+                        count: preview.artists.total,
+                        defaultValue: 'All ({{count}})',
+                      }),
+                    },
+                    {
+                      value: 'none',
+                      label: t('settings.library.lidarrImport.optNone', { defaultValue: 'None' }),
+                    },
                   ]}
                 />
               </Row>
-              <Row label="Bring it in" help="Adds the folders, scans them, and adds the artists.">
+              <Row
+                label={t('settings.library.lidarrImport.bringLabel', {
+                  defaultValue: 'Bring it in',
+                })}
+                help={t('settings.library.lidarrImport.bringHelp', {
+                  defaultValue: 'Adds the folders, scans them, and adds the artists.',
+                })}
+              >
                 <Btn
                   kind="primary"
                   id="lidarr-import-apply"
                   busy={busy}
                   onClick={() => void bring()}
                 >
-                  Bring it in
+                  {t('settings.library.lidarrImport.bringLabel', { defaultValue: 'Bring it in' })}
                 </Btn>
               </Row>
             </>
@@ -208,17 +293,34 @@ export function LidarrImport() {
               (result
                 ? [
                     result.folders?.added.length
-                      ? `${result.folders.added.length} folder(s) added${result.scan ? ', scanning now' : ''}.`
-                      : 'No new folders.',
+                      ? t('settings.library.lidarrImport.addedFolders', {
+                          count: result.folders.added.length,
+                          defaultValue: '{{count}} folder(s) added',
+                        }) +
+                        (result.scan
+                          ? t('settings.library.lidarrImport.scanningNow', {
+                              defaultValue: ', scanning now',
+                            })
+                          : '') +
+                        '.'
+                      : t('settings.library.lidarrImport.noNewFolders', {
+                          defaultValue: 'No new folders.',
+                        }),
                     ...(result.folders?.refused ?? []).map((r) => `${r.path}: ${r.why}`),
                     result.artists?.error
                       ? result.artists.error
                       : result.artists
-                        ? `${result.artists.added ?? 0} artist(s) added to your watchlist${
-                            result.artists.already
-                              ? `, ${result.artists.already} already there`
-                              : ''
-                          }.`
+                        ? t('settings.library.lidarrImport.addedArtists', {
+                            count: result.artists.added ?? 0,
+                            defaultValue: '{{count}} artist(s) added to your watchlist',
+                          }) +
+                          (result.artists.already
+                            ? t('settings.library.lidarrImport.alreadyThere', {
+                                count: result.artists.already,
+                                defaultValue: ', {{count}} already there',
+                              })
+                            : '') +
+                          '.'
                         : '',
                   ]
                     .filter(Boolean)

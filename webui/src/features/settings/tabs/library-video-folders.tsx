@@ -26,6 +26,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { nav } from '../nav';
 import {
   Btn,
@@ -74,8 +76,26 @@ export function videoFoldersSummary(c: DownloadsConfig | null): string {
     ...((c.movies_additional_paths as string[] | undefined) || []),
     ...((c.tv_additional_paths as string[] | undefined) || []),
   ].filter((p) => String(p).trim()).length;
-  const primary = set ? `${set} of 3 libraries set` : 'no primary libraries set';
-  return extra ? `${primary} · ${extra} additional` : set ? primary : 'no libraries set yet';
+  const primary = set
+    ? i18nT('settings.library.videoFolders.summary.primarySet', {
+        count: set,
+        defaultValue: '{{count}} of 3 libraries set',
+      })
+    : i18nT('settings.library.videoFolders.summary.noPrimary', {
+        defaultValue: 'no primary libraries set',
+      });
+  return extra
+    ? i18nT('settings.library.videoFolders.summary.withAdditional', {
+        count: extra,
+        extra,
+        primary,
+        defaultValue: '{{primary}} · {{extra}} additional',
+      })
+    : set
+      ? primary
+      : i18nT('settings.library.videoFolders.summary.none', {
+          defaultValue: 'no libraries set yet',
+        });
 }
 
 /** a folder behind its lock, typed into the config and saved when left */
@@ -123,6 +143,7 @@ function VideoPath({
 
 /** the extra folders of one kind: rows of their own, saved when left */
 function ExtraPaths({ kind }: { kind: 'movies' | 'tv' | 'home' }) {
+  const { t } = useTranslation();
   const { config, loads } = useVideoDownloads();
   const key = kind === 'home' ? 'home_paths' : `${kind}_additional_paths`;
   const rows = (config?.[key] as string[] | undefined) || [];
@@ -144,14 +165,30 @@ function ExtraPaths({ kind }: { kind: 'movies' | 'tv' | 'home' }) {
       }
       itemLabel={
         kind === 'movies'
-          ? 'Additional movie library path'
+          ? t('settings.library.videoFolders.folders.extraMovieItem', {
+              defaultValue: 'Additional movie library path',
+            })
           : kind === 'tv'
-            ? 'Additional TV library path'
-            : 'Home videos folder'
+            ? t('settings.library.videoFolders.folders.extraTvItem', {
+                defaultValue: 'Additional TV library path',
+              })
+            : t('settings.library.videoFolders.folders.homeVideosFolder', {
+                defaultValue: 'Home videos folder',
+              })
       }
       check={checkAttrs(
         'video',
-        kind === 'movies' ? 'Movie folder' : kind === 'tv' ? 'TV folder' : 'Home videos folder',
+        kind === 'movies'
+          ? t('settings.library.videoFolders.folders.movieFolderCheck', {
+              defaultValue: 'Movie folder',
+            })
+          : kind === 'tv'
+            ? t('settings.library.videoFolders.folders.tvFolderCheck', {
+                defaultValue: 'TV folder',
+              })
+            : t('settings.library.videoFolders.folders.homeVideosFolder', {
+                defaultValue: 'Home videos folder',
+              }),
         'existing',
       )}
       addAttrs={{ 'data-video-add-path': kind }}
@@ -176,14 +213,30 @@ export function streamSummary(counts: Record<string, number> | undefined): strin
   const bad = Object.entries(c)
     .filter(([k]) => k !== 'ok')
     .reduce((n, [, v]) => n + (v || 0), 0);
-  if (!ok && !bad) return 'Nothing found yet.';
-  const parts = [`${ok} ${ok === 1 ? 'title plays' : 'titles play'} from a stream`];
-  if (bad) parts.push(`${bad} can't play yet`);
+  if (!ok && !bad)
+    return i18nT('settings.library.videoFolders.stream.nothing', {
+      defaultValue: 'Nothing found yet.',
+    });
+  const parts = [
+    i18nT('settings.library.videoFolders.stream.titlesPlay', {
+      count: ok,
+      defaultValue_one: '{{count}} title plays from a stream',
+      defaultValue_other: '{{count}} titles play from a stream',
+    }),
+  ];
+  if (bad)
+    parts.push(
+      i18nT('settings.library.videoFolders.stream.cantPlay', {
+        count: bad,
+        defaultValue: "{{count}} can't play yet",
+      }),
+    );
   return `${parts.join(', ')}.`;
 }
 
 /** .strm files and links to a streaming mount, read never written */
 function StreamFolders() {
+  const { t } = useTranslation();
   // loaded with the rest of the page, the first time it's shown
   const { loads } = useVideoDownloads();
   const [rows, setRows] = useState<string[]>([]);
@@ -220,7 +273,13 @@ function StreamFolders() {
         body: JSON.stringify({ paths: next }),
       });
       const d = (await r.json()) as StreamReport & { error?: string };
-      if (!r.ok) throw new Error(d.error || 'Could not save the stream folders');
+      if (!r.ok)
+        throw new Error(
+          d.error ||
+            t('settings.library.videoFolders.error.saveStreamFolders', {
+              defaultValue: 'Could not save the stream folders',
+            }),
+        );
       setRows(d.paths || []);
       setReport(d);
     } catch (err) {
@@ -235,7 +294,13 @@ function StreamFolders() {
     try {
       const r = await fetch(`${STREAM_URL}/scan`, { method: 'POST' });
       const d = (await r.json()) as StreamReport & { error?: string };
-      if (!r.ok) throw new Error(d.error || 'The scan failed');
+      if (!r.ok)
+        throw new Error(
+          d.error ||
+            t('settings.library.videoFolders.error.scanFailed', {
+              defaultValue: 'The scan failed',
+            }),
+        );
       setReport(d);
     } catch (err) {
       shell().showToast?.(err instanceof Error ? err.message : String(err), 'error');
@@ -257,8 +322,14 @@ function StreamFolders() {
         onRemove={(next) => void save(next)}
         onAdd={setRows}
         placeholder="/mnt/streams"
-        itemLabel="Stream folder"
-        check={checkAttrs('video', 'Stream folder', 'existing')}
+        itemLabel={t('settings.library.videoFolders.stream.folderLabel', {
+          defaultValue: 'Stream folder',
+        })}
+        check={checkAttrs(
+          'video',
+          t('settings.library.videoFolders.stream.folderLabel', { defaultValue: 'Stream folder' }),
+          'existing',
+        )}
         addAttrs={{ 'data-video-add-path': 'stream' }}
       />
       <div className={s.cardPad}>
@@ -266,7 +337,12 @@ function StreamFolders() {
           {streamSummary(report?.counts)}
         </p>
         {problems.length ? (
-          <ul className={s.cardFoot} aria-label="Streams that can't play">
+          <ul
+            className={s.cardFoot}
+            aria-label={t('settings.library.videoFolders.stream.badAria', {
+              defaultValue: "Streams that can't play",
+            })}
+          >
             {problems.slice(0, 20).map((p) => (
               <li key={p.path} title={p.path}>
                 {p.title || p.path.split(/[\\/]/).pop()}: {p.error || p.state}
@@ -280,7 +356,11 @@ function StreamFolders() {
           disabled={busy || !rows.length}
           onClick={() => void rescan()}
         >
-          {busy ? 'Reading…' : 'Read them again'}
+          {busy
+            ? t('settings.library.videoFolders.stream.reading', { defaultValue: 'Reading…' })
+            : t('settings.library.videoFolders.stream.readAgain', {
+                defaultValue: 'Read them again',
+              })}
         </button>
       </div>
     </>
@@ -290,13 +370,33 @@ function StreamFolders() {
 // ── more libraries (#2029) ──
 
 const LIBS_URL = '/api/video/libraries/folders';
-const LIB_KIND: Record<string, string> = { movie: 'Movies', show: 'TV' };
+/** [value, label] with the label read in the current language when shown */
+function optionPair(value: string, label: () => string): [string, string] {
+  const pair: [string, string] = [value, ''];
+  Object.defineProperty(pair, 1, { get: label, enumerable: true });
+  return pair;
+}
+
+const LIB_KIND: Record<string, string> = {
+  get movie() {
+    return i18nT('settings.library.videoFolders.folders.kindMovies', { defaultValue: 'Movies' });
+  },
+  get show() {
+    return i18nT('settings.library.videoFolders.folders.kindTv', { defaultValue: 'TV' });
+  },
+};
 const LIB_SOURCES: Array<[string, string]> = [
   ['soulseek', 'Soulseek'],
   ['usenet', 'Usenet'],
-  ['torrent', 'Torrent'],
+  optionPair('torrent', () =>
+    i18nT('settings.library.videoFolders.more.sourceTorrent', { defaultValue: 'Torrent' }),
+  ),
   ['extto', 'EXT.to'],
-  ['friend', 'Friend servers'],
+  optionPair('friend', () =>
+    i18nT('settings.library.videoFolders.more.sourceFriendServers', {
+      defaultValue: 'Friend servers',
+    }),
+  ),
 ];
 
 interface Library {
@@ -379,7 +479,12 @@ function loadIndexers() {
           state: 'done',
           list: ((d && d.success && d.indexers) || []).map((i) => ({
             id: Number(i.id),
-            name: i.name || `Indexer ${i.id}`,
+            name:
+              i.name ||
+              i18nT('settings.library.videoFolders.lookup.indexerFallback', {
+                id: i.id,
+                defaultValue: 'Indexer {{id}}',
+              }),
             protocol: i.protocol || '',
           })),
         });
@@ -433,6 +538,7 @@ function LibraryRow({
   reload: (drawAgain?: string) => void;
   cancelNew: () => void;
 }) {
+  const { t } = useTranslation();
   const row = useRef<HTMLDivElement>(null);
   const isNew = !lib.id;
   const builtin = lib.builtin;
@@ -452,13 +558,23 @@ function LibraryRow({
   const anime = builtin === 'anime' || builtin === 'anime4k';
   const state =
     (builtin === '4k' || builtin === 'anime4k') && !lib.enabled
-      ? 'Off: switch it on above'
+      ? t('settings.library.videoFolders.more.stateOff', {
+          defaultValue: 'Off: switch it on above',
+        })
       : !lib.usable
         ? lib.enabled
-          ? 'No folder yet'
-          : 'Switched off'
+          ? t('settings.library.videoFolders.more.stateNoFolder', { defaultValue: 'No folder yet' })
+          : t('settings.library.videoFolders.more.stateSwitchedOff', {
+              defaultValue: 'Switched off',
+            })
         : lib.is_default
-          ? `Default for new ${lib.kind === 'movie' ? 'movies' : 'shows'}`
+          ? lib.kind === 'movie'
+            ? t('settings.library.videoFolders.more.defaultForMovies', {
+                defaultValue: 'Default for new movies',
+              })
+            : t('settings.library.videoFolders.more.defaultForShows', {
+                defaultValue: 'Default for new shows',
+              })
           : '';
 
   /** settings.js libraryBody: what the card says now */
@@ -518,43 +634,98 @@ function LibraryRow({
       });
       const j = (await r.json()) as { success?: boolean; error?: string };
       if (!r.ok || j.success === false) {
-        toast(j?.error || 'Could not save the library', 'error');
+        toast(
+          j?.error ||
+            t('settings.library.videoFolders.error.saveLibrary', {
+              defaultValue: 'Could not save the library',
+            }),
+          'error',
+        );
         return;
       }
       toast(done, 'success');
       reload(str(lib.id));
       window.dispatchEvent(new CustomEvent('ss:video-libraries-changed'));
     } catch {
-      toast('Could not save the library', 'error');
+      toast(
+        t('settings.library.videoFolders.error.saveLibrary', {
+          defaultValue: 'Could not save the library',
+        }),
+        'error',
+      );
     }
   }
 
   async function act(action: string) {
     if (action === 'save') {
       const payload = body();
-      if (lib.id) return request(`${LIBS_URL}/${lib.id}`, 'PUT', payload, 'Library saved');
-      return request(LIBS_URL, 'POST', payload, 'Library added');
+      if (lib.id)
+        return request(
+          `${LIBS_URL}/${lib.id}`,
+          'PUT',
+          payload,
+          t('settings.library.videoFolders.toast.librarySaved', { defaultValue: 'Library saved' }),
+        );
+      return request(
+        LIBS_URL,
+        'POST',
+        payload,
+        t('settings.library.videoFolders.toast.libraryAdded', { defaultValue: 'Library added' }),
+      );
     }
     if (action === 'default')
-      return request(`${LIBS_URL}/${lib.id}/default`, 'POST', null, 'Default library changed');
+      return request(
+        `${LIBS_URL}/${lib.id}/default`,
+        'POST',
+        null,
+        t('settings.library.videoFolders.toast.defaultChanged', {
+          defaultValue: 'Default library changed',
+        }),
+      );
     if (!lib.id) return cancelNew();
     const name =
-      row.current?.querySelector<HTMLInputElement>('.video-library-name')?.value || 'this library';
-    const go = () => void request(`${LIBS_URL}/${lib.id}`, 'DELETE', null, 'Library removed');
+      row.current?.querySelector<HTMLInputElement>('.video-library-name')?.value ||
+      t('settings.library.videoFolders.more.thisLibrary', { defaultValue: 'this library' });
+    const go = () =>
+      void request(
+        `${LIBS_URL}/${lib.id}`,
+        'DELETE',
+        null,
+        t('settings.library.videoFolders.toast.libraryRemoved', {
+          defaultValue: 'Library removed',
+        }),
+      );
     const confirm = shell().showConfirmDialog;
     // without the shell the folder and files stay anyway, so it just goes
     if (!confirm) return go();
     const ok = await confirm({
-      title: `Remove ${name}?`,
-      message: `Titles picked for ${name} go back to the rules and the default. Its folder and files stay where they are.`,
-      confirmText: 'Remove',
-      cancelText: 'Keep it',
+      title: t('settings.library.videoFolders.confirm.removeTitle', {
+        name,
+        defaultValue: 'Remove {{name}}?',
+      }),
+      message: t('settings.library.videoFolders.confirm.removeMessage', {
+        name,
+        defaultValue:
+          'Titles picked for {{name}} go back to the rules and the default. Its folder and files stay where they are.',
+      }),
+      confirmText: t('settings.library.videoFolders.more.remove', { defaultValue: 'Remove' }),
+      cancelText: t('settings.library.videoFolders.confirm.keepIt', { defaultValue: 'Keep it' }),
       destructive: true,
     });
     if (ok) go();
   }
 
-  const kindWord = lib.kind === 'show' ? 'shows' : 'movies';
+  const libName =
+    lib.name || t('settings.library.videoFolders.more.newLibraryName', { defaultValue: 'New' });
+  const ariaName =
+    lib.name ||
+    t('settings.library.videoFolders.more.theNewLibrary', { defaultValue: 'the new library' });
+  const picked = idxIds.length
+    ? t('settings.library.videoFolders.lookup.pickedCount', {
+        count: idxIds.length,
+        defaultValue: '{{count}} picked',
+      })
+    : t('settings.library.videoFolders.lookup.everyOne', { defaultValue: 'every one' });
   return (
     <div
       className="video-library-row"
@@ -567,19 +738,29 @@ function LibraryRow({
         <LibInput
           className="video-library-name"
           defaultValue={lib.name || ''}
-          placeholder="Library name, like Stand-Up"
-          aria-label="Library name"
+          placeholder={t('settings.library.videoFolders.more.namePlaceholder', {
+            defaultValue: 'Library name, like Stand-Up',
+          })}
+          aria-label={t('settings.library.videoFolders.more.nameLabel', {
+            defaultValue: 'Library name',
+          })}
           maxLength={80}
         />
         {isNew ? (
           <LibSelect
             className="video-library-kind-pick"
-            aria-label="What the library holds"
+            aria-label={t('settings.library.videoFolders.more.kindAria', {
+              defaultValue: 'What the library holds',
+            })}
             defaultValue="movie"
             onChange={(event) => setKind(event.target.value)}
           >
-            <option value="movie">Movies</option>
-            <option value="show">TV</option>
+            <option value="movie">
+              {t('settings.library.videoFolders.folders.kindMovies', { defaultValue: 'Movies' })}
+            </option>
+            <option value="show">
+              {t('settings.library.videoFolders.folders.kindTv', { defaultValue: 'TV' })}
+            </option>
           </LibSelect>
         ) : (
           <Tag>
@@ -605,40 +786,82 @@ function LibraryRow({
           icon={open ? 'up' : 'down'}
           aria-expanded={open}
           aria-controls={bodyId}
-          aria-label={`${open ? 'Close' : 'Open'} ${lib.name || 'the new library'}`}
+          aria-label={
+            open
+              ? t('settings.library.videoFolders.more.ariaClose', {
+                  name: ariaName,
+                  defaultValue: 'Close {{name}}',
+                })
+              : t('settings.library.videoFolders.more.ariaOpen', {
+                  name: ariaName,
+                  defaultValue: 'Open {{name}}',
+                })
+          }
           onClick={() => setOpen((o) => !o)}
         >
-          {open ? 'Close' : 'Edit'}
+          {open
+            ? t('settings.library.videoFolders.more.close', { defaultValue: 'Close' })
+            : t('settings.library.videoFolders.more.edit', { defaultValue: 'Edit' })}
         </Btn>
       </div>
       {builtin ? (
         <div className="video-library-known">
-          {lib.path || 'No folder set'} <span>(its folder is set in Libraries)</span>
+          {lib.path ||
+            t('settings.library.videoFolders.more.noFolderSet', {
+              defaultValue: 'No folder set',
+            })}{' '}
+          <span>
+            {t('settings.library.videoFolders.more.folderInLibraries', {
+              defaultValue: '(its folder is set in Libraries)',
+            })}
+          </span>
         </div>
       ) : null}
       <div className={s.libBody} id={bodyId} hidden={!open}>
         {!isNew ? (
           <div className={s.dlLibCrossLink}>
             <span>
-              Download clients, save paths, and effective download summary are managed in{' '}
-              <strong>Downloads → Library Downloads</strong> (same underlying settings).
+              {t('settings.library.videoFolders.more.crossLinkLead', {
+                defaultValue:
+                  'Download clients, save paths, and effective download summary are managed in',
+              })}{' '}
+              <strong>
+                {t('settings.library.videoFolders.more.crossLinkBold', {
+                  defaultValue: 'Downloads → Library Downloads',
+                })}
+              </strong>{' '}
+              {t('settings.library.videoFolders.more.crossLinkTail', {
+                defaultValue: '(same underlying settings).',
+              })}
             </span>
             <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
-              Open Library Downloads
+              {t('settings.library.videoFolders.more.openLibraryDownloads', {
+                defaultValue: 'Open Library Downloads',
+              })}
             </Btn>
           </div>
         ) : null}
         {builtin ? null : (
           <label className={s.libField}>
-            <span>Folder</span>
+            <span>
+              {t('settings.library.videoFolders.more.folderLabel', { defaultValue: 'Folder' })}
+            </span>
             <PathField
               value={path}
               onChange={setPath}
               placeholder="/media/stand-up"
               inputClass="video-library-path"
               inputProps={{
-                'aria-label': 'Library folder',
-                ...checkAttrs('video', `${lib.name || 'New'} library`),
+                'aria-label': t('settings.library.videoFolders.more.folderAria', {
+                  defaultValue: 'Library folder',
+                }),
+                ...checkAttrs(
+                  'video',
+                  t('settings.library.videoFolders.more.libraryCheck', {
+                    name: libName,
+                    defaultValue: '{{name}} library',
+                  }),
+                ),
               }}
             />
           </label>
@@ -647,34 +870,64 @@ function LibraryRow({
           {anime ? null : (
             <>
               <label className={s.libField}>
-                <span>Genres that send a title here</span>
+                <span>
+                  {t('settings.library.videoFolders.more.genresLabel', {
+                    defaultValue: 'Genres that send a title here',
+                  })}
+                </span>
                 <LibInput
                   className="video-library-genres"
                   list="video-library-genre-list"
                   defaultValue={terms(rules.genres)}
-                  placeholder="Genres, like Documentary, Family"
-                  aria-label="Genres that send a title here"
+                  placeholder={t('settings.library.videoFolders.more.genresPlaceholder', {
+                    defaultValue: 'Genres, like Documentary, Family',
+                  })}
+                  aria-label={t('settings.library.videoFolders.more.genresLabel', {
+                    defaultValue: 'Genres that send a title here',
+                  })}
                 />
               </label>
               <label className={s.libField}>
-                <span>Keywords that send a title here</span>
+                <span>
+                  {t('settings.library.videoFolders.more.keywordsLabel', {
+                    defaultValue: 'Keywords that send a title here',
+                  })}
+                </span>
                 <LibInput
                   className="video-library-keywords"
                   defaultValue={terms(rules.keywords)}
-                  placeholder="Keywords, like stand-up"
-                  aria-label="Keywords that send a title here"
+                  placeholder={t('settings.library.videoFolders.more.keywordsPlaceholder', {
+                    defaultValue: 'Keywords, like stand-up',
+                  })}
+                  aria-label={t('settings.library.videoFolders.more.keywordsLabel', {
+                    defaultValue: 'Keywords that send a title here',
+                  })}
                 />
               </label>
             </>
           )}
           <label className={s.libField}>
-            <span>Quality profile</span>
+            <span>
+              {t('settings.library.videoFolders.more.qualityProfile', {
+                defaultValue: 'Quality profile',
+              })}
+            </span>
             <LibSelect
               className="video-library-profile"
-              aria-label="Quality profile for titles in this library"
+              aria-label={t('settings.library.videoFolders.more.qualityProfileAria', {
+                defaultValue: 'Quality profile for titles in this library',
+              })}
               defaultValue={String(lib.quality_profile_id || 0)}
             >
-              <option value="0">{`Default for new ${kindWord}`}</option>
+              <option value="0">
+                {lib.kind === 'show'
+                  ? t('settings.library.videoFolders.more.defaultForShows', {
+                      defaultValue: 'Default for new shows',
+                    })
+                  : t('settings.library.videoFolders.more.defaultForMovies', {
+                      defaultValue: 'Default for new movies',
+                    })}
+              </option>
               {profiles
                 .filter((p) => p.id)
                 .map((p) => (
@@ -684,8 +937,18 @@ function LibraryRow({
                 ))}
             </LibSelect>
           </label>
-          <div className={s.libField} role="group" aria-label="Download from, in order">
-            <span>Download from, in the order picked</span>
+          <div
+            className={s.libField}
+            role="group"
+            aria-label={t('settings.library.videoFolders.more.sourcesAria', {
+              defaultValue: 'Download from, in order',
+            })}
+          >
+            <span>
+              {t('settings.library.videoFolders.more.sourcesLabel', {
+                defaultValue: 'Download from, in the order picked',
+              })}
+            </span>
             <div className={s.libSources}>
               {LIB_SOURCES.map(([key, name]) => {
                 const at = order.indexOf(key);
@@ -709,26 +972,48 @@ function LibraryRow({
                   </button>
                 );
               })}
-              <span className="video-library-hint">{order.length ? '' : 'the global order'}</span>
+              <span className="video-library-hint">
+                {order.length
+                  ? ''
+                  : t('settings.library.videoFolders.more.globalOrder', {
+                      defaultValue: 'the global order',
+                    })}
+              </span>
             </div>
           </div>
           <label className={s.libField}>
-            <span>Torrent client category or label</span>
+            <span>
+              {t('settings.library.videoFolders.more.torrentCategoryLabel', {
+                defaultValue: 'Torrent client category or label',
+              })}
+            </span>
             <LibInput
               className="video-library-tcat"
               defaultValue={options.torrent_category || ''}
-              placeholder="Torrent category / label"
-              aria-label="Torrent client category or label"
+              placeholder={t('settings.library.videoFolders.more.torrentCategoryPlaceholder', {
+                defaultValue: 'Torrent category / label',
+              })}
+              aria-label={t('settings.library.videoFolders.more.torrentCategoryLabel', {
+                defaultValue: 'Torrent client category or label',
+              })}
               maxLength={64}
             />
           </label>
           <label className={s.libField}>
-            <span>Usenet client category</span>
+            <span>
+              {t('settings.library.videoFolders.more.usenetCategoryLabel', {
+                defaultValue: 'Usenet client category',
+              })}
+            </span>
             <LibInput
               className="video-library-ucat"
               defaultValue={options.usenet_category || ''}
-              placeholder="Usenet category"
-              aria-label="Usenet client category"
+              placeholder={t('settings.library.videoFolders.more.usenetCategoryPlaceholder', {
+                defaultValue: 'Usenet category',
+              })}
+              aria-label={t('settings.library.videoFolders.more.usenetCategoryLabel', {
+                defaultValue: 'Usenet client category',
+              })}
               maxLength={64}
             />
           </label>
@@ -740,17 +1025,28 @@ function LibraryRow({
             if ((event.currentTarget as HTMLDetailsElement).open) loadIndexers();
           }}
         >
-          <summary>Indexers: {idxIds.length ? `${idxIds.length} picked` : 'every one'}</summary>
+          <summary>
+            {t('settings.library.videoFolders.lookup.indexersSummary', {
+              picked,
+              defaultValue: 'Indexers: {{picked}}',
+            })}
+          </summary>
           <div className="video-library-idx-list">
             {indexers.state === 'idle' || indexers.state === 'loading' ? (
-              <em className="video-library-hint">Loading…</em>
+              <em className="video-library-hint">
+                {t('settings.library.videoFolders.lookup.loading', { defaultValue: 'Loading…' })}
+              </em>
             ) : indexers.state === 'failed' ? (
               <em className="video-library-hint">
-                Couldn't load the indexers. Close and open this to try again.
+                {t('settings.library.videoFolders.lookup.failed', {
+                  defaultValue: "Couldn't load the indexers. Close and open this to try again.",
+                })}
               </em>
             ) : !indexers.list.length ? (
               <em className="video-library-hint">
-                No Prowlarr indexers (Downloads, Sources, Indexers).
+                {t('settings.library.videoFolders.lookup.none', {
+                  defaultValue: 'No Prowlarr indexers (Downloads, Sources, Indexers).',
+                })}
               </em>
             ) : (
               indexers.list.map((i) => (
@@ -776,83 +1072,136 @@ function LibraryRow({
         <div className={s.libChecks}>
           <label className={s.libCheck}>
             <Switch
-              aria-label="Search automatically"
+              aria-label={t('settings.library.videoFolders.more.autoSearchLabel', {
+                defaultValue: 'Search automatically',
+              })}
               className="video-library-auto"
               defaultChecked={options.auto_search !== false}
             />
             <span>
-              Search automatically
-              <small>The wishlist and RSS sync hunt its titles; off, only when you search</small>
-            </span>
-          </label>
-          <label className={s.libCheck}>
-            <Switch
-              aria-label="Upgrade what you have"
-              className="video-library-upgrades"
-              defaultChecked={options.upgrades !== false}
-            />
-            <span>
-              Upgrade what you have
-              <small>Titles you have keep upgrading toward their profile&apos;s cutoff</small>
-            </span>
-          </label>
-          <label className={s.libCheck}>
-            <Switch
-              aria-label="Chapter pictures"
-              className="video-library-chapters"
-              defaultChecked={options.chapter_thumbs !== false}
-            />
-            <span>
-              Chapter pictures
+              {t('settings.library.videoFolders.more.autoSearchLabel', {
+                defaultValue: 'Search automatically',
+              })}
               <small>
-                A picture for every chapter, made in the background while nobody is watching
+                {t('settings.library.videoFolders.more.autoSearchHint', {
+                  defaultValue:
+                    'The wishlist and RSS sync hunt its titles; off, only when you search',
+                })}
               </small>
             </span>
           </label>
           <label className={s.libCheck}>
             <Switch
-              aria-label="Find intros and credits"
+              aria-label={t('settings.library.videoFolders.more.upgradeLabel', {
+                defaultValue: 'Upgrade what you have',
+              })}
+              className="video-library-upgrades"
+              defaultChecked={options.upgrades !== false}
+            />
+            <span>
+              {t('settings.library.videoFolders.more.upgradeLabel', {
+                defaultValue: 'Upgrade what you have',
+              })}
+              <small>
+                {t('settings.library.videoFolders.more.upgradeHint', {
+                  defaultValue: "Titles you have keep upgrading toward their profile's cutoff",
+                })}
+              </small>
+            </span>
+          </label>
+          <label className={s.libCheck}>
+            <Switch
+              aria-label={t('settings.library.videoFolders.more.chapterPicturesLabel', {
+                defaultValue: 'Chapter pictures',
+              })}
+              className="video-library-chapters"
+              defaultChecked={options.chapter_thumbs !== false}
+            />
+            <span>
+              {t('settings.library.videoFolders.more.chapterPicturesLabel', {
+                defaultValue: 'Chapter pictures',
+              })}
+              <small>
+                {t('settings.library.videoFolders.more.chapterPicturesHint', {
+                  defaultValue:
+                    'A picture for every chapter, made in the background while nobody is watching',
+                })}
+              </small>
+            </span>
+          </label>
+          <label className={s.libCheck}>
+            <Switch
+              aria-label={t('settings.library.videoFolders.more.markersLabel', {
+                defaultValue: 'Find intros and credits',
+              })}
               className="video-library-markers"
               defaultChecked={options.markers !== false}
             />
             <span>
-              Find intros and credits
-              <small>For the skip buttons. Runs in the background when nobody is watching</small>
+              {t('settings.library.videoFolders.more.markersLabel', {
+                defaultValue: 'Find intros and credits',
+              })}
+              <small>
+                {t('settings.library.videoFolders.more.markersHint', {
+                  defaultValue:
+                    'For the skip buttons. Runs in the background when nobody is watching',
+                })}
+              </small>
             </span>
           </label>
           <label className={s.libCheck}>
             <Switch
-              aria-label="Find recaps too"
+              aria-label={t('settings.library.videoFolders.more.recapsLabel', {
+                defaultValue: 'Find recaps too',
+              })}
               className="video-library-markers-recaps"
               defaultChecked={options.markers_recaps === true}
             />
             <span>
-              Find recaps too
-              <small>Listens to each previous episode in full once, so it takes longer</small>
+              {t('settings.library.videoFolders.more.recapsLabel', {
+                defaultValue: 'Find recaps too',
+              })}
+              <small>
+                {t('settings.library.videoFolders.more.recapsHint', {
+                  defaultValue: 'Listens to each previous episode in full once, so it takes longer',
+                })}
+              </small>
             </span>
           </label>
           <label className={s.libCheck}>
             <Switch
-              aria-label="Save skip markers beside the videos"
+              aria-label={t('settings.library.videoFolders.more.markersWriteLabel', {
+                defaultValue: 'Save skip markers beside the videos',
+              })}
               className="video-library-markers-write"
               defaultChecked={options.markers_write ?? Boolean(isNew)}
             />
             <span>
-              Save skip markers beside the videos
+              {t('settings.library.videoFolders.more.markersWriteLabel', {
+                defaultValue: 'Save skip markers beside the videos',
+              })}
               <small>
-                A small .edl file next to each one, so Kodi skips them too. The videos are never
-                changed
+                {t('settings.library.videoFolders.more.markersWriteHint', {
+                  defaultValue:
+                    'A small .edl file next to each one, so Kodi skips them too. The videos are never changed',
+                })}
               </small>
             </span>
           </label>
           {builtin ? null : (
             <label className={s.libCheck}>
               <Switch
-                aria-label="Switched on"
+                aria-label={t('settings.library.videoFolders.more.enabledLabel', {
+                  defaultValue: 'Switched on',
+                })}
                 className="video-library-enabled"
                 defaultChecked={lib.enabled !== false}
               />
-              <span>Switched on</span>
+              <span>
+                {t('settings.library.videoFolders.more.enabledLabel', {
+                  defaultValue: 'Switched on',
+                })}
+              </span>
             </label>
           )}
         </div>
@@ -863,11 +1212,15 @@ function LibraryRow({
         />
         <div className={`video-library-actions ${s.libActions}`}>
           <Btn kind="primary" small data-library-action="save" onClick={() => void act('save')}>
-            {isNew ? 'Add' : 'Save'}
+            {isNew
+              ? t('settings.library.videoFolders.more.add', { defaultValue: 'Add' })
+              : t('common.action.save', { defaultValue: 'Save' })}
           </Btn>
           {!isNew && lib.usable && !lib.is_default && !anime ? (
             <Btn small data-library-action="default" onClick={() => void act('default')}>
-              Make default
+              {t('settings.library.videoFolders.more.makeDefault', {
+                defaultValue: 'Make default',
+              })}
             </Btn>
           ) : null}
           {isNew || !builtin ? (
@@ -877,7 +1230,9 @@ function LibraryRow({
               data-library-action="remove"
               onClick={() => void act('remove')}
             >
-              {isNew ? 'Cancel' : 'Remove'}
+              {isNew
+                ? t('common.action.cancel', { defaultValue: 'Cancel' })
+                : t('settings.library.videoFolders.more.remove', { defaultValue: 'Remove' })}
             </Btn>
           ) : null}
         </div>
@@ -903,6 +1258,7 @@ export function LibraryNaming({
   kind: string;
   naming: { movie_template?: string; episode_template?: string; anime_episode_template?: string };
 }) {
+  const { t } = useTranslation();
   const { form, loads } = useVideoOrganization();
   const [movie, setMovie] = useState(naming.movie_template || '');
   const [episode, setEpisode] = useState(naming.episode_template || '');
@@ -927,8 +1283,17 @@ export function LibraryNaming({
         className={cls}
         value={value}
         onChange={(event) => set(event.target.value)}
-        placeholder="Uses the template in Settings, Naming"
-        title={placeholder ? `In Settings, Naming: ${placeholder}` : undefined}
+        placeholder={t('settings.library.videoFolders.more.namingPlaceholder', {
+          defaultValue: 'Uses the template in Settings, Naming',
+        })}
+        title={
+          placeholder
+            ? t('settings.library.videoFolders.more.namingTitle', {
+                template: placeholder,
+                defaultValue: 'In Settings, Naming: {{template}}',
+              })
+            : undefined
+        }
         aria-label={label}
         maxLength={500}
         spellCheck={false}
@@ -940,12 +1305,20 @@ export function LibraryNaming({
   );
   return (
     <details className={`video-library-naming ${s.libIndexers}`} open={own || undefined}>
-      <summary>Naming: {own ? 'its own' : 'the templates in Settings > Naming'}</summary>
+      <summary>
+        {own
+          ? t('settings.library.videoFolders.more.namingOwn', { defaultValue: 'Naming: its own' })
+          : t('settings.library.videoFolders.more.namingGlobal', {
+              defaultValue: 'Naming: the templates in Settings > Naming',
+            })}
+      </summary>
       <div className={s.libGrid}>
         {kind === 'movie'
           ? field(
               'video-library-naming-movie',
-              'Movie template',
+              t('settings.library.videoFolders.more.movieTemplate', {
+                defaultValue: 'Movie template',
+              }),
               movie,
               setMovie,
               global('movie_template'),
@@ -954,7 +1327,9 @@ export function LibraryNaming({
           : [
               field(
                 'video-library-naming-episode',
-                'Episode template',
+                t('settings.library.videoFolders.more.episodeTemplate', {
+                  defaultValue: 'Episode template',
+                }),
                 episode,
                 setEpisode,
                 global('episode_template'),
@@ -962,7 +1337,9 @@ export function LibraryNaming({
               ),
               field(
                 'video-library-naming-anime',
-                'Anime episode template',
+                t('settings.library.videoFolders.more.animeEpisodeTemplate', {
+                  defaultValue: 'Anime episode template',
+                }),
                 anime,
                 setAnime,
                 global('anime_episode_template') || episode || global('episode_template'),
@@ -981,6 +1358,7 @@ export function LibraryNaming({
 }
 
 function VideoLibraries({ loads }: { loads: number }) {
+  const { t } = useTranslation();
   const [list, setList] = useState<Library[] | null>(null);
   const [genres, setGenres] = useState<string[]>([]);
   const [profiles, setProfiles] = useState<Array<{ id: number; name: string }>>([]);
@@ -1074,7 +1452,7 @@ function VideoLibraries({ loads }: { loads: number }) {
       </datalist>
       <div>
         <Btn small icon="plus" id="video-library-add" onClick={() => setAdding(true)}>
-          Add library
+          {t('settings.library.videoFolders.more.addLibrary', { defaultValue: 'Add library' })}
         </Btn>
       </div>
     </>
@@ -1084,7 +1462,14 @@ function VideoLibraries({ loads }: { loads: number }) {
 // ── your library's folders (the drive map) ──
 
 const DRIVES_URL = '/api/video/libraries/drives';
-const KIND_LABEL: Record<string, string> = { movie: 'Movies', episode: 'TV' };
+const KIND_LABEL: Record<string, string> = {
+  get movie() {
+    return i18nT('settings.library.videoFolders.folders.kindMovies', { defaultValue: 'Movies' });
+  },
+  get episode() {
+    return i18nT('settings.library.videoFolders.folders.kindTv', { defaultValue: 'TV' });
+  },
+};
 
 interface Drive {
   server: string;
@@ -1142,6 +1527,7 @@ export async function queuedCheck<T>(run: () => Promise<T>): Promise<T> {
 }
 
 function DriveMap({ loads }: { loads: number }) {
+  const { t } = useTranslation();
   const [drives, setDrives] = useState<Drive[] | null>(null);
   const [local, setLocal] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<Record<string, DriveStatus>>({});
@@ -1168,11 +1554,22 @@ function DriveMap({ loads }: { loads: number }) {
     if (!value) {
       setStatus((st) => ({
         ...st,
-        [server]: { text: 'Not reached yet: works the way it does today', tone: 'idle' },
+        [server]: {
+          text: t('settings.library.videoFolders.drives.notReachedYet', {
+            defaultValue: 'Not reached yet: works the way it does today',
+          }),
+          tone: 'idle',
+        },
       }));
       return;
     }
-    setStatus((st) => ({ ...st, [server]: { text: 'Checking…', tone: 'busy' } }));
+    setStatus((st) => ({
+      ...st,
+      [server]: {
+        text: t('settings.library.videoFolders.drives.checking', { defaultValue: 'Checking…' }),
+        tone: 'busy',
+      },
+    }));
     try {
       const res = await queuedCheck(async () => {
         if ((localNow.current[server] || '').trim() !== value) return null; // typed on while queued
@@ -1188,13 +1585,27 @@ function DriveMap({ loads }: { loads: number }) {
       setStatus((st) => ({
         ...st,
         [server]: {
-          text: res.message || (res.ok ? 'Reached' : 'Not reached'),
+          text:
+            res.message ||
+            (res.ok
+              ? t('settings.library.videoFolders.drives.reached', { defaultValue: 'Reached' })
+              : t('settings.library.videoFolders.drives.notReached', {
+                  defaultValue: 'Not reached',
+                })),
           tone: res.ok ? 'ok' : 'bad',
         },
       }));
       if (res.ok) fillSiblings(server, value, all);
     } catch {
-      setStatus((st) => ({ ...st, [server]: { text: 'The check failed', tone: 'bad' } }));
+      setStatus((st) => ({
+        ...st,
+        [server]: {
+          text: t('settings.library.videoFolders.drives.checkFailed', {
+            defaultValue: 'The check failed',
+          }),
+          tone: 'bad',
+        },
+      }));
     }
   }
 
@@ -1253,13 +1664,30 @@ function DriveMap({ loads }: { loads: number }) {
       });
       const j = (await r.json()) as { error?: string; map?: unknown[]; folders?: Drive[] };
       if (!r.ok) {
-        toast(j.error || 'Could not save the folders', 'error');
+        toast(
+          j.error ||
+            t('settings.library.videoFolders.error.saveFolders', {
+              defaultValue: 'Could not save the folders',
+            }),
+          'error',
+        );
         return;
       }
-      toast(`Folders saved: ${(j.map || []).length} reached`, 'success');
+      toast(
+        t('settings.library.videoFolders.toast.foldersSaved', {
+          count: (j.map || []).length,
+          defaultValue: 'Folders saved: {{count}} reached',
+        }),
+        'success',
+      );
       render(j.folders || []);
     } catch {
-      toast('Could not save the folders', 'error');
+      toast(
+        t('settings.library.videoFolders.error.saveFolders', {
+          defaultValue: 'Could not save the folders',
+        }),
+        'error',
+      );
     }
   }
 
@@ -1267,13 +1695,24 @@ function DriveMap({ loads }: { loads: number }) {
     <>
       <div id="video-drive-map" className={s.driveMap}>
         {drives === null ? null : !drives.length ? (
-          <p className={s.listEmpty}>No library folders yet: pick your libraries and scan first.</p>
+          <p className={s.listEmpty}>
+            {t('settings.library.videoFolders.drives.empty', {
+              defaultValue: 'No library folders yet: pick your libraries and scan first.',
+            })}
+          </p>
         ) : (
           drives.map((d) => {
             const meta = [
               d.library,
-              KIND_LABEL[d.kind || ''] || 'Drive',
-              d.files ? `${Number(d.files).toLocaleString()} files` : 'no files',
+              KIND_LABEL[d.kind || ''] ||
+                t('settings.library.videoFolders.drives.driveLabel', { defaultValue: 'Drive' }),
+              d.files
+                ? t('settings.library.videoFolders.drives.files', {
+                    count: Number(d.files),
+                    formatted: Number(d.files).toLocaleString(),
+                    defaultValue: '{{formatted}} files',
+                  })
+                : t('settings.library.videoFolders.drives.noFiles', { defaultValue: 'no files' }),
             ]
               .filter(Boolean)
               .join(' · ');
@@ -1283,7 +1722,12 @@ function DriveMap({ loads }: { loads: number }) {
                 <span>{meta}</span>
               </div>
             );
-            if (d.auto)
+            if (d.auto) {
+              const role =
+                d.role ||
+                t('settings.library.videoFolders.drives.alreadyReached', {
+                  defaultValue: 'Already reached',
+                });
               return (
                 <div
                   key={d.server}
@@ -1297,12 +1741,16 @@ function DriveMap({ loads }: { loads: number }) {
                   <div className={s.driveLocal}>
                     <div className={s.driveKnown}>{d.local}</div>
                     <StatusWords tone="idle">
-                      {d.role || 'Already reached'} · not saved yet, so its files aren&apos;t sorted
-                      into libraries until you Save folders
+                      {t('settings.library.videoFolders.drives.autoUnsaved', {
+                        role,
+                        defaultValue:
+                          "{{role}} · not saved yet, so its files aren't sorted into libraries until you Save folders",
+                      })}
                     </StatusWords>
                   </div>
                 </div>
               );
+            }
             // the example is the drive's own path on a share
             const parts = String(d.server).split('/').filter(Boolean);
             const example = `\\\\nas\\${(parts.length > 1 ? parts.slice(1) : parts).join('\\')}`;
@@ -1321,8 +1769,14 @@ function DriveMap({ loads }: { loads: number }) {
                       type="text"
                       className={`${s.input} ${s.inputMono} video-drive-local`}
                       value={local[d.server] || ''}
-                      placeholder={`Where SoulSync reaches it, like ${example}`}
-                      aria-label={`Where SoulSync reaches ${d.server}`}
+                      placeholder={t('settings.library.videoFolders.drives.localPlaceholder', {
+                        example,
+                        defaultValue: 'Where SoulSync reaches it, like {{example}}',
+                      })}
+                      aria-label={t('settings.library.videoFolders.drives.localAria', {
+                        server: d.server,
+                        defaultValue: 'Where SoulSync reaches {{server}}',
+                      })}
                       onChange={(event) => {
                         const v = event.target.value;
                         localNow.current = { ...localNow.current, [d.server]: v };
@@ -1337,10 +1791,21 @@ function DriveMap({ loads }: { loads: number }) {
                   </div>
                   {d.suggest && !(local[d.server] || '').trim() ? (
                     <div className={s.check} data-tone="idle" data-drive-suggest={d.suggest.local}>
-                      Looks like it is at <code>{d.suggest.local}</code>
-                      {d.suggest.message ? ` (${d.suggest.message})` : ''}.{' '}
+                      {t('settings.library.videoFolders.drives.suggestLead', {
+                        defaultValue: 'Looks like it is at',
+                      })}{' '}
+                      <code>{d.suggest.local}</code>
+                      {d.suggest.message
+                        ? t('settings.library.videoFolders.drives.suggestMessage', {
+                            message: d.suggest.message,
+                            defaultValue: ' ({{message}})',
+                          })
+                        : ''}
+                      .{' '}
                       <Btn small onClick={() => takeSuggestion(d)}>
-                        Use this
+                        {t('settings.library.videoFolders.drives.useThis', {
+                          defaultValue: 'Use this',
+                        })}
                       </Btn>
                     </div>
                   ) : null}
@@ -1352,13 +1817,15 @@ function DriveMap({ loads }: { loads: number }) {
       </div>
       <FieldLine wrap>
         <Btn small id="video-drive-map-save" onClick={() => void save()}>
-          Save folders
+          {t('settings.library.videoFolders.drives.saveFolders', { defaultValue: 'Save folders' })}
         </Btn>
         {unsaved ? (
           <span className={s.check} data-tone="idle" data-drive-unsaved={unsaved}>
-            {unsaved === 1
-              ? '1 folder SoulSync found on its own isn’t saved yet.'
-              : `${unsaved} folders SoulSync found on its own aren’t saved yet.`}
+            {t('settings.library.videoFolders.drives.unsaved', {
+              count: unsaved,
+              defaultValue_one: '1 folder SoulSync found on its own isn’t saved yet.',
+              defaultValue_other: '{{count}} folders SoulSync found on its own aren’t saved yet.',
+            })}
           </span>
         ) : null}
       </FieldLine>
@@ -1379,10 +1846,15 @@ export function composeLines(paths: string[]) {
       (p) =>
         `      - /path/on/your/machine/${p.split(/[\\/]/).filter(Boolean).pop() || 'folder'}:${p}`,
     );
-  return lines.length ? `    volumes:\n${lines.join('\n')}` : 'Set a folder above to see its line.';
+  return lines.length
+    ? `    volumes:\n${lines.join('\n')}`
+    : i18nT('settings.library.videoFolders.compose.empty', {
+        defaultValue: 'Set a folder above to see its line.',
+      });
 }
 
 function Compose({ panel }: { panel: { current: HTMLElement | null } }) {
+  const { t } = useTranslation();
   // redrawn with each change to the folders, so the lines read them
   useVideoDownloads();
   const [docker, setDocker] = useState(false);
@@ -1412,22 +1884,44 @@ function Compose({ panel }: { panel: { current: HTMLElement | null } }) {
   return (
     <div data-video-compose="" hidden={!docker}>
       <SectionLabel
-        title="Docker volumes"
-        hint="The compose lines for the folders set here"
+        title={t('settings.library.videoFolders.compose.title', { defaultValue: 'Docker volumes' })}
+        hint={t('settings.library.videoFolders.compose.hint', {
+          defaultValue: 'The compose lines for the folders set here',
+        })}
         action={
           <Btn
             small
             icon="copy"
             id="video-compose-copy"
             onClick={() => {
-              if (!navigator.clipboard) return toast('Select the lines and copy them', 'info');
+              if (!navigator.clipboard)
+                return toast(
+                  t('settings.library.videoFolders.toast.selectLines', {
+                    defaultValue: 'Select the lines and copy them',
+                  }),
+                  'info',
+                );
               navigator.clipboard
                 .writeText(lines)
-                .then(() => toast('Compose lines copied', 'success'))
-                .catch(() => toast('Select the lines and copy them', 'info'));
+                .then(() =>
+                  toast(
+                    t('settings.library.videoFolders.toast.composeCopied', {
+                      defaultValue: 'Compose lines copied',
+                    }),
+                    'success',
+                  ),
+                )
+                .catch(() =>
+                  toast(
+                    t('settings.library.videoFolders.toast.selectLines', {
+                      defaultValue: 'Select the lines and copy them',
+                    }),
+                    'info',
+                  ),
+                );
             }}
           >
-            Copy lines
+            {t('settings.library.videoFolders.compose.copy', { defaultValue: 'Copy lines' })}
           </Btn>
         }
       />
@@ -1436,9 +1930,10 @@ function Compose({ panel }: { panel: { current: HTMLElement | null } }) {
           <Pre id="video-compose-lines">{lines}</Pre>
         </div>
         <p className={s.cardFoot}>
-          In Docker every folder above is a path inside the container. Each needs a line in your
-          compose file mapping a real folder to it, read-write so renames, upgrades and the recycle
-          bin work. Swap the left side for the folder on your machine, then recreate the container.
+          {t('settings.library.videoFolders.compose.note', {
+            defaultValue:
+              'In Docker every folder above is a path inside the container. Each needs a line in your compose file mapping a real folder to it, read-write so renames, upgrades and the recycle bin work. Swap the left side for the folder on your machine, then recreate the container.',
+          })}
         </p>
       </Card>
     </div>
@@ -1453,6 +1948,7 @@ export const IMPORT_FOLDER_URL = '/api/video/import/folder/settings';
 /** loadImportFolder / saveImportFolder: loaded with each load of the
  *  downloads config, saved (both fields, read off the page) when one changes */
 function ImportFolder() {
+  const { t } = useTranslation();
   const { loads } = useVideoDownloads();
   const [path, setPath] = useState('');
   const [auto, setAuto] = useState(false);
@@ -1505,9 +2001,19 @@ function ImportFolder() {
         }),
       });
       if (!r.ok) throw new Error('save');
-      toast('Import folder saved', 'success');
+      toast(
+        t('settings.library.videoFolders.toast.importSaved', {
+          defaultValue: 'Import folder saved',
+        }),
+        'success',
+      );
     } catch {
-      toast('Couldn’t save the import folder', 'error');
+      toast(
+        t('settings.library.videoFolders.error.importSaveFailed', {
+          defaultValue: 'Couldn’t save the import folder',
+        }),
+        'error',
+      );
     }
   }
   const commitPath = useCommit<HTMLInputElement>(() => void save());
@@ -1518,10 +2024,18 @@ function ImportFolder() {
     <>
       <Row
         wide
-        label="Import folder"
+        label={t('settings.library.videoFolders.import.folderLabel', {
+          defaultValue: 'Import folder',
+        })}
         htmlFor="video-import-folder-path"
-        help="Optional. Movie or episode files dropped here show on the Import page with the title SoulSync found."
-        more="They're filed into your libraries with your naming template, exactly like a download. Keep it apart from the download folder."
+        help={t('settings.library.videoFolders.import.folderHelp', {
+          defaultValue:
+            'Optional. Movie or episode files dropped here show on the Import page with the title SoulSync found.',
+        })}
+        more={t('settings.library.videoFolders.import.folderMore', {
+          defaultValue:
+            "They're filed into your libraries with your naming template, exactly like a download. Keep it apart from the download folder.",
+        })}
       >
         <PathField
           id="video-import-folder-path"
@@ -1535,7 +2049,13 @@ function ImportFolder() {
           }}
           onCheck={(answer) => folderChecks.set('video-import-folder-path', answer)}
           inputProps={{
-            ...checkAttrs('video', 'Import folder', 'input'),
+            ...checkAttrs(
+              'video',
+              t('settings.library.videoFolders.import.folderLabel', {
+                defaultValue: 'Import folder',
+              }),
+              'input',
+            ),
             ref: (el: HTMLInputElement | null) => {
               pathEl.current = el;
               commitPath(el);
@@ -1545,9 +2065,13 @@ function ImportFolder() {
       </Row>
       <Row
         sub
-        label="Import sure matches automatically"
+        label={t('settings.library.videoFolders.import.autoLabel', {
+          defaultValue: 'Import sure matches automatically',
+        })}
         htmlFor="video-import-folder-auto"
-        help="A sure match is imported on its own once it has finished copying."
+        help={t('settings.library.videoFolders.import.autoHelp', {
+          defaultValue: 'A sure match is imported on its own once it has finished copying.',
+        })}
       >
         <Switch
           id="video-import-folder-auto"
@@ -1560,9 +2084,14 @@ function ImportFolder() {
         />
       </Row>
       <Row
-        label="Pick up torrents added to the client by hand"
+        label={t('settings.library.videoFolders.import.adoptLabel', {
+          defaultValue: 'Pick up torrents added to the client by hand',
+        })}
         htmlFor="video-adopt-client"
-        help="A torrent you add yourself in SoulSync's video category (or a library's own) shows on Downloads and is imported like one SoulSync grabbed. Only a sure match is taken, and it keeps seeding."
+        help={t('settings.library.videoFolders.import.adoptHelp', {
+          defaultValue:
+            "A torrent you add yourself in SoulSync's video category (or a library's own) shows on Downloads and is imported like one SoulSync grabbed. Only a sure match is taken, and it keeps seeding.",
+        })}
       >
         <Switch
           id="video-adopt-client"
@@ -1576,12 +2105,19 @@ function ImportFolder() {
       </Row>
       {adopt && adoptLeft.length ? (
         <Note>
-          Left for you to import by hand:{' '}
+          {t('settings.library.videoFolders.import.leftForYou', {
+            defaultValue: 'Left for you to import by hand:',
+          })}{' '}
           {adoptLeft
             .slice(0, 5)
             .map((x) => `${x.name} (${x.why})`)
             .join(', ')}
-          {adoptLeft.length > 5 ? ` and ${adoptLeft.length - 5} more` : ''}
+          {adoptLeft.length > 5
+            ? t('settings.library.videoFolders.import.andMore', {
+                count: adoptLeft.length - 5,
+                defaultValue: ' and {{count}} more',
+              })
+            : ''}
         </Note>
       ) : null}
     </>
@@ -1590,21 +2126,27 @@ function ImportFolder() {
 
 /** the video minimum free disk space: a key of the video organization, saved when left */
 function VideoMinFree() {
+  const { t } = useTranslation();
   const { form } = useVideoOrganization();
   const commit = useCommit<HTMLInputElement>(() => void videoOrganization.save());
   return (
     <Row
       field
-      label="Minimum free disk space"
+      label={t('settings.library.videoFolders.folders.minFreeLabel', {
+        defaultValue: 'Minimum free disk space',
+      })}
       htmlFor="vo-min-free"
-      help="New grabs are refused, and the wishlist pauses, when the target drive has less free space than this. 0 turns it off."
+      help={t('settings.library.videoFolders.folders.minFreeHelp', {
+        defaultValue:
+          'New grabs are refused, and the wishlist pauses, when the target drive has less free space than this. 0 turns it off.',
+      })}
     >
       <NumberField
         id="vo-min-free"
         min="0"
         step="1"
         placeholder="0"
-        unit="GB"
+        unit={t('settings.library.videoFolders.folders.minFreeUnit', { defaultValue: 'GB' })}
         ref={commit}
         value={String(form.min_free_disk_gb ?? '')}
         onChange={(event) => videoOrganization.edit({ min_free_disk_gb: event.target.value })}
@@ -1614,16 +2156,21 @@ function VideoMinFree() {
 }
 
 function Retry({ status, onRetry }: { status: string; onRetry: () => void }) {
+  const { t } = useTranslation();
   if (status !== 'loading' && status !== 'failed') return null;
   return (
     <p className={s.loadNote} role="status">
       {status === 'loading' ? (
-        'Loading saved video settings...'
+        t('settings.library.videoFolders.folders.loadingNote', {
+          defaultValue: 'Loading saved video settings...',
+        })
       ) : (
         <>
-          Could not load saved video settings.{' '}
+          {t('settings.library.videoFolders.folders.loadFailed', {
+            defaultValue: 'Could not load saved video settings.',
+          })}{' '}
           <button type="button" className="stg-library-retry" onClick={onRetry}>
-            Retry
+            {t('common.action.retry', { defaultValue: 'Retry' })}
           </button>
         </>
       )}
@@ -1632,6 +2179,7 @@ function Retry({ status, onRetry }: { status: string; onRetry: () => void }) {
 }
 
 export function VideoFolders({ docker }: { docker: boolean | null }) {
+  const { t } = useTranslation();
   const { config, status, loads } = useVideoDownloads();
   // an object ref, not a callback: a fresh callback each render is detached
   // and attached again after the Docker lines' effect runs, which saw null
@@ -1679,34 +2227,61 @@ export function VideoFolders({ docker }: { docker: boolean | null }) {
     >
       <Retry status={status} onRetry={() => void videoDownloads.load()} />
       <SectionLabel
-        title="Where downloads arrive"
-        hint="Files land here first, then are renamed and moved into a library below"
+        title={t('settings.library.videoFolders.folders.arriveTitle', {
+          defaultValue: 'Where downloads arrive',
+        })}
+        hint={t('settings.library.videoFolders.folders.arriveHint', {
+          defaultValue: 'Files land here first, then are renamed and moved into a library below',
+        })}
       />
       <div className={s.guides}>
         <p className={s.guide} data-paths-guide="docker" hidden={docker === false}>
-          <strong>Docker / Unraid detected:</strong> these start on the container paths your compose
-          file maps. Leave them and map your real folders in the container config. Unlock one only
-          if you mapped it somewhere else.
+          <strong>
+            {t('settings.library.videoFolders.folders.dockerDetected', {
+              defaultValue: 'Docker / Unraid detected:',
+            })}
+          </strong>{' '}
+          {t('settings.library.videoFolders.folders.dockerGuide', {
+            defaultValue:
+              'these start on the container paths your compose file maps. Leave them and map your real folders in the container config. Unlock one only if you mapped it somewhere else.',
+          })}
         </p>
         <p className={s.guide} data-paths-guide="native" hidden={docker === true}>
-          <strong>Bare metal / Proxmox LXC / systemd:</strong> there is no container, so unlock each
-          folder and point it at your real one.
+          <strong>
+            {t('settings.library.videoFolders.folders.nativeDetected', {
+              defaultValue: 'Bare metal / Proxmox LXC / systemd:',
+            })}
+          </strong>{' '}
+          {t('settings.library.videoFolders.folders.nativeGuide', {
+            defaultValue:
+              'there is no container, so unlock each folder and point it at your real one.',
+          })}
         </p>
       </div>
       <Card>
         <Row
           wide
-          label="Download folder, shared with Music"
+          label={t('settings.library.videoFolders.folders.downloadLabel', {
+            defaultValue: 'Download folder, shared with Music',
+          })}
           htmlFor="video-download-path"
-          help="Point this at the same folder as your slskd, torrent and usenet clients."
-          more="It is the same setting as the Music side's download folder, so it is locked here too: change it and Music changes with it. Each folder gets a live check under it: whether SoulSync can write there and how much room is left."
+          help={t('settings.library.videoFolders.folders.downloadHelp', {
+            defaultValue:
+              'Point this at the same folder as your slskd, torrent and usenet clients.',
+          })}
+          more={t('settings.library.videoFolders.folders.downloadMore', {
+            defaultValue:
+              "It is the same setting as the Music side's download folder, so it is locked here too: change it and Music changes with it. Each folder gets a live check under it: whether SoulSync can write there and how much room is left.",
+          })}
         >
           <VideoPath
             id="video-download-path"
             field="download_path"
             placeholder="./downloads"
             role="input"
-            label="Download folder"
+            label={t('settings.library.videoFolders.folders.downloadPathLabel', {
+              defaultValue: 'Download folder',
+            })}
           />
         </Row>
         <VideoMinFree />
@@ -1714,61 +2289,139 @@ export function VideoFolders({ docker }: { docker: boolean | null }) {
       </Card>
 
       <SectionLabel
-        title="Libraries"
-        hint="Where finished downloads are filed. Point Plex, Jellyfin or Emby at the same folders"
+        title={t('settings.library.videoFolders.folders.librariesTitle', {
+          defaultValue: 'Libraries',
+        })}
+        hint={t('settings.library.videoFolders.folders.librariesHint', {
+          defaultValue:
+            'Where finished downloads are filed. Point Plex, Jellyfin or Emby at the same folders',
+        })}
       />
       <Card>
         <Row
           wide
-          label="Movies"
+          label={t('settings.library.videoFolders.folders.kindMovies', { defaultValue: 'Movies' })}
           htmlFor="video-movies-path"
-          warn={unset('movies_path') ? 'No movies folder is set yet.' : undefined}
+          warn={
+            unset('movies_path')
+              ? t('settings.library.videoFolders.folders.warnNoMovies', {
+                  defaultValue: 'No movies folder is set yet.',
+                })
+              : undefined
+          }
         >
-          {lib('video-movies-path', 'movies_path', '/media/movies', 'Movies library')}
+          {lib(
+            'video-movies-path',
+            'movies_path',
+            '/media/movies',
+            t('settings.library.videoFolders.folders.moviesLibrary', {
+              defaultValue: 'Movies library',
+            }),
+          )}
         </Row>
         <Row
           wide
-          label="TV shows"
+          label={t('settings.library.videoFolders.folders.tvShows', { defaultValue: 'TV shows' })}
           htmlFor="video-tv-path"
-          warn={unset('tv_path') ? 'No TV folder is set yet.' : undefined}
+          warn={
+            unset('tv_path')
+              ? t('settings.library.videoFolders.folders.warnNoTv', {
+                  defaultValue: 'No TV folder is set yet.',
+                })
+              : undefined
+          }
         >
-          {lib('video-tv-path', 'tv_path', '/media/tv', 'TV library')}
+          {lib(
+            'video-tv-path',
+            'tv_path',
+            '/media/tv',
+            t('settings.library.videoFolders.folders.tvLibrary', {
+              defaultValue: 'TV library',
+            }),
+          )}
         </Row>
         <Row
           wide
-          label="Anime"
+          label={t('settings.library.videoFolders.folders.anime', { defaultValue: 'Anime' })}
           htmlFor="video-anime-path"
-          help="Optional. New anime episodes go here instead of the TV folder. Empty keeps anime with TV."
-          more="Shows in a TV library ticked Anime (Connections), shows set to Anime by hand, and shows not in your library yet that TMDB suggests are anime (an admin can change that on the show's page or when approving)."
+          help={t('settings.library.videoFolders.folders.animeHelp', {
+            defaultValue:
+              'Optional. New anime episodes go here instead of the TV folder. Empty keeps anime with TV.',
+          })}
+          more={t('settings.library.videoFolders.folders.animeMore', {
+            defaultValue:
+              "Shows in a TV library ticked Anime (Connections), shows set to Anime by hand, and shows not in your library yet that TMDB suggests are anime (an admin can change that on the show's page or when approving).",
+          })}
         >
-          {lib('video-anime-path', 'anime_path', '/media/anime', 'Anime library')}
+          {lib(
+            'video-anime-path',
+            'anime_path',
+            '/media/anime',
+            t('settings.library.videoFolders.folders.animeLibrary', {
+              defaultValue: 'Anime library',
+            }),
+          )}
         </Row>
         <Row wide label="YouTube" htmlFor="video-youtube-path">
-          {lib('video-youtube-path', 'youtube_path', '/media/youtube', 'YouTube library')}
+          {lib(
+            'video-youtube-path',
+            'youtube_path',
+            '/media/youtube',
+            t('settings.library.videoFolders.folders.youtubeLibrary', {
+              defaultValue: 'YouTube library',
+            }),
+          )}
         </Row>
       </Card>
 
       <SectionLabel
-        title="4K libraries"
-        hint="Optional. 4K copies in their own folders, like a separate Movies 4K library in Plex"
+        title={t('settings.page.headings.fourKLibraries', { defaultValue: '4K libraries' })}
+        hint={t('settings.library.videoFolders.folders.fourKHint', {
+          defaultValue:
+            'Optional. 4K copies in their own folders, like a separate Movies 4K library in Plex',
+        })}
       />
       <Card>
         {(
           [
             [
               'movies',
-              'Separate 4K movies folder',
+              t('settings.library.videoFolders.folders.fourKMovies', {
+                defaultValue: 'Separate 4K movies folder',
+              }),
               '/media/movies-4k',
-              '4K movies folder',
-              'Movies 4K library',
+              t('settings.library.videoFolders.folders.fourKMoviesAria', {
+                defaultValue: '4K movies folder',
+              }),
+              t('settings.library.videoFolders.folders.fourKMoviesLabel', {
+                defaultValue: 'Movies 4K library',
+              }),
             ],
-            ['tv', 'Separate 4K TV folder', '/media/tv-4k', '4K TV folder', 'TV 4K library'],
+            [
+              'tv',
+              t('settings.library.videoFolders.folders.fourKTv', {
+                defaultValue: 'Separate 4K TV folder',
+              }),
+              '/media/tv-4k',
+              t('settings.library.videoFolders.folders.fourKTvAria', {
+                defaultValue: '4K TV folder',
+              }),
+              t('settings.library.videoFolders.folders.fourKTvLabel', {
+                defaultValue: 'TV 4K library',
+              }),
+            ],
             [
               'anime',
-              'Separate 4K anime folder',
+              t('settings.library.videoFolders.folders.fourKAnime', {
+                defaultValue: 'Separate 4K anime folder',
+              }),
               '/media/anime-4k',
-              '4K anime folder',
-              'Anime 4K library',
+              t('settings.library.videoFolders.folders.fourKAnimeAria', {
+                defaultValue: '4K anime folder',
+              }),
+              t('settings.library.videoFolders.folders.fourKAnimeLabel', {
+                defaultValue: 'Anime 4K library',
+              }),
             ],
           ] as const
         ).map(([kind, words, placeholder, aria, label]) => (
@@ -1778,14 +2431,25 @@ export function VideoFolders({ docker }: { docker: boolean | null }) {
               htmlFor={`video-${kind}-4k-enabled`}
               help={
                 kind === 'movies'
-                  ? 'A title files here when its quality profile saves to the 4K library (Quality). Titles you have stay where they are.'
+                  ? t('settings.library.videoFolders.folders.fourKMoviesHelp', {
+                      defaultValue:
+                        'A title files here when its quality profile saves to the 4K library (Quality). Titles you have stay where they are.',
+                    })
                   : kind === 'tv'
-                    ? 'Anime keeps its own folders when the anime folder is set: Anime 4K below.'
-                    : 'An anime show files here when its quality profile saves to the 4K library.'
+                    ? t('settings.library.videoFolders.folders.fourKTvHelp', {
+                        defaultValue:
+                          'Anime keeps its own folders when the anime folder is set: Anime 4K below.',
+                      })
+                    : t('settings.library.videoFolders.folders.fourKAnimeHelp', {
+                        defaultValue:
+                          'An anime show files here when its quality profile saves to the 4K library.',
+                      })
               }
               warn={
                 kind === 'anime' && unset('anime_path')
-                  ? 'Set the anime folder above first.'
+                  ? t('settings.library.videoFolders.folders.fourKAnimeWarn', {
+                      defaultValue: 'Set the anime folder above first.',
+                    })
                   : undefined
               }
             >
@@ -1817,68 +2481,116 @@ export function VideoFolders({ docker }: { docker: boolean | null }) {
       </Card>
 
       <SectionLabel
-        title="More libraries"
-        hint="Your own movie and TV libraries, each with its own folder (Stand-Up, Documentaries, Kids)"
+        title={t('settings.library.videoFolders.folders.moreLibrariesTitle', {
+          defaultValue: 'More libraries',
+        })}
+        hint={t('settings.library.videoFolders.folders.moreLibrariesHint', {
+          defaultValue:
+            'Your own movie and TV libraries, each with its own folder (Stand-Up, Documentaries, Kids)',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
           <VideoLibraries loads={loads} />
         </div>
         <p className={s.cardFoot}>
-          Where a new title goes: the library you pick when you get it, else Anime for an anime show
-          (Anime 4K if its quality says so), else the 4K one if its quality says so, else the first
-          library whose genres or keywords match, else the default. Titles you already have stay
-          where they are. Each library saves with its own Save.
+          {t('settings.library.videoFolders.folders.moreLibrariesNote', {
+            defaultValue:
+              'Where a new title goes: the library you pick when you get it, else Anime for an anime show (Anime 4K if its quality says so), else the 4K one if its quality says so, else the first library whose genres or keywords match, else the default. Titles you already have stay where they are. Each library saves with its own Save.',
+          })}
         </p>
       </Card>
 
       <SectionLabel
-        title="Your library's folders"
-        hint="Every folder your Plex or Jellyfin libraries read, and where SoulSync reaches it"
+        title={t('settings.page.headings.videoLibraryFolders', {
+          defaultValue: "Your library's folders",
+        })}
+        hint={t('settings.library.videoFolders.folders.driveMapHint', {
+          defaultValue:
+            'Every folder your Plex or Jellyfin libraries read, and where SoulSync reaches it',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
           <DriveMap loads={loads} />
         </div>
         <p className={s.cardFoot}>
-          Ticked folders are already reached. For the rest, type where SoulSync finds that folder
-          and it manages every file in it. Leave one blank to keep things as they are.
+          {t('settings.library.videoFolders.folders.driveMapNote', {
+            defaultValue:
+              'Ticked folders are already reached. For the rest, type where SoulSync finds that folder and it manages every file in it. Leave one blank to keep things as they are.',
+          })}
         </p>
       </Card>
 
       <SectionLabel
-        title="Extra folders"
+        title={t('settings.page.headings.extraFolders', { defaultValue: 'Extra folders' })}
         hint={
           active === 'soulsync'
-            ? 'More movie and TV folders for SoulSync to scan, like a second drive. New downloads never go here.'
-            : "Folders SoulSync should also manage that the libraries it scans from your server don't include. New downloads never go here."
+            ? t('settings.library.videoFolders.folders.extraHintSoulsync', {
+                defaultValue:
+                  'More movie and TV folders for SoulSync to scan, like a second drive. New downloads never go here.',
+              })
+            : t('settings.library.videoFolders.folders.extraHintServer', {
+                defaultValue:
+                  "Folders SoulSync should also manage that the libraries it scans from your server don't include. New downloads never go here.",
+              })
         }
       />
       <Card>
-        <Row stack label="Movie folders">
+        <Row
+          stack
+          label={t('settings.library.videoFolders.folders.movieFolders', {
+            defaultValue: 'Movie folders',
+          })}
+        >
           <ExtraPaths kind="movies" />
         </Row>
-        <Row stack label="TV folders">
+        <Row
+          stack
+          label={t('settings.library.videoFolders.folders.tvFolders', {
+            defaultValue: 'TV folders',
+          })}
+        >
           <ExtraPaths kind="tv" />
         </Row>
       </Card>
 
       <SectionLabel
-        title="Stream folders"
-        hint="Folders of .strm files and links to a streaming mount, beside your library. A title with one shows Stream, and plays from it when its file can't be reached. SoulSync only reads these folders."
+        title={t('settings.library.videoFolders.folders.streamTitle', {
+          defaultValue: 'Stream folders',
+        })}
+        hint={t('settings.library.videoFolders.folders.streamHint', {
+          defaultValue:
+            "Folders of .strm files and links to a streaming mount, beside your library. A title with one shows Stream, and plays from it when its file can't be reached. SoulSync only reads these folders.",
+        })}
       />
       <Card>
-        <Row stack label="Folders">
+        <Row
+          stack
+          label={t('settings.library.videoFolders.folders.foldersLabel', {
+            defaultValue: 'Folders',
+          })}
+        >
           <StreamFolders />
         </Row>
       </Card>
 
       <SectionLabel
-        title="Home videos folders"
-        hint="Clips from your phone or camera, for the player's Home videos. Never looked up or renamed; each folder becomes an album. Read straight off the disk, with or without a media server."
+        title={t('settings.library.videoFolders.folders.homeTitle', {
+          defaultValue: 'Home videos folders',
+        })}
+        hint={t('settings.library.videoFolders.folders.homeHint', {
+          defaultValue:
+            "Clips from your phone or camera, for the player's Home videos. Never looked up or renamed; each folder becomes an album. Read straight off the disk, with or without a media server.",
+        })}
       />
       <Card>
-        <Row stack label="Folders">
+        <Row
+          stack
+          label={t('settings.library.videoFolders.folders.foldersLabel', {
+            defaultValue: 'Folders',
+          })}
+        >
           <ExtraPaths kind="home" />
         </Row>
       </Card>

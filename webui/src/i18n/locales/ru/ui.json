@@ -40,6 +40,7 @@
       "removeItem": "Удалить {{name}}",
       "saved": "Сохранено",
       "showTyped": "Показать введённое",
+      "templateSavesAs": "Сохраняется как",
       "testConnection": "Проверить подключение",
       "testing": "Проверка…",
       "unlock": "Разблокировать",

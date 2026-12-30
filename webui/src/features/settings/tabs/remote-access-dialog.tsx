@@ -2,6 +2,7 @@
 import { type CSSProperties, useEffect, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import {
@@ -24,13 +25,19 @@ export default function RemoteAccessDialog({
   host: Pick<RemoteGameHost, 'id' | 'kind' | 'name' | 'metadata'>;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<HostAccess | null>(null);
   const [error, setError] = useState('');
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState('');
   const pc = modelOf(host) === 'PC';
 
-  const wrong = (e: unknown) => setError(e instanceof Error ? e.message : 'Couldn’t save that.');
+  const wrong = (e: unknown) =>
+    setError(
+      e instanceof Error
+        ? e.message
+        : t('settings.common.remote.dialog.saveFailed', { defaultValue: 'Couldn’t save that.' }),
+    );
   const load = () => fetchHostAccess(host.id).then(setData).catch(wrong);
   useEffect(() => {
     void load();
@@ -66,7 +73,12 @@ export default function RemoteAccessDialog({
 
   return (
     <DialogFrame open onOpenChange={(o) => !o && onClose()}>
-      <DialogHeader title={`${host.name}: who can play`} />
+      <DialogHeader
+        title={t('settings.common.remote.dialog.title', {
+          name: host.name,
+          defaultValue: '{{name}}: who can play',
+        })}
+      />
       <DialogBody>
         <div className={s.dialog}>
           {error ? (
@@ -76,14 +88,22 @@ export default function RemoteAccessDialog({
           ) : null}
           {!data ? (
             error ? null : (
-              <p className={s.hint}>One moment…</p>
+              <p className={s.hint}>
+                {t('settings.common.remote.dialog.loading', { defaultValue: 'One moment…' })}
+              </p>
             )
           ) : (
             <>
               <p className={s.hint}>
-                They get it on the Games page here and in the TV and phone apps. Admins always can.
+                {t('settings.common.remote.dialog.accessHint', {
+                  defaultValue:
+                    'They get it on the Games page here and in the TV and phone apps. Admins always can.',
+                })}
                 {pc
-                  ? ' Whoever plays it has the whole PC: its mouse, its keyboard, everything.'
+                  ? t('settings.common.remote.dialog.accessHintPc', {
+                      defaultValue:
+                        ' Whoever plays it has the whole PC: its mouse, its keyboard, everything.',
+                    })
                   : ''}
               </p>
               <ul className={s.people}>
@@ -103,9 +123,12 @@ export default function RemoteAccessDialog({
                     <span className={s.personName}>{p.name}</span>
                     {p.allowed && data.accounts.length > 1 ? (
                       <label className={s.as}>
-                        plays as
+                        {t('settings.common.remote.dialog.playsAs', { defaultValue: 'plays as' })}
                         <select
-                          aria-label={`${p.name} plays as`}
+                          aria-label={t('settings.common.remote.dialog.playsAsAria', {
+                            name: p.name,
+                            defaultValue: '{{name}} plays as',
+                          })}
                           value={p.account_id}
                           onChange={(e) => change(p, { account_id: e.target.value })}
                         >
@@ -118,13 +141,18 @@ export default function RemoteAccessDialog({
                       </label>
                     ) : null}
                     {p.is_admin ? (
-                      <span className={s.tag}>Admin</span>
+                      <span className={s.tag}>
+                        {t('settings.common.remote.dialog.adminTag', { defaultValue: 'Admin' })}
+                      </span>
                     ) : (
                       <input
                         type="checkbox"
                         role="switch"
                         className={s.switch}
-                        aria-label={`${p.name} can play`}
+                        aria-label={t('settings.common.remote.dialog.canPlayAria', {
+                          name: p.name,
+                          defaultValue: '{{name}} can play',
+                        })}
                         checked={p.allowed}
                         onChange={(e) => change(p, { allowed: e.target.checked })}
                       />
@@ -134,24 +162,35 @@ export default function RemoteAccessDialog({
               </ul>
               {pc ? null : (
                 <section className={s.accounts}>
-                  <h3>PSN accounts</h3>
+                  <h3>
+                    {t('settings.common.remote.dialog.psnAccounts', {
+                      defaultValue: 'PSN accounts',
+                    })}
+                  </h3>
                   <p className={s.hint}>
-                    Pair it once for each person with an account of their own, and they play with
-                    their own games and saves.
+                    {t('settings.common.remote.dialog.psnHint', {
+                      defaultValue:
+                        'Pair it once for each person with an account of their own, and they play with their own games and saves.',
+                    })}
                   </p>
                   <ul className={s.people}>
                     {data.accounts.map((a) => (
                       <li key={a.id}>
                         <input
                           className={s.rename}
-                          aria-label={`Name of ${a.name}`}
+                          aria-label={t('settings.common.remote.dialog.nameOfAria', {
+                            name: a.name,
+                            defaultValue: 'Name of {{name}}',
+                          })}
                           defaultValue={a.name}
                           maxLength={60}
                           onBlur={(e) => rename(a.id, e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                         />
                         {a.id === '' ? (
-                          <span className={s.tag}>First</span>
+                          <span className={s.tag}>
+                            {t('settings.common.remote.dialog.firstTag', { defaultValue: 'First' })}
+                          </span>
                         ) : removing === a.id ? (
                           <span className={s.actions}>
                             <button
@@ -162,22 +201,28 @@ export default function RemoteAccessDialog({
                                 removeHostAccount(host.id, a.id).then(setData).catch(wrong);
                               }}
                             >
-                              Remove it
+                              {t('settings.common.remote.dialog.removeIt', {
+                                defaultValue: 'Remove it',
+                              })}
                             </button>
                             <button type="button" onClick={() => setRemoving('')}>
-                              Keep
+                              {t('settings.common.remote.dialog.keep', { defaultValue: 'Keep' })}
                             </button>
                           </span>
                         ) : (
                           <button type="button" onClick={() => setRemoving(a.id)}>
-                            Remove
+                            {t('settings.common.remote.dialog.remove', { defaultValue: 'Remove' })}
                           </button>
                         )}
                       </li>
                     ))}
                   </ul>
                   {removing ? (
-                    <p className={s.hint}>Whoever plays as it can’t until you pick again.</p>
+                    <p className={s.hint}>
+                      {t('settings.common.remote.dialog.removingHint', {
+                        defaultValue: 'Whoever plays as it can’t until you pick again.',
+                      })}
+                    </p>
                   ) : null}
                   {adding ? (
                     <PairForm
@@ -191,7 +236,9 @@ export default function RemoteAccessDialog({
                     />
                   ) : (
                     <button type="button" onClick={() => setAdding(true)}>
-                      Add another account
+                      {t('settings.common.remote.dialog.addAnother', {
+                        defaultValue: 'Add another account',
+                      })}
                     </button>
                   )}
                 </section>
@@ -202,7 +249,7 @@ export default function RemoteAccessDialog({
       </DialogBody>
       <DialogFooter>
         <button type="button" className={s.done} onClick={onClose}>
-          Done
+          {t('settings.common.remote.dialog.done', { defaultValue: 'Done' })}
         </button>
       </DialogFooter>
     </DialogFrame>

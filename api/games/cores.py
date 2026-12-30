@@ -264,9 +264,11 @@ def register_routes(bp):
     @bp.route("/bios", methods=["GET"])
     @signed_in
     def games_bios_checklist():
+        from core.games import bios_i18n
+
         from . import get_games_library
 
-        return jsonify(get_games_library().bios_checklist())
+        return jsonify(bios_i18n.localize_checklist(get_games_library().bios_checklist()))
 
     @bp.route("/bios/upload", methods=["POST"])
     @admin_only

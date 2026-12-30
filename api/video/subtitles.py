@@ -255,7 +255,9 @@ def register_routes(bp):
         except Exception:  # noqa: BLE001 - status is best-effort
             logger.exception("whisper status failed")
             payload = {"error": "status unavailable"}
-        return jsonify(payload)
+        from core.video.subtitles import whisper_i18n
+
+        return jsonify(whisper_i18n.localize_status(payload))
 
     @bp.route("/subtitles/whisper/download", methods=["POST"])
     def subtitles_whisper_download():

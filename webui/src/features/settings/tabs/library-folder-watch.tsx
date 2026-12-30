@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import {
@@ -56,52 +58,138 @@ const STATUS_URL = '/api/library/folder-watch';
 const DEFAULT_POLL_MINUTES = 15;
 
 const MODE_OPTIONS = [
-  { value: 'auto', label: 'Automatic' },
-  { value: 'live', label: 'Live' },
-  { value: 'polling', label: 'On a timer' },
-  { value: 'off', label: 'Off' },
+  {
+    value: 'auto',
+    get label() {
+      return i18nT('settings.library.folderWatch.modeAuto', { defaultValue: 'Automatic' });
+    },
+  },
+  {
+    value: 'live',
+    get label() {
+      return i18nT('settings.library.folderWatch.modeLive', { defaultValue: 'Live' });
+    },
+  },
+  {
+    value: 'polling',
+    get label() {
+      return i18nT('settings.library.folderWatch.modePolling', { defaultValue: 'On a timer' });
+    },
+  },
+  {
+    value: 'off',
+    get label() {
+      return i18nT('settings.library.folderWatch.modeOff', { defaultValue: 'Off' });
+    },
+  },
 ];
 
 /** "just now", "2 min ago", "3 h ago", "2 days ago" */
 export function ago(at: number | null, now: number = Date.now() / 1000): string {
   if (!at) return '';
   const seconds = Math.max(0, now - at);
-  if (seconds < 60) return 'just now';
+  if (seconds < 60)
+    return i18nT('settings.library.folderWatch.agoNow', { defaultValue: 'just now' });
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 60)
+    return i18nT('settings.library.folderWatch.agoMinutes', {
+      count: minutes,
+      defaultValue: '{{count}} min ago',
+    });
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} h ago`;
-  return `${Math.round(hours / 24)} days ago`;
+  if (hours < 48)
+    return i18nT('settings.library.folderWatch.agoHours', {
+      count: hours,
+      defaultValue: '{{count}} h ago',
+    });
+  return i18nT('settings.library.folderWatch.agoDays', {
+    count: Math.round(hours / 24),
+    defaultValue: '{{count}} days ago',
+  });
 }
 
 function minutesWords(minutes: number | null | undefined) {
   const n = Math.max(1, Math.round(minutes || DEFAULT_POLL_MINUTES));
-  return n === 1 ? 'every minute' : `every ${n} min`;
+  return n === 1
+    ? i18nT('settings.library.folderWatch.everyMinute', { defaultValue: 'every minute' })
+    : i18nT('settings.library.folderWatch.everyMinutes', {
+        count: n,
+        defaultValue: 'every {{count}} min',
+      });
 }
 
 /** the one line under the switch: "Watching 3 folders, last change 2 min ago" */
 export function statusLine(status: WatchStatus | null, enabled: boolean, now?: number): string {
-  if (!enabled) return 'Folder watching is off. New files show up after a library scan.';
-  if (!status) return 'Checking what is watched…';
-  if (!status.running && !status.roots.length) return 'Folder watching starts with the server.';
+  if (!enabled)
+    return i18nT('settings.library.folderWatch.offLine', {
+      defaultValue: 'Folder watching is off. New files show up after a library scan.',
+    });
+  if (!status)
+    return i18nT('settings.library.folderWatch.checking', {
+      defaultValue: 'Checking what is watched…',
+    });
+  if (!status.running && !status.roots.length)
+    return i18nT('settings.library.folderWatch.startsWithServer', {
+      defaultValue: 'Folder watching starts with the server.',
+    });
   const n = status.watching;
-  const head = `Watching ${n} folder${n === 1 ? '' : 's'}`;
+  const head = i18nT('settings.library.folderWatch.watching', {
+    count: n,
+    defaultValue_one: 'Watching {{count}} folder',
+    defaultValue_other: 'Watching {{count}} folders',
+  });
   const last = ago(status.last_change, now);
-  const pending = status.pending ? `, ${status.pending} waiting to settle` : '';
-  return `${head}, ${last ? `last change ${last}` : 'no changes yet'}${pending}.`;
+  const lastWord = last
+    ? i18nT('settings.library.folderWatch.lastChange', {
+        defaultValue: 'last change {{when}}',
+        when: last,
+      })
+    : i18nT('settings.library.folderWatch.noChanges', { defaultValue: 'no changes yet' });
+  const pendingWord = status.pending
+    ? i18nT('settings.library.folderWatch.waitingSettle', {
+        count: status.pending,
+        defaultValue: ', {{count}} waiting to settle',
+      })
+    : '';
+  return i18nT('settings.library.folderWatch.line', {
+    defaultValue: '{{head}}, {{last}}{{pending}}.',
+    head,
+    last: lastWord,
+    pending: pendingWord,
+  });
 }
 
 /** how one folder is watched, in words, and the tone of its dot */
 export function modeWords(root: WatchRoot): { tone: Tone; words: string } {
-  if (root.mode === 'off') return { tone: 'idle', words: 'Off' };
-  if (!root.reachable) return { tone: 'warn', words: 'Not reachable' };
+  if (root.mode === 'off')
+    return {
+      tone: 'idle',
+      words: i18nT('settings.library.folderWatch.modeOff', { defaultValue: 'Off' }),
+    };
+  if (!root.reachable)
+    return {
+      tone: 'warn',
+      words: i18nT('settings.library.folderWatch.notReachable', { defaultValue: 'Not reachable' }),
+    };
   if (root.mode === 'polling')
-    return { tone: 'ok', words: `Checked ${minutesWords(root.poll_minutes)}` };
-  return { tone: 'ok', words: 'Live' };
+    return {
+      tone: 'ok',
+      words: i18nT('settings.library.folderWatch.checkedEvery', {
+        defaultValue: 'Checked {{every}}',
+        every: minutesWords(root.poll_minutes),
+      }),
+    };
+  return {
+    tone: 'ok',
+    words: i18nT('settings.library.folderWatch.modeLive', { defaultValue: 'Live' }),
+  };
 }
 
 function rootDetail(root: WatchRoot) {
-  const kind = root.kind === 'import' ? 'Import folder' : 'Music library';
+  const kind =
+    root.kind === 'import'
+      ? i18nT('settings.library.folderWatch.kindImport', { defaultValue: 'Import folder' })
+      : i18nT('settings.library.folderWatch.kindLibrary', { defaultValue: 'Music library' });
   const bits = [kind, root.reason].filter(Boolean).join(', ');
   return root.note ? `${bits}. ${root.note[0].toUpperCase()}${root.note.slice(1)}.` : bits;
 }
@@ -122,6 +210,7 @@ async function readStatus(refresh = false): Promise<WatchStatus | null> {
 }
 
 export function FolderWatchSection({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const library = settings.library || {};
   const enabled = library.watch_folders === true;
@@ -171,23 +260,42 @@ export function FolderWatchSection({ store }: { store: SettingsStore }) {
   return (
     <>
       <SectionLabel
-        title="Watching for changes"
-        hint="Music you add, retag, move or delete by hand shows up without a scan"
+        title={t('settings.library.folderWatch.title', { defaultValue: 'Watching for changes' })}
+        hint={t('settings.library.folderWatch.hint', {
+          defaultValue: 'Music you add, retag, move or delete by hand shows up without a scan',
+        })}
       />
       <Card>
         <Row
-          label="Watch library folders for changes"
+          label={t('settings.library.folderWatch.watchLabel', {
+            defaultValue: 'Watch library folders for changes',
+          })}
           htmlFor="watch-folders"
-          help="A change in a music library folder rescans just that album, a few seconds after the copy finishes."
+          help={t('settings.library.folderWatch.watchHelp', {
+            defaultValue:
+              'A change in a music library folder rescans just that album, a few seconds after the copy finishes.',
+          })}
           more={
             <>
-              Local disks are watched <strong>live</strong>. Network shares (SMB, NFS, a mapped
-              drive) don&apos;t pass changes on reliably, so those are{' '}
-              <strong>checked on a timer</strong> instead. A file that moved keeps its plays,
-              padlocks and history. Files SoulSync writes itself, half-copied files and temp files
-              are left alone, and a folder that goes missing as a whole is treated as a drive that
-              is away: nothing in it is marked missing. A change in the Import folder starts the
-              auto-import right away.
+              {t('settings.library.folderWatch.watchMoreStart', {
+                defaultValue: 'Local disks are watched ',
+              })}
+              <strong>
+                {t('settings.library.folderWatch.watchMoreLive', { defaultValue: 'live' })}
+              </strong>
+              {t('settings.library.folderWatch.watchMoreMid', {
+                defaultValue:
+                  ". Network shares (SMB, NFS, a mapped drive) don't pass changes on reliably, so those are ",
+              })}
+              <strong>
+                {t('settings.library.folderWatch.watchMoreTimer', {
+                  defaultValue: 'checked on a timer',
+                })}
+              </strong>
+              {t('settings.library.folderWatch.watchMoreTail', {
+                defaultValue:
+                  ' instead. A file that moved keeps its plays, padlocks and history. Files SoulSync writes itself, half-copied files and temp files are left alone, and a folder that goes missing as a whole is treated as a drive that is away: nothing in it is marked missing. A change in the Import folder starts the auto-import right away.',
+              })}
             </>
           }
         >
@@ -204,15 +312,20 @@ export function FolderWatchSection({ store }: { store: SettingsStore }) {
           sub
           field
           off={!enabled}
-          label="Check network shares every"
+          label={t('settings.library.folderWatch.pollLabel', {
+            defaultValue: 'Check network shares every',
+          })}
           htmlFor="watch-poll-minutes"
-          help="How often a folder on a timer is looked through. Only the folders' listings are read each time."
+          help={t('settings.library.folderWatch.pollHelp', {
+            defaultValue:
+              "How often a folder on a timer is looked through. Only the folders' listings are read each time.",
+          })}
         >
           <NumberField
             id="watch-poll-minutes"
             min="1"
             step="1"
-            unit="min"
+            unit={t('settings.library.folderWatch.unitMin', { defaultValue: 'min' })}
             placeholder={String(DEFAULT_POLL_MINUTES)}
             disabled={!enabled}
             value={pollMinutes.value}
@@ -222,11 +335,19 @@ export function FolderWatchSection({ store }: { store: SettingsStore }) {
         <Say id="folder-watch-status" tone={enabled ? 'ok' : undefined}>
           {statusLine(status, enabled, now)}
           {status && !status.live_available && enabled
-            ? ' Live watching needs the watchdog package, so every folder is checked on a timer.'
+            ? t('settings.library.folderWatch.noWatchdog', {
+                defaultValue:
+                  ' Live watching needs the watchdog package, so every folder is checked on a timer.',
+              })
             : null}
         </Say>
         {enabled && roots.length ? (
-          <Items id="folder-watch-roots" aria-label="Watched folders">
+          <Items
+            id="folder-watch-roots"
+            aria-label={t('settings.library.folderWatch.watchedAria', {
+              defaultValue: 'Watched folders',
+            })}
+          >
             {roots.map((root, index) => {
               const { tone, words } = modeWords(root);
               const last = ago(root.last_change, now);
@@ -236,14 +357,22 @@ export function FolderWatchSection({ store }: { store: SettingsStore }) {
                     <span className={itemClass.mono}>{root.path}</span>
                     <span className={itemClass.dim}>
                       {rootDetail(root)}
-                      {last ? ` Last change ${last}.` : ''}
+                      {last
+                        ? t('settings.library.folderWatch.lastChangeLine', {
+                            defaultValue: ' Last change {{when}}.',
+                            when: last,
+                          })
+                        : ''}
                     </span>
                   </div>
                   <div className={itemClass.cells}>
                     <StatusWords tone={tone}>{words}</StatusWords>
                     <Select
                       id={`watch-mode-${index}`}
-                      aria-label={`How to watch ${root.path}`}
+                      aria-label={t('settings.library.folderWatch.howToWatchAria', {
+                        defaultValue: 'How to watch {{path}}',
+                        path: root.path,
+                      })}
                       value={modes[root.path] || root.setting || 'auto'}
                       options={MODE_OPTIONS}
                       onChange={(event) => {

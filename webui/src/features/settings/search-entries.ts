@@ -1876,7 +1876,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'library',
-    anchor: heading("Your library's folders"),
+    anchor: heading("Your library's folders", 'settings.page.headings.videoLibraryFolders'),
     file: 'library-video-folders.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.library.pathsForMoviesAndTvHint', {
@@ -1908,7 +1908,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'library',
-    anchor: heading('4K libraries'),
+    anchor: heading('4K libraries', 'settings.page.headings.fourKLibraries'),
     file: 'library-video-folders.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.library.aSecondCopyIn4kHint', {
@@ -1924,7 +1924,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'library',
-    anchor: heading('Extra folders'),
+    anchor: heading('Extra folders', 'settings.page.headings.extraFolders'),
     file: 'library-video-folders.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.library.moreMovieAndTvFoldersToManageHint', {
@@ -2295,7 +2295,7 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
       });
     },
     tab: 'discovery',
-    anchor: heading('Listening stats'),
+    anchor: heading('Listening stats', 'settings.page.headings.listeningStats'),
     file: 'discovery-tab.tsx',
     get hint() {
       return i18nT('settings.page.searchEntries.discovery.pollYourServerForPlaysHint', {

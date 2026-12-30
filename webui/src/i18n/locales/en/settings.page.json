@@ -11,13 +11,17 @@
         "downloadBehaviour": "Download behaviour",
         "downloadOrder": "Download order",
         "explicitContent": "Explicit content",
+        "extraFolders": "Extra folders",
+        "fourKLibraries": "4K libraries",
+        "listeningStats": "Listening stats",
         "notifications": "Notifications",
         "omdb": "OMDb (Ratings)",
         "openSubtitles": "OpenSubtitles (Subtitles)",
         "qualityProfiles": "Quality profiles",
         "retryLogic": "Retry logic",
         "serverConnections": "Server connections",
-        "trakt": "Trakt (Audience Rating)"
+        "trakt": "Trakt (Audience Rating)",
+        "videoLibraryFolders": "Your library's folders"
       },
       "host": {
         "namingTemplate": "A naming template",

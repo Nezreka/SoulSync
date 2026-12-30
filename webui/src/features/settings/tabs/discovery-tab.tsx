@@ -14,6 +14,8 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import { Card, NumberField, Row, Segmented, Select, Switch, TextField } from '../ui';
@@ -58,7 +60,12 @@ export async function saveLookback(period: unknown): Promise<boolean> {
   } catch (error) {
     console.error('Error saving discovery lookback period:', error);
   }
-  window.showToast?.('Settings saved, but discovery lookback period failed to save', 'warning');
+  window.showToast?.(
+    i18nT('settings.discovery.tab.saveLookbackFailed', {
+      defaultValue: 'Settings saved, but discovery lookback period failed to save',
+    }),
+    'warning',
+  );
   return true;
 }
 
@@ -136,6 +143,7 @@ export function usePool(store: SettingsStore) {
 export type Pool = ReturnType<typeof usePool>;
 
 export function Recommendations({ store, pool }: { store: SettingsStore; pool: Pool }) {
+  const { t } = useTranslation();
   const { state, values } = useDiscovery(store);
   const changed = (section: string, key: string) => useChanged(store, section, key); // eslint-disable-line react-hooks/rules-of-hooks
 
@@ -148,23 +156,40 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
 
   return (
     <>
-      <Card title="How adventurous" hint="How far recommendations stray from what you know">
+      <Card
+        title={t('settings.discovery.tab.adventurousTitle', { defaultValue: 'How adventurous' })}
+        hint={t('settings.discovery.tab.adventurousHint', {
+          defaultValue: 'How far recommendations stray from what you know',
+        })}
+      >
         <Row
           field
-          label="Adventurousness"
+          label={t('settings.discovery.tab.adventurousLabel', { defaultValue: 'Adventurousness' })}
           htmlFor="discover-adventurousness"
           changed={changed('discover', 'adventurousness')}
-          help="Higher pushes globally popular artists down, so more obscure picks surface. Lower keeps recommendations close to what you already know."
+          help={t('settings.discovery.tab.adventurousHelp', {
+            defaultValue:
+              'Higher pushes globally popular artists down, so more obscure picks surface. Lower keeps recommendations close to what you already know.',
+          })}
           more={
             <>
-              It shapes <strong>Based On Your Listening</strong> on the Discover page. This is the
-              default for every profile: anyone who turns the dial on their Discover page keeps
-              their own setting.
+              {t('settings.discovery.tab.adventurousMoreLead', { defaultValue: 'It shapes ' })}
+              <strong>
+                {t('settings.discovery.tab.adventurousMoreStrong', {
+                  defaultValue: 'Based On Your Listening',
+                })}
+              </strong>
+              {t('settings.discovery.tab.adventurousMoreRest', {
+                defaultValue:
+                  ' on the Discover page. This is the default for every profile: anyone who turns the dial on their Discover page keeps their own setting.',
+              })}
             </>
           }
         >
           <span className={s.rangeLine}>
-            <span className={s.rangeEnd}>Safe</span>
+            <span className={s.rangeEnd}>
+              {t('settings.discovery.tab.adventurousMin', { defaultValue: 'Safe' })}
+            </span>
             <input
               type="range"
               id="discover-adventurousness"
@@ -177,7 +202,9 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
                 store.set('discover', 'adventurousness', parseFloat(event.target.value))
               }
             />
-            <span className={s.rangeEnd}>Adventurous</span>
+            <span className={s.rangeEnd}>
+              {t('settings.discovery.tab.adventurousMax', { defaultValue: 'Adventurous' })}
+            </span>
             <b className={s.rangeValue} id="discover-adventurousness-val">
               {values.adventurousness.toFixed(2)}
             </b>
@@ -185,12 +212,22 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
         </Row>
       </Card>
 
-      <Card title="Listening stats" hint="Play history from your media server">
+      <Card
+        title={t('settings.page.headings.listeningStats', { defaultValue: 'Listening stats' })}
+        hint={t('settings.discovery.tab.listeningStatsHint', {
+          defaultValue: 'Play history from your media server',
+        })}
+      >
         <Row
-          label="Collect listening stats from your media server"
+          label={t('settings.discovery.tab.collectStatsLabel', {
+            defaultValue: 'Collect listening stats from your media server',
+          })}
           htmlFor="listening-stats-enabled"
           changed={changed('listening_stats', 'enabled')}
-          help="Reads play history from your active media server (Plex, Jellyfin or Navidrome) and shows it on the Stats page."
+          help={t('settings.discovery.tab.collectStatsHelp', {
+            defaultValue:
+              'Reads play history from your active media server (Plex, Jellyfin or Navidrome) and shows it on the Stats page.',
+          })}
         >
           <Switch
             id="listening-stats-enabled"
@@ -202,20 +239,26 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
           sub
           field
           off={!values.statsEnabled}
-          label="Check for new plays every"
+          label={t('settings.discovery.tab.pollIntervalLabel', {
+            defaultValue: 'Check for new plays every',
+          })}
           htmlFor="listening-stats-interval"
           changed={changed('listening_stats', 'poll_interval')}
           help={
             values.statsEnabled
-              ? 'Between 5 minutes and a day.'
-              : 'Used once listening stats are switched on.'
+              ? t('settings.discovery.tab.pollIntervalHelpOn', {
+                  defaultValue: 'Between 5 minutes and a day.',
+                })
+              : t('settings.discovery.tab.pollIntervalHelpOff', {
+                  defaultValue: 'Used once listening stats are switched on.',
+                })
           }
         >
           <NumberField
             id="listening-stats-interval"
             min="5"
             max="1440"
-            unit="minutes"
+            unit={t('settings.discovery.tab.pollIntervalUnit', { defaultValue: 'minutes' })}
             value={interval.value}
             onChange={(event) => interval.onChange(event.target.value)}
           />
@@ -224,12 +267,20 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
 
       {/* the discovery pool is the music side's own */}
       <div data-music-only="" className={s.stack}>
-        <Card title="Discovery pool" hint="Where new releases for Discover come from">
+        <Card
+          title={t('settings.discovery.tab.poolTitle', { defaultValue: 'Discovery pool' })}
+          hint={t('settings.discovery.tab.poolHint', {
+            defaultValue: 'Where new releases for Discover come from',
+          })}
+        >
           <Row
             field
-            label="Lookback period"
+            label={t('settings.discovery.tab.lookbackLabel', { defaultValue: 'Lookback period' })}
             htmlFor="discovery-lookback-period"
-            help="How far back to scan when an artist is added or the discovery pool refreshes. Once scanned, an artist is only checked for new releases."
+            help={t('settings.discovery.tab.lookbackHelp', {
+              defaultValue:
+                'How far back to scan when an artist is added or the discovery pool refreshes. Once scanned, an artist is only checked for new releases.',
+            })}
           >
             <Select
               id="discovery-lookback-period"
@@ -240,11 +291,17 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
           </Row>
           <Row
             field
-            label="Keep songs for"
+            label={t('settings.discovery.tab.poolKeepLabel', { defaultValue: 'Keep songs for' })}
             htmlFor="discover-pool-keep-days"
             changed={changed('discover', 'pool_keep_days')}
-            help="How long a song stays in the discovery pool after it was found. Shorter keeps the database and its backups smaller."
-            more="Older songs go the next time the pool refreshes. A shorter time leaves the Discover rows fewer songs to pick from. Your own music isn't touched."
+            help={t('settings.discovery.tab.poolKeepHelp', {
+              defaultValue:
+                'How long a song stays in the discovery pool after it was found. Shorter keeps the database and its backups smaller.',
+            })}
+            more={t('settings.discovery.tab.poolKeepMore', {
+              defaultValue:
+                "Older songs go the next time the pool refreshes. A shorter time leaves the Discover rows fewer songs to pick from. Your own music isn't touched.",
+            })}
           >
             <Select
               id="discover-pool-keep-days"
@@ -257,13 +314,18 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
           </Row>
           <Row
             field
-            label="Hemisphere"
-            help="Seasonal playlists on the Discover page follow your seasons."
-            more="The southern hemisphere flips them: December is summer and June is winter. Holidays like Christmas and Halloween stay on their calendar dates."
+            label={t('settings.discovery.tab.hemisphereLabel', { defaultValue: 'Hemisphere' })}
+            help={t('settings.discovery.tab.hemisphereHelp', {
+              defaultValue: 'Seasonal playlists on the Discover page follow your seasons.',
+            })}
+            more={t('settings.discovery.tab.hemisphereMore', {
+              defaultValue:
+                'The southern hemisphere flips them: December is summer and June is winter. Holidays like Christmas and Halloween stay on their calendar dates.',
+            })}
           >
             <Segmented
               id="discovery-hemisphere"
-              label="Hemisphere"
+              label={t('settings.discovery.tab.hemisphereLabel', { defaultValue: 'Hemisphere' })}
               value={pool.hemisphere ?? 'northern'}
               options={HEMISPHERES.map((o) => ({ ...o }))}
               onChange={(value) => pool.pickHemisphere(value)}
@@ -276,7 +338,12 @@ export function Recommendations({ store, pool }: { store: SettingsStore; pool: P
   );
 }
 
-const MONTH_OPTIONS = MONTHS.map((name, i) => ({ value: String(i + 1), label: name }));
+const MONTH_OPTIONS = Array.from({ length: 12 }, (_, i) => ({
+  value: String(i + 1),
+  get label() {
+    return MONTHS[i];
+  },
+}));
 const DAY_OPTIONS = Array.from({ length: 31 }, (_, i) => ({
   value: String(i + 1),
   label: String(i + 1),
@@ -296,12 +363,16 @@ function SeasonDay({
   onChange: (value: string) => void;
   disabled: boolean;
 }) {
+  const { t } = useTranslation();
   const [month, day] = parseDay(value, value);
   return (
     <span className={s.rangeLine}>
       <Select
         id={`${id}-month`}
-        aria-label={`${label} month`}
+        aria-label={t('settings.discovery.tab.seasonMonthAria', {
+          label,
+          defaultValue: '{{label}} month',
+        })}
         value={String(month)}
         options={MONTH_OPTIONS}
         disabled={disabled}
@@ -309,7 +380,10 @@ function SeasonDay({
       />
       <Select
         id={`${id}-day`}
-        aria-label={`${label} day`}
+        aria-label={t('settings.discovery.tab.seasonDayAria', {
+          label,
+          defaultValue: '{{label}} day',
+        })}
         value={String(day)}
         options={DAY_OPTIONS}
         disabled={disabled}
@@ -325,32 +399,47 @@ function SeasonDay({
  * Holiday genre in the files for other apps.
  */
 export function HolidayMusic({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useDiscovery(store);
   const changed = (key: string) => useChanged(store, 'holiday_music', key); // eslint-disable-line react-hooks/rules-of-hooks
   const mode = HOLIDAY_MODES.find((m) => m.value === values.holidayMode);
   const season = values.holidayMode === 'season';
 
   return (
-    <Card title="Holiday music" hint="Christmas songs only when it's the season">
+    <Card
+      title={t('settings.discovery.tab.holidayTitle', { defaultValue: 'Holiday music' })}
+      hint={t('settings.discovery.tab.holidayHint', {
+        defaultValue: "Christmas songs only when it's the season",
+      })}
+    >
       <Row
         field
-        label="Holiday music in mixes"
+        label={t('settings.discovery.tab.holidayModeLabel', {
+          defaultValue: 'Holiday music in mixes',
+        })}
         changed={changed('mode')}
         help={mode?.say ?? ''}
         more={
           <>
-            SoulSync spots holiday music by the album&apos;s genres (Christmas, Holiday, Xmas), by
-            titles like Jingle Bells, Silent Night, Navidad or Hanukkah, and by what you set
-            yourself: an artist, album or track page has a <strong>Holiday music</strong> switch
-            that a rescan or a retag never undoes. The artist&apos;s genres don&apos;t count,
-            because one Christmas record would hide all their songs. This covers daily mixes, genre
-            mixes, discovery playlists, radio, shuffle and the player's music rows.
+            {t('settings.discovery.tab.holidayMoreLead', {
+              defaultValue:
+                "SoulSync spots holiday music by the album's genres (Christmas, Holiday, Xmas), by titles like Jingle Bells, Silent Night, Navidad or Hanukkah, and by what you set yourself: an artist, album or track page has a ",
+            })}
+            <strong>
+              {t('settings.discovery.tab.holidayMoreStrong', { defaultValue: 'Holiday music' })}
+            </strong>
+            {t('settings.discovery.tab.holidayMoreRest', {
+              defaultValue:
+                " switch that a rescan or a retag never undoes. The artist's genres don't count, because one Christmas record would hide all their songs. This covers daily mixes, genre mixes, discovery playlists, radio, shuffle and the player's music rows.",
+            })}
           </>
         }
       >
         <Segmented
           id="holiday-music-mode"
-          label="Holiday music in mixes"
+          label={t('settings.discovery.tab.holidayModeLabel', {
+            defaultValue: 'Holiday music in mixes',
+          })}
           value={values.holidayMode}
           options={HOLIDAY_MODES.map((m) => ({ value: m.value, label: m.label }))}
           onChange={(value) => store.set('holiday_music', 'mode', value)}
@@ -360,17 +449,22 @@ export function HolidayMusic({ store }: { store: SettingsStore }) {
         sub
         field
         off={!season}
-        label="Season starts"
+        label={t('settings.discovery.tab.seasonStartLabel', { defaultValue: 'Season starts' })}
         changed={changed('season_start')}
         help={
           season
-            ? `Holiday songs come back on ${sayDay(values.holidayStart)}.`
-            : 'Used when holiday music is set to In season.'
+            ? t('settings.discovery.tab.seasonStartHelpOn', {
+                day: sayDay(values.holidayStart),
+                defaultValue: 'Holiday songs come back on {{day}}.',
+              })
+            : t('settings.discovery.tab.seasonHelpOff', {
+                defaultValue: 'Used when holiday music is set to In season.',
+              })
         }
       >
         <SeasonDay
           id="holiday-season-start"
-          label="Season starts"
+          label={t('settings.discovery.tab.seasonStartLabel', { defaultValue: 'Season starts' })}
           value={values.holidayStart}
           disabled={!season}
           onChange={(value) => store.set('holiday_music', 'season_start', value)}
@@ -380,28 +474,41 @@ export function HolidayMusic({ store }: { store: SettingsStore }) {
         sub
         field
         off={!season}
-        label="Season ends"
+        label={t('settings.discovery.tab.seasonEndLabel', { defaultValue: 'Season ends' })}
         changed={changed('season_end')}
         help={
           season
-            ? `The last day is ${sayDay(values.holidayEnd)}. A season can run over New Year.`
-            : 'Used when holiday music is set to In season.'
+            ? t('settings.discovery.tab.seasonEndHelpOn', {
+                day: sayDay(values.holidayEnd),
+                defaultValue: 'The last day is {{day}}. A season can run over New Year.',
+              })
+            : t('settings.discovery.tab.seasonHelpOff', {
+                defaultValue: 'Used when holiday music is set to In season.',
+              })
         }
       >
         <SeasonDay
           id="holiday-season-end"
-          label="Season ends"
+          label={t('settings.discovery.tab.seasonEndLabel', { defaultValue: 'Season ends' })}
           value={values.holidayEnd}
           disabled={!season}
           onChange={(value) => store.set('holiday_music', 'season_end', value)}
         />
       </Row>
       <Row
-        label="Write a Holiday genre to your files"
+        label={t('settings.discovery.tab.writeTagLabel', {
+          defaultValue: 'Write a Holiday genre to your files',
+        })}
         htmlFor="holiday-write-tag"
         changed={changed('write_tag')}
-        help="Adds Holiday to the genre tag of holiday music, so Navidrome, AudioMuse and other apps can filter it too."
-        more="Off by default. New downloads get it, and Write Tags or a retag adds it to what you have and keeps it there."
+        help={t('settings.discovery.tab.writeTagHelp', {
+          defaultValue:
+            'Adds Holiday to the genre tag of holiday music, so Navidrome, AudioMuse and other apps can filter it too.',
+        })}
+        more={t('settings.discovery.tab.writeTagMore', {
+          defaultValue:
+            'Off by default. New downloads get it, and Write Tags or a retag adds it to what you have and keeps it there.',
+        })}
       >
         <Switch
           id="holiday-write-tag"
@@ -414,6 +521,7 @@ export function HolidayMusic({ store }: { store: SettingsStore }) {
 }
 
 export function Playlists({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useDiscovery(store);
   const changed = (section: string, key: string) => useChanged(store, section, key); // eslint-disable-line react-hooks/rules-of-hooks
   const mode = SYNC_MODES.find((m) => m.value === values.syncMode);
@@ -421,17 +529,25 @@ export function Playlists({ store }: { store: SettingsStore }) {
 
   return (
     <>
-      <Card title="Server playlist sync" hint="What a sync does to the playlist on your server">
+      <Card
+        title={t('settings.discovery.tab.syncTitle', { defaultValue: 'Server playlist sync' })}
+        hint={t('settings.discovery.tab.syncHint', {
+          defaultValue: 'What a sync does to the playlist on your server',
+        })}
+      >
         <Row
           field
-          label="Sync mode"
+          label={t('settings.discovery.tab.syncModeLabel', { defaultValue: 'Sync mode' })}
           changed={changed('playlist_sync', 'mode')}
           help={mode?.say ?? ''}
-          more="Replace wipes a custom image and description you set on the server. Reconcile adds new tracks and removes ones no longer in the source, so they survive. Append only ever adds."
+          more={t('settings.discovery.tab.syncModeMore', {
+            defaultValue:
+              'Replace wipes a custom image and description you set on the server. Reconcile adds new tracks and removes ones no longer in the source, so they survive. Append only ever adds.',
+          })}
         >
           <Segmented
             id="playlist-sync-mode"
-            label="Sync mode"
+            label={t('settings.discovery.tab.syncModeLabel', { defaultValue: 'Sync mode' })}
             value={values.syncMode}
             options={SYNC_MODES.map((m) => ({ value: m.value, label: m.label }))}
             onChange={(value) => store.set('playlist_sync', 'mode', value)}
@@ -440,15 +556,25 @@ export function Playlists({ store }: { store: SettingsStore }) {
         <Row
           sub
           off={!replace}
-          label={'Keep a "<name> Backup" copy on the server first'}
+          label={t('settings.discovery.tab.backupLabel', {
+            defaultValue: 'Keep a "<name> Backup" copy on the server first',
+          })}
           htmlFor="create-backup"
           changed={changed('playlist_sync', 'create_backup')}
           help={
             replace
-              ? 'Copies the old server playlist before Replace rebuilds it, so anything you added on the server is not lost.'
-              : 'Only Replace uses this: Reconcile and Append edit in place.'
+              ? t('settings.discovery.tab.backupHelpOn', {
+                  defaultValue:
+                    'Copies the old server playlist before Replace rebuilds it, so anything you added on the server is not lost.',
+                })
+              : t('settings.discovery.tab.backupHelpOff', {
+                  defaultValue: 'Only Replace uses this: Reconcile and Append edit in place.',
+                })
           }
-          more="SoulSync already keeps its own copy of the source playlist, so leave this off if you don't edit playlists on the server."
+          more={t('settings.discovery.tab.backupMore', {
+            defaultValue:
+              "SoulSync already keeps its own copy of the source playlist, so leave this off if you don't edit playlists on the server.",
+          })}
         >
           <Switch
             id="create-backup"
@@ -457,11 +583,19 @@ export function Playlists({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Add missing tracks to the wishlist during sync"
+          label={t('settings.discovery.tab.wishlistLabel', {
+            defaultValue: 'Add missing tracks to the wishlist during sync',
+          })}
           htmlFor="playlist-sync-wishlist-missing"
           changed={changed('playlist_sync', 'wishlist_missing_tracks')}
-          help="Tracks a synced playlist has that your library doesn't are added to the wishlist, which queues them for download."
-          more="Off: syncs skip the wishlist step and missing tracks are never added. A playlist's own organize or folder download setting still applies, and the Sync and Sync + download buttons always choose per click."
+          help={t('settings.discovery.tab.wishlistHelp', {
+            defaultValue:
+              "Tracks a synced playlist has that your library doesn't are added to the wishlist, which queues them for download.",
+          })}
+          more={t('settings.discovery.tab.wishlistMore', {
+            defaultValue:
+              "Off: syncs skip the wishlist step and missing tracks are never added. A playlist's own organize or folder download setting still applies, and the Sync and Sync + download buttons always choose per click.",
+          })}
         >
           <Switch
             id="playlist-sync-wishlist-missing"
@@ -473,12 +607,22 @@ export function Playlists({ store }: { store: SettingsStore }) {
         </Row>
       </Card>
 
-      <Card title="M3U files" hint="Playlist files saved beside your music">
+      <Card
+        title={t('settings.discovery.tab.m3uTitle', { defaultValue: 'M3U files' })}
+        hint={t('settings.discovery.tab.m3uHint', {
+          defaultValue: 'Playlist files saved beside your music',
+        })}
+      >
         <Row
-          label="Auto-save M3U file when downloading playlists"
+          label={t('settings.discovery.tab.m3uAutoLabel', {
+            defaultValue: 'Auto-save M3U file when downloading playlists',
+          })}
           htmlFor="m3u-export-enabled"
           changed={changed('m3u_export', 'enabled')}
-          help="Saves an M3U playlist file alongside your music. Albums are skipped: your media server already groups them."
+          help={t('settings.discovery.tab.m3uAutoHelp', {
+            defaultValue:
+              'Saves an M3U playlist file alongside your music. Albums are skipped: your media server already groups them.',
+          })}
         >
           <Switch
             id="m3u-export-enabled"
@@ -487,11 +631,19 @@ export function Playlists({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Keep a whole-library M3U"
+          label={t('settings.discovery.tab.libraryM3uLabel', {
+            defaultValue: 'Keep a whole-library M3U',
+          })}
           htmlFor="library-m3u-enabled"
           changed={changed('m3u_export', 'library_enabled')}
-          help="One soulsync_library.m3u of your whole library, written again after every scan."
-          more="Deep, incremental and full refresh scans all rewrite it, so it stays in step with the database."
+          help={t('settings.discovery.tab.libraryM3uHelp', {
+            defaultValue:
+              'One soulsync_library.m3u of your whole library, written again after every scan.',
+          })}
+          more={t('settings.discovery.tab.libraryM3uMore', {
+            defaultValue:
+              'Deep, incremental and full refresh scans all rewrite it, so it stays in step with the database.',
+          })}
         >
           <Switch
             id="library-m3u-enabled"
@@ -503,13 +655,20 @@ export function Playlists({ store }: { store: SettingsStore }) {
           sub
           wide
           off={!values.libraryM3u}
-          label="Whole-library M3U folder"
+          label={t('settings.discovery.tab.libraryM3uPathLabel', {
+            defaultValue: 'Whole-library M3U folder',
+          })}
           htmlFor="library-m3u-path"
           changed={changed('m3u_export', 'library_path')}
           help={
             values.libraryM3u
-              ? 'Where the whole-library M3U is written. Empty uses the music library folder.'
-              : 'Used once the whole-library M3U is switched on.'
+              ? t('settings.discovery.tab.libraryM3uPathHelpOn', {
+                  defaultValue:
+                    'Where the whole-library M3U is written. Empty uses the music library folder.',
+                })
+              : t('settings.discovery.tab.libraryM3uPathHelpOff', {
+                  defaultValue: 'Used once the whole-library M3U is switched on.',
+                })
           }
         >
           <TextField
@@ -517,7 +676,9 @@ export function Playlists({ store }: { store: SettingsStore }) {
             mono
             id="library-m3u-path"
             icon="folder"
-            placeholder="empty for the music library folder"
+            placeholder={t('settings.discovery.tab.libraryM3uPathPlaceholder', {
+              defaultValue: 'empty for the music library folder',
+            })}
             value={values.libraryM3uPath}
             onChange={(event) => store.set('m3u_export', 'library_path', event.target.value)}
           />

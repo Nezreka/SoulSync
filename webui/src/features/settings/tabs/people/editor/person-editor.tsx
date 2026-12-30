@@ -16,6 +16,7 @@ import { createRoot } from 'react-dom/client';
 
 import { DialogFrame } from '@/components/dialog';
 import { Switch } from '@/components/form/form';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import type { CategoryId, ProfileCard, ProfilePermissions, QualityOptions, Value } from './types';
@@ -73,8 +74,6 @@ type Vanilla = {
 };
 const vanilla = () => window as unknown as Vanilla;
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
 type Loaded = {
   model: Model;
   card: ProfileCard | null;
@@ -87,6 +86,7 @@ export function PersonEditorHost() {
 }
 
 function PersonEditor({ request }: { request: EditorRequest }) {
+  const { t } = useTranslation();
   const { profileId, options } = request;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<{ text: string; refused: boolean } | null>(null);
@@ -128,21 +128,35 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               savedHome: s.savedHome,
             })),
           )
-          .catch((e: unknown) =>
+          .catch((e: unknown) => {
+            const detail =
+              e instanceof Error
+                ? e.message
+                : t('settings.people.editor.sheet.connectionError', {
+                    defaultValue: 'connection error',
+                  });
             setLook((s) => ({
               ...s,
-              error: `Couldn't load what shows for them: ${e instanceof Error ? e.message : 'connection error'}`,
-            })),
-          );
+              error: t('settings.people.editor.sheet.lookLoadError', {
+                error: detail,
+                defaultValue: "Couldn't load what shows for them: {{error}}",
+              }),
+            }));
+          });
       }
     } catch (e) {
       const refused = e instanceof EditorApiError && (e.status === 401 || e.status === 403);
       setError({
-        text: e instanceof Error ? e.message : "Couldn't load this profile.",
+        text:
+          e instanceof Error
+            ? e.message
+            : t('settings.people.editor.sheet.loadProfileError', {
+                defaultValue: "Couldn't load this profile.",
+              }),
         refused,
       });
     }
-  }, [profileId]);
+  }, [profileId, t]);
 
   useEffect(() => {
     void loadAll();
@@ -184,13 +198,25 @@ function PersonEditor({ request }: { request: EditorRequest }) {
             const row = model.rowsById.get(id);
             const n = changeCount(next);
             say(
-              `${row?.label ?? id}: ${row ? valueWords(model, row, value) : str(value)}. ${plural(n, 'change')} from ${templateName(model, next.templateId)}.`,
+              t('settings.people.editor.sheet.announceChange', {
+                count: n,
+                label: row?.label ?? id,
+                value: row ? valueWords(model, row, value) : str(value),
+                template: templateName(model, next.templateId),
+                defaultValue_one: '{{label}}: {{value}}. {{count}} change from {{template}}.',
+                defaultValue_other: '{{label}}: {{value}}. {{count}} changes from {{template}}.',
+              }),
             );
           },
           reset: (ids: string[]) => {
             setDraft(resetRows(draft, ids));
             setStatus(null);
-            say(`Back to ${tplName}.`);
+            say(
+              t('settings.people.editor.sheet.announceBackTo', {
+                template: tplName,
+                defaultValue: 'Back to {{template}}.',
+              }),
+            );
           },
           onOpenPolicy: options.onOpenPolicy
             ? () => {
@@ -236,7 +262,13 @@ function PersonEditor({ request }: { request: EditorRequest }) {
       }
     } catch (e) {
       setSaving(false);
-      setStatus({ ok: false, text: e instanceof Error ? e.message : "That didn't save." });
+      setStatus({
+        ok: false,
+        text:
+          e instanceof Error
+            ? e.message
+            : t('settings.people.editor.sheet.saveFailed', { defaultValue: "That didn't save." }),
+      });
       return;
     }
     let nextLook = look;
@@ -247,7 +279,16 @@ function PersonEditor({ request }: { request: EditorRequest }) {
           const payload = await saveFeatures(profileId, fb);
           nextLook = { ...lookFrom(payload, look.home), savedHome: look.savedHome };
         } catch (e) {
-          failed.push(`what shows didn't save: ${e instanceof Error ? e.message : 'error'}`);
+          const detail =
+            e instanceof Error
+              ? e.message
+              : t('settings.people.editor.sheet.errorGeneric', { defaultValue: 'error' });
+          failed.push(
+            t('settings.people.editor.sheet.featuresSaveError', {
+              error: detail,
+              defaultValue: "what shows didn't save: {{error}}",
+            }),
+          );
         }
       }
     }
@@ -256,7 +297,16 @@ function PersonEditor({ request }: { request: EditorRequest }) {
         await saveProfile(profileId, { home_page: look.home || null });
         nextLook = { ...nextLook, savedHome: look.home, home: look.home };
       } catch (e) {
-        failed.push(`the home page didn't save: ${e instanceof Error ? e.message : 'error'}`);
+        const detail =
+          e instanceof Error
+            ? e.message
+            : t('settings.people.editor.sheet.errorGeneric', { defaultValue: 'error' });
+        failed.push(
+          t('settings.people.editor.sheet.homePageSaveError', {
+            error: detail,
+            defaultValue: "the home page didn't save: {{error}}",
+          }),
+        );
       }
     }
     const nextModel = buildModel(model.catalogue, model.templates, fresh, model.quality);
@@ -264,28 +314,66 @@ function PersonEditor({ request }: { request: EditorRequest }) {
     setDraft(initialDraft(fresh));
     setLook(nextLook);
     setSaving(false);
-    const said = changes.length
-      ? `Saved. ${changes
-          .slice(0, 3)
-          .map((c) => {
-            const row = model.rowsById.get(c.id);
-            return row
-              ? `${row.label}: ${valueWords(model, row, c.before)} to ${valueWords(model, row, c.after)}`
-              : c.id;
+    const changeList = changes
+      .slice(0, 3)
+      .map((c) => {
+        const row = model.rowsById.get(c.id);
+        return row
+          ? t('settings.people.editor.sheet.changeLine', {
+              label: row.label,
+              before: valueWords(model, row, c.before),
+              after: valueWords(model, row, c.after),
+              defaultValue: '{{label}}: {{before}} to {{after}}',
+            })
+          : c.id;
+      })
+      .join('; ');
+    const andMore =
+      changes.length > 3
+        ? t('settings.people.editor.sheet.andMore', {
+            count: changes.length - 3,
+            defaultValue: '; and {{count}} more',
           })
-          .join('; ')}${changes.length > 3 ? `; and ${changes.length - 3} more` : ''}.`
+        : '';
+    const said = changes.length
+      ? t('settings.people.editor.sheet.savedChanges', {
+          list: changeList,
+          more: andMore,
+          defaultValue: 'Saved. {{list}}{{more}}.',
+        })
       : adminChanged
         ? draft.isAdmin
-          ? `Saved. ${name} is an admin now.`
-          : `Saved. ${name} follows ${templateName(nextModel, initialDraft(fresh).templateId)} now.`
-        : `Saved. What ${name} can do didn't change.`;
+          ? t('settings.people.editor.sheet.savedAdmin', {
+              name,
+              defaultValue: 'Saved. {{name}} is an admin now.',
+            })
+          : t('settings.people.editor.sheet.savedFollows', {
+              name,
+              template: templateName(nextModel, initialDraft(fresh).templateId),
+              defaultValue: 'Saved. {{name}} follows {{template}} now.',
+            })
+        : t('settings.people.editor.sheet.savedNoChange', {
+            name,
+            defaultValue: "Saved. What {{name}} can do didn't change.",
+          });
     setStatus({
       ok: !failed.length,
-      text: failed.length ? `${said} But ${failed.join('; ')}.` : said,
+      text: failed.length
+        ? t('settings.people.editor.sheet.savedButProblems', {
+            said,
+            failed: failed.join('; '),
+            defaultValue: '{{said}} But {{failed}}.',
+          })
+        : said,
     });
     say(said);
     window.showToast?.(
-      failed.length ? `Saved ${name}, with a problem` : `Saved ${name}`,
+      failed.length
+        ? t('settings.people.editor.sheet.toastSavedProblem', {
+            name,
+            defaultValue: 'Saved {{name}}, with a problem',
+          })
+        : t('settings.people.editor.sheet.toastSaved', { name, defaultValue: 'Saved {{name}}' }),
       failed.length ? 'warning' : 'success',
     );
     options.onSaved?.(fresh);
@@ -304,7 +392,13 @@ function PersonEditor({ request }: { request: EditorRequest }) {
       <DialogFrame
         open
         onOpenChange={() => closePersonEditor()}
-        aria-label={error ? 'Permissions' : 'Loading permissions'}
+        aria-label={
+          error
+            ? t('settings.people.editor.sheet.permissions', { defaultValue: 'Permissions' })
+            : t('settings.people.editor.sheet.loadingPermissions', {
+                defaultValue: 'Loading permissions',
+              })
+        }
         viewportClassName={styles.viewport}
         className={styles.sheet}
       >
@@ -313,16 +407,24 @@ function PersonEditor({ request }: { request: EditorRequest }) {
             <Icon name={error?.refused ? 'lock' : error ? 'warn' : 'general'} />
           </span>
           <Dialog.Title className={styles.calmTitle}>
-            {error ? (error.refused ? 'Admins only' : "Couldn't open it") : 'Loading…'}
+            {error
+              ? error.refused
+                ? t('settings.people.editor.sheet.adminsOnly', { defaultValue: 'Admins only' })
+                : t('settings.people.editor.sheet.couldntOpen', {
+                    defaultValue: "Couldn't open it",
+                  })
+              : t('settings.people.editor.sheet.loading', { defaultValue: 'Loading…' })}
           </Dialog.Title>
           {error ? <p>{error.text}</p> : null}
           <div className={styles.calmActions}>
             {error && !error.refused ? (
               <button type="button" className={styles.btnSecondary} onClick={() => void loadAll()}>
-                Try again
+                {t('settings.people.editor.sheet.tryAgain', { defaultValue: 'Try again' })}
               </button>
             ) : null}
-            <Dialog.Close className={styles.btnSecondary}>Close</Dialog.Close>
+            <Dialog.Close className={styles.btnSecondary}>
+              {t('common.action.close', { defaultValue: 'Close' })}
+            </Dialog.Close>
           </div>
         </div>
       </DialogFrame>
@@ -343,7 +445,11 @@ function PersonEditor({ request }: { request: EditorRequest }) {
   const isOwner = profileId === 1;
   const isSelf = viewer?.profileId === profileId;
   const summary = buildSummary(model, resolved.effective, isAdmin);
-  const role = isOwner ? 'Owner' : isAdmin ? 'Admin' : 'Member';
+  const role = isOwner
+    ? t('settings.people.editor.sheet.roleOwner', { defaultValue: 'Owner' })
+    : isAdmin
+      ? t('settings.people.editor.sheet.admin', { defaultValue: 'Admin' })
+      : t('settings.people.editor.sheet.roleMember', { defaultValue: 'Member' });
   const signIn = signInWords(card);
 
   const switchTo = (tid: number) => {
@@ -351,8 +457,20 @@ function PersonEditor({ request }: { request: EditorRequest }) {
     setDraft(next);
     setStatus(null);
     const kept = changeCount(next);
+    const tpl = templateName(model, tid);
     say(
-      `Follows ${templateName(model, tid)}. ${kept ? `${plural(kept, 'change')} of ${name}'s own kept.` : 'No changes of their own.'}`,
+      kept
+        ? t('settings.people.editor.sheet.followsKept', {
+            count: kept,
+            template: tpl,
+            name,
+            defaultValue_one: "Follows {{template}}. {{count}} change of {{name}}'s own kept.",
+            defaultValue_other: "Follows {{template}}. {{count}} changes of {{name}}'s own kept.",
+          })
+        : t('settings.people.editor.sheet.followsNoOwn', {
+            template: tpl,
+            defaultValue: 'Follows {{template}}. No changes of their own.',
+          }),
     );
   };
 
@@ -360,7 +478,12 @@ function PersonEditor({ request }: { request: EditorRequest }) {
     setStatus(null);
     if (on) {
       setDraft({ ...draft, isAdmin: true });
-      say(`${name} would be an admin: everything, including settings and people.`);
+      say(
+        t('settings.people.editor.sheet.announceAdmin', {
+          name,
+          defaultValue: '{{name}} would be an admin: everything, including settings and people.',
+        }),
+      );
       return;
     }
     let next: Draft = { ...draft, isAdmin: false };
@@ -369,7 +492,13 @@ function PersonEditor({ request }: { request: EditorRequest }) {
       next = { ...next, templateId: tid, overrides: {} };
     }
     setDraft(next);
-    say(`${name} would be a member following ${templateName(model, next.templateId)}.`);
+    say(
+      t('settings.people.editor.sheet.announceMember', {
+        name,
+        template: templateName(model, next.templateId),
+        defaultValue: '{{name}} would be a member following {{template}}.',
+      }),
+    );
   };
 
   const onRailKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -405,7 +534,10 @@ function PersonEditor({ request }: { request: EditorRequest }) {
     <DialogFrame
       open
       onOpenChange={onOpenChange}
-      aria-label={`Edit ${name}`}
+      aria-label={t('settings.people.editor.sheet.editAria', {
+        name,
+        defaultValue: 'Edit {{name}}',
+      })}
       viewportClassName={styles.viewport}
       className={styles.sheet}
     >
@@ -417,7 +549,9 @@ function PersonEditor({ request }: { request: EditorRequest }) {
             <div className={styles.meta}>
               <span>
                 {role}
-                {!isAdmin && resolved.effective['requests.moderate'] ? ' · Moderator' : ''}
+                {!isAdmin && resolved.effective['requests.moderate']
+                  ? t('settings.people.editor.sheet.moderator', { defaultValue: ' · Moderator' })
+                  : ''}
               </span>
               <span aria-hidden="true">·</span>
               <span>{signIn}</span>
@@ -425,13 +559,27 @@ function PersonEditor({ request }: { request: EditorRequest }) {
                 <>
                   <span aria-hidden="true">·</span>
                   {legacy ? (
-                    <span className={styles.metaWarn}>On their own settings</span>
+                    <span className={styles.metaWarn}>
+                      {t('settings.people.editor.sheet.onOwnSettings', {
+                        defaultValue: 'On their own settings',
+                      })}
+                    </span>
                   ) : n ? (
                     <span className={styles.metaOn} data-testid="change-count">
-                      {plural(n, 'change')} from {tplName}
+                      {t('settings.people.editor.sheet.changeCount', {
+                        count: n,
+                        template: tplName,
+                        defaultValue_one: '{{count}} change from {{template}}',
+                        defaultValue_other: '{{count}} changes from {{template}}',
+                      })}
                     </span>
                   ) : (
-                    <span data-testid="change-count">Follows {tplName} exactly</span>
+                    <span data-testid="change-count">
+                      {t('settings.people.editor.sheet.followsExactly', {
+                        template: tplName,
+                        defaultValue: 'Follows {{template}} exactly',
+                      })}
+                    </span>
                   )}
                 </>
               )}
@@ -441,7 +589,7 @@ function PersonEditor({ request }: { request: EditorRequest }) {
         {isAdmin ? null : (
           <div className={styles.tpl}>
             <label className={styles.tplLabel} htmlFor={`follows-${profileId}`}>
-              Follows
+              {t('settings.people.editor.sheet.followsLabel', { defaultValue: 'Follows' })}
             </label>
             <select
               id={`follows-${profileId}`}
@@ -449,10 +597,16 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               value={draft.templateId == null ? '' : String(draft.templateId)}
               onChange={(e) => e.target.value && switchTo(Number(e.target.value))}
             >
-              {draft.templateId == null ? <option value="">Their own settings</option> : null}
-              {model.templates.map((t) => (
-                <option key={t.id} value={t.id} disabled={!t.readable}>
-                  {t.name}
+              {draft.templateId == null ? (
+                <option value="">
+                  {t('settings.people.editor.sheet.ownSettingsOption', {
+                    defaultValue: 'Their own settings',
+                  })}
+                </option>
+              ) : null}
+              {model.templates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id} disabled={!tpl.readable}>
+                  {tpl.name}
                 </option>
               ))}
             </select>
@@ -465,11 +619,21 @@ function PersonEditor({ request }: { request: EditorRequest }) {
                 onClick={() => {
                   setDraft(resetAll(draft));
                   setStatus(null);
-                  say(`Every change for ${name} goes back to ${tplName} when you save.`);
+                  say(
+                    t('settings.people.editor.sheet.announceEveryChange', {
+                      name,
+                      template: tplName,
+                      defaultValue:
+                        'Every change for {{name}} goes back to {{template}} when you save.',
+                    }),
+                  );
                 }}
               >
                 <Icon name="undo" />
-                Back to {tplName}
+                {t('settings.people.editor.sheet.backTo', {
+                  template: tplName,
+                  defaultValue: 'Back to {{template}}',
+                })}
               </button>
             )}
           </div>
@@ -477,7 +641,7 @@ function PersonEditor({ request }: { request: EditorRequest }) {
         <button
           type="button"
           className={styles.close}
-          aria-label="Close"
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
           onClick={() => requestClose()}
         >
           <Icon name="close" />
@@ -485,12 +649,19 @@ function PersonEditor({ request }: { request: EditorRequest }) {
       </header>
 
       <div className={styles.body} data-admin={isAdmin || undefined}>
-        <nav className={styles.railWrap} aria-label="Categories">
+        <nav
+          className={styles.railWrap}
+          aria-label={t('settings.people.editor.sheet.categoriesAria', {
+            defaultValue: 'Categories',
+          })}
+        >
           <div
             className={styles.rail}
             role="tablist"
             aria-orientation="vertical"
-            aria-label="Categories"
+            aria-label={t('settings.people.editor.sheet.categoriesAria', {
+              defaultValue: 'Categories',
+            })}
             ref={railRef}
             onKeyDown={onRailKey}
           >
@@ -512,7 +683,11 @@ function PersonEditor({ request }: { request: EditorRequest }) {
                   <span className={styles.railLabel}>{c.label}</span>
                   {dots.has(c.id) ? (
                     <span className={styles.dot} data-dot={c.id}>
-                      <span className={styles.srOnly}>, has changes</span>
+                      <span className={styles.srOnly}>
+                        {t('settings.people.editor.sheet.hasChanges', {
+                          defaultValue: ', has changes',
+                        })}
+                      </span>
                     </span>
                   ) : null}
                 </button>
@@ -520,7 +695,12 @@ function PersonEditor({ request }: { request: EditorRequest }) {
             ))}
           </div>
           {isAdmin ? null : (
-            <p className={styles.railNote}>A green dot means {name} has their own setting there.</p>
+            <p className={styles.railNote}>
+              {t('settings.people.editor.sheet.greenDotNote', {
+                name,
+                defaultValue: 'A green dot means {{name}} has their own setting there.',
+              })}
+            </p>
           )}
         </nav>
 
@@ -536,10 +716,19 @@ function PersonEditor({ request }: { request: EditorRequest }) {
             <div className={styles.warnNote} role="note">
               <Icon name="warn" />
               <span>
-                <b>Needs a look.</b> {name} runs on their own settings from before templates
-                {model.saved.needs_look.length ? ` (${model.saved.needs_look.join('; ')})` : ''}.
-                Pick who they follow above and their settings come along as changes. Saving as is
-                moves them onto the closest template.
+                <b>
+                  {t('settings.people.editor.sheet.needsLookTitle', {
+                    defaultValue: 'Needs a look.',
+                  })}
+                </b>{' '}
+                {t('settings.people.editor.sheet.needsLookBody', {
+                  name,
+                  list: model.saved.needs_look.length
+                    ? ` (${model.saved.needs_look.join('; ')})`
+                    : '',
+                  defaultValue:
+                    '{{name}} runs on their own settings from before templates{{list}}. Pick who they follow above and their settings come along as changes. Saving as is moves them onto the closest template.',
+                })}
               </span>
             </div>
           ) : null}
@@ -548,8 +737,18 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               <h2 className={styles.paneTitle}>{cat.label}</h2>
               <p className={styles.paneSub}>
                 {current === 'look'
-                  ? `Only what shows. Nothing here lets ${name} do more or less.`
-                  : `${cat.help}${isAdmin || legacy || current === 'admin' ? '' : ` Anything not marked comes from ${tplName}.`}`}
+                  ? t('settings.people.editor.sheet.lookOnly', {
+                      name,
+                      defaultValue: 'Only what shows. Nothing here lets {{name}} do more or less.',
+                    })
+                  : `${cat.help}${
+                      isAdmin || legacy || current === 'admin'
+                        ? ''
+                        : t('settings.people.editor.sheet.notMarkedFrom', {
+                            template: tplName,
+                            defaultValue: ' Anything not marked comes from {{template}}.',
+                          })
+                    }`}
               </p>
             </div>
             {catChanged && current !== 'look' ? (
@@ -559,11 +758,20 @@ function PersonEditor({ request }: { request: EditorRequest }) {
                 onClick={() => {
                   setDraft(resetCategory(model, draft, current));
                   setStatus(null);
-                  say(`${cat.label} back to ${tplName}.`);
+                  say(
+                    t('settings.people.editor.sheet.announceCategoryBack', {
+                      category: cat.label,
+                      template: tplName,
+                      defaultValue: '{{category}} back to {{template}}.',
+                    }),
+                  );
                 }}
               >
                 <Icon name="undo" />
-                Reset {cat.label}
+                {t('settings.people.editor.sheet.resetCategory', {
+                  category: cat.label,
+                  defaultValue: 'Reset {{category}}',
+                })}
               </button>
             ) : null}
           </div>
@@ -576,8 +784,12 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               adminLocked={isOwner || isSelf}
               adminLockReason={
                 isOwner
-                  ? 'The main admin profile stays an admin.'
-                  : "You can't change your own admin switch."
+                  ? t('settings.people.editor.sheet.adminLockOwner', {
+                      defaultValue: 'The main admin profile stays an admin.',
+                    })
+                  : t('settings.people.editor.sheet.adminLockSelf', {
+                      defaultValue: "You can't change your own admin switch.",
+                    })
               }
               setAdmin={setAdmin}
               canTurnOff={!isOwner && !isSelf}
@@ -600,8 +812,19 @@ function PersonEditor({ request }: { request: EditorRequest }) {
           )}
         </div>
 
-        <aside className={styles.summary} aria-label={`What ${name} can do`}>
-          <h3 className={styles.sumT}>What {name} can do</h3>
+        <aside
+          className={styles.summary}
+          aria-label={t('settings.people.editor.sheet.whatCanDo', {
+            name,
+            defaultValue: 'What {{name}} can do',
+          })}
+        >
+          <h3 className={styles.sumT}>
+            {t('settings.people.editor.sheet.whatCanDo', {
+              name,
+              defaultValue: 'What {{name}} can do',
+            })}
+          </h3>
           <p className={styles.sumLine} data-testid="summary-sentence">
             {summary.sentence.map((b, i) =>
               b.strong ? <em key={i}>{b.text}</em> : <span key={i}>{b.text}</span>,
@@ -627,7 +850,8 @@ function PersonEditor({ request }: { request: EditorRequest }) {
           ))}
           {summary.never.length ? (
             <div className={styles.cant} data-testid="summary-never">
-              <b>Never:</b> {summary.never.join(', ')}.
+              <b>{t('settings.people.editor.sheet.never', { defaultValue: 'Never:' })}</b>{' '}
+              {summary.never.join(', ')}.
             </div>
           ) : null}
         </aside>
@@ -637,11 +861,15 @@ function PersonEditor({ request }: { request: EditorRequest }) {
         {leaving ? (
           <>
             <span className={styles.footText} role="alert">
-              Leave without saving {plural(unsaved, 'change')}?
+              {t('settings.people.editor.sheet.leaveWithoutSaving', {
+                count: unsaved,
+                defaultValue_one: 'Leave without saving {{count}} change?',
+                defaultValue_other: 'Leave without saving {{count}} changes?',
+              })}
             </span>
             <span className={styles.spacer} />
             <button type="button" className={styles.btnSecondary} onClick={() => setLeaving(null)}>
-              Keep editing
+              {t('settings.people.editor.sheet.keepEditing', { defaultValue: 'Keep editing' })}
             </button>
             <button
               type="button"
@@ -652,7 +880,7 @@ function PersonEditor({ request }: { request: EditorRequest }) {
                 finish(after);
               }}
             >
-              Discard
+              {t('settings.people.editor.sheet.discard', { defaultValue: 'Discard' })}
             </button>
           </>
         ) : (
@@ -663,16 +891,29 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               data-idle={!saving && !status && !unsaved ? true : undefined}
             >
               {saving
-                ? 'Saving…'
+                ? t('settings.people.editor.sheet.saving', { defaultValue: 'Saving…' })
                 : status
                   ? status.text
                   : unsaved
-                    ? `${plural(unsaved, 'unsaved change')}. Saved changes reach ${name} right away.`
-                    : `Saved changes reach ${name} right away. Pages they can't use refuse them, not just hide.`}
+                    ? t('settings.people.editor.sheet.unsavedStatus', {
+                        count: unsaved,
+                        name,
+                        defaultValue_one:
+                          '{{count}} unsaved change. Saved changes reach {{name}} right away.',
+                        defaultValue_other:
+                          '{{count}} unsaved changes. Saved changes reach {{name}} right away.',
+                      })
+                    : t('settings.people.editor.sheet.idleStatus', {
+                        name,
+                        defaultValue:
+                          "Saved changes reach {{name}} right away. Pages they can't use refuse them, not just hide.",
+                      })}
             </span>
             <span className={styles.spacer} />
             <button type="button" className={styles.btnSecondary} onClick={() => requestClose()}>
-              {unsaved ? 'Cancel' : 'Done'}
+              {unsaved
+                ? t('common.action.cancel', { defaultValue: 'Cancel' })
+                : t('settings.people.editor.sheet.done', { defaultValue: 'Done' })}
             </button>
             <button
               type="button"
@@ -680,7 +921,7 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               disabled={!unsaved || saving}
               onClick={() => void save()}
             >
-              Save
+              {t('common.action.save', { defaultValue: 'Save' })}
             </button>
           </>
         )}
@@ -719,6 +960,7 @@ function Avatar({ card, name }: { card: ProfileCard | null; name: string }) {
 /* ── panes ─────────────────────────────────────────────────────────────── */
 
 function CategoryPane({ ctx, cat }: { ctx: EditorCtx; cat: CategoryId }) {
+  const { t } = useTranslation();
   const rows = rowsIn(ctx.model, cat).filter(
     (r) => !r.presentation && r.kind !== 'admin' && r.kind !== 'choice' && r.kind !== 'set_flag',
   );
@@ -734,11 +976,15 @@ function CategoryPane({ ctx, cat }: { ctx: EditorCtx; cat: CategoryId }) {
       .map((id) => ctx.model.catalogue.categories.find((c) => c.id === id)?.label)
       .filter((l): l is string => !!l);
     if (!labels.length) return undefined;
+    const andWord = t('settings.people.editor.sheet.listAnd', { defaultValue: ' and ' });
     const words =
       labels.length > 1
-        ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+        ? `${labels.slice(0, -1).join(', ')}${andWord}${labels[labels.length - 1]}`
         : labels[0];
-    return `Shared with ${words}.`;
+    return t('settings.people.editor.sheet.sharedWith', {
+      names: words,
+      defaultValue: 'Shared with {{names}}.',
+    });
   };
   return (
     <>
@@ -746,9 +992,16 @@ function CategoryPane({ ctx, cat }: { ctx: EditorCtx; cat: CategoryId }) {
         <div className={styles.infoNote} role="note">
           <Icon name="info" />
           <span>
-            Settings, people, tools jobs, automations for everyone, server activity and logs come
-            with the <b>Admin</b> switch in General &amp; account. {ctx.name} isn&apos;t an admin,
-            so the server refuses them.
+            {t('settings.people.editor.sheet.adminNoteLead', {
+              defaultValue:
+                'Settings, people, tools jobs, automations for everyone, server activity and logs come with the ',
+            })}
+            <b>{t('settings.people.editor.sheet.admin', { defaultValue: 'Admin' })}</b>
+            {t('settings.people.editor.sheet.adminNoteTail', {
+              name: ctx.name,
+              defaultValue:
+                " switch in General & account. {{name}} isn't an admin, so the server refuses them.",
+            })}
           </span>
         </div>
       ) : null}
@@ -761,7 +1014,12 @@ function CategoryPane({ ctx, cat }: { ctx: EditorCtx; cat: CategoryId }) {
       ) : null}
       {media ? (
         <>
-          <h3 className={styles.sect}>Quality {ctx.name} can ask for</h3>
+          <h3 className={styles.sect}>
+            {t('settings.people.editor.sheet.qualityAskTitle', {
+              name: ctx.name,
+              defaultValue: 'Quality {{name}} can ask for',
+            })}
+          </h3>
           <QualityBlock ctx={ctx} media={media} />
         </>
       ) : null}
@@ -802,20 +1060,31 @@ function GeneralPane({
   canDelete: boolean;
   handover: (run: () => void) => void;
 }) {
+  const { t } = useTranslation();
   const adminRow = ctx.model.rowsById.get('account.admin');
   const rows = rowsIn(ctx.model, 'general').filter((r) => r.kind !== 'admin');
   const v = vanilla();
+  const ownPath =
+    card?.library_root ||
+    t('settings.people.editor.sheet.noFolderYet', {
+      defaultValue: 'no folder yet',
+    });
   return (
     <>
       <div className={styles.group}>
         <div className={styles.row} data-row="account.admin">
           <div className={styles.rowText}>
             <div className={styles.rowTitle} id="pe-admin-label">
-              Admin
+              {t('settings.people.editor.sheet.admin', { defaultValue: 'Admin' })}
             </div>
             <div className={styles.rowDesc}>
-              {adminRow?.help ?? 'Everything, including settings and people.'} Turning this on hides
-              every other category.
+              {adminRow?.help ??
+                t('settings.people.editor.sheet.adminDesc', {
+                  defaultValue: 'Everything, including settings and people.',
+                })}
+              {t('settings.people.editor.sheet.adminDescRest', {
+                defaultValue: ' Turning this on hides every other category.',
+              })}
             </div>
             {adminLocked ? (
               <div className={styles.prov}>
@@ -837,7 +1106,9 @@ function GeneralPane({
         </div>
         {isAdmin ? (
           <p className={styles.rowNote}>
-            Admins can use everything, including settings and people.
+            {t('settings.people.editor.sheet.adminsCanAll', {
+              defaultValue: 'Admins can use everything, including settings and people.',
+            })}
           </p>
         ) : (
           rows.map((r) => <PermRow key={r.id} ctx={ctx} row={r} />)
@@ -846,12 +1117,22 @@ function GeneralPane({
 
       {card ? (
         <>
-          <h3 className={styles.sect}>Account</h3>
+          <h3 className={styles.sect}>
+            {t('settings.people.editor.sheet.accountTitle', { defaultValue: 'Account' })}
+          </h3>
           <div className={styles.group}>
             <ActionRow
-              title="Name, picture and PIN"
-              desc={`${card.has_pin ? 'PIN set.' : 'No PIN.'} Opens their profile card editor.`}
-              action="Edit"
+              title={t('settings.people.editor.sheet.namePicturePin', {
+                defaultValue: 'Name, picture and PIN',
+              })}
+              desc={`${
+                card.has_pin
+                  ? t('settings.people.editor.sheet.pinSet', { defaultValue: 'PIN set.' })
+                  : t('settings.people.editor.sheet.noPin', { defaultValue: 'No PIN.' })
+              }${t('settings.people.editor.sheet.opensCardEditor', {
+                defaultValue: ' Opens their profile card editor.',
+              })}`}
+              action={t('settings.people.editor.sheet.editAction', { defaultValue: 'Edit' })}
               onClick={
                 v.openProfileEditor
                   ? () =>
@@ -863,9 +1144,21 @@ function GeneralPane({
             />
             {isAdmin ? null : (
               <ActionRow
-                title="Login password"
-                desc={card.has_password ? 'Set.' : 'Not set. They need one when login mode is on.'}
-                action={card.has_password ? 'Change' : 'Set one'}
+                title={t('settings.people.editor.sheet.loginPassword', {
+                  defaultValue: 'Login password',
+                })}
+                desc={
+                  card.has_password
+                    ? t('settings.people.editor.sheet.passwordSet', { defaultValue: 'Set.' })
+                    : t('settings.people.editor.sheet.passwordNotSet', {
+                        defaultValue: 'Not set. They need one when login mode is on.',
+                      })
+                }
+                action={
+                  card.has_password
+                    ? t('settings.people.editor.sheet.changeAction', { defaultValue: 'Change' })
+                    : t('settings.people.editor.sheet.setOneAction', { defaultValue: 'Set one' })
+                }
                 onClick={
                   v.openProfilePasswordModal
                     ? () => handover(() => v.openProfilePasswordModal?.(card))
@@ -875,13 +1168,20 @@ function GeneralPane({
             )}
             {isAdmin ? null : (
               <ActionRow
-                title="Own library folder"
+                title={t('settings.people.editor.sheet.ownLibrary', {
+                  defaultValue: 'Own library folder',
+                })}
                 desc={
                   card.library_mode === 'own'
-                    ? `Their own: ${card.library_root || 'no folder yet'}.`
-                    : 'The shared library.'
+                    ? t('settings.people.editor.sheet.ownLibraryDesc', {
+                        path: ownPath,
+                        defaultValue: 'Their own: {{path}}.',
+                      })
+                    : t('settings.people.editor.sheet.sharedLibrary', {
+                        defaultValue: 'The shared library.',
+                      })
                 }
-                action="Change"
+                action={t('settings.people.editor.sheet.changeAction', { defaultValue: 'Change' })}
                 onClick={
                   v.openProfileEditor
                     ? () =>
@@ -900,9 +1200,11 @@ function GeneralPane({
               <PersonalLibraryRow profileId={card.id} />
             )}
             <ActionRow
-              title="Devices"
-              desc="Every browser and phone signed in as them."
-              action="See them"
+              title={t('settings.people.editor.sheet.devices', { defaultValue: 'Devices' })}
+              desc={t('settings.people.editor.sheet.devicesDesc', {
+                defaultValue: 'Every browser and phone signed in as them.',
+              })}
+              action={t('settings.people.editor.sheet.seeDevices', { defaultValue: 'See them' })}
               onClick={
                 v.openProfileDevices
                   ? () => handover(() => v.openProfileDevices?.(card))
@@ -913,13 +1215,29 @@ function GeneralPane({
             <ProfileKeysRow profileId={card.id} />
             {canTurnOff ? (
               <ActionRow
-                title={card.disabled ? 'Turn this profile back on' : 'Turn off this profile'}
+                title={
+                  card.disabled
+                    ? t('settings.people.editor.sheet.turnOnProfile', {
+                        defaultValue: 'Turn this profile back on',
+                      })
+                    : t('settings.people.editor.sheet.turnOffProfile', {
+                        defaultValue: 'Turn off this profile',
+                      })
+                }
                 desc={
                   card.disabled
-                    ? 'Nobody can open it right now. Everything is kept.'
-                    : "Everything is kept. They're signed out everywhere."
+                    ? t('settings.people.editor.sheet.disabledDesc', {
+                        defaultValue: 'Nobody can open it right now. Everything is kept.',
+                      })
+                    : t('settings.people.editor.sheet.activeDesc', {
+                        defaultValue: "Everything is kept. They're signed out everywhere.",
+                      })
                 }
-                action={card.disabled ? 'Turn on' : 'Turn off'}
+                action={
+                  card.disabled
+                    ? t('settings.people.editor.sheet.turnOn', { defaultValue: 'Turn on' })
+                    : t('settings.people.editor.sheet.turnOff', { defaultValue: 'Turn off' })
+                }
                 onClick={
                   v.setProfileDisabled
                     ? () => handover(() => v.setProfileDisabled?.(card, !card.disabled))
@@ -930,9 +1248,14 @@ function GeneralPane({
             {canDelete ? (
               <ActionRow
                 danger
-                title="Delete this profile"
-                desc="For good: their wishlist, watchlist, history and connected accounts go with them."
-                action="Delete"
+                title={t('settings.people.editor.sheet.deleteProfileTitle', {
+                  defaultValue: 'Delete this profile',
+                })}
+                desc={t('settings.people.editor.sheet.deleteProfileDesc', {
+                  defaultValue:
+                    'For good: their wishlist, watchlist, history and connected accounts go with them.',
+                })}
+                action={t('common.action.delete', { defaultValue: 'Delete' })}
                 onClick={() => handover(() => void deletePerson(card))}
               />
             ) : null}
@@ -984,10 +1307,15 @@ function ActionRow({
 export async function deletePerson(card: ProfileCard): Promise<boolean> {
   const ok = window.showConfirmDialog
     ? await window.showConfirmDialog({
-        title: `Delete ${card.name}?`,
-        message:
-          "Their wishlist, watchlist, history and connected accounts go with them. Open issues they reported stay with you. This can't be undone.",
-        confirmText: 'Delete',
+        title: i18nT('settings.people.editor.sheet.deleteConfirmTitle', {
+          name: card.name,
+          defaultValue: 'Delete {{name}}?',
+        }),
+        message: i18nT('settings.people.editor.sheet.deleteConfirmMessage', {
+          defaultValue:
+            "Their wishlist, watchlist, history and connected accounts go with them. Open issues they reported stay with you. This can't be undone.",
+        }),
+        confirmText: i18nT('common.action.delete', { defaultValue: 'Delete' }),
         destructive: true,
       })
     : false;
@@ -995,10 +1323,23 @@ export async function deletePerson(card: ProfileCard): Promise<boolean> {
   try {
     await deleteProfile(card.id);
   } catch (e) {
-    window.showToast?.(e instanceof Error ? e.message : 'Connection error', 'error');
+    window.showToast?.(
+      e instanceof Error
+        ? e.message
+        : i18nT('settings.people.editor.sheet.connectionErrorTitle', {
+            defaultValue: 'Connection error',
+          }),
+      'error',
+    );
     return false;
   }
-  window.showToast?.(`${card.name} is deleted`, 'success');
+  window.showToast?.(
+    i18nT('settings.people.editor.sheet.personDeleted', {
+      name: card.name,
+      defaultValue: '{{name}} is deleted',
+    }),
+    'success',
+  );
   window.dispatchEvent(
     new CustomEvent('ss:person-permissions-saved', { detail: { profileId: card.id } }),
   );
@@ -1025,20 +1366,36 @@ export function mountPersonEditorHost(): void {
 function signInWords(card: ProfileCard | null): string {
   switch (card?.signin) {
     case 'oidc':
-      return 'Signs in with OIDC';
+      return i18nT('settings.people.editor.sheet.signInOidc', {
+        defaultValue: 'Signs in with OIDC',
+      });
     case 'plex':
-      return 'Signs in with Plex';
+      return i18nT('settings.people.editor.sheet.signInPlex', {
+        defaultValue: 'Signs in with Plex',
+      });
     case 'password':
-      return 'Signs in with a password';
+      return i18nT('settings.people.editor.sheet.signInPassword', {
+        defaultValue: 'Signs in with a password',
+      });
     case 'pin':
-      return 'Opens with a PIN';
+      return i18nT('settings.people.editor.sheet.opensWithPin', {
+        defaultValue: 'Opens with a PIN',
+      });
     case 'picker':
-      return 'Opens from the profile picker';
+      return i18nT('settings.people.editor.sheet.opensFromPicker', {
+        defaultValue: 'Opens from the profile picker',
+      });
     default:
       return card?.has_password
-        ? 'Signs in with a password'
+        ? i18nT('settings.people.editor.sheet.signInPassword', {
+            defaultValue: 'Signs in with a password',
+          })
         : card?.has_pin
-          ? 'Opens with a PIN'
-          : 'Opens from the profile picker';
+          ? i18nT('settings.people.editor.sheet.opensWithPin', {
+              defaultValue: 'Opens with a PIN',
+            })
+          : i18nT('settings.people.editor.sheet.opensFromPicker', {
+              defaultValue: 'Opens from the profile picker',
+            });
   }
 }
