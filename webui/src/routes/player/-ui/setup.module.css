@@ -824,7 +824,7 @@
   height: calc(var(--u) * 1.2);
   border: 1px solid var(--line-a15);
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   transition: background var(--dur-fast) ease;
 }
 

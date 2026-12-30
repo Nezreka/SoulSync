@@ -1040,7 +1040,7 @@ select.field {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-pill);
-  background: var(--elev-a20);
+  background: var(--line-a20);
   transition: background 0.15s;
 }
 .switch span::after {

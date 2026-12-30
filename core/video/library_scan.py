@@ -32,6 +32,9 @@ _lock = threading.Lock()
 _queue: List[Tuple[str, str]] = []
 _state: Dict[str, Dict[str, Any]] = {}
 _worker: Optional[threading.Thread] = None
+# goes up when the video server is changed: what was started before it says
+# nothing about the libraries that are shown now
+_turn = 0
 
 
 def key(kind: str, title: str) -> str:
@@ -134,8 +137,20 @@ def start(db, libraries: Iterable[Tuple[str, str]], *, keep: Optional[Iterable[T
         return True
 
 
-def _set(p: Tuple[str, str], **kw) -> None:
+def server_changed() -> None:
+    """the queue and the rows' words were the old server's (#3176). the read
+    that is running is stopped by the scanner."""
+    global _turn
     with _lock:
+        _turn += 1
+        _queue.clear()
+        _state.clear()
+
+
+def _set(p: Tuple[str, str], turn: Optional[int] = None, **kw) -> None:
+    with _lock:
+        if turn is not None and turn != _turn:
+            return
         if key(*p) in _state:
             _state[key(*p)].update(kw)
 
@@ -150,61 +165,70 @@ def _run(db, build, scanner) -> None:
                 return
             p = _queue.pop(0)
             mode = (_state.get(key(*p)) or {}).get("mode") or "read"
+            turn = _turn
         try:
-            read_one(db, p[0], p[1], build=build, scanner=scanner, mode=mode)
+            read_one(db, p[0], p[1], build=build, scanner=scanner, mode=mode, turn=turn)
         except Exception:   # noqa: BLE001 - one library's failure never stops the rest
             logger.exception("video library scan: %s failed", p[1])
-            _set(p, state="error", error="The scan failed. See the log.", finished_at=time.time())
+            _set(p, turn, state="error", error="The scan failed. See the log.", finished_at=time.time())
 
 
 def read_one(db, kind: str, title: str, *, build: Callable[[str, str], Any] = _default_build,
              scanner: Optional[Any] = None, wait_step: float = _WAIT_STEP,
-             wait_max: float = _WAIT_MAX, mode: str = "read") -> Dict[str, Any]:
+             wait_max: float = _WAIT_MAX, mode: str = "read",
+             turn: Optional[int] = None) -> Dict[str, Any]:
     """read one library now, after any scan already running. the scanner's
     own status is read while it runs so the row can count up."""
     p = (kind, title)
+    turn = _turn if turn is None else turn
+
+    def source():
+        # a source is built for whichever server is the video server by then
+        return build(kind, title) if turn == _turn else None
     sc = scanner if scanner is not None else _default_scanner(db)
     waited = 0.0
     while True:
+        if turn != _turn:
+            return {"state": "cancelled"}
         if sc.get_status().get("state") != "scanning":
-            _set(p, state="running", started_at=time.time(), found=0)
+            _set(p, turn, state="running", started_at=time.time(), found=0)
             done: Dict[str, Any] = {}
-            watcher = threading.Thread(target=_watch, args=(sc, p, done), daemon=True,
+            watcher = threading.Thread(target=_watch, args=(sc, p, done, turn), daemon=True,
                                        name="video-library-scan-watch")
             watcher.start()
             try:
-                result = sc.scan_library_sync(lambda: build(kind, title), kind, title, mode)
+                result = sc.scan_library_sync(source, kind, title, mode)
             finally:
                 done["yes"] = True
             if result.get("state") != "in_progress":
                 break
         if waited >= wait_max:
-            _set(p, state="error", error="Another scan ran too long. Scan again later.",
+            _set(p, turn, state="error", error="Another scan ran too long. Scan again later.",
                  finished_at=time.time())
             return {"state": "error"}
-        _set(p, state="queued")
+        _set(p, turn, state="queued")
         time.sleep(wait_step)
         waited += wait_step
     found = int(result.get("movies" if kind == "movie" else "shows") or 0)
     if result.get("state") == "done":
         removed = sum(int((r or {}).get("removed") or 0) for r in (result.get("prune") or {}).values()) \
             if isinstance(result.get("prune"), dict) else 0
-        _set(p, state="done", found=found, finished_at=time.time(), removed=removed)
+        _set(p, turn, state="done", found=found, finished_at=time.time(), removed=removed)
         mark_read(db, kind, title)
         logger.info("video library scan: %s read, %d found", title, found)
     else:
-        _set(p, state="error", found=found, finished_at=time.time(),
+        _set(p, turn, state="error", found=found, finished_at=time.time(),
              error=result.get("error") or "The scan stopped early")
     return result
 
 
-def _watch(sc, p: Tuple[str, str], done: Dict[str, Any]) -> None:
+def _watch(sc, p: Tuple[str, str], done: Dict[str, Any], turn: Optional[int] = None) -> None:
     """the scanner's count, copied onto the row while it reads"""
     field = "movies" if p[0] == "movie" else "shows"
     while not done.get("yes"):
         st = sc.get_status()
         if st.get("library") == p[1]:
-            _set(p, found=int(st.get(field) or 0))
+            _set(p, turn, found=int(st.get(field) or 0))
         time.sleep(0.5)
 
 

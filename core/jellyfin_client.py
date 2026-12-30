@@ -216,7 +216,10 @@ class JellyfinClient(MediaServerBase):
         # Why the last request failed, in the server's own words, so the
         # connection test can say something better than "check your URL".
         self.last_error: str = ""
-        
+        # the server answers and takes the key, but nobody on it has a music
+        # library: that is no wrong address or key (#3178)
+        self.no_music_library = False
+
         # Performance optimization: comprehensive caches
         self._album_cache = {}
         self._track_cache = {}
@@ -242,6 +245,8 @@ class JellyfinClient(MediaServerBase):
         self.api_key = None
         self.user_id = None
         self.music_library_id = None
+        self.last_error = ""
+        self.no_music_library = False
         self._connection_attempted = False
         self.clear_cache()
         logger.info("Jellyfin client config reset — will reconnect with new settings")
@@ -292,7 +297,8 @@ class JellyfinClient(MediaServerBase):
             
         self.base_url = config['base_url'].rstrip('/')
         self.api_key = config['api_key']
-        
+        self.no_music_library = False
+
         try:
             # Test connection and get system info
             response = self._make_request('/System/Info')
@@ -378,6 +384,8 @@ class JellyfinClient(MediaServerBase):
                         logger.debug(f"Could not apply library preference: {e}")
 
                 if not valid_user_found:
+                    # a user whose libraries could not be read says nothing about them
+                    self.no_music_library = not self.last_error
                     logger.error("Connected to Jellyfin, but could not find any user with access to a Music library")
                     
         except Exception as e:

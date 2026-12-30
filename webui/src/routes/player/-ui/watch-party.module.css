@@ -227,7 +227,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a16);
+  background: var(--line-a16);
 }
 
 .progressFill {

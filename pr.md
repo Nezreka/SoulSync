@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3172, with android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2 further down.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.29, roku 0.3.28, metasync 0.4.0 and processync 0.3.2 further down.
 
 ## before you update
 
@@ -119,6 +119,7 @@
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
 - **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
 - **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there.
+- **plex and jellyfin side by side, thanks @PapaBearDoes.** connect the second one without switching to it. both hear about new and deleted files (#3177), and comparing what's watched no longer holds up everything that wants to save (#3174). a switch stops a library read first instead of filing shows twice and says what stays behind, and another jellyfin user takes no marks off plex (#3176).
 - **move from kometa (#2966).** five steps, from your config.yml to what's left to take out of kometa. each says whether it only reads or can change plex. it pairs every collection on your plex with something soulsync can follow and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
 - **imdb doesn't let programs read its lists any more.** soulsync says so now instead of calling them empty, and offers tmdb's films for marvel, star wars, star trek, x-men, alien and predator, and fast & furious (#2966).
 - **what a sync did stays on the page** next to sync now, and after put back you're taken to the line that says it worked (#2966).
@@ -164,15 +165,16 @@
 - **your own file for a song.** "use a file i have" takes one from the computer you're at now, dropped into the window or chosen, and you can listen to it first. a song that has a file can swap it for yours: both are shown side by side, it asks, and the old one waits in the recycle bin. the button is in a song's interactive search too.
 - **lidarr (#3097, thanks @savemosca).** it judged a manual import as one whole album, so a part of one was refused for good. it's settled song by song now, and a better copy, or your only one, is never given up.
 - **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
+- **an album isn't fetched nine times for one better song (#3175).** its title often doesn't say how good it is, so an upgrade downloads it to look. what it was is remembered now, for its other songs and for reposts. thanks @PapaBearDoes.
 - **only take whole albums**, a switch for soulseek: a folder that misses a song of the release is passed over.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
-- **a power cut in the middle of an album upgrade (#3142)** can't mix the old album with the new one anymore. with flac for flac, the restart took the half done swap for a finished one. it also cleans up the copies a killed import leaves next to your music, and a song that was just being put in place no longer shows as missing.
+- **a power cut in the middle of an album upgrade (#3142)** can't mix the old album with the new one anymore. it also cleans up the copies a killed import leaves next to your music, and a song that was just being put in place no longer shows as missing.
 - **a restart in the middle of a download (#3140)** doesn't lose the rest of it anymore. the songs that hadn't come yet go on your wishlist when SoulSync starts again, for whoever asked for them, and Activity says how many. what you cancelled stays cancelled.
-- **compacting the database (#3140)** writes its big temp copy next to the database now. it went to the system's temp folder before, where a 12 gb library could fill up another drive or the container's small disk. it runs in a process of its own and says beforehand how much room it needs.
-- **a container with a cpu limit (#3140)** steps aside for your streams in time. SoulSync looked at the whole machine, so with 2 of 16 cores both full it still read 12%.
+- **compacting the database (#3140)** writes its big temp copy next to the database now. in the system's temp folder a 12 gb library could fill up another drive. it runs in a process of its own and says beforehand how much room it needs.
+- **a container with a cpu limit (#3140)** steps aside for your streams in time. with 2 of 16 cores both full it still read 12%.
 - **one dead network share (#3140)** can't stop the watch over your other music folders anymore.
 - **an album name in another script is recognised (#3150, thanks @rogerr90).** with duplicates allowed, a watched single called "東京" or "÷" was wishlisted and downloaded again on every scan.
-- **a hundred playlist files at once (#3156).** pick or drop as many csv, tsv, txt and m3u files as you like, or a zip of them, tick what you want and they go in one after the other. or turn on the watched folder under import from file and drop them in there: each moves to `processed`, or to `failed` with the reason beside it, and a restart in the middle loses nothing. files from exportify, tunemymusic and soundiiz are read as they come, and their spotify ids and isrcs find the exact song.
+- **a hundred playlist files at once (#3156).** pick or drop as many csv, tsv, txt and m3u files as you like, or a zip of them, tick what you want and they go in one after the other. or turn on the watched folder under import from file and drop them in there: each moves to `processed`, or to `failed` with the reason beside it, and a restart in the middle loses nothing. exportify, tunemymusic and soundiiz files are read as they come, and their ids find the exact song.
 - **clean up finished folders (#3159).** "clear finished folders" only acts when an import ends. history on the import page now goes over everything finished before that too, says why the rest stays, and deletes what you tick, each song checked once more.
 - **the wrong file is never deleted.** delete in review took the copy that had replaced it, thanks @Aarpit688 (#3030, #3043).
 - **a song you own goes on the playlist**, whatever found it. a song on a soundtrack could be in your library and still be left off at every sync. and you can pick the right song from its own row, a refresh keeps your pick.
@@ -184,7 +186,7 @@
 - **a lossless copy that only has less silence at the end** isn't too short (#3028), a flac with a damaged last frame isn't downloaded over and over (#3029), and approving a song you have by now asks which copy stays (#3040).
 - **guests, brackets and two artists in one name.** (feat. x) and [feat. x] are left out of a search, a guest isn't added twice, and a name with a bracket in it isn't cut in half, thanks @dchaudhari7177 (#3033, #3038, #3041, #3042).
 - **ids that were right stay (#3032, thanks @lucifer-135)**, a radio edit isn't a wrong version (#3039), and the bpm is the real one: 140 came out as 143.6 (#3034, thanks @zuromu).
-- **an album's id is never its artist's (#3172).** an album added from a musicbrainz search gave its id to the artist, and "make it perfect" wrote that over the right one. ids stored that way come off at the next start, and a file that names another artist than the library keeps its own and says so. thanks @Aroy-Art.
+- **an album's id is never its artist's (#3172).** an album added from a musicbrainz search gave its id to the artist, and "make it perfect" wrote that over the right one. ids stored that way come off at the next start, and a file that names another artist keeps its own. thanks @Aroy-Art.
 - **artist pictures** come from the source you put first (#3027), and one that couldn't be read is asked for again (#3062).
 - **an album a scan found has its year (#3099)**, thanks @ds1s1s1 (#3100).
 - **an album you cancel stays cancelled.** it started again song by song when its torrent was still coming down.
@@ -339,14 +341,15 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 ## settings and signing in
 
 - **turn a side off for everyone (#3051)**: movies & tv, games, audiobooks, podcasts, and music too. one switch each at the top of customize. a side that's off runs nothing and shows nowhere, and it's all as it was when you turn it on again. one side always stays on.
+- **save can't clear a connection anymore (#3173).** pressed before the page had loaded, save and test wrote blanks over the plex and jellyfin address and key of the video side, and save over nine more keys. thanks @PapaBearDoes and @iAmR4j35h (#3179). and a jellyfin without music says so instead of "check the key" (#3178).
 - **navidrome only scans the folders that changed (#3147, thanks @rogerr90)**, as plex and jellyfin did already. on 1.2 million files every download asked for a scan of 45 minutes to 3 hours, now it's a couple of folders. new tags go in with the next scan too, the list survives a restart, and you can set a least time between scans. navidrome 0.58 or newer.
 - **a navidrome scan that takes hours is waited for (#3146, thanks @rogerr90).** at 30 minutes soulsync took it for done and went to work on a server that was still scanning.
-- **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer. and most day long bans weren't one: spotify allows a small number of artist album lists a day, and running out of those pauses only those now. search, playlists and albums go on.
+- **a spotify ban outlives a restart (#3144, thanks @rafaelcga).** soulsync asked right away again after a restart, while spotify was still counting, and that made the ban longer. and most day long bans weren't one: spotify allows few artist album lists a day, and running out of those pauses only those now.
 - **spotify signs in again (#3060, #992).** after you made a new app at spotify, the old token was sent with the new keys and every sign in failed. a refused one says which key is wrong now.
-- **your playlists stay on the page when spotify doesn't answer (#3157, #3158).** a request that was turned down looked like an account without playlists: only "Liked Songs" was left, on tidal nothing at all. it's asked again now, and if that doesn't help you see the last list that did come, from when it is and what spotify, tidal, qobuz or deezer said. and one check that timed out no longer reads as signed out for 15 minutes.
+- **your playlists stay on the page when spotify doesn't answer (#3157, #3158).** a request that was turned down looked like an account without playlists: only "Liked Songs" was left, on tidal nothing at all. it's asked again now, and if that doesn't help you see the last list that did come and what the service said. and one check that timed out no longer reads as signed out for 15 minutes.
 - **a last.fm key without pro (#3054)** keeps scrobbling, and the rest is asked elsewhere.
 - **live updates behind an https proxy work (#3025)** with the newest engineio.
-- **the library upgrade (#2542).** a finished one stays finished, one unreadable file doesn't fail it, and it says what it's doing at the end.
+- **the library upgrade (#2542).** a finished one stays finished, and one unreadable file doesn't fail it.
 - **the managed preset really switches its jobs on (#3035)**, thanks @zuromu and @adityaanikam.
 - **fix all safe counts what it takes (#3085).**
 - **libraries with known holes are out.** pillow, which opens every cover, aiohttp, brotli, cryptography and three smaller ones are on versions without them. from now on they're looked through every week, a pull request that brings one in is stopped, and every outside step of our builds is one exact version. found something yourself? [SECURITY.md](https://github.com/Nezreka/SoulSync/blob/main/SECURITY.md) says how to tell us in private.
@@ -355,7 +358,7 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - on a phone, eight pages line up again and rows fade on the side that has more (#3037, #3045, #3046). in the light themes an off switch, the dock and the main buttons can be read.
 - **russian** for the library, artist, wishlist, blocklist, downloads, import, stats, issues, tools, automations, sample studio and chat pages and all of settings, thanks @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163, #3168, #3169, #3171). the job list on tools fits a phone now: names don't break or run under the switch.
 - **the chat shows everybody's face again.** the rebuilt page only knew somebody's picture while one of their messages was on screen. yours comes from your settings now, others keep theirs once seen, also in the member list, on their card and in the @ list.
-- **the health check** says when saved logins can't be unlocked anymore because their key file is lost. they looked saved. and keys belong in settings: our docker and unraid guides named config.json, which is only read on the very first start (#3060).
+- **the health check** says when saved logins can't be unlocked anymore because their key file is lost. and keys belong in settings: our docker and unraid guides named config.json, which is only read on the very first start (#3060).
 - **a failed automation** no longer shows or sends the address it failed on with your api key in it.
 - **the bell (#2936)**: a finished job isn't "waiting", a finished automation leaves, and titles can be read on a phone.
 
@@ -370,11 +373,11 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** they were counted again from the whole library every half hour, minutes of disk each time. now that happens when something was played (real). counting your file formats takes a second instead of half a minute (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
 - **the artists on your server** are counted in 21 ms instead of 242 (real, #3103).
-- **the first page** is 1.3 mb instead of 4.8. every page is a file of its own now, settings, help and the big windows come when you open them, and what the movies & tv side runs on comes after the first page, or never while that side is off.
-- **the player comes first.** opening it asked for thirty small answers and thirty of the manager's files ahead of the first cover. the small answers come as one now, for every profile, and the manager's files wait until the covers are there. on a slow line its home is full after 1.2 seconds instead of 2.3.
+- **the first page** is 1.3 mb instead of 4.8. settings, help and the big windows come when you open them, and what the movies & tv side runs on comes after the first page, or never while that side is off.
+- **the player comes first.** opening it asked for thirty small answers and thirty of the manager's files ahead of the first cover. the small answers come as one now, and the manager's files wait for the covers. on a slow line its home is full after 1.2 seconds instead of 2.3.
 - **the second visit is there at once.** the player's home, discover and the library start with what they showed last and ask for all of it again. with a server that takes 0.7 seconds per answer, home stands after 0.5 seconds instead of 2.3, discover after 1.1 instead of 8.2. kept in your browser per profile, never for a guest, gone when you sign out or your rights change.
 - **no page waits for the download bubbles.** they were asked for one after the other before any page was shown.
-- **no page waits for another server any more.** three files of discover's artist web came from outside at every start of every page. they're ours now and come when you open it. and the first small answers of a page are all in that one request: 23 of 29 were left out and asked for a second time.
+- **no page waits for another server any more.** three files of discover's artist web came from outside at every page start. they're ours now and come when you open it. and 23 of a page's 29 first answers were asked for twice.
 - **/player** starts before the rest of soulsync is there. on a slow line (30 mbit) you see your music after 1 second, it was 2.7. the dashboard, library, discover and settings are there in 2.1 to 2.5 seconds, they took 2.7 to 3.2.
 - **popular picks** on discover finds what you own through an index. it read every song before.
 - **an artist page** added up its albums by walking every song you have. on 312,000 songs its main lookup takes 1 to 15 ms, it was 25 to 50 (real).
@@ -388,7 +391,7 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **a picture server that's down** no longer slows the rest. every picture waited up to 50 seconds for it. it's asked once now and left alone for 30 seconds, and pictures you had stay.
 - **the bell** shows the last count at once and counts behind it. somebody waited 2 to 16 seconds for it every minute (real).
 - **the discover shelf** on the music page and the tv's home took 2 to 5 seconds on a big library, half a minute right after a restart. it looks up only the cards it shows now.
-- **the manager rests while the player is open.** its animations, clocks and questions went on under it, and up to twenty messages a second from the server about workers and tools nobody could see. all of that stops now, and the numbers are right again as soon as you're back.
+- **the manager rests while the player is open.** its animations, clocks and questions went on under it, and up to twenty messages a second from the server. all of that stops now, and the numbers are right again as soon as you're back.
 - **no page waits for your media server.** each one asked how it's doing first.
 - **every question to another server** is 0.4 seconds shorter (real): film and artist pages, pictures, all workers. each one read a list of 113 certificates from the disk first.
 - **the player's home** finds your newest films and episodes through an index, 1 ms instead of 190 (real).
@@ -415,7 +418,7 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **a stream nobody watches** is closed right away, and slow shares can't pile up read ahead (#3094).
 - **a slow or metered connection** can get a song in a smaller size, made once and kept.
 - **sleeping drives start when you open a movie or show**, not when you press play. one that had gone to sleep made play wait 13 to 19 seconds. switch it off in the player's settings, under converting.
-- **your graphics card keeps decoding.** one broken file or one interrupted film and every film of that kind was decoded on the processor from then on, for good. the card gets a small test now before that counts, and old marks are checked once after the update.
+- **your graphics card keeps decoding.** one broken file and every film of that kind was decoded on the processor from then on. the card gets a small test now before that counts, and old marks are checked once.
 
 **library updates and scans**
 
@@ -457,8 +460,8 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **scans and discover's preparing** wait for somebody who's playing something (#3094, #3102).
 - **older music backups can be compressed (#3148, thanks @rogerr90).** a switch in settings > system > backups, off by default. each one is read back before the plain copy goes, and the newest stays as it is. three backups of a 29 gb database went from 87 gb to about 37.
 - **nobody waits minutes for the database (#3149, thanks @rogerr90).** seven places held it while they were still reading, one of them for 26 minutes on 1.2 million files, and everything else that wanted to save something failed.
-- **the check after a navidrome update (#3151, thanks @rogerr90)** read the whole song list and never got through it on a very large library, so songs that were gone stayed listed. it only asks about the few it isn't sure of now.
-- **an acoustid scan takes turns (#3152, thanks @rogerr90).** the first one over a big library takes weeks, and the hourly jobs get in between now. a title written with a dash in one place and with brackets in the other isn't reported as the wrong song anymore.
+- **the check after a navidrome update (#3151, thanks @rogerr90)** never got through a very large library, so songs that were gone stayed listed. it only asks about the few it isn't sure of now.
+- **an acoustid scan takes turns (#3152, thanks @rogerr90).** the first one over a big library takes weeks, and the hourly jobs get in between now. a dash in one title and brackets in the other isn't a wrong song anymore.
 - **long jobs keep moving** when musicbrainz doesn't answer, and short ones don't wait for hours behind them, thanks @rogerr90 (#3011, #3012).
 
 **things that were never let go**
@@ -472,4 +475,4 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 
 ## thanks
 
-pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1**, **@imanhaikal**, **@rafaelcga**, **@rdxrahul12** and **@manojLuffy**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @Xeno1215, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty, @lozog and everyone on discord.
+pull requests from **@PapaBearDoes**, **@nick2000713**, **@Randomname653**, **@fenihx**, **@savemosca**, **@rogerr90**, **@DCFrost**, **@dchaudhari7177**, **@edy80**, **@alex00010**, **@Aarpit688**, **@zuromu**, **@adityaanikam**, **@lucifer-135**, **@DaniilPak**, **@ds1s1s1**, **@imanhaikal**, **@rafaelcga**, **@rdxrahul12**, **@manojLuffy** and **@iAmR4j35h**. reports from @PfannkuchenWolf, who filed more than anyone again, @the-hang-man, @acarlson33, @QT3496, @Xeno1215, @jeanpantaleon, @Aroy-Art, @MFMiki, @SeadogsBooty, @lozog and everyone on discord.

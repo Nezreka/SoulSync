@@ -199,8 +199,9 @@ const WRITES: Write[] = [
       const next: Dict = { ...answer };
       for (const server of Object.keys(body)) {
         const sent = body[server];
-        if (plain(sent) && plain(next[server]))
-          next[server] = { ...(next[server] as Dict), base_url: sent.base_url ?? '' };
+        // only what changed is sent, the rest stays (#3173)
+        if (plain(sent) && plain(next[server]) && 'base_url' in sent)
+          next[server] = { ...(next[server] as Dict), base_url: sent.base_url };
       }
       put('/api/video/server-config', next);
     },

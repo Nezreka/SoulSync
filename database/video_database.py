@@ -13150,6 +13150,15 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def titles_on_server(self, server_source) -> dict:
+        """how many of the library's titles are filed under this server"""
+        conn = self._get_connection()
+        try:
+            return {t: conn.execute(f"SELECT COUNT(*) FROM {t} WHERE server_source=?",
+                                    (server_source,)).fetchone()[0] for t in ("movies", "shows")}
+        finally:
+            conn.close()
+
     def movies_sharing_a_file(self, server_source: str) -> list:
         """movie rows of one server that hold the very same file as another
         row of it, the one to forget from each pair (#2642): soulsync's own

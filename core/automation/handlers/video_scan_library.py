@@ -60,6 +60,13 @@ def _default_server_refresh(media_type: str = "all") -> Dict[str, Any]:
     return refresh_video_server_sections(media_type)
 
 
+def _default_linked_refresh(media_type: str, item: Any = None) -> Optional[str]:
+    """with plex and jellyfin linked: the other server looks too, unless it has the
+    download already. returns its name, None when nothing is linked."""
+    from core.video.sources import refresh_linked_server
+    return refresh_linked_server(media_type, item)
+
+
 def _default_run_video_scan(mode: str, media_type: str = "all") -> Dict[str, Any]:
     """Production wiring: read the server into video.db (blocking). ``media_type``
     scopes it to one library ('movie' / 'show'); 'all' does both."""
@@ -300,6 +307,7 @@ def auto_video_scan_server(
     scan_status: Optional[Callable[..., Any]] = None,
     latest_completed: Optional[Callable[[str], Any]] = None,
     server_has_item: Optional[Callable[[str, Any], bool]] = None,
+    linked_refresh: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Stage 1: get the server to index our new downloads, then fire
     'video_library_scan_completed' so the DB-update twin reads the fresh state.
@@ -309,7 +317,12 @@ def auto_video_scan_server(
     already has the NEWEST grab of that type (from download history) — if it does, it
     already picked everything up, and we skip that library's crawl. Only libraries the
     server is missing get the (expensive) rescan + poll-until-idle. We always emit so
-    stage 2 still READS the new items into video.db. (Video twin of music's scan_library.)"""
+    stage 2 still READS the new items into video.db. (Video twin of music's scan_library.)
+
+    a skipped library is only skipped on the video server: a second server that is
+    linked to it is still told, unless it has the download too (#3177)."""
+    if linked_refresh is None:      # a test that stands in for the server stands in for both
+        linked_refresh = _default_linked_refresh if server_refresh is None else (lambda *_a: None)
     server_refresh = server_refresh or _default_server_refresh
     sleep = sleep or time.sleep
     emit = emit or deps.engine.emit
@@ -360,6 +373,11 @@ def auto_video_scan_server(
                     deps.update_progress(
                         automation_id, log_line=f'{_LIB[sc]} library: server already has the newest grab — skipping its scan',
                         log_type='info')
+                    linked = linked_refresh(sc, dict(candidates).get(sc))
+                    if linked:
+                        deps.update_progress(
+                            automation_id, log_type='info',
+                            log_line=f'{_LIB[sc]} library: {linked.capitalize()} looks for it too')
         to_scan = [sc for sc in scopes if sc not in present]
 
         waited, server_name = 0, ''
@@ -373,6 +391,9 @@ def auto_video_scan_server(
                 deps.update_progress(automation_id,
                                      log_line='Server scan trigger unavailable: ' + str(refresh.get('error') or 'unknown'),
                                      log_type='warning')
+            if refresh.get('linked'):
+                deps.update_progress(automation_id, log_type='info',
+                                     log_line=f"{str(refresh['linked']).capitalize()} looks for it too")
             server_name = refresh.get('server') or ''
             deps.update_progress(automation_id, phase='Waiting for the server to finish indexing…', progress=55)
             waited = wait_for_server_scan(lambda: scan_status(scan_scope), sleep,

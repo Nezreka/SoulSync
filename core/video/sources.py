@@ -159,7 +159,8 @@ def resolve_video_server(db=None):
     INDEPENDENTLY of the music 'active server' pointer (so e.g. Navidrome-for-music
     + Plex-for-video works, and music-only servers never apply here). Returns
     'plex' | 'jellyfin' | None. Order: explicit video pick → the single configured
-    one → Plex when both → None. 'Configured' means video's EFFECTIVE config
+    one → with both, the one the library was read from → Plex → None. 'Configured'
+    means video's EFFECTIVE config
     (its own creds, or inherited from music) has a base_url."""
     db = _vdb(db)
     plex_ok = bool(video_plex_config(db).get("base_url"))
@@ -187,11 +188,24 @@ def resolve_video_server(db=None):
     if jelly_ok and not plex_ok:
         return "jellyfin"
     if plex_ok and jelly_ok:
-        return "plex"
+        return "jellyfin" if _library_is_jellyfins(db) else "plex"
     # no media server at all: soulsync's own folder scan is the library, when
     # there are folders to scan and no server's library is already here (an
     # install whose server is only unconfigured for now keeps its rows as is)
     return "soulsync" if _standalone_ready(db) else None
+
+
+def _library_is_jellyfins(db) -> bool:
+    """nobody picked a server, jellyfin was the only one and its library was read.
+    connecting plex as well (here or on the music side) doesn't make plex the
+    video server: the library would look empty (#3176)"""
+    try:
+        def has(server):
+            return any(db.titles_on_server(server).values())
+        return db is not None and has("jellyfin") and not has("plex")
+    except Exception:   # noqa: BLE001 - plex stays the guess
+        logger.debug("video sources: could not tell whose the library is", exc_info=True)
+        return False
 
 
 def _standalone_ready(db) -> bool:
@@ -440,19 +454,65 @@ def refresh_video_server_sections(media_type="all"):
     """Tell the active media server to rescan its selected VIDEO sections (so newly
     downloaded files get indexed) — the video twin of music's 'Scan Library'.
     ``media_type`` scopes it to one library ('movie' / 'show'); 'all' (default) nudges
-    both. Returns {ok, sections} or {ok: False, error}."""
+    both. Returns {ok, sections} or {ok: False, error}. with plex and jellyfin linked
+    the other one is told as well (``linked`` names it), whatever this one answers."""
     media_type = normalize_media_type(media_type)
+    linked = refresh_linked_server(media_type)
+    said = _refresh_active(media_type)
+    return {**said, "linked": linked} if linked else said
+
+
+def _refresh_active(media_type) -> dict:
     src = get_active_video_source()
     if src is None:
         return {"ok": False, "error": "No video server configured"}
     if not hasattr(src, "refresh_sections"):
         return {"ok": False, "error": "This server doesn't support a scan trigger"}
     try:
-        return src.refresh_sections(media_type)
+        return src.refresh_sections(media_type) or {"ok": False, "sections": 0}
     except Exception as e:   # noqa: BLE001 - surface any server error to the automation
         logger.exception("video sources: refresh failed")
         invalidate_video_source_cache()
         return {"ok": False, "error": str(e)}
+
+
+def refresh_linked_server(media_type="all", item=None):
+    """tell the second of two linked servers (core/video/server_links.py) that files
+    came or went: it found out on its own schedule only, so an episode was on plex
+    and missing from jellyfin until then (#3177). on a thread of its own, nobody
+    waits for it and its trouble is only logged. ``item``: what was just
+    downloaded, a server that has it already isn't made to look. returns the
+    server's name, None when nothing is linked."""
+    media_type = normalize_media_type(media_type)
+    try:
+        from core.video import server_links
+        db = _vdb()
+        other = server_links.other_server(db) if db is not None and server_links.enabled(db) else None
+    except Exception:   # noqa: BLE001 - never in the way of the video server's own refresh
+        logger.debug("video sources: could not tell the linked server", exc_info=True)
+        return None
+    if not other:
+        return None
+    _aside(lambda: _refresh_linked(other, media_type, item))
+    return other
+
+
+def _aside(job) -> None:
+    threading.Thread(target=job, name="video-linked-refresh", daemon=True).start()
+
+
+def _refresh_linked(server: str, media_type: str, item=None) -> None:
+    try:
+        src = source_for_server(server)
+        if src is None or not hasattr(src, "refresh_sections"):
+            logger.info("video: %s is linked but can't be reached, it isn't told to look for new files", server)
+            return
+        if item and hasattr(src, "has_item") and src.has_item(media_type, item):
+            return
+        said = src.refresh_sections(media_type) or {}
+        logger.info("video: %s told to look for changes too (%s section(s))", server, said.get("sections", 0))
+    except Exception:   # noqa: BLE001 - the video server's own refresh is what counts
+        logger.warning("video: %s could not be told to look for changes", server, exc_info=True)
 
 
 def set_video_poster(server_id, *, image_url=None, image_bytes=None, kind="movie",

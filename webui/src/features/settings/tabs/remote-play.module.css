@@ -298,7 +298,7 @@
   height: 24px;
   margin: 0;
   appearance: none;
-  background: var(--elev-a12);
+  background: var(--line-a12);
   border-radius: var(--radius-pill);
   cursor: pointer;
   transition: background 140ms ease;

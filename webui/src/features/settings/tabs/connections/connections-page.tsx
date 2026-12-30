@@ -144,7 +144,7 @@ export function ConnectionsPage(props: SettingsTabProps) {
             })}
             mark={
               video.active ? (
-                <img src={SERVER_LOOK[video.active].logo} alt="" width={40} height={40} />
+                <img src={SERVER_LOOK[video.active].logo} alt="" className={s.serverLogo} />
               ) : null
             }
             status={<StatusWords tone={videoState.tone}>{videoState.text}</StatusWords>}
@@ -200,7 +200,7 @@ export function ConnectionsPage(props: SettingsTabProps) {
           titleId="server-sheet-title"
           sub={t('settings.connections.page.mediaServerTitle', { defaultValue: 'Media server' })}
           mark={
-            viewing ? <img src={SERVER_LOOK[viewing].logo} alt="" width={40} height={40} /> : null
+            viewing ? <img src={SERVER_LOOK[viewing].logo} alt="" className={s.serverLogo} /> : null
           }
           status={
             viewingNow ? <StatusWords tone={viewingNow.tone}>{viewingNow.text}</StatusWords> : null

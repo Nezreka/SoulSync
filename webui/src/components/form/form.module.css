@@ -248,7 +248,7 @@
   height: 8px;
   border: 1px solid var(--line-a08);
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   box-shadow: inset 0 1px 1px var(--elev-a04);
 }
 

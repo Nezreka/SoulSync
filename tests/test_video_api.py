@@ -1681,6 +1681,38 @@ def test_key_first_video_creds_come_back(tmp_path, monkeypatch):
     assert p["has_token"] is True and p["base_url"] == "" and p["inherited"] is False
 
 
+def test_a_connection_that_is_not_sent_stays(tmp_path, monkeypatch):
+    """#3173: the page sends what was changed. a field that's missing is one nobody
+    touched, only a blank one clears what is stored."""
+    _no_music_servers(monkeypatch)
+    c = _client_as(tmp_path, is_admin=True)
+    url = "/api/video/server-config"
+    c.post(url, json={"plex": {"base_url": "http://p:32400", "token": "tok"},
+                      "jellyfin": {"base_url": "http://jf:8096", "api_key": "abc123"}})
+    for body in ({}, {"plex": {}}, {"jellyfin": {"base_url": "http://new:8096"}}):
+        assert c.post(url, json=body).status_code == 200
+    got = c.get(url).get_json()
+    assert got["plex"]["base_url"] == "http://p:32400" and got["plex"]["has_token"] is True
+    assert got["jellyfin"]["base_url"] == "http://new:8096" and got["jellyfin"]["has_key"] is True
+    c.post(url, json={"plex": {"token": ""}})
+    got = c.get(url).get_json()["plex"]
+    assert got["base_url"] == "http://p:32400" and got["has_token"] is False
+
+
+def test_an_unreadable_connection_is_an_error_not_an_empty_one(tmp_path, monkeypatch):
+    """#3173: answered with a 200 and nothing in it, the page showed "not connected"
+    and a Save stored the blanks."""
+    import core.video.sources as sources
+    c = _client_as(tmp_path, is_admin=True)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(sources, "video_plex_config", broken)
+    answer = c.get("/api/video/server-config")
+    assert answer.status_code == 500
+    assert "plex" not in answer.get_json() and answer.get_json()["error"]
+
+
 def test_music_creds_still_shown_when_video_has_none(tmp_path, monkeypatch):
     """Unchanged behaviour: with no video override at all, the form shows music's
     connection flagged as inherited."""

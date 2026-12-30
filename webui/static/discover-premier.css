@@ -2549,7 +2549,7 @@
 .dsc-gap-track {
     height: 8px;
     border-radius: var(--radius-pill);
-    background: var(--elev-a06);
+    background: var(--line-a06);
     overflow: hidden;
 }
 

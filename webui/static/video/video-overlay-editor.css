@@ -502,7 +502,7 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 
 /* toggle switch */
 .voe-toggle { flex: 0 0 auto; width: 38px; height: 22px; border-radius: 11px; cursor: pointer; position: relative;
-    background: var(--elev-a14); border: none; transition: background var(--dur-fast); }
+    background: var(--line-a14); border: none; transition: background var(--dur-fast); }
 .voe-toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: var(--radius-circle);
     background: var(--elev-a100); transition: transform .16s; box-shadow: 0 1px 3px var(--shadow-a40); }
 .voe-toggle--on { background: rgb(var(--a)); }

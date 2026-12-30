@@ -4678,6 +4678,19 @@ class MusicDatabase:
             """)
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_failed_blocklist_expires "
                            "ON failed_download_blocklist (expires_at)")
+            # what a usenet post or torrent measured when an upgrade fetched it:
+            # the next song of that album doesn't fetch it again to find out
+            # (#3175). core/downloads/measured_releases.py owns it.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS measured_releases (
+                    service TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    quality_json TEXT NOT NULL,
+                    measured_at TIMESTAMP NOT NULL,
+                    PRIMARY KEY (service, name, size_bytes)
+                )
+            """)
 
             # Renewable mixes: a recipe (seeds / genres, years, source mix,
             # length, schedule) per row; each generation is stored as a

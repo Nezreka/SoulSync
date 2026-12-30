@@ -151,6 +151,8 @@ def run_service_test(service, test_config, lang=None):
                 if hasattr(temp_client, 'server_info') and temp_client.server_info:
                     server_name = temp_client.server_info.get('ServerName', 'Unknown Server')
                 return True, _msg('jellyfinConnected', f"Successfully connected to Jellyfin server: {server_name}", lang, server=server_name)
+            elif getattr(temp_client, 'no_music_library', False) is True:
+                return False, _msg('jellyfinNoMusic', "Connected to Jellyfin, but none of its users can see a Music library. Films and shows don't need one: their Jellyfin is set in the video settings.", lang)
             else:
                 # Say what actually happened. The same generic line for a
                 # 401, a 404 and an unreachable host is why a server that had

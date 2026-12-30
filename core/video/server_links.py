@@ -26,6 +26,8 @@ to its own plex account (#1941) keeps its own, as before.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
 import time
 from datetime import datetime
@@ -132,12 +134,49 @@ class _Index:
         return None
 
 
-def _upsert(conn, kind: str, item_id: int, server: str, server_id, item: dict, now: str) -> None:
-    conn.execute(
+_TABLES = {"movie": "movies", "show": "shows", "episode": "episodes"}
+# this many rows go in at once
+_WRITE_ROWS = 500
+
+
+class _Writes:
+    """what a pass wants stored, a few hundred rows at a time. the servers are
+    asked between two rows, and a transaction left open meanwhile made every
+    other writer wait, and fail after 30 seconds (#3174). so rows are kept
+    here, and one short transaction writes them."""
+
+    def __init__(self, conn):
+        self._conn = conn
+        self._rows: List[tuple] = []
+
+    def add(self, sql: str, args: tuple) -> None:
+        self._rows.append((sql, args))
+        if len(self._rows) >= _WRITE_ROWS:
+            self.flush()
+
+    def flush(self) -> None:
+        rows, self._rows = self._rows, []
+        if not rows:
+            return
+        try:
+            for sql, args in rows:
+                self._conn.execute(sql, args)
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()
+            raise
+
+
+def _upsert(writes: _Writes, kind: str, item_id: int, server: str, server_id, now: str) -> None:
+    # not once the row is filed under that very server: the video server was
+    # switched while this pass was reading (#3176)
+    writes.add(
         "INSERT INTO video_server_links (kind, item_id, server_source, server_id, seen_at) "
-        "VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, item_id, server_source) DO UPDATE SET "
+        "SELECT ?, ?, ?, ?, ? WHERE EXISTS "
+        f"(SELECT 1 FROM {_TABLES[kind]} WHERE id=? AND server_source IS NOT ?) "
+        "ON CONFLICT(kind, item_id, server_source) DO UPDATE SET "
         "server_id=excluded.server_id, seen_at=excluded.seen_at",
-        (kind, int(item_id), server, str(server_id), now))
+        (kind, int(item_id), server, str(server_id), now, int(item_id), server))
 
 
 def link_pass(db, other, *, active: Optional[str] = None, incremental: bool = False,
@@ -162,6 +201,7 @@ def link_pass(db, other, *, active: Optional[str] = None, incremental: bool = Fa
             out["unmatched"].append(str(title or "?"))
 
     conn = db._get_connection()
+    writes = _Writes(conn)
     try:
         idx = _Index(conn, active)
         taken_m: set = set()
@@ -172,37 +212,38 @@ def link_pass(db, other, *, active: Optional[str] = None, incremental: bool = Fa
                 miss(item.get("title"))
                 continue
             taken_m.add(rid)
-            _upsert(conn, "movie", rid, server, item["server_id"], item, now)
+            _upsert(writes, "movie", rid, server, item["server_id"], now)
             out["movies"] += 1
             out["watch"]["movie"].append((rid, item.get("play_count"), item.get("last_viewed_at")))
             if on_progress and out["movies"] % 200 == 0:
                 on_progress(out)
-        conn.commit()
+        writes.flush()
         for show in other.iter_shows(incremental=incremental, since=since):
             rid = idx.show(show, taken_s)
             if rid is None:
                 miss(show.get("title"))
                 continue
             taken_s.add(rid)
-            _upsert(conn, "show", rid, server, show["server_id"], show, now)
+            _upsert(writes, "show", rid, server, show["server_id"], now)
             out["shows"] += 1
             for season in show.get("seasons") or []:
                 for ep in season.get("episodes") or []:
                     eid = idx.episodes.get((rid, season.get("season_number"), ep.get("episode_number")))
                     if eid is None or not ep.get("server_id"):
                         continue
-                    _upsert(conn, "episode", eid, server, ep["server_id"], ep, now)
+                    _upsert(writes, "episode", eid, server, ep["server_id"], now)
                     out["episodes"] += 1
                     out["watch"]["episode"].append((eid, ep.get("play_count"), ep.get("last_viewed_at")))
             if on_progress and out["shows"] % 50 == 0:
                 on_progress(out)
+        writes.flush()
         if not incremental and (out["movies"] or out["shows"]):
             # what a full read didn't see is gone from that server. never on a
             # read that matched nothing (an unreachable or empty answer)
             conn.execute("DELETE FROM video_server_links WHERE server_source=? AND seen_at < ?",
                          (server, now))
         # a link whose library row is gone
-        for kind, table in (("movie", "movies"), ("show", "shows"), ("episode", "episodes")):
+        for kind, table in _TABLES.items():
             conn.execute(f"DELETE FROM video_server_links WHERE kind=? AND item_id NOT IN "
                          f"(SELECT id FROM {table})", (kind,))
         conn.commit()
@@ -232,34 +273,42 @@ def sync_watch(db, watch: Dict[str, list], other, *, primary=None) -> Dict[str, 
     """carry watched / unwatched across the two servers for the items a link
     pass just read. ``primary`` is the video server's source (its rows are
     the library's); a push that fails leaves the remembered state alone, so
-    the next compare tries again. returns counts."""
+    the next compare tries again. returns counts.
+
+    a server is only ever asked with no transaction open (see :class:`_Writes`):
+    hundreds of marks to carry over take their time (#3174)."""
     server = other.server_name
     out = {"to_library": 0, "to_other": 0, "failed": 0}
     conn = db._get_connection()
+    writes = _Writes(conn)
     try:
         for kind, table in (("movie", "movies"), ("episode", "episodes")):
             for item_id, their_count, _viewed in watch.get(kind) or []:
                 row = conn.execute(
                     f"SELECT t.play_count, t.server_id, l.server_id, l.their_play_count, l.our_play_count "
                     f"FROM {table} t JOIN video_server_links l ON l.kind=? AND l.item_id=t.id "
-                    "AND l.server_source=? WHERE t.id=?", (kind, server, item_id)).fetchone()
+                    "AND l.server_source=? WHERE t.id=? AND t.server_source IS NOT ?",
+                    (kind, server, item_id, server)).fetchone()
                 if not row:
                     continue
                 ours_now, theirs_now = _watched(row[0]), _watched(their_count)
                 target = decide(ours_now, theirs_now, row[4], row[3])
                 ok = True
                 if ours_now != target:
-                    ok = _set_ours(db, conn, kind, item_id, target, primary, row[1])
+                    ok = _set_ours(writes, kind, item_id, target, primary, row[1])
                     out["to_library" if ok else "failed"] += 1
                 if ok and theirs_now != target:
                     ok = _push(other, row[2], target, kind)
                     out["to_other" if ok else "failed"] += 1
-                if ok:
-                    conn.execute(
+                said = 1 if target else 0
+                if ok and (row[3] != said or row[4] != said):
+                    writes.add(
                         "UPDATE video_server_links SET their_play_count=?, our_play_count=? "
                         "WHERE kind=? AND item_id=? AND server_source=?",
-                        (1 if target else 0, 1 if target else 0, kind, item_id, server))
-        conn.commit()
+                        (said, said, kind, item_id, server))
+                if ours_now != theirs_now:
+                    writes.flush()      # a server was told: remember it before the next one is
+        writes.flush()
     finally:
         conn.close()
     return out
@@ -276,14 +325,13 @@ def _push(source, server_id, watched: bool, kind: str) -> bool:
         return False
 
 
-def _set_ours(db, conn, kind: str, item_id: int, watched: bool, primary, primary_id) -> bool:
+def _set_ours(writes: _Writes, kind: str, item_id: int, watched: bool, primary, primary_id) -> bool:
     """the library row, then the video server it came from (or the next scan
     of that server would put its old answer back)"""
     if not _push(primary, primary_id, watched, kind):
         return False
-    table = "movies" if kind == "movie" else "episodes"
-    conn.execute(
-        f"UPDATE {table} SET play_count=CASE WHEN ? THEN MAX(COALESCE(play_count, 0), 1) ELSE 0 END, "
+    writes.add(
+        f"UPDATE {_TABLES[kind]} SET play_count=CASE WHEN ? THEN MAX(COALESCE(play_count, 0), 1) ELSE 0 END, "
         "view_offset_ms=0 WHERE id=?", (1 if watched else 0, item_id))
     return True
 
@@ -318,30 +366,124 @@ def push_toggle(db, kind: str, item_id: int, watched: bool) -> int:
     return told
 
 
+# whose watched marks the remembered states are, per server
+WATCH_WHO = "video_link_watch_who"
+
+
+def _whose(db) -> Dict[str, str]:
+    """the account each server answers for, as a fingerprint: its address, its
+    key and, on jellyfin, the user picked in Settings"""
+    from core.video.sources import video_jellyfin_config, video_plex_config
+    plex, jelly = video_plex_config(db) or {}, video_jellyfin_config(db) or {}
+    who = {"plex": (plex.get("base_url"), plex.get("token")),
+           "jellyfin": (jelly.get("base_url"), jelly.get("api_key"), db.get_setting("video_jellyfin_user"))}
+    return {server: hashlib.sha256(json.dumps([str(p or "") for p in parts]).encode()).hexdigest()[:16]
+            for server, parts in who.items() if parts[0]}
+
+
+def forget_marks_of_another_account(db) -> bool:
+    """what both sides said last time only says something while it's the same
+    two accounts talking. with another jellyfin user picked, everything that
+    one hasn't watched looked like "marked unwatched on jellyfin" and was
+    unwatched on plex too (#3176). so the next compare is a first one again:
+    watched on either side wins. True when it forgot."""
+    now = _whose(db)
+    try:
+        was = json.loads(db.get_setting(WATCH_WHO) or "{}")
+    except (TypeError, ValueError):
+        was = {}
+    if was == now:
+        return False
+    changed = [s for s, who in now.items() if was.get(s) not in (None, who)]
+    if changed:
+        conn = db._get_connection()
+        try:
+            conn.execute("UPDATE video_server_links SET their_play_count=NULL, our_play_count=NULL")
+            conn.commit()
+        finally:
+            conn.close()
+        logger.info("video link: another account on %s, watched marks are compared afresh", ", ".join(changed))
+    db.set_setting(WATCH_WHO, json.dumps({**was, **now}))
+    return bool(changed)
+
+
 # ── switching servers ───────────────────────────────────────────────────────
+
+# what somebody set on a title: a copy that has any of it is more than a copy
+_OWN_COLUMNS = ("locked_fields", "manual_aliases", "preferred_sources", "release_group_allow",
+                "release_group_block", "pack_preference", "pack_numbering")
+# and what is kept about a title (or its episodes) elsewhere, by row id
+_OWN_ROWS = (("video_manual_matches", "library_id"), ("subtitle_overrides", "item_id"),
+             ("video_leaving_soon", "item_id"), ("video_watch_state", "item_id"))
+
+
+def _only_a_copy(conn, kind: str, copy_id: int, kept_id: int) -> bool:
+    """True when the row in the way is only a second reading of the title: made
+    after the kept one, and nobody set or did anything on it. a row from
+    before (the other server was the video server once) is somebody's
+    library, and stays."""
+    if copy_id <= kept_id:
+        return False
+    table = _TABLES[kind]
+    copy = conn.execute(f"SELECT * FROM {table} WHERE id=?", (copy_id,)).fetchone()
+    kept = conn.execute(f"SELECT * FROM {table} WHERE id=?", (kept_id,)).fetchone()
+    has = set(copy.keys())
+    if any(copy[c] not in (None, "", "[]") for c in _OWN_COLUMNS if c in has):
+        return False
+    if not copy["monitored"] or copy["quality_profile_id"] not in (None, kept["quality_profile_id"]):
+        return False
+    ids = {kind: [copy_id]}
+    if kind == "show":
+        ids["episode"] = [r[0] for r in conn.execute("SELECT id FROM episodes WHERE show_id=?", (copy_id,))]
+        # (specials come unmonitored on their own)
+        if conn.execute("SELECT 1 FROM seasons WHERE show_id=? AND monitor_locked=1 LIMIT 1",
+                        (copy_id,)).fetchone() or conn.execute(
+                "SELECT 1 FROM episodes WHERE show_id=? AND monitored=0 AND season_number<>0 LIMIT 1",
+                (copy_id,)).fetchone():
+            return False
+    for own, col in _OWN_ROWS:
+        for of, rows in ids.items():
+            for at in range(0, len(rows), 500):
+                part = rows[at:at + 500]
+                if conn.execute(f"SELECT 1 FROM {own} WHERE kind=? AND {col} IN "
+                                f"({','.join('?' * len(part))}) LIMIT 1", (of, *part)).fetchone():
+                    return False
+    return True
+
 
 def rekey_library(db, old: str, new: str) -> Dict[str, int]:
     """the other server becomes the video server: every linked title is
     re-pointed at it and keeps its row. the row's id on the old server is
     kept as its link back. a title with no link stays filed under the old
     server, as a switch always left it. a title the new server already has a
-    row for (it was scanned as the video server before) is left alone."""
+    row for (it was scanned as the video server before) is left alone, unless
+    that row is only a second copy of it (:func:`_only_a_copy`): a read that
+    ran on across a switch left those (#3176)."""
     out = {"movies": 0, "shows": 0, "episodes": 0, "skipped": 0}
     if old not in _SERVERS or new not in _SERVERS or old == new:
         return out
     conn = db._get_connection()
     try:
-        for kind, table in (("movie", "movies"), ("show", "shows"), ("episode", "episodes")):
+        for kind, table in _TABLES.items():
+            # an episode goes with its show: the shows were moved just before
+            along = "JOIN shows s ON s.id=t.show_id AND s.server_source=? " if kind == "episode" else ""
             rows = conn.execute(
-                f"SELECT t.id, t.server_id, l.server_id FROM {table} t JOIN video_server_links l "
+                f"SELECT t.id, t.server_id, l.server_id FROM {table} t {along}JOIN video_server_links l "
                 "ON l.kind=? AND l.item_id=t.id AND l.server_source=? WHERE t.server_source=?",
-                (kind, new, old)).fetchall()
+                (*((new,) if along else ()), kind, new, old)).fetchall()
             for rid, old_id, new_id in rows:
-                if kind != "episode" and conn.execute(
-                        f"SELECT 1 FROM {table} WHERE server_source=? AND server_id=?",
-                        (new, new_id)).fetchone():
+                there = conn.execute(f"SELECT id FROM {table} WHERE server_source=? AND server_id=?",
+                                     (new, new_id)).fetchone() if kind != "episode" else None
+                if there and not _only_a_copy(conn, kind, there[0], rid):
                     out["skipped"] += 1
                     continue
+                if there:
+                    # what is watched or wished for goes by the tmdb id, it only
+                    # points at the row
+                    for pointing in ("video_watchlist", "video_wishlist"):
+                        conn.execute(f"UPDATE {pointing} SET library_id=? WHERE library_id=? AND kind IN (?, ?)",
+                                     (rid, there[0], *((kind, kind) if kind == "movie" else ("show", "episode"))))
+                    conn.execute(f"DELETE FROM {table} WHERE id=?", (there[0],))
                 conn.execute(f"UPDATE {table} SET server_source=?, server_id=? WHERE id=?",
                              (new, new_id, rid))
                 conn.execute("DELETE FROM video_server_links WHERE kind=? AND item_id=? AND server_source=?",
@@ -407,6 +549,7 @@ def run(db, *, incremental: bool = False, since=None, source_for: Optional[Calla
         _status = {"state": "running", "server": other_name, "started_at": time.time()}
     try:
         from core.video.sources import get_active_video_source, source_for_server
+        forget_marks_of_another_account(db)
         other = (source_for or source_for_server)(other_name)
         if other is None:
             raise RuntimeError("Couldn't reach %s" % other_name.capitalize())
@@ -436,5 +579,6 @@ def run_async(db, **kw) -> bool:
 
 __all__: Iterable[str] = (
     "SETTING", "enabled", "other_server", "link_pass", "decide", "sync_watch", "push_toggle",
+    "forget_marks_of_another_account",
     "rekey_library", "counts", "status", "run", "run_async",
 )

@@ -291,6 +291,8 @@ DARK_SEMANTIC = [
     '--danger: #f87171;', '--danger-light: #fca5a5;', '--warning: #fbbf24;', '--success: #4ade80;',
     '--info: #38bdf8;', '--danger-soft: #ff6b6b;', '--warning-strong: #f59e0b;', '--success-strong: #22c55e;',
     '--gold: #f5b942;', '--hires: #d9f99d;',
+    # a logo that writes its name in white (plex): dark letters on a light page
+    '--white-logo: none;',
 ]
 
 LIGHT_SEMANTIC = [
@@ -313,7 +315,7 @@ LIGHT_SEMANTIC = [
     '--danger: #dc2626;', '--danger-light: #b91c1c;', '--warning: #b45309;', '--success: #15803d;',
     '--info: #0369a1;', '--danger-soft: #dc2626;', '--warning-strong: #b45309;', '--success-strong: #15803d;',
     '--gold: #a16207;', '--hires: #4d7c0f;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 
 
@@ -538,7 +540,7 @@ PAPER_SEMANTIC = [
     '--danger: #dc2626;', '--danger-light: #b91c1c;', '--warning: #b45309;', '--success: #15803d;',
     '--info: #0369a1;', '--danger-soft: #dc2626;', '--warning-strong: #b45309;', '--success-strong: #15803d;',
     '--gold: #a16207;', '--hires: #4d7c0f;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 INV_PAPER = [f'--{n}-rgb: 251, 248, 242;' for n in inv] + [
     f'--inverse-bg-rgb: {PAPER_INK_S};', '--inverse-bg: #221b14;', '--inverse-fg: #fbf8f2;']
@@ -562,7 +564,7 @@ RETRO_SEMANTIC = [
     '--danger: #b91c1c;', '--danger-light: #991b1b;', '--warning: #92400e;', '--success: #166534;',
     '--info: #1d4ed8;', '--danger-soft: #b91c1c;', '--warning-strong: #92400e;', '--success-strong: #166534;',
     '--gold: #854d0e;', '--hires: #3f6212;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 INV_RETRO = [f'--{n}-rgb: 255, 255, 255;' for n in inv] + [
     '--inverse-bg-rgb: 0, 0, 128;', '--inverse-bg: #000080;', '--inverse-fg: #ffffff;']
@@ -619,7 +621,7 @@ BRUTAL_SEMANTIC = [
     '--danger: #dc2626;', '--danger-light: #b91c1c;', '--warning: #b45309;', '--success: #15803d;',
     '--info: #0369a1;', '--danger-soft: #dc2626;', '--warning-strong: #b45309;', '--success-strong: #15803d;',
     '--gold: #a16207;', '--hires: #4d7c0f;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 INV_BRUTAL = [f'--{n}-rgb: 255, 255, 255;' for n in inv] + [
     '--inverse-bg-rgb: 0, 0, 0;', '--inverse-bg: #000000;', '--inverse-fg: #ffffff;']
@@ -644,7 +646,7 @@ AERO_SEMANTIC = [
     '--danger: #b91c1c;', '--danger-light: #991b1b;', '--warning: #92400e;', '--success: #15803d;',
     '--info: #0369a1;', '--danger-soft: #b91c1c;', '--warning-strong: #92400e;', '--success-strong: #15803d;',
     '--gold: #854d0e;', '--hires: #3f6212;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 INV_AERO = [f'--{n}-rgb: 248, 253, 255;' for n in inv] + [
     f'--inverse-bg-rgb: {AERO_INK_S};', '--inverse-bg: #0d233a;', '--inverse-fg: #f8fdff;']
@@ -668,7 +670,7 @@ GB_SEMANTIC = [
     '--danger: #7f1d1d;', '--danger-light: #7f1d1d;', '--warning: #713f12;', '--success: #14532d;',
     '--info: #1e3a5f;', '--danger-soft: #7f1d1d;', '--warning-strong: #713f12;', '--success-strong: #14532d;',
     '--gold: #713f12;', '--hires: #14532d;',
-    'color-scheme: light;',
+    'color-scheme: light;', '--white-logo: invert(1) hue-rotate(180deg);',
 ]
 INV_GB = [f'--{n}-rgb: 211, 221, 179;' for n in inv] + [
     f'--inverse-bg-rgb: {GB_INK_S};', '--inverse-bg: #0f380f;', '--inverse-fg: #d3ddb3;']

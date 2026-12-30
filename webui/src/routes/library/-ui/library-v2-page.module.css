@@ -2243,7 +2243,7 @@ button.statusWarn:disabled {
   flex-shrink: 0;
   margin: 0;
   border-radius: 999px;
-  background: var(--elev-a14);
+  background: var(--line-a14);
   border: 1px solid var(--line-a18);
   cursor: pointer;
   transition:

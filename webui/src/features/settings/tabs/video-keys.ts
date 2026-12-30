@@ -1,10 +1,10 @@
 /**
  * The video side's enrichment keys and switches (/api/video/enrichment/config),
  * the API Configuration cards on the Connections tab (SETTINGS_PORT.md, video
- * pass V3a). video-settings.js loadKeys read them each time the video settings
- * page was shown and saveKeys posted all of them when one changed (a key when
- * its field was left, a switch at once); so does this. Autoplay and the region
- * share the endpoint and are video-prefs.ts.
+ * pass V3a). Read each time the video settings page is shown; a key saves when
+ * its field is left, a switch at once, and only what changed is posted: all of
+ * them, posted before they were read, cleared every stored key (#3173).
+ * Autoplay and the region share the endpoint and are video-prefs.ts.
  */
 
 import { useSyncExternalStore } from 'react';
@@ -12,7 +12,7 @@ import { useSyncExternalStore } from 'react';
 import { t as i18nT } from '@/i18n';
 
 import { testResults } from './connections-servers';
-import { postSettings } from './video-save';
+import { postSettings, unsavedChanges } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
 export const CONFIG_URL = '/api/video/enrichment/config';
@@ -52,12 +52,15 @@ const blank = (): Keys => ({
   on: Object.fromEntries(SWITCHES.map((k) => [k, true])) as Record<Switch, boolean>,
 });
 
-/** saveKeys' body */
-export function keysBody(s: Keys) {
-  return {
-    ...Object.fromEntries(KEY_FIELDS.map((k) => [`${k}_api_key`, s.keys[k]])),
-    ...Object.fromEntries(SWITCHES.map((k) => [`${k}_enabled`, s.on[k]])),
+/** what a save posts: the changed keys and switches, null for none */
+export function keysBody(s: { keys: Partial<Keys['keys']>; on: Partial<Keys['on']> }) {
+  const body = {
+    ...Object.fromEntries(
+      KEY_FIELDS.filter((k) => k in s.keys).map((k) => [`${k}_api_key`, s.keys[k]]),
+    ),
+    ...Object.fromEntries(SWITCHES.filter((k) => k in s.on).map((k) => [`${k}_enabled`, s.on[k]])),
   };
+  return Object.keys(body).length ? body : null;
 }
 
 const toast = (message: string, type: string) =>
@@ -70,6 +73,13 @@ function createVideoKeys() {
     state = next;
     for (const listener of listeners) listener();
   };
+
+  /** typed or flipped and not saved yet: all a save sends, and what a load
+   *  leaves alone. the rest would be nine blank keys until the load has
+   *  answered (#3173) */
+  const newKeys = unsavedChanges<Keys['keys']>();
+  const newOn = unsavedChanges<Keys['on']>();
+  let read = false;
 
   async function load() {
     try {
@@ -87,7 +97,11 @@ function createVideoKeys() {
         const v = d[`${k}_enabled`];
         if (v != null) on[k] = !!v;
       }
-      set({ keys, on });
+      read = true;
+      set({
+        keys: { ...keys, ...newKeys.of(state.keys) },
+        on: { ...on, ...newOn.of(state.on) },
+      });
     } catch {
       // ignore
     }
@@ -95,7 +109,10 @@ function createVideoKeys() {
 
   /** a refused save says why, even from the Save button (#2847) */
   async function save(silent = false): Promise<boolean> {
-    const error = await postSettings(CONFIG_URL, keysBody(state));
+    const sent = { keys: newKeys.of(state.keys), on: newOn.of(state.on) };
+    const body = keysBody(sent);
+    if (!body) return true;
+    const error = await postSettings(CONFIG_URL, body);
     if (error !== null) {
       toast(
         i18nT('settings.common.videoKeys.apiKeysSaveFailed', {
@@ -106,6 +123,8 @@ function createVideoKeys() {
       );
       return false;
     }
+    newKeys.landed(sent.keys, state.keys);
+    newOn.landed(sent.on, state.on);
     if (!silent)
       toast(
         i18nT('settings.common.videoKeys.apiKeysSaved', { defaultValue: 'API keys saved' }),
@@ -125,14 +144,23 @@ function createVideoKeys() {
     load,
     save,
     /** a key typed, not saved until the field is left */
-    type: (k: KeyField, value: string) => set({ ...state, keys: { ...state.keys, [k]: value } }),
+    type: (k: KeyField, value: string) => {
+      // emptied before the stored key was ever shown: nothing was cleared
+      if (!read && !value) newKeys.drop(k);
+      else newKeys.add(k);
+      set({ ...state, keys: { ...state.keys, [k]: value } });
+    },
     /** a switch flipped: saved at once */
     flip: (k: Switch, value: boolean) => {
+      newOn.add(k);
       set({ ...state, on: { ...state.on, [k]: value } });
       return save();
     },
     /** for tests */
     reset: () => {
+      newKeys.clear();
+      newOn.clear();
+      read = false;
       state = blank();
     },
   };

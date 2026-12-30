@@ -729,6 +729,8 @@ function createVideoOrganization() {
 
   /** a refused save says why, even from the Save button (#2847) */
   async function save(silent = false): Promise<boolean> {
+    // the whole form goes, so not before it was read (#3173)
+    if (!state.org) return false;
     const { error, data } = await sendSettings<Org>(
       ORG_URL,
       orgBody(state.form, state.order, echo),

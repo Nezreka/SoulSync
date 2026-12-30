@@ -640,6 +640,9 @@ def test_verified_cross_format_upgrade_retires_exactly_the_previous_file(
         "_skip_quarantine_check": "acoustid",
     }
     _wire_server_upgrade(monkeypatch, context, old_path, decision)
+    # what the release measured is kept for its other songs (#3175)
+    noted = []
+    monkeypatch.setattr(import_pipeline, "_note_measured_release", noted.append)
     runtime = types.SimpleNamespace(
         automation_engine=None, on_download_completed=None,
         web_scan_manager=None, repair_worker=None,
@@ -648,6 +651,7 @@ def test_verified_cross_format_upgrade_retires_exactly_the_previous_file(
     import_pipeline.post_process_matched_download(
         "verified-upgrade", context, str(source_path), runtime)
 
+    assert noted == [context]
     assert target_path.read_bytes() == b"new flac"
     assert not old_path.exists()
     assert not source_path.exists()

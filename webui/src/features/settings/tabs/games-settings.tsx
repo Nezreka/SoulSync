@@ -516,6 +516,17 @@ function useGamesSettings(open: boolean): GamesSettingsSnapshot {
   return snap;
 }
 
+/** why Save is off: the stored settings couldn't be read */
+function NotRead({ snap }: { snap: GamesSettingsSnapshot }) {
+  const { t } = useTranslation();
+  if (!snap.loaded || snap.setup) return null;
+  return (
+    <Note>
+      {t('settings.common.games.loadError', { defaultValue: 'Could not load Games settings.' })}
+    </Note>
+  );
+}
+
 /* ── Connections > Games ─────────────────────────────────────────────────── */
 
 export function GamesConnectionsView({ open }: { open: boolean }) {
@@ -560,12 +571,16 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   };
 
   const onSave = async () => {
-    const payload: Record<string, unknown> = {
-      turn_url: turnUrl.trim(),
-      turn_username: turnUser.trim(),
-      stream_udp_ports: udpPorts.trim(),
-      stream_advertise_address: streamAddress.trim(),
-    };
+    // these four show what is stored, so not before it was read: they would
+    // clear it (#3173). the credentials below go only when typed
+    const payload: Record<string, unknown> = setup?.play
+      ? {
+          turn_url: turnUrl.trim(),
+          turn_username: turnUser.trim(),
+          stream_udp_ports: udpPorts.trim(),
+          stream_advertise_address: streamAddress.trim(),
+        }
+      : {};
     const entries: Array<[string, string]> = [
       ['igdb_client_id', igdbId],
       ['igdb_client_secret', igdbSecret],
@@ -1240,10 +1255,13 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
         </Row>
       </Card>
 
+      <NotRead snap={snap} />
       <div className={s.saveRow}>
         <Btn
           kind="primary"
           busy={snap.saving}
+          // the whole card is sent, so not before it was read (#3173)
+          disabled={!snap.setup}
           onClick={() =>
             void gamesSettingsStore.save({
               seed_ratio_goal: seedRatio,
@@ -1681,10 +1699,13 @@ export function GamesQualityView({ open }: { open: boolean }) {
         </Row>
       </Card>
 
+      <NotRead snap={snap} />
       <div className={s.saveRow}>
         <Btn
           kind="primary"
           busy={snap.saving}
+          // the whole card is sent, so not before it was read (#3173)
+          disabled={!snap.setup}
           onClick={() =>
             void gamesSettingsStore.save({
               region_preference_order: regionOrder.trim() || 'USA,World,Europe,Japan',

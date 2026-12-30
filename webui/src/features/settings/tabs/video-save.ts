@@ -64,5 +64,32 @@ export async function postSettings(url: string, body: unknown): Promise<string |
   return (await sendSettings(url, body)).error;
 }
 
+/**
+ * What somebody changed on a form and the server hasn't taken yet (#3173).
+ * Only that is saved: a field nobody touched holds what the page starts with
+ * until its load has answered, and saved it would clear what is stored. It is
+ * also what a load leaves alone.
+ */
+export function unsavedChanges<T extends object>() {
+  const held = new Set<keyof T>();
+  return {
+    has: (key: keyof T) => held.has(key),
+    add: (key: keyof T) => void held.add(key),
+    drop: (key: keyof T) => void held.delete(key),
+    clear: () => held.clear(),
+    /** the changed ones, as they are now */
+    of: (values: T): Partial<T> => {
+      const out: Partial<T> = {};
+      for (const key of held) out[key] = values[key];
+      return out;
+    },
+    /** the server took these; one changed again meanwhile still waits */
+    landed: (sent: Partial<T>, now: T) => {
+      for (const key of Object.keys(sent) as (keyof T)[])
+        if (sent[key] === now[key]) held.delete(key);
+    },
+  };
+}
+
 export const toast = (message: string, type: string) =>
   (window as Window & { showToast?: (m: string, t: string) => void }).showToast?.(message, type);

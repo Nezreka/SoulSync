@@ -11,7 +11,7 @@ import { useSyncExternalStore } from 'react';
 
 import { t as i18nT } from '@/i18n';
 
-import { postSettings, sendSettings } from './video-save';
+import { postSettings, sendSettings, unsavedChanges } from './video-save';
 import { onVideoSave, videoShown } from './video-shown';
 
 /** soulsync: Standalone, its own folder scan is the library (no media server) */
@@ -184,6 +184,44 @@ export function linksWords(l: Links): string {
   });
 }
 
+/** titles that stayed filed under the server that was the video server before:
+ *  they don't show now. `linked`: the switch took along what is on both */
+export interface Left {
+  server: Server;
+  now: Server;
+  movies: number;
+  shows: number;
+  linked: boolean;
+}
+
+/** what a switch left behind, and how to take it along */
+export function leftWords(l: Left) {
+  const n = (v: number) => v.toLocaleString('en-US');
+  const words = {
+    movies: n(l.movies),
+    shows: n(l.shows),
+    server: NAME[l.server],
+    now: NAME[l.now],
+  };
+  if (l.linked)
+    return i18nT('settings.common.videoServer.leftNotThere', {
+      defaultValue:
+        "{{movies}} movies and {{shows}} shows of {{server}} aren't on {{now}}, so they don't show now. They are kept: pick {{server}} again to see them.",
+      ...words,
+    });
+  if (l.server === 'soulsync' || l.now === 'soulsync')
+    return i18nT('settings.common.videoServer.leftKept', {
+      defaultValue:
+        "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. They are kept: pick {{server}} again to see them.",
+      ...words,
+    });
+  return i18nT('settings.common.videoServer.leftBehind', {
+    defaultValue:
+      "{{movies}} movies and {{shows}} shows are filed under {{server}} and don't show now. To take them along with everything set on them, pick {{server}} again, switch on Keep {{now}} in step, and pick {{now}} once it has been read.",
+    ...words,
+  });
+}
+
 export interface User {
   id: string;
   name: string;
@@ -206,6 +244,11 @@ interface State {
   said: Partial<Record<Server, { tone: 'ok' | 'bad'; text: string }>>;
   /** libraries being read after they were switched on, by scanKey */
   scans: Record<string, LibScan>;
+  /** what the last switch of the video server left behind */
+  left: Left | null;
+  /** the stored connection couldn't be read: the fields are empty for that
+   *  reason, not because nothing is stored */
+  unread: boolean;
 }
 
 const NAME: Record<Server, string> = {
@@ -288,6 +331,24 @@ const json = (body: unknown): RequestInit => ({
 });
 const asText = (v: unknown) => (typeof v === 'string' ? v : '');
 
+/** the changed fields as the server takes them, null for none. a field left
+ *  out keeps what is stored, a blank one clears it */
+function connBody(c: Partial<Conn>) {
+  const plex = {
+    ...('plex-url' in c ? { base_url: c['plex-url'] } : {}),
+    ...('plex-token' in c ? { token: c['plex-token'] } : {}),
+  };
+  const jellyfin = {
+    ...('jellyfin-url' in c ? { base_url: c['jellyfin-url'] } : {}),
+    ...('jellyfin-key' in c ? { api_key: c['jellyfin-key'] } : {}),
+  };
+  const body = {
+    ...(Object.keys(plex).length ? { plex } : {}),
+    ...(Object.keys(jellyfin).length ? { jellyfin } : {}),
+  };
+  return Object.keys(body).length ? body : null;
+}
+
 function createVideoServer() {
   let state: State = {
     active: null,
@@ -299,12 +360,21 @@ function createVideoServer() {
     links: null,
     said: {},
     scans: {},
+    left: null,
+    unread: false,
   };
   const listeners = new Set<() => void>();
   const set = (next: Partial<State>) => {
     state = { ...state, ...next };
     for (const listener of listeners) listener();
   };
+  /** connection fields typed in and not saved yet: all a save sends, and what
+   *  a load leaves alone (#3173) */
+  const unsaved = unsavedChanges<Conn>();
+  /** the stored connection has been read */
+  let connRead = false;
+  /** a library pick the server hasn't taken yet */
+  let libsUnsaved = false;
 
   /** loadServer: the pick, else the configured one, else Plex */
   async function loadServer() {
@@ -332,7 +402,7 @@ function createVideoServer() {
             jellyfin?: Record<string, unknown>;
           } | null)
         : null;
-      if (!d) return;
+      if (!d) return connNotRead();
       const p = d.plex || {};
       const j = d.jellyfin || {};
       const fresh: Conn = {
@@ -341,31 +411,40 @@ function createVideoServer() {
         'jellyfin-url': asText(j.base_url),
         'jellyfin-key': j.has_key ? asText(j.api_key) : '',
       };
-      // never the field being typed in: a save fires on change, so this can
-      // land while the next field is being filled in
-      const typing = (document.activeElement as HTMLElement | null)?.getAttribute?.(
-        'data-video-conn',
-      ) as ConnField | null;
-      const conn = { ...fresh };
-      if (typing && typing in conn) conn[typing] = state.conn[typing];
+      connRead = true;
+      // never a field typed in and not saved yet: a save fires on change, so
+      // this can land while the next field is being filled in
       set({
-        conn,
+        conn: { ...fresh, ...unsaved.of(state.conn) },
+        unread: false,
         notes: {
           plex: connNote('plex', !!p.base_url, !!p.has_token, !!p.inherited, usingMusic(p)),
           jellyfin: connNote('jellyfin', !!j.base_url, !!j.has_key, !!j.inherited, usingMusic(j)),
         },
       });
+      // as the second server its user is picked here too (as the video server
+      // it was asked for with the pick)
+      if (state.active === 'plex' && ((j.base_url && j.has_key) || usingMusic(j))) void loadUsers();
     } catch {
-      // ignore
+      connNotRead();
     }
   }
 
-  async function saveConn(silent = false) {
-    const c = state.conn;
-    const error = await postSettings(CONN_URL, {
-      plex: { base_url: c['plex-url'], token: c['plex-token'] },
-      jellyfin: { base_url: c['jellyfin-url'], api_key: c['jellyfin-key'] },
+  /** the fields are empty because they couldn't be read, not because nothing
+   *  is stored: say so, until they have been read once */
+  function connNotRead() {
+    if (connRead) return;
+    const note = i18nT('settings.common.videoServer.connNotRead', {
+      defaultValue:
+        "Couldn't read the saved connection. What is saved stays as it is, only a field you change is saved.",
     });
+    set({ unread: true, notes: { plex: note, jellyfin: note } });
+  }
+
+  async function saveConn(silent = false) {
+    const sent = unsaved.of(state.conn);
+    const body = connBody(sent);
+    const error = body ? await postSettings(CONN_URL, body) : null;
     // a refused save says why, even a quiet one (#2847)
     if (error !== null) {
       toast(
@@ -377,13 +456,15 @@ function createVideoServer() {
       );
       return false;
     }
-    if (!silent)
+    unsaved.landed(sent, state.conn);
+    if (body && !silent)
       toast(
         i18nT('settings.common.videoServer.toastConnSaved', { defaultValue: 'Connection saved' }),
         'success',
       );
-    // the notes once the save has landed
+    // the notes once the save has landed, and whether there are two to link now
     await loadConn();
+    if (body) void loadLinks();
     return true;
   }
 
@@ -461,6 +542,7 @@ function createVideoServer() {
         status = i18nT('settings.common.videoServer.statusPick', {
           defaultValue: 'Pick a library or the scan has nothing to read.',
         });
+      libsUnsaved = false;
       set({ libs, status });
       takeScans(d.scans);
     } catch {
@@ -591,6 +673,7 @@ function createVideoServer() {
         );
         return false;
       }
+      libsUnsaved = false;
       set({ status: i18nT('settings.common.videoServer.statusSaved', { defaultValue: 'Saved' }) });
       takeScans(d?.scans);
       if (!silent)
@@ -627,14 +710,24 @@ function createVideoServer() {
     setLinks: (enabled: boolean) => postLinks({ enabled }),
     linkNow: () => postLinks({ run: true }),
     saveConn,
-    saveLibs,
-    type: (field: ConnField, value: string) => set({ conn: { ...state.conn, [field]: value } }),
+    /** the Save button's: a pick is saved when it is made, so this sends the
+     *  libraries only when that failed */
+    saveLibs: (silent = false) => (libsUnsaved ? saveLibs(silent) : Promise.resolve(true)),
+    type: (field: ConnField, value: string) => {
+      // emptied before the stored value was ever shown: nothing was cleared
+      if (!connRead && !value) unsaved.drop(field);
+      else unsaved.add(field);
+      set({ conn: { ...state.conn, [field]: value } });
+    },
     /** pickServer: show its fields now, and make it the video server */
     pick: async (server: Server) => {
       const was = state.active;
-      set({ active: server });
+      set({ active: server, left: null });
       if (server === 'jellyfin') void loadUsers();
-      const error = await postSettings(SERVER_URL, { server });
+      const { error, data } = await sendSettings<{
+        moved?: unknown;
+        left?: { server: Server; movies: number; shows: number };
+      }>(SERVER_URL, { server });
       if (error !== null) {
         // the pick goes back: the server still uses the one it had (#2847)
         set({ active: was });
@@ -647,6 +740,7 @@ function createVideoServer() {
         );
         return;
       }
+      if (data?.left) set({ left: { ...data.left, now: server, linked: Boolean(data.moved) } });
       void loadLibs();
       void loadLinks();
       toast(
@@ -691,11 +785,10 @@ function createVideoServer() {
               }),
             'success',
           );
-          // its user and libraries
-          if (server === 'jellyfin') {
-            void loadUsers();
-            void loadLibs();
-          }
+          // its user and libraries, and whether there are two to link now
+          if (server === 'jellyfin') void loadUsers();
+          if (server === state.active) void loadLibs();
+          void loadLinks();
         } else {
           said(
             'bad',
@@ -765,11 +858,15 @@ function createVideoServer() {
     /** a library picked or ticked: saved at once */
     setLibs: (next: Partial<Libraries>) => {
       if (!state.libs) return Promise.resolve();
+      libsUnsaved = true;
       set({ libs: { ...state.libs, ...next } });
       return saveLibs();
     },
     /** for tests */
     reset: () => {
+      unsaved.clear();
+      connRead = false;
+      libsUnsaved = false;
       state = {
         active: null,
         conn: { 'plex-url': '', 'plex-token': '', 'jellyfin-url': '', 'jellyfin-key': '' },
@@ -780,6 +877,8 @@ function createVideoServer() {
         links: null,
         said: {},
         scans: {},
+        left: null,
+        unread: false,
       };
     },
   };

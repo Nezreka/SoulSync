@@ -232,7 +232,7 @@
   width: 36px;
   height: 22px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a14);
+  background: var(--line-a14);
   transition: background var(--dur-fast) ease;
 }
 

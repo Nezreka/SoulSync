@@ -103,10 +103,11 @@ New files are noticed on their own: a file dropped into a library folder shows u
 
 ## Plex and Jellyfin together
 
-With both servers connected, switch on **Keep Jellyfin in step** (or **Keep Plex in step**) under the server row. The server you picked stays your library; SoulSync also reads the other one and works out which of its items are the same movies, shows and episodes.
+Connect the second server under **View configuration**, below the one you use: it doesn't become your video server. With both connected, switch on **Keep Jellyfin in step** (or **Keep Plex in step**) under the server row. The server you picked stays your library; SoulSync also reads the other one and works out which of its items are the same movies, shows and episodes.
 
-- **Watched follows.** Mark something watched or unwatched on either server, or in SoulSync, and the other server is marked the same. If both changed in opposite directions, watched wins.
-- **Switching keeps your library.** Pick the other server as the video server and every linked title keeps its entry, with its monitored setting, fixed match, quality profile and history.
+- **Watched follows.** Mark something watched or unwatched on either server, or in SoulSync, and the other server is marked the same. If both changed in opposite directions, watched wins. Picking another Jellyfin user starts over with that person's marks and takes none away.
+- **Both hear about new files.** After an import or a delete, each server is told to look, so a new episode doesn't wait for the other one's own schedule.
+- **Switching keeps your library.** Pick the other server as the video server and every linked title keeps its entry, with its monitored setting, fixed match, quality profile and history. A library read that is still running for the old server stops first. If titles stay behind (linking was off, or the new server doesn't have them), the page says how many and how to take them along.
 
 Titles are matched by the file itself first (the same file name and size on both servers), then by TMDB, TVDB or IMDb id. Nothing is matched on a guess: a title only one server has is simply not linked, and the row says how much of your library both have. The other server is read after each library scan, or right away with **Link now**.
 
