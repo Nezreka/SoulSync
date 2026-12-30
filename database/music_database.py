@@ -32330,6 +32330,13 @@ def get_database(database_path: str = None) -> MusicDatabase:
             _database_instances[key] = MusicDatabase(database_path)
         return _database_instances[key]
 
+def database_is_set_up(database_path: str = None) -> bool:
+    """has this process opened the database already? asking doesn't open it.
+    also no while its first open is still creating or upgrading it"""
+    path = database_path or os.environ.get('DATABASE_PATH', 'database/music_library.db')
+    return str(Path(path).resolve()) in _database_initialized_paths
+
+
 def close_database():
     """Close database instances (safe to call from any thread)"""
     global _database_instances

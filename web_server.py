@@ -29812,7 +29812,17 @@ def _shell_language() -> str:
     return _i18n_core.resolve_language(lang, _i18n_config_dir())
 
 
-_i18n_core.set_request_language_resolver(_shell_language)
+def _word_language() -> str:
+    """the same for a single word in an answer. it's never the reason to open
+    the database: the first open creates or upgrades it, and the answer can be
+    about a backup or a restore that's running right now (#3171)"""
+    from database.music_database import database_is_set_up
+    if database_is_set_up():
+        return _shell_language()
+    return _i18n_core.resolve_language(request.cookies.get("soulsync_lang"), _i18n_config_dir())
+
+
+_i18n_core.set_request_language_resolver(_word_language)
 _i18n_core.set_request_config_resolver(_i18n_config_dir)
 
 

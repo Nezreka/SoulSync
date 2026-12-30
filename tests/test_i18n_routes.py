@@ -60,6 +60,35 @@ def _as(client, profile_id: int):
     return client
 
 
+def _word_in(monkeypatch, database: Path, said_by_the_browser: str) -> str:
+    """the language an answer's words come in, as a route asks for it"""
+    monkeypatch.setenv("DATABASE_PATH", str(database))
+    monkeypatch.setattr(web_server, "get_current_profile_id", lambda: 1)
+    with web_server.app.test_request_context(
+            "/", headers={"Cookie": f"soulsync_lang={said_by_the_browser}"}):
+        return i18n.request_language()
+
+
+def test_a_word_is_no_reason_to_open_the_database(tmp_path, monkeypatch):
+    """a refused restore looked up its language, which opened the database it
+    had just promised not to touch, and upgraded it"""
+    database = tmp_path / "music_library.db"
+    assert _word_in(monkeypatch, database, "ru") == "ru"
+    assert not database.exists()
+
+
+def test_an_open_database_says_the_profiles_language(tmp_path, monkeypatch):
+    from database.music_database import close_database, get_database
+    database = tmp_path / "music_library.db"
+    monkeypatch.setenv("DATABASE_PATH", str(database))
+    try:
+        with get_database()._get_connection() as conn:
+            conn.execute("UPDATE profiles SET language = 'ru' WHERE id = 1")
+        assert _word_in(monkeypatch, database, "en") == "ru"
+    finally:
+        close_database()
+
+
 def _ru_pack(**pages) -> dict:
     return {"language": "ru", "namespaces": {"nav": {"library": {"title": "Библиотека"}}}, **pages}
 

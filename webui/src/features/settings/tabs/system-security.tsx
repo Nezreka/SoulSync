@@ -17,7 +17,7 @@
  * them once they are on the page.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 
@@ -139,11 +139,9 @@ const post = async (url: string, body: unknown) => {
 
 /** the admin's OIDC connect button, as the markup had it: the shell replaces
  *  it with the connection's status once it knows the admin (oidc-signin.ts) */
-const CONNECT_HTML =
+const connectHtml = (words: string) =>
   '<button type="button" class="auth-button" onclick="(window.SoulSyncStepUp ? window.SoulSyncStepUp.ensure() : Promise.resolve(true)).then(function (ok) { if (ok) window.location.assign(window.SoulSyncURL.resolve(\'/api/profiles/me/oidc-connect/start\')); })">' +
-  i18nT('settings.system.security.oidc.connectAdmin', {
-    defaultValue: 'Connect my admin account',
-  }) +
+  words +
   '</button>';
 
 /** a security.* text field: shows what is typed, saves it trimmed (_cfgStr
@@ -163,8 +161,8 @@ function useTrimmedField(store: SettingsStore, key: string) {
 
 // one object each, for good: React compares dangerouslySetInnerHTML by
 // identity, so a fresh object on every render would write these again over
-// what the shell drew (the browser check caught it)
-const CONNECT_BOX = { __html: CONNECT_HTML };
+// what the shell drew (the browser check caught it). the connect button's is
+// made in the view, once its words are there
 const EMPTY_BOX = { __html: '' };
 
 type GroupRow = { group: string; template_id: number };
@@ -260,6 +258,16 @@ export function sessionDaysLabel(days: number): string {
 
 export function SecurityView({ store }: { store: SettingsStore }) {
   const { t } = useTranslation();
+  const connectBox = useMemo(
+    () => ({
+      __html: connectHtml(
+        t('settings.system.security.oidc.connectAdmin', {
+          defaultValue: 'Connect my admin account',
+        }),
+      ),
+    }),
+    [t],
+  );
   const settings = useSettings(store);
   const loads = useLoads(store);
   const sec = (settings.security || {}) as Section_;
@@ -1405,7 +1413,7 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <div
                 className="security-oidc-admin"
                 id="security-oidc-admin"
-                dangerouslySetInnerHTML={CONNECT_BOX}
+                dangerouslySetInnerHTML={connectBox}
               />
             </Row>
             {/* sign in with OIDC only (#1839; oidc-only.ts draws the status) */}
