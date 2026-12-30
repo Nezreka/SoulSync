@@ -1090,6 +1090,7 @@ Hold your phone up to a song and your own library says what it is, in a few seco
 - **Settings > Connections > MetaSync > Hear** has the switches and how far along it is. It works through the library in the background, new songs first, and makes room for whoever is playing something.
 - It takes about 140 KB a song on MetaSync's computer, so 10,000 songs are 1.4 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
 - **Ask other servers too** (off) also asks the other SoulSyncs about a song you don't have. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song.
+- **Like it or put it on your wishlist** right under the answer. SoulSync looks up the exact recording and its album first, and adds nothing when it isn't sure.
 - The sound your phone records goes to your server and nowhere else, and it's dropped as soon as there's an answer.
 
 ### The charts

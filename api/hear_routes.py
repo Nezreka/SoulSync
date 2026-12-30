@@ -4,6 +4,8 @@ POST /api/hear/session              {session_id}
 POST /api/hear/session/<id>/chunk   a piece of sound (the body, or the field
                                     ``audio``), with ?seq= and ?is_final=
 GET  /api/hear/session/<id>         {state, result?}
+POST /api/hear/like                 {title, artist, album?, track_id?, on?}
+POST /api/hear/wishlist             {title, artist, album?, track_id?}
 
 for paired devices and anybody signed in who may use music. a session is the
 profile's that opened it. a few pieces are worked on at once, the next one is
@@ -29,9 +31,10 @@ logger = get_logger("hear.routes")
 bp = Blueprint("hear_routes", __name__)
 
 _slots = threading.BoundedSemaphore(4)
+_lookups = threading.BoundedSemaphore(3)
 
 _DEPENDENCIES = ("get_database", "config_manager")
-get_database = None
+get_database: Any = None
 config_manager = None
 
 _store: hear_sessions.SessionStore | None = None
@@ -60,8 +63,20 @@ def _get_store() -> hear_sessions.SessionStore:
                 from core.player.sources.music import hides_explicit
                 return hear_sessions.library_lookup(get_database(), result, scope=session_scope(),
                                                     hide_explicit=hides_explicit())
-            _store = hear_sessions.SessionStore(config=config_manager, in_library=_in_library)
+            _store = hear_sessions.SessionStore(config=config_manager, in_library=_in_library,
+                                                standing=_standing)
         return _store
+
+
+def _standing(result) -> dict:
+    if get_database is None:
+        return {}
+    from core.hear import keep
+    try:
+        return keep.standing(get_database(), _me(), result)
+    except Exception:  # noqa: BLE001 - the song is the answer, its buttons can wait
+        logger.debug("hear: liked or wished for already? no answer", exc_info=True)
+        return {}
 
 
 def _me() -> int:
@@ -166,3 +181,58 @@ def get_session(session_id: str):
     if session is None:
         return _error("no_session", "That one is over. Start again.", 404)
     return jsonify({"success": True, **session.view()})
+
+
+def _keep(work):
+    """one of the two buttons: (song, database, what this profile may play) -> an answer"""
+    from core.hear import keep
+    from core.library_scope import session_scope
+    from core.player.sources.music import hides_explicit
+    if not _me():
+        return _error("signed_out", "Pick your profile first.", 401)
+    body = request.get_json(silent=True)
+    try:
+        said = keep.said_song(body)
+    except ValueError as e:
+        return _error("bad_request", str(e), 400)
+    if not _lookups.acquire(blocking=False):
+        return _error("busy", "SoulSync is looking up other songs. Try again in a moment.", 429)
+    try:
+        out = work(keep, body, said, {"scope": session_scope(), "hide_explicit": hides_explicit()})
+    except keep.NotSure as e:
+        return _error("not_sure", str(e), 409)
+    finally:
+        _lookups.release()
+    return jsonify({"success": True, **out})
+
+
+@bp.route("/api/hear/like", methods=["POST"])
+@device_playback
+@requires("music.access")
+def like_heard():
+    """the heart under a found song. ``on: false`` takes it back"""
+    def work(keep, body, said, may):
+        out = keep.like(get_database(), _me(), said, on=body.get("on") is not False, **may)
+        added_to = out.pop("playlist_id")
+        if added_to:
+            from core.playlists import auto_identify
+            auto_identify.request(added_to)
+        return out
+    return _keep(work)
+
+
+@bp.route("/api/hear/wishlist", methods=["POST"])
+@device_playback
+@requires("music.access")
+def wish_for_heard():
+    """a found song that isn't here, onto this profile's wishlist (or in line
+    for an admin's yes)"""
+    from core.permissions import can, enforcing, map_refuses, refusal
+    if map_refuses("music.get", "ask"):
+        return refusal("music.get")
+
+    def work(keep, body, said, may):
+        from api.wishlist_routes import _build_wishlist_route_runtime
+        out = keep.wish(get_database(), _me(), said, _build_wishlist_route_runtime(), **may)
+        return {**out, "mode": "download" if not enforcing() or can(None, "music.get", "download") else "ask"}
+    return _keep(work)

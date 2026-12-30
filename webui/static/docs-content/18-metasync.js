@@ -206,7 +206,12 @@ From app 1.0.29 on, on Android phones:
 - **Hear in Quick Settings**: the button beside it adds a tile to the panel you swipe down (Android 13 and newer, on older ones you add it yourself with the pencil)
 - the **SoulSync Hear** widget, and **Identify a song** when you hold the app's icon
 
-Each one opens Hear, already listening. A locked phone asks for your PIN or finger first, and nothing listens before that.
+Each one opens Hear, already listening. On a locked phone it listens and shows the song right there, over the lock screen. Playing or opening the song asks for your PIN or finger first. On Android 14 the Quick Settings tile asks for it before it listens, the button on the lock screen doesn't.
+
+## Keeping the song
+
+- **Like** puts it in your Liked Songs, also from the lock screen
+- **Wishlist** is there when the song isn't in your library. SoulSync looks up the exact recording first and adds it with its album, track number and date. When it isn't sure which recording it is, it says so and adds nothing
 
 ## What happens to the sound
 

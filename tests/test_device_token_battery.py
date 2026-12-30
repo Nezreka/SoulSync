@@ -498,6 +498,8 @@ OPTED_IN = {
     "hear_routes.start_session": A.PLAYBACK,
     "hear_routes.add_chunk": A.PLAYBACK,
     "hear_routes.get_session": A.PLAYBACK,
+    "hear_routes.like_heard": A.PLAYBACK,
+    "hear_routes.wish_for_heard": A.PLAYBACK,
     "media_analysis_api.get_track_analysis": A.PLAYBACK,
     "media_analysis_api.get_similar_tracks": A.PLAYBACK,
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,
