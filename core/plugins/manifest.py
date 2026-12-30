@@ -30,6 +30,7 @@ CAPABILITIES: Dict[str, Tuple[str, str]] = {
     "actions": ("action", "Add entries to the menus of songs, albums, artists, playlists, movies and shows"),
     "playlists": ("playlist", "Turn links into playlists"),
     "downloads": ("find", "Be a source that songs are downloaded from"),
+    "albums": ("album", "Fetch whole albums"),
     "radio": ("radio", "Suggest songs for a radio"),
     "groups": ("groups", "Put headings between the songs of an album"),
     "events": ("event", "Hear what happens on this server, like a finished download"),

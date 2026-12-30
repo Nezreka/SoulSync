@@ -120,6 +120,99 @@ def test_a_cancelled_one_ends_at_once(source):
     assert store.get(D._db(), "demo")["strikes"] == 0
 
 
+ALBUM = """
+    import os, time
+    def album(ctx, album, folder):
+        def put(name, size=100):
+            to = os.path.join(folder, *name.split("/"))
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            with open(to, "wb") as f:
+                f.write(b"0" * size)
+        kind = album["title"]
+        if kind == "Not here":
+            return None
+        if kind == "Says no":
+            raise ctx.Stop("Not in your country")
+        assert album["songs"][0] == {"title": "One", "artist": "June Reed", "track": 1, "disc": 1, "duration_ms": 1000}
+        put("01 One.flac")
+        put("cover.jpg")
+        put("empty.flac", 0)
+        if kind == "Slow":
+            time.sleep(20)
+        put("cd2/a.flac")
+        if kind == "Told":
+            return [{"file": "cd2/a.flac", "title": "Two: again/", "track": 1, "disc": 2}]
+"""
+SONGS = [{"name": "One", "artists": [{"name": "June Reed"}], "track_number": 1, "disc_number": 1, "duration_ms": 1000},
+         {"name": "Two: again/", "artists": ["June Reed"], "track_number": 1, "disc_number": 2}, {"name": ""}]
+
+
+@pytest.fixture
+def albums(source, plugin):
+    plugin(ALBUM, id="whole", can=["albums"])
+    return source
+
+
+def _fetch(source, tmp_path, title, said=None, **more):
+    return source.download_album_to_staging(title, "June Reed", str(tmp_path / "staging"),
+                                            (said.append if said is not None else None), expected_tracks=SONGS, **more)
+
+
+def test_a_whole_album_comes_over(albums, tmp_path):
+    said = []
+    out = _fetch(albums, tmp_path, "Night Bus", said, release_year="2021", quality_profile_id=1)
+    assert out["success"] and out["partial"] is False and (out["expected_count"], out["completed_count"]) == (2, 2)
+    there = sorted(p.relative_to(tmp_path / "staging").as_posix() for p in (tmp_path / "staging").rglob("*") if p.is_file())
+    assert there == ["01 One.flac", "a.flac"], "songs only, and none that is empty"
+    assert [s["state"] for s in said if s["state"] != "downloading"] == ["searching", "staged"]
+    assert not list((store.data_folder("whole") / ".songs").iterdir())
+
+
+def test_it_can_say_which_file_is_which_song(albums, tmp_path):
+    _fetch(albums, tmp_path, "Told")
+    assert [p.parent.name for p in (tmp_path / "staging").rglob("01 - Two*.flac")] == ["Disc 2"]
+    out = _fetch(albums, tmp_path, "Told")
+    assert any(f.endswith("(2).flac") for f in out["files"]), "never over a file that is there"
+
+
+@pytest.mark.parametrize("title, words", [("Not here", "No plugin has this album"), ("Says no", "Not in your country")])
+def test_an_album_it_doesnt_have_is_left_to_the_others(db, albums, tmp_path, title, words):
+    out = _fetch(albums, tmp_path, title)
+    assert not out["success"] and out["fallback"] is True and out["error"] == words
+    assert store.get(db, "whole")["strikes"] == 0
+
+
+def test_a_cancelled_album_ends_at_once(db, albums, tmp_path):
+    since = time.monotonic()
+    out = _fetch(albums, tmp_path, "Slow", still_wanted=lambda: time.monotonic() - since < 1)
+    assert not out["success"] and time.monotonic() - since < 12
+    assert store.get(db, "whole")["strikes"] == 0 and not (tmp_path / "staging").exists()
+
+
+def test_the_album_order_knows_who_takes_albums(db, albums, monkeypatch):
+    from types import SimpleNamespace
+
+    from core.acquisition import catalog
+    from core.downloads.master import _resolve_album_bundle_sources
+    friends = []
+    monkeypatch.setattr(catalog, "_searched", lambda name: name in friends)
+
+    def order(mode, them=()):
+        said = {"download_source.mode": mode, "download_source.hybrid_order": list(them)}
+        return _resolve_album_bundle_sources(SimpleNamespace(get=lambda key, default=None: said.get(key, default)))
+    assert order("soulseek") == ["soulseek", "plugin"]
+    assert order("torrent") == ["torrent"], "one that takes whole releases stays alone"
+    assert order("tidal") == [], "a source of songs is asked first, song by song"
+    assert order("hybrid", ["torrent", "soulseek"]) == ["torrent", "soulseek", "plugin"]
+    assert order("hybrid", ["plugin", "tidal"]) == ["plugin"]
+    assert order("hybrid", ["soulseek", "tidal"]) == ["soulseek"]
+    friends.append("friend")
+    assert order("soulseek") == ["soulseek"], "a friend's server is asked before them"
+    friends.clear()
+    store.switch(db, "whole", False)
+    assert order("soulseek") == ["soulseek"] and order("hybrid", ["plugin", "tidal"]) == []
+
+
 def test_every_list_of_sources_knows_it():
     from core.download_plugins.registry import build_default_registry
     from core.downloads import candidate_pool, failed_blocklist, live_detail, source_policy

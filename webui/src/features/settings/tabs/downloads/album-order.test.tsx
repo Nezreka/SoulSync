@@ -1,7 +1,7 @@
 /** Album order: the same music sources, in an order whole albums take */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   createSettingsStore,
@@ -15,6 +15,11 @@ import {
   startingAlbumOrder,
   wholeAlbumSources,
 } from './album-order';
+
+const plugins = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock('../plugins/api', () => ({
+  getPlugins: async () => ({ ok: true, data: { plugins: plugins.list } }),
+}));
 
 const MUSIC = ['soulseek', 'deezer_dl', 'torrent', 'youtube', 'tidal'];
 const WHOLE = wholeAlbumSources(false);
@@ -134,6 +139,21 @@ describe('Album order', () => {
     store.hydrate({ download_source: { mode: 'hybrid', hybrid_order: order } });
     render(<AlbumOrder store={store} music={order} />);
     expect(plan()).toContain('albums download track by track');
+  });
+
+  it('counts plugins in once one of them fetches whole albums', async () => {
+    const order = ['plugin', 'deezer_dl'];
+    const takes = { is_on: true, wants: [{ what: 'can:albums', text: '', allowed: true }] };
+    store.hydrate({ download_source: { mode: 'hybrid', hybrid_order: order } });
+    plugins.list = [{ ...takes, is_on: false }];
+    const first = render(<AlbumOrder store={store} music={order} />);
+    await act(async () => undefined);
+    expect(plan()).toContain('albums download track by track');
+    first.unmount();
+    plugins.list = [takes];
+    render(<AlbumOrder store={store} music={order} />);
+    await act(async () => undefined);
+    expect(plan()).toContain('tries Plugins for the whole album first');
   });
 
   it('is not shown with one source', () => {
