@@ -396,7 +396,7 @@ def test_hear_settings_defaults_and_node_status(ms_client, monkeypatch):
     body = client.get("/api/metasync/hear").get_json()
     assert body["success"] is True
     assert body["compute_enabled"] is True        # a small library just starts
-    assert body["asks_first"] is False and body["estimated_bytes"] == 1200 * 200 * 1024
+    assert body["asks_first"] is False and body["estimated_bytes"] == 1200 * 140 * 1024
     assert body["network_ask_enabled"] is False   # explicit setting, off
     assert body["answering_enabled"] is True
     assert body["node_status"]["tracks"] == 10
