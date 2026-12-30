@@ -114,6 +114,7 @@
         "jellyfinAttributeFailure": "Connection failed. Please check your Jellyfin URL and API Key.",
         "jellyfinConnectFailed": "Could not connect to Jellyfin. Check URL and API Key.",
         "jellyfinConnected": "Successfully connected to Jellyfin server: {{server}}",
+        "jellyfinNoMusic": "Connected to Jellyfin, but none of its users can see a Music library. Films and shows don't need one: their Jellyfin is set in the video settings.",
         "jiosaavnDisabled": "JioSaavn is disabled (experimental feature off)",
         "jiosaavnError": "JioSaavn connection error: {{error}}",
         "jiosaavnNoResults": "JioSaavn API returned no results",

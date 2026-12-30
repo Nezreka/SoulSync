@@ -114,6 +114,7 @@
         "jellyfinAttributeFailure": "Не удалось подключиться. Проверьте URL и ключ API Jellyfin.",
         "jellyfinConnectFailed": "Не удалось подключиться к Jellyfin. Проверьте URL и ключ API.",
         "jellyfinConnected": "Подключено к серверу Jellyfin: {{server}}",
+        "jellyfinNoMusic": "Подключено к Jellyfin, но ни один его пользователь не видит музыкальной библиотеки. Для фильмов и сериалов она не нужна: их Jellyfin задаётся в настройках видео.",
         "jiosaavnDisabled": "JioSaavn выключен (экспериментальная функция отключена)",
         "jiosaavnError": "Ошибка подключения к JioSaavn: {{error}}",
         "jiosaavnNoResults": "API JioSaavn не вернул результатов",
