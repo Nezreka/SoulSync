@@ -240,6 +240,7 @@ a big part of this release. **(real)** means measured on a real library: 350,000
 
 **pages**
 
+- **every page is lighter.** each one brought all the words of the interface along, about 410 kb packed in english and 530 in russian. a browser keeps them now, so from the second page on it's 64 kb.
 - **a genre row on the music page** opens in 0.1 seconds, it was 2 to 5 (real). search and the letter bar ask the library once instead of twice.
 - **continue watching** takes a fifth of its time (real). it looked through every episode twice for the few you had started.
 - **stats.** the count of your file formats read the disk for half a minute, every half hour, and takes about a second now (real). genres you own take half the time and unplayed albums a third less (real, #3103), and the listening heatmaps half (#3102).
