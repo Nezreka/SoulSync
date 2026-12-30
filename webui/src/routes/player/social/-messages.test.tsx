@@ -230,6 +230,41 @@ describe('a conversation', () => {
     expect(write).toHaveValue('hello?');
   });
 
+  it("no answer isn't a no: never sent twice, and never back in the box once it arrived", async () => {
+    let arrives = false;
+    const ids: string[] = [];
+    server.use(
+      http.post('/api/social/messages/send', async ({ request }) => {
+        const body = (await request.json()) as { id: string; text: string };
+        ids.push(body.id);
+        if (arrives)
+          talk = {
+            ...talk,
+            messages: [
+              ...talk.messages,
+              msg(200, body.text, { id: body.id, mine: true, state: 'sent', at: NOW }),
+            ],
+          };
+        return HttpResponse.error();
+      }),
+    );
+    show('owl');
+    const write = await box();
+    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.change(write, { target: { value: 'hello?' } });
+    send();
+    await waitFor(() => expect(said).toHaveLength(1));
+    await waitFor(() => expect(write).toHaveValue('hello?'));
+    arrives = true;
+    send();
+    await screen.findByText(/^Sent/);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+    expect(screen.getAllByText('hello?')).toHaveLength(1);
+    expect(write).toHaveValue('');
+    expect(said).toHaveLength(1);
+  });
+
   it('one that did not go out says why and goes again', async () => {
     talk.messages = [
       msg(1, 'hi'),

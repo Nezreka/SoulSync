@@ -4,6 +4,7 @@
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { HTTPError } from 'ky';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { refusalText } from '@/app/api-client';
@@ -255,6 +256,9 @@ export function Conversation({ profileId, handle }: { profileId: number; handle:
     );
   }, [older, talk, sending]);
 
+  // the last one nobody answered for: the same words go again under the same
+  // name, so it never arrives twice
+  const unsure = useRef<{ text: string; id: string } | null>(null);
   const newFrom = useRef<number | null | undefined>(undefined);
   if (talk && newFrom.current === undefined)
     newFrom.current = talk.messages.find((x) => x.unread)?.n ?? null;
@@ -312,7 +316,8 @@ export function Conversation({ profileId, handle }: { profileId: number; handle:
       old ? { ...old, messages: together(old.messages, [message]) } : old,
     );
   const send = async (text: string): Promise<string | null> => {
-    const id = newMessageId();
+    const id = unsure.current?.text === text ? unsure.current.id : newMessageId();
+    unsure.current = null;
     atEnd.current = true;
     setSending((all) => [
       ...all,
@@ -331,8 +336,13 @@ export function Conversation({ profileId, handle }: { profileId: number; handle:
       put((await sendMessage(handle, text, id)).message);
       return null;
     } catch (e) {
-      notify(await refusalText(e, "It couldn't be sent. Try again in a moment."), 'error');
-      void query.refetch();
+      const answered = e instanceof HTTPError;
+      const words = await refusalText(e, "It couldn't be sent. Try again in a moment.");
+      const now = await query.refetch();
+      // no answer isn't a no: it may have got there
+      if (now.data?.messages.some((x) => x.id === id)) return null;
+      if (!answered) unsure.current = { text, id };
+      notify(words, 'error');
       return text;
     } finally {
       setSending((all) => all.filter((x) => x.id !== id));
