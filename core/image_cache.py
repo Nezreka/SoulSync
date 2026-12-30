@@ -55,6 +55,12 @@ _PRUNE_EVERY_N_STORES = 250
 # Seconds to wait on an upstream image before giving up and letting the page
 # render with a placeholder.
 DEFAULT_FETCH_TIMEOUT = 10.0
+# a server that's there takes the call at once, however slow its picture is
+CONNECT_TIMEOUT = 4.0
+# and one that didn't isn't called again this long. thetvdb was gone for two
+# minutes (Dec 29 2026): every picture waited 25 to 50 seconds by itself, and
+# each one held a thread of the server
+HOST_REST_SECONDS = 30.0
 
 # Thumbnail sizes, by the job the image is doing. Max WIDTH, aspect preserved —
 # covers are square but artist photos and backdrops are not, so forcing a box
@@ -116,6 +122,10 @@ class ImageCacheError(Exception):
     """Raised when an image cannot be served from the cache."""
 
 
+class ImageHostUnreachable(ImageCacheError):
+    """the picture's server doesn't answer: no use asking it another way"""
+
+
 @dataclass
 class CachedImage:
     key: str
@@ -150,6 +160,8 @@ class ImageCache:
         self.fetch_timeout = float(fetch_timeout)
         self._stores_since_prune = 0
         self.fetcher = fetcher or requests.get
+        # host -> when it's called again
+        self._resting: dict[str, float] = {}
         self.db_path = self.cache_dir / "image_cache.sqlite3"
         self._db_lock = threading.RLock()
         self._registrations: dict[str, float] = {}
@@ -412,6 +424,8 @@ class ImageCache:
                             int(row["size"] or 0),
                             "stale",
                         )
+                if isinstance(exc, ImageHostUnreachable):
+                    raise
                 self._record_error(key, str(exc), now)
                 raise ImageCacheError(str(exc)) from exc
 
@@ -763,13 +777,16 @@ class ImageCache:
             "Referer": referer,
         }
         kwargs = {
-            "timeout": self.fetch_timeout,
+            "timeout": (min(CONNECT_TIMEOUT, self.fetch_timeout), self.fetch_timeout),
             "stream": True,
             "headers": headers,
         }
 
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
+        place = f"{host}:{parsed.port or parsed.scheme}"
+        if self._resting.get(place, 0.0) > time.monotonic():
+            raise ImageHostUnreachable(f"{host} didn't answer a moment ago")
         if host == "ext.to" or host.endswith(".ext.to") or host.endswith("extto.com"):
             try:
                 from core.video.extto_search import clearance
@@ -783,7 +800,13 @@ class ImageCache:
                 # no clearance is fine, the fetch just goes without it
                 logger.debug("ext.to clearance unavailable for poster fetch: %s", clearance_err)
 
-        response = self.fetcher(url, **kwargs)
+        try:
+            response = self.fetcher(url, **kwargs)
+        except requests.exceptions.ConnectTimeout as exc:
+            if self._resting.get(place, 0.0) <= time.monotonic():
+                logger.warning("%s doesn't answer, its pictures wait %.0f seconds", host, HOST_REST_SECONDS)
+            self._resting[place] = time.monotonic() + HOST_REST_SECONDS
+            raise ImageHostUnreachable(f"{host} didn't answer") from exc
         try:
             if response.status_code != 200:
                 raise ImageCacheError(f"Upstream image returned HTTP {response.status_code}")

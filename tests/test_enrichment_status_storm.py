@@ -159,3 +159,75 @@ def test_fallback_pollers_are_10s_and_guarded():
     body = _ENRICH_JS.split("async function updateRepairStatus")[1].split("\nfunction ")[0]
     assert "if (socketConnected) return" in body
     assert "if (document.hidden) return" in body
+
+
+# ── the bell asks every three seconds ───────────────────────────────────────
+
+class _Later:
+    """a thread that runs when the test says so"""
+
+    def __init__(self):
+        self.jobs = []
+
+    def submit(self, fn, *args):
+        self.jobs.append((fn, args))
+
+    def run(self):
+        jobs, self.jobs = self.jobs, []
+        for fn, args in jobs:
+            fn(*args)
+
+
+@pytest.fixture()
+def bell(client, monkeypatch):
+    later, clock = _Later(), [1000.0]
+    monkeypatch.setattr(eapi, "_behind", later)
+    monkeypatch.setattr(eapi, "_counting_behind", set())
+    monkeypatch.setattr(eapi.time, "monotonic", lambda: clock[0])
+    worker = _CountingWorker()
+    return later, clock, worker, EnrichmentService(id="amazon", display_name="Amazon", worker_getter=lambda: worker)
+
+
+def test_the_bell_doesnt_wait_for_a_new_count(bell):
+    later, clock, worker, service = bell
+    assert eapi.stats_at_hand(service)["calls"] == 1       # nothing known yet
+    clock[0] += 3
+    for _ in range(3):
+        assert eapi.stats_at_hand(service)["calls"] == 1
+    assert worker.calls == 1 and len(later.jobs) == 1      # one count behind it, not three
+    later.run()
+    assert eapi.stats_at_hand(service)["calls"] == 2
+
+
+def test_numbers_from_an_hour_ago_arent_shown(bell):
+    later, clock, worker, service = bell
+    eapi.stats_at_hand(service)
+    clock[0] += 3600
+    assert eapi.stats_at_hand(service)["calls"] == 2 and later.jobs == []
+
+
+def test_a_count_from_before_the_pause_doesnt_come_back(bell):
+    later, clock, worker, service = bell
+    counted = worker.get_stats
+
+    def paused_meanwhile():
+        stats = counted()
+        worker.pause()
+        eapi._invalidate_status_cache("amazon")
+        return stats
+
+    worker.get_stats = paused_meanwhile
+    eapi.stats_at_hand(service)
+    worker.get_stats = counted
+    assert eapi.stats_at_hand(service)["paused"] is True
+
+
+def test_a_count_that_fails_leaves_the_old_numbers_and_tries_again(bell):
+    later, clock, worker, service = bell
+    eapi.stats_at_hand(service)
+    clock[0] += 3
+    good, worker.get_stats = worker.get_stats, lambda: 1 / 0
+    eapi.stats_at_hand(service)
+    later.run()
+    worker.get_stats = good
+    assert eapi.stats_at_hand(service)["calls"] == 1 and len(later.jobs) == 1

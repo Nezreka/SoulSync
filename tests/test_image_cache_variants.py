@@ -15,8 +15,10 @@ from __future__ import annotations
 import io
 
 import pytest
+import requests
 
-from core.image_cache import VARIANT_MAX_WIDTH, ImageCache
+import core.image_cache as image_cache_module
+from core.image_cache import VARIANT_MAX_WIDTH, ImageCache, ImageCacheError, ImageHostUnreachable
 
 PIL = pytest.importorskip("PIL")
 
@@ -228,7 +230,7 @@ def test_the_fetch_timeout_is_configurable_and_short_by_default(tmp_path):
     cache = ImageCache(tmp_path, fetcher=fetcher, fetch_timeout=2.5)
     cache.get_url(URL)
 
-    assert seen["timeout"] == 2.5, "the configured timeout never reached the request"
+    assert seen["timeout"] == (2.5, 2.5), "the configured timeout never reached the request"
 
 
 def test_concurrent_cold_grid_requests_resize_once(tmp_path, monkeypatch):
@@ -267,3 +269,60 @@ def test_original_hit_reads_one_row(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "_get_row", lambda k: reads.append(k) or get_row(k))
     assert cache.get(key).path.exists()
     assert reads == [key]
+
+
+# ── a picture server that's gone ────────────────────────────────────────────
+
+class _Gone:
+    """answers for every server but one, and counts who was called"""
+
+    def __init__(self, gone):
+        self.gone, self.called, self.timeouts = gone, [], []
+
+    def __call__(self, url, **kwargs):
+        self.called.append(url)
+        self.timeouts.append(kwargs["timeout"])
+        if self.gone and self.gone in url:
+            raise requests.exceptions.ConnectTimeout("timed out")
+        return FakeResponse(BIG)
+
+
+def test_a_server_that_doesnt_answer_is_asked_once_not_for_every_picture(tmp_path, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(image_cache_module.time, "monotonic", lambda: clock[0])
+    fetcher = _Gone("gone.example")
+    cache = ImageCache(tmp_path, fetcher=fetcher)
+    for n in range(20):
+        with pytest.raises(ImageHostUnreachable):
+            cache.get_url(f"https://gone.example/{n}.png")
+    assert len(fetcher.called) == 1 and fetcher.timeouts[0][0] <= 4
+    # the others aren't held up by it
+    assert cache.get_url("https://here.example/1.png").status == "miss"
+    clock[0] += image_cache_module.HOST_REST_SECONDS + 1
+    fetcher.gone = None
+    assert cache.get_url("https://gone.example/3.png").status == "miss"
+
+
+def test_a_slow_picture_is_not_a_server_thats_gone(tmp_path):
+    asked = []
+
+    def fetcher(url, **kwargs):
+        asked.append(url)
+        raise requests.exceptions.ReadTimeout("slow")
+
+    cache = ImageCache(tmp_path, fetcher=fetcher)
+    for n in range(3):
+        with pytest.raises(ImageCacheError) as said:
+            cache.get_url(f"https://slow.example/{n}.png")
+        assert not isinstance(said.value, ImageHostUnreachable)
+    assert len(asked) == 3
+
+
+def test_an_old_picture_is_shown_while_its_server_is_gone(tmp_path):
+    fetcher = _Gone(None)
+    cache = ImageCache(tmp_path, fetcher=fetcher, ttl_seconds=-1)
+    cache.get_url("https://gone.example/1.png")
+    fetcher.gone = "gone.example"
+    assert cache.get_url("https://gone.example/1.png").status == "stale"
+    assert cache.get_url("https://gone.example/1.png").path.exists()
+    assert len(fetcher.called) == 2
