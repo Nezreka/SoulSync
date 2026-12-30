@@ -158,7 +158,8 @@ def test_fallback_pollers_are_10s_and_guarded():
     )
     body = _ENRICH_JS.split("async function updateRepairStatus")[1].split("\nfunction ")[0]
     assert "if (socketConnected) return" in body
-    assert "if (document.hidden) return" in body
+    # nor behind another tab, nor under the player
+    assert "if (document.hidden || window.managerCovered?.()) return" in body
 
 
 # ── the bell asks every three seconds ───────────────────────────────────────

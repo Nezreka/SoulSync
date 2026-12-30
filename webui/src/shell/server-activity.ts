@@ -7,6 +7,8 @@
  * Exposes window.ServerActivity (core.js routes the socket push here).
  */
 
+import { managerRests, whenManagerIsBack } from './manager-rest';
+
 const URL_ACT = '/api/server-activity';
 const READY_EVENT = 'ss:server-activity-ready';
 const TABS = ['now', 'history', 'stats'];
@@ -89,9 +91,12 @@ function startBadgePoll(): void {
   if (badgePoll) return;
   void refresh();
   badgePoll = setInterval(() => {
-    if (!isOpen()) void refresh();
+    if (!isOpen() && !managerRests()) void refresh();
   }, 20000);
 }
+whenManagerIsBack(() => {
+  if (badgePoll && !isOpen()) void refresh();
+});
 function stopBadgePoll(): void {
   if (badgePoll) {
     clearInterval(badgePoll);

@@ -633,9 +633,11 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
     from core.playlists.naming import effective_mirrored_name
     new_name = clean_name(name if name is not None else effective_mirrored_name(mirror) or 'Playlist')
     image = mirror.get('image_url')
-    # a remote poster copies over; anything else (a media-server path) would
-    # not load as a cover, and the collage covers it anyway
-    image = image if isinstance(image, str) and image.startswith(('http://', 'https://')) else None
+    # a remote poster copies over, and so does the picture of one followed on
+    # another server; anything else (a media-server path) would not load as a
+    # cover, and the collage covers it anyway
+    image = image if isinstance(image, str) and image.startswith(
+        ('http://', 'https://', '/api/playlist-covers/')) else None
     with _edit_lock:
         new_name = unused_name(db, int(profile_id), new_name)
         new_id = create_playlist(db, int(profile_id), new_name)
@@ -650,6 +652,22 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
     logger.info("copied mirror '%s' (%s) into user playlist '%s' (%s)",
                 mirror.get('name'), mirror['id'], new_name, new_id)
     return {'id': int(new_id), 'name': new_name}
+
+
+def keep_list(db: Any, profile_id: int, name: Any, tracks: List[Dict[str, Any]],
+              description: Optional[str] = None) -> Dict[str, Any]:
+    """a list of songs from somewhere else as one of your own playlists, in one
+    go. nothing ties it to where it came from"""
+    kept = [t for t in (clean_track(raw) for raw in tracks) if t]
+    if not kept:
+        raise UserPlaylistError("There's no song in it to copy")
+    with _edit_lock:
+        new_id = create_playlist(db, int(profile_id), name)
+        playlist = db.get_mirrored_playlist(new_id, profile_id=int(profile_id))
+        if not playlist:
+            raise RuntimeError('could not copy the playlist')
+        _write(db, playlist, kept, description=description or None)
+    return db.get_mirrored_playlist(new_id, profile_id=int(profile_id)) or playlist
 
 
 # ── cover, description, duplicate ─────────────────────────────────────────

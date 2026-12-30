@@ -87,7 +87,7 @@
         // tab-refocus listener below repaint INSTANTLY on the moments that
         // actually matter.
         pollTimer = setInterval(function () {
-            if (onVideoSide() && !document.hidden) fetchStatus();
+            if (onVideoSide() && !document.hidden && !window.managerCovered?.()) fetchStatus();
         }, 60000);
         // Refresh the instant the shell flips to the video side (don't wait a minute).
         try {
@@ -97,6 +97,7 @@
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden && onVideoSide()) fetchStatus();
         });
+        window.addEventListener('ss:manager-covered', function (e) { if (!e.detail && onVideoSide()) fetchStatus(); });
     }
 
     // ── the switch modal (reuses the .ss-* styling from service-switch.css) ──────

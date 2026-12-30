@@ -5911,8 +5911,9 @@ function createDashboardDiscoverBubble(playlistId) {
 
 // --- Wishlist Count Functions ---
 
-async function updateWishlistCount() {
-    if (socketConnected) return; // WebSocket handles this
+async function updateWishlistCount(now = false) {
+    if (window.managerCovered?.()) return; // nobody sees the manager
+    if (socketConnected && now !== true) return; // WebSocket handles this
     try {
         const response = await fetch('/api/wishlist/count');
         if (!response.ok) return;
@@ -5931,7 +5932,7 @@ async function updateWishlistCount() {
         }
 
         // Check for auto-initiated wishlist processes that user should see immediately
-        await checkForAutoInitiatedWishlistProcess();
+        if (!socketConnected) await checkForAutoInitiatedWishlistProcess();
 
     } catch (error) {
         console.warn('Could not fetch wishlist count:', error);

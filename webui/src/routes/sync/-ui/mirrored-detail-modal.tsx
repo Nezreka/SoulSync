@@ -18,6 +18,10 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useTranslation, t as i18nT } from '@/i18n';
+import { usePermOn } from '@/platform/shell/my-permissions';
+import { songCount } from '@/routes/player/-lib/playlists';
+import { SHARE_LINKS_PERMISSION } from '@/routes/player/-lib/share-links';
+import { LinkIcon } from '@/routes/player/-ui/icons';
 
 import type { MirroredPlaylistDetail } from '../-sync.api';
 import type { MirroredTrack, MirroredTrackStatus } from '../-sync.mirrored';
@@ -64,6 +68,7 @@ import { CoverArtSheet } from './cover-art-sheet';
 import { LidarrFeedSheet } from './lidarr-feed-sheet';
 import { LikedArt } from './playlist-art';
 import { PlaylistSongList } from './playlist-song-list';
+import { shareALink } from './share-a-link';
 import { ShareSheet } from './share-sheet';
 import share from './share-sheet.module.css';
 import { useLibraryCheck } from './use-library-check';
@@ -541,6 +546,8 @@ export function MirroredDetailModal({
   const role = playlistRole(data);
   const manage = role === 'owner';
   const sharing = data.sharing;
+  // one that's followed is another server's to give out
+  const mayShareLinks = usePermOn(SHARE_LINKS_PERMISSION) && data.source !== 'shared';
   const members = sharing?.members ?? [];
   const shared = members.length > 0 || !manage;
   const people = sharing ? [sharing.owner, ...members] : [];
@@ -1374,6 +1381,31 @@ export function MirroredDetailModal({
                     {manage
                       ? t('sync.mirrorDetail.share', { defaultValue: 'Share' })
                       : t('sync.mirrorDetail.people', { defaultValue: 'People' })}
+                  </button>
+                ) : null}
+                {/* a link anybody can open, and the public catalog. the owner's */}
+                {manage && !liked && mayShareLinks ? (
+                  <button
+                    type="button"
+                    className="mm-pill mm-pill--quiet"
+                    title={t('sync.mirrorDetail.shareLinkHint', {
+                      defaultValue: 'A link that works for anybody, and the public catalog',
+                    })}
+                    onClick={() =>
+                      void shareALink({
+                        kind: 'playlist',
+                        id: String(playlistId),
+                        title:
+                          data.display_name ||
+                          data.name ||
+                          t('sync.mirrorDetail.thisPlaylist', { defaultValue: 'this playlist' }),
+                        subtitle: songCount(tracks.length),
+                        artwork: data.image_url ?? null,
+                      })
+                    }
+                  >
+                    <LinkIcon />
+                    {t('sync.mirrorDetail.shareLink', { defaultValue: 'Share a link' })}
                   </button>
                 ) : null}
                 <span className="mm-play-gap" />

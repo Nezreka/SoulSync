@@ -39,11 +39,13 @@ import { Route as AutomationsRouteRouteImport } from './routes/automations/route
 import { Route as AudiobooksRouteRouteImport } from './routes/audiobooks/route'
 import { Route as ActiveDownloadsRouteRouteImport } from './routes/active-downloads/route'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SocialIndexRouteImport } from './routes/social/index'
 import { Route as PodcastsIndexRouteImport } from './routes/podcasts/index'
 import { Route as PlayerIndexRouteImport } from './routes/player/index'
 import { Route as ImportIndexRouteImport } from './routes/import/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as AudiobooksIndexRouteImport } from './routes/audiobooks/index'
+import { Route as SocialHandleRouteImport } from './routes/social/$handle'
 import { Route as PodcastsPodcastIdRouteImport } from './routes/podcasts/$podcastId'
 import { Route as PlayerWatchlistRouteImport } from './routes/player/watchlist'
 import { Route as PlayerWatchingRouteImport } from './routes/player/watching'
@@ -274,6 +276,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SocialIndexRoute = SocialIndexRouteImport.update({
+  id: '/social/',
+  path: '/social/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PodcastsIndexRoute = PodcastsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -298,6 +305,11 @@ const AudiobooksIndexRoute = AudiobooksIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AudiobooksRouteRoute,
+} as any)
+const SocialHandleRoute = SocialHandleRouteImport.update({
+  id: '/social/$handle',
+  path: '/social/$handle',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const PodcastsPodcastIdRoute = PodcastsPodcastIdRouteImport.update({
   id: '/$podcastId',
@@ -763,11 +775,13 @@ export interface FileRoutesByFullPath {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
   '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
+  '/social/': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -874,11 +888,13 @@ export interface FileRoutesByTo {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks': typeof AudiobooksIndexRoute
   '/games': typeof GamesIndexRoute
   '/import': typeof ImportIndexRoute
   '/player': typeof PlayerIndexRoute
   '/podcasts': typeof PodcastsIndexRoute
+  '/social': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -991,11 +1007,13 @@ export interface FileRoutesById {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
   '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
+  '/social/': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -1109,11 +1127,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks/'
     | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
+    | '/social/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1220,11 +1240,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks'
     | '/games'
     | '/import'
     | '/player'
     | '/podcasts'
+    | '/social'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1336,11 +1358,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks/'
     | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
+    | '/social/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1427,6 +1451,8 @@ export interface RootRouteChildren {
   SplatRoute: typeof SplatRoute
   LibraryV2Route: typeof LibraryV2Route
   LabelDetailIdRoute: typeof LabelDetailIdRoute
+  SocialHandleRoute: typeof SocialHandleRoute
+  SocialIndexRoute: typeof SocialIndexRoute
   ArtistDetailSourceIdRoute: typeof ArtistDetailSourceIdRoute
 }
 
@@ -1642,6 +1668,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/social/': {
+      id: '/social/'
+      path: '/social'
+      fullPath: '/social/'
+      preLoaderRoute: typeof SocialIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/podcasts/': {
       id: '/podcasts/'
       path: '/'
@@ -1676,6 +1709,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/audiobooks/'
       preLoaderRoute: typeof AudiobooksIndexRouteImport
       parentRoute: typeof AudiobooksRouteRoute
+    }
+    '/social/$handle': {
+      id: '/social/$handle'
+      path: '/social/$handle'
+      fullPath: '/social/$handle'
+      preLoaderRoute: typeof SocialHandleRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/podcasts/$podcastId': {
       id: '/podcasts/$podcastId'
@@ -2482,6 +2522,8 @@ const rootRouteChildren: RootRouteChildren = {
   SplatRoute: SplatRoute,
   LibraryV2Route: LibraryV2Route,
   LabelDetailIdRoute: LabelDetailIdRoute,
+  SocialHandleRoute: SocialHandleRoute,
+  SocialIndexRoute: SocialIndexRoute,
   ArtistDetailSourceIdRoute: ArtistDetailSourceIdRoute,
 }
 export const routeTree = rootRouteImport

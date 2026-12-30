@@ -214,6 +214,7 @@
         { id: 'video-calendar', label: 'Calendar' },
         { id: 'video-automations', label: 'Automations' },
         { id: 'video-chat', label: 'Chat', shared: true },
+        { id: 'video-social', label: 'Social', shared: true },
         { id: 'video-tools', label: 'Tools' },
         { id: 'video-import', label: 'Import' },
         { id: 'video-settings', label: 'Settings' },
@@ -561,7 +562,7 @@
     var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, anime: 1, youtube: 1 };
     // video pages that are really a React route on a video tab: navigate()
     // hands them off, so their /video-<page> url never stays in the bar.
-    var HANDED_OFF = { 'video-wishlist': 1, 'video-downloads': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };
+    var HANDED_OFF = { 'video-wishlist': 1, 'video-downloads': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1, 'video-social': 1 };
     function lastVideoWishlistTab() {
         try {
             var t = sessionStorage.getItem('soulsync.videoWishlistTab');
@@ -592,6 +593,8 @@
         if (path === '/settings') return media === 'video' ? 'video-settings' : null;
         // /chat?media=video is the one chat page, opened from the video side
         if (path === '/chat') return media === 'video' ? 'video-chat' : null;
+        // and friends and shared playlists, a friend's page too
+        if (path === '/social' || path.indexOf('/social/') === 0) return media === 'video' ? 'video-social' : null;
         // /active-downloads?media=video is the video side's Downloads. the music
         // side's page has the same Video tab, and there it stays on music
         if (path === '/active-downloads') {
@@ -742,6 +745,30 @@
         catch (e2) { window.location.href = '/chat?media=video'; }
     }
 
+    // friends, the catalog and shared links: one page for the whole app too
+    function isSocialPath(path) {
+        return path === '/social' || path.indexOf('/social/') === 0;
+    }
+
+    function gotoUnifiedSocial(mode) {
+        _backStack = [];
+        setActiveNav('video-social');
+        document.body.setAttribute('data-video-page', 'video-social');
+        var replace = mode === 'replace' || mode === 'restore';
+        var here = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        // a reload on a friend's page stays on it
+        if (mode === 'restore' && isSocialPath(here)) return;
+        try {
+            var wsr = window.SoulSyncWebRouter;
+            if (wsr && typeof wsr.navigateToPage === 'function') {
+                wsr.navigateToPage('social', { query: { media: 'video' }, replace: replace });
+                return;
+            }
+        } catch (e) { /* fall through to a real redirect */ }
+        try { window.location.assign('/social?media=video'); }
+        catch (e2) { window.location.href = '/social?media=video'; }
+    }
+
     function gotoUnifiedAutomations(mode) {
         _backStack = [];
         setActiveNav('video-automations');
@@ -771,7 +798,7 @@
         if (clean === '/games' || clean.indexOf('/games/') === 0) return true;
         var media = null;
         try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
-        return (clean === '/active-downloads' || clean === '/settings' || clean === '/automations') && media === 'games';
+        return (clean === '/active-downloads' || clean === '/settings' || clean === '/automations' || isSocialPath(clean)) && media === 'games';
     }
 
     // /video or a video page, detail or shared link (#2783)
@@ -801,6 +828,8 @@
             matched = '/active-downloads?media=games';
         } else if (curPath === '/automations' && media === 'games') {
             matched = '/automations?media=games';
+        } else if (isSocialPath(curPath) && media === 'games') {
+            matched = '/social?media=games';
         } else if ((curPath === '/settings' && media === 'games') || curPath.indexOf('/games/settings') === 0) {
             matched = '/settings?media=games';
         } else if (curPath.indexOf('/games/search') === 0) {
@@ -850,7 +879,7 @@
         return !!(nav && nav.offsetParent && nav.querySelector('[data-games-badge]'));
     }
     function refreshGamesBadges() {
-        if (!gamesNavShown() || document.hidden) return;
+        if (!gamesNavShown() || document.hidden || window.managerCovered?.()) return;
         fetch('/api/games/nav-counts', { credentials: 'same-origin' })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
@@ -874,6 +903,7 @@
         if (!gamesNavShown()) return;
         gamesBadgeTimer = setInterval(refreshGamesBadges, 30000);
         document.addEventListener('visibilitychange', refreshGamesBadges);
+        window.addEventListener('ss:manager-covered', refreshGamesBadges);
     }
     window._refreshGamesBadges = refreshGamesBadges;
 
@@ -903,6 +933,7 @@
         if (pageId === 'video-automations') { gotoUnifiedAutomations(mode); return; }
         if (pageId === 'video-settings') { gotoUnifiedSettings(mode, job); return; }
         if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }
+        if (pageId === 'video-social') { gotoUnifiedSocial(mode); return; }
         setActiveNav(pageId);
         showPage(pageId);
         if (DETAIL_PAGES[pageId] || mode === 'restore') return;

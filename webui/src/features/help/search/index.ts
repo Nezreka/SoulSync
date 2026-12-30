@@ -197,6 +197,7 @@ const PAGE_ICONS: Record<string, SearchIconName> = {
   'sample-studio': 'wave',
   automations: 'bolt',
   chat: 'chat',
+  social: 'user',
   tools: 'sliders',
   settings: 'gear',
   issues: 'flag',

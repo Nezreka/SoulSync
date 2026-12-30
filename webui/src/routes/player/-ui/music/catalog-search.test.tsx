@@ -1,12 +1,37 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestQueryClient } from '@/test/query-client';
 
+import { managerStage } from '../manager-stage';
+import { StageContext } from '../stage';
 import { CatalogSearch } from './catalog-search';
 
+const gone: string[] = [];
+vi.mock('@tanstack/react-router', async (original) => ({
+  ...(await original<object>()),
+  useNavigate:
+    () =>
+    ({ to }: { to: string }) =>
+      gone.push(to),
+  Link: ({ to, children }: Record<string, never>) => <a href={to}>{children}</a>,
+}));
+const said: { text: string; action?: { label: string; run: () => void } | null }[] = [];
+vi.mock('../notice', () => ({
+  notify: (text: string, _kind?: string, action?: { label: string; run: () => void }) =>
+    said.push({ text, action }),
+  notifyError: (text: string) => () => said.push({ text }),
+}));
+
+const song = (title: string, duration_ms = 205_000) => ({
+  title,
+  artist: 'Band',
+  album: 'Album',
+  duration_ms,
+});
 const ENTRY = {
+  key: 'road',
   entry_key: 'k1',
   publisher_fingerprint: 'fp123',
   name: 'Road Songs',
@@ -16,36 +41,52 @@ const ENTRY = {
   mode: 'mirror',
   genres: ['Rock', 'Pop'],
   user_tags: ['workout'],
-  track_count: 2,
-  tracks: [
-    { title: 'First', artist: 'Band', album: 'Album', duration_ms: 205_000 },
-    { title: 'Second', artist: 'Band', album: 'Album', duration_ms: 65_000 },
-  ],
+  track_count: 3,
+  tracks: [song('First'), song('Second', 65_000)],
+  cover: '/api/playlist-covers/road',
+  artists: 8,
+  artists_here: 2,
   share_url: 'https://them.example/share/tok123',
   published_at: 1_700_000_000,
   updated_at: 1_700_000_100,
   already_followed: false,
+  follow: null,
+  from_here: false,
+  playlist_id: null,
 };
 const STREAM = {
   ...ENTRY,
+  key: 'wire',
   entry_key: 'k2',
   name: 'Live Wire',
   mode: 'stream',
   genres: ['Jazz'],
   user_tags: ['christmas'],
-  already_followed: true,
+  artists: 4,
+  artists_here: 4,
+  share_url: 'https://them.example/share/tok456',
 };
 
-let search: { configured: boolean; results: unknown[]; error?: string };
+type Search = { configured: boolean; results: unknown[]; error?: string; more?: boolean };
+let search: Search;
 let filtered: unknown[] | null;
+let next: unknown[];
+let whole: Record<string, unknown> | null;
 let sent: [string, string, unknown][];
 let queries: URLSearchParams[];
 
 beforeEach(() => {
   search = { configured: true, results: [ENTRY, STREAM] };
   filtered = null;
+  next = [];
+  whole = {
+    entry: { ...ENTRY, tracks: [...ENTRY.tracks, song('Third')] },
+    have: [true, false, true],
+  };
   sent = [];
   queries = [];
+  said.length = 0;
+  gone.length = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: Request | string, init?: RequestInit) => {
@@ -55,16 +96,25 @@ beforeEach(() => {
       const path = url.pathname;
       const body = init?.body ?? (req && method !== 'GET' ? await req.clone().text() : null);
       if (method !== 'GET') sent.push([method, path, body ? JSON.parse(String(body)) : null]);
-      let payload: unknown = { success: true, follow: { id: 9 } };
+      let status = 200;
+      let payload: unknown = {
+        success: true,
+        follow: { id: 9, mode: 'mirror', playlist_id: 44 },
+        playlist: { id: 71, name: 'Road Songs', track_count: 3 },
+      };
       if (path.endsWith('/playlist-catalog/search')) {
         queries.push(url.searchParams);
-        payload =
-          filtered && (url.searchParams.get('genre') || url.searchParams.get('tag'))
+        payload = url.searchParams.get('offset')
+          ? { configured: true, results: next }
+          : filtered && (url.searchParams.get('genre') || url.searchParams.get('tag'))
             ? { configured: true, results: filtered }
             : search;
+      } else if (path.includes('/playlist-catalog/entries/')) {
+        status = whole ? 200 : 404;
+        payload = whole ?? { success: false, error: 'not_found' };
       }
       return new Response(JSON.stringify(payload), {
-        status: 200,
+        status,
         headers: { 'content-type': 'application/json' },
       });
     }),
@@ -75,154 +125,215 @@ afterEach(() => vi.unstubAllGlobals());
 const wrap = (ui: React.ReactNode) =>
   render(<QueryClientProvider client={createTestQueryClient()}>{ui}</QueryClientProvider>);
 
-const ask = async () => {
-  fireEvent.change(screen.getByLabelText('Search the catalog'), { target: { value: 'road' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+const card = (name: string) => screen.findByRole('button', { name: new RegExp(`${name}.*songs`) });
+const open = async (name = 'Road Songs') => {
+  fireEvent.click(await card(name));
+  return within(await screen.findByRole('dialog', { name }));
 };
 
-describe('Catalog search', () => {
-  it('shows results with their songs, and follows a mirror entry without claiming it', async () => {
-    wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    expect(screen.getByText(/Them · Their SoulSync · list only · 2 songs/)).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Show songs' })[0]);
-    expect(screen.getByText('First')).toBeTruthy();
-    expect(screen.getByText('3:25')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
-    await waitFor(() =>
-      expect(sent).toContainEqual([
-        'POST',
-        '/api/playlist-follows',
-        { url: 'https://them.example/share/tok123', claim: false, from_catalog: true },
-      ]),
-    );
+describe('the catalog', () => {
+  it('opens on the newest ones, with their covers, before anything is searched', async () => {
+    const { container } = wrap(<CatalogSearch />);
+    expect((await card('Road Songs')).textContent).toContain('Them · 3 songs');
+    expect(queries).toHaveLength(1);
+    expect(queries[0].get('q')).toBe('');
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/api/playlist-covers/road');
   });
 
-  it('shows a followed entry as following, not as a button to press again', async () => {
+  it('searches when it is asked to, and an emptied box is the newest again', async () => {
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Live Wire')).toBeTruthy();
-    expect(screen.getByText('Following')).toBeTruthy();
-    // the other one's
-    expect(screen.getAllByRole('button', { name: 'Follow' })).toHaveLength(1);
+    await card('Road Songs');
+    const box = screen.getByLabelText('Search the catalog');
+    fireEvent.change(box, { target: { value: 'road' } });
+    // the network counts searches: not one per letter
+    expect(queries).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(queries.at(-1)?.get('q')).toBe('road'));
+    fireEvent.change(box, { target: { value: '' } });
+    expect(await card('Road Songs')).toBeTruthy();
+    expect(queries).toHaveLength(2);
   });
 
-  it('follows a stream entry without claiming it: a catalog follow never claims', async () => {
-    search = { configured: true, results: [{ ...STREAM, already_followed: false }] };
+  it('says how many of its artists are here, and can put those first', async () => {
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Live Wire')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Follow' }));
-    await waitFor(() =>
-      expect(sent).toContainEqual([
-        'POST',
-        '/api/playlist-follows',
-        { url: 'https://them.example/share/tok123', claim: false, from_catalog: true },
-      ]),
-    );
+    expect((await card('Road Songs')).textContent).toContain('2 of 8 artists here');
+    expect((await card('Live Wire')).textContent).toContain('All 4 artists here');
+    const names = () =>
+      screen.getAllByRole('button', { name: /songs/ }).map((b) => b.textContent!.slice(0, 9));
+    expect(names()).toEqual(['Road Song', 'Live Wire']);
+    fireEvent.click(screen.getByRole('button', { name: 'Fits your library' }));
+    expect(names()[0]).toContain('Live');
   });
 
-  it('says the catalog could not be reached when the node fails, apart from empty results', async () => {
-    search = { configured: true, results: [], error: 'node_unreachable' };
+  it('gets the next page when there is one, and nothing twice', async () => {
+    search.more = true;
+    next = [STREAM, { ...ENTRY, key: 'third', name: 'Third List' }];
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText(/Couldn't reach the catalog/)).toBeTruthy();
-    expect(screen.queryByText(/Nothing in the catalog by that name/)).toBeNull();
-  });
-
-  it('says an older metasync has no catalog, not that it is down', async () => {
-    search = { configured: true, results: [], error: 'no_catalog' };
-    wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText(/Your MetaSync doesn't have the catalog yet/)).toBeTruthy();
-    expect(screen.queryByText(/Try again in a moment/)).toBeNull();
-  });
-
-  it('shows genre and user tags on a result', async () => {
-    wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    expect(screen.getAllByRole('button', { name: 'Rock' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'workout' }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole('button', { name: 'christmas' }).length).toBeGreaterThan(0);
+    await card('Road Songs');
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await card('Third List')).toBeTruthy();
+    expect(queries.at(-1)?.get('offset')).toBe('48');
+    expect(screen.getAllByRole('button', { name: /Live Wire/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   });
 
   it('browses by a genre chip, and tapping it again clears the filter', async () => {
     filtered = [ENTRY];
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Rock' })[0]);
+    await card('Live Wire');
+    fireEvent.click(screen.getByRole('button', { name: 'Rock' }));
     await waitFor(() => expect(queries.some((q) => q.get('genre') === 'Rock')).toBe(true));
     await waitFor(() => expect(screen.queryByText('Live Wire')).toBeNull());
-    // the active chip is still on show in the browse row: tap it to clear
-    const active = screen
-      .getAllByRole('button', { name: 'Rock' })
-      .find((b) => b.getAttribute('aria-pressed') === 'true');
-    expect(active).toBeTruthy();
-    fireEvent.click(active!);
-    // cleared: the unfiltered results are back (served from the first
-    // search's cache, so no new query need go out)
-    expect(await screen.findByText('Live Wire')).toBeTruthy();
-    expect(
-      screen
-        .getAllByRole('button', { name: 'Rock' })
-        .every((b) => b.getAttribute('aria-pressed') !== 'true'),
-    ).toBe(true);
+    const chip = screen.getByRole('button', { name: 'Rock' });
+    expect(chip.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(chip);
+    expect(await card('Live Wire')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rock' }).getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('browses by a user tag chip through the tag param, not genre', async () => {
+  it('browses by a maker’s own tag through the tag param, not genre', async () => {
     filtered = [ENTRY];
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    fireEvent.click(screen.getAllByRole('button', { name: 'workout' })[0]);
+    await card('Road Songs');
+    fireEvent.click(screen.getByRole('button', { name: 'workout' }));
     await waitFor(() => expect(queries.some((q) => q.get('tag') === 'workout')).toBe(true));
     expect(queries.every((q) => q.get('genre') === null)).toBe(true);
   });
 
   it('has one chip for a genre two servers spell differently', async () => {
-    search = {
-      configured: true,
-      results: [
-        { ...ENTRY, genres: ['Rock'], user_tags: [] },
-        { ...STREAM, genres: ['rock'], user_tags: [] },
-      ],
-    };
+    search.results = [
+      { ...ENTRY, genres: ['Rock'], user_tags: [] },
+      { ...STREAM, genres: ['rock'], user_tags: [] },
+    ];
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    // the browse row's one, and each result's own
-    expect(screen.getAllByRole('button', { name: /^rock$/i })).toHaveLength(3);
-    fireEvent.click(screen.getAllByRole('button', { name: /^rock$/i })[0]);
-    // the list stays while the shorter one is fetched
-    expect(screen.getByText('Road Songs')).toBeTruthy();
-    expect(
-      screen
-        .getAllByRole('button', { name: /^rock$/i })
-        .every((b) => b.getAttribute('aria-pressed') === 'true'),
-    ).toBe(true);
+    await card('Road Songs');
+    expect(screen.getAllByRole('button', { name: /^rock$/i })).toHaveLength(1);
   });
 
-  it('renders hostile tag strings as plain text', async () => {
+  it('renders what another server wrote as plain text', async () => {
     const hostile = '<img src=x onerror=alert(1)>';
-    search = {
-      configured: true,
-      results: [{ ...ENTRY, genres: [hostile], user_tags: [hostile] }],
+    const bad = {
+      ...ENTRY,
+      cover: null,
+      genres: [hostile],
+      user_tags: [hostile],
+      description: hostile,
     };
-    const { container } = wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText('Road Songs')).toBeTruthy();
-    expect(screen.getAllByText(hostile).length).toBeGreaterThan(0);
-    expect(container.querySelector('img')).toBeNull();
+    search.results = [bad];
+    whole = { entry: bad, have: null };
+    wrap(<CatalogSearch />);
+    const at = await open();
+    expect(at.getAllByText(hostile).length).toBeGreaterThan(1);
+    expect(document.querySelector('img')).toBeNull();
   });
 
-  it('points at the metasync settings when no node is configured', async () => {
-    search = { configured: false, results: [] };
+  it('says what is missing: metasync, a newer one, an answer, or anybody’s playlist', async () => {
+    const say = async (what: Search, words: RegExp) => {
+      search = what;
+      const { unmount } = wrap(<CatalogSearch />);
+      expect(await screen.findByText(words)).toBeTruthy();
+      unmount();
+    };
+    await say({ configured: false, results: [] }, /Settings, under Connections, MetaSync/);
+    await say({ configured: true, results: [], error: 'no_catalog' }, /newer version of MetaSync/);
+    await say({ configured: true, results: [], error: 'node_unreachable' }, /didn't answer/);
+    await say({ configured: true, results: [] }, /Be the first/);
+  });
+});
+
+describe('one of them', () => {
+  it('shows every song, ticks the ones that are here, and mirrors without claiming', async () => {
     wrap(<CatalogSearch />);
-    await ask();
-    expect(await screen.findByText(/MetaSync isn't set up yet/)).toBeTruthy();
-    expect(screen.getByText(/Settings, under Connections, MetaSync/)).toBeTruthy();
+    const at = await open();
+    expect(await at.findByText('Third')).toBeTruthy();
+    expect(at.getByText('You have 2 of 3')).toBeTruthy();
+    expect(at.getAllByLabelText('In your library')).toHaveLength(2);
+    expect(at.getByText('1:05')).toBeTruthy();
+    fireEvent.click(at.getByRole('button', { name: 'Mirror it' }));
+    await waitFor(() => expect(said).toHaveLength(1));
+    expect(sent).toEqual([
+      [
+        'POST',
+        '/api/playlist-follows',
+        { url: 'https://them.example/share/tok123', claim: false, from_catalog: true },
+      ],
+    ]);
+    said[0].action?.run();
+    expect(gone).toEqual(['/player/music/playlist/44']);
+  });
+
+  it('copies it as a playlist of your own', async () => {
+    wrap(<CatalogSearch />);
+    const at = await open();
+    fireEvent.click(at.getByRole('button', { name: 'Copy it' }));
+    await waitFor(() => expect(said).toHaveLength(1));
+    expect(sent).toEqual([
+      [
+        'POST',
+        '/api/playlist-follows/copy',
+        { url: 'https://them.example/share/tok123', from_catalog: true },
+      ],
+    ]);
+    said[0].action?.run();
+    expect(gone).toEqual(['/player/music/playlist/71']);
+  });
+
+  it('one that plays from their server is followed, never called a mirror', async () => {
+    whole = { entry: STREAM, have: null };
+    wrap(<CatalogSearch />);
+    const at = await open('Live Wire');
+    expect(at.getByRole('button', { name: 'Follow' })).toBeTruthy();
+    expect(at.queryByRole('button', { name: 'Mirror it' })).toBeNull();
+  });
+
+  it('one you have opens instead, and your own is not offered to you', async () => {
+    const had = {
+      ...ENTRY,
+      already_followed: true,
+      follow: { id: 5, mode: 'mirror', playlist_id: 12 },
+    };
+    const own = { ...STREAM, from_here: true, playlist_id: 33 };
+    search.results = [had, own];
+    whole = { entry: had, have: null };
+    wrap(<CatalogSearch />);
+    expect((await card('Road Songs')).textContent).toContain('Mirrored');
+    let at = await open();
+    expect(at.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(
+      '/player/music/playlist/12',
+    );
+    expect(at.queryByRole('button', { name: 'Mirror it' })).toBeNull();
+    fireEvent.click(at.getByRole('button', { name: 'Close' }));
+    whole = { entry: own, have: null };
+    at = await open('Live Wire');
+    expect(at.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(
+      '/player/music/playlist/33',
+    );
+    expect(at.queryByRole('button', { name: 'Copy it' })).toBeNull();
+    expect(at.queryByRole('button', { name: 'Follow' })).toBeNull();
+  });
+
+  it('still shows the first songs when the server has forgotten the rest', async () => {
+    whole = null;
+    wrap(<CatalogSearch />);
+    const at = await open();
+    expect(at.getByText('First')).toBeTruthy();
+    expect(await at.findByText(/1 song more. Search again to see them/)).toBeTruthy();
+  });
+
+  it('on the manager, Open is the manager’s own page', async () => {
+    const had = {
+      ...ENTRY,
+      already_followed: true,
+      follow: { id: 5, mode: 'mirror', playlist_id: 12 },
+    };
+    search.results = [had];
+    whole = { entry: had, have: null };
+    wrap(
+      <StageContext.Provider value={managerStage()}>
+        <CatalogSearch />
+      </StageContext.Provider>,
+    );
+    const at = await open();
+    expect(at.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe('/sync?playlist=12');
   });
 });

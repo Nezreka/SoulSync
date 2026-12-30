@@ -815,7 +815,7 @@ window.refreshMusicRequestsBadge = refreshMusicRequestsBadge;
 (function () {
     const start = () => {
         setTimeout(refreshMusicRequestsBadge, 3000);
-        setInterval(refreshMusicRequestsBadge, 60000);
+        setInterval(() => { if (!window.managerCovered?.()) refreshMusicRequestsBadge(); }, 60000);
     };
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
     else start();
@@ -966,6 +966,8 @@ function initializeWebSocket() {
         socketConnected = true;
         window._socketConnected = true;
         resubscribeDownloadBatches();
+        // this tab shows the player: the manager's own pushes can wait
+        if (window.managerCovered?.()) socket.emit('manager:rest', { on: true });
         // Re-subscribe to any active sync/discovery rooms after reconnect
         const activeSyncIds = Object.keys(_syncProgressCallbacks);
         if (activeSyncIds.length > 0) {
@@ -1206,6 +1208,19 @@ function initializeWebSocket() {
     socket.on('video:repair:progress', (data) => { window.dispatchEvent(new CustomEvent('ss:video-repair-progress', { detail: data })); });
 }
 
+// the player opened over the manager, or closed (shell/manager-rest.ts). the
+// server stops sending what only the manager shows; when it's back the next
+// push can be ten seconds away, so the numbers in the menu are asked for once
+window.addEventListener('ss:manager-covered', (e) => {
+    if (socket && socketConnected) socket.emit('manager:rest', { on: !!e.detail });
+    if (e.detail) return;
+    fetchAndUpdateServiceStatus(true);
+    updateWatchlistButtonCount(true);
+    updateWishlistCount(true);
+    updateRepairStatus();
+    refreshMusicRequestsBadge();
+});
+
 // ── Quick Actions tiles: animation == gauge ──
 // Each tile's signature background animation SURGES while its subsystem is
 // actually working: the sync EQ dances while a playlist pipeline runs, the
@@ -1230,6 +1245,7 @@ function _qaToolBusy(d) {
 }
 
 setInterval(() => {
+    if (window.managerCovered?.()) return;
     const now = Date.now();
     const map = { sync: '.qa-tile--sync', tools: '.qa-tile--tools', auto: '.qa-tile--auto' };
     for (const ch in map) {

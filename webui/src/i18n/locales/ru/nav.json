@@ -53,6 +53,9 @@
       "settings": {
         "title": "Настройки"
       },
+      "social": {
+        "title": "Друзья"
+      },
       "tools": {
         "title": "Инструменты"
       },
@@ -121,6 +124,9 @@
       "taglineVideo": "Фильмы, ТВ и YouTube",
       "video": "Видео"
     },
+    "social": {
+      "title": "Друзья"
+    },
     "stats": {
       "title": "Статистика"
     },
@@ -169,6 +175,9 @@
       },
       "settings": {
         "title": "Настройки"
+      },
+      "social": {
+        "title": "Друзья"
       },
       "tools": {
         "title": "Инструменты"

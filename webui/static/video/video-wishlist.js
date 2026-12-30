@@ -42,7 +42,7 @@
         var active = (typeof window._vdpgAnyActive === 'function') && window._vdpgAnyActive();
         if (scheduleBadgePoll._t) clearTimeout(scheduleBadgePoll._t);
         scheduleBadgePoll._t = setTimeout(function () {
-            if (!document.hidden) refreshBadge();
+            if (!document.hidden && !window.managerCovered?.()) refreshBadge();
             scheduleBadgePoll();
         }, active ? 8000 : 30000);
     }

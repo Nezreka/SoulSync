@@ -509,9 +509,9 @@ async function toggleWatchlist(event, artistId, artistName) {
 /**
  * Update the watchlist button count on dashboard
  */
-async function updateWatchlistButtonCount() {
-    if (document.hidden) return; // Skip polling when tab is not visible
-    if (socketConnected) return; // WebSocket is pushing updates — skip HTTP poll
+async function updateWatchlistButtonCount(now = false) {
+    if (document.hidden || window.managerCovered?.()) return; // nobody sees the manager
+    if (socketConnected && now !== true) return; // WebSocket is pushing updates — skip HTTP poll
     try {
         const response = await fetch('/api/watchlist/count');
         const data = await response.json();

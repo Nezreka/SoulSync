@@ -426,6 +426,19 @@ def test_a_friend_request_says_what_metasync_said(rig, monkeypatch):
     assert "friend code" in said.get_json()["message"]
 
 
+def test_a_friend_code_typed_small_is_the_same_code(rig, monkeypatch):
+    # metasync only knows it in capitals, and a phone's keyboard starts small
+    me, = _joined(rig, "Mee")
+    node = _Node(monkeypatch)
+    sent = []
+    from core.player import playlist_catalog as CAT
+    monkeypatch.setattr(CAT, "_call", lambda config, method, path, **kw:
+                        sent.append((kw.get("json") or {}).get("target_code")) or node._call(config, method, path, **kw))
+    rig["app"].test_client().post("/api/social/friends/request",
+                                  json={"profile_id": me, "target_code": " ss-7kq2-m9xd "})
+    assert "SS-7KQ2-M9XD" in sent
+
+
 def test_metasync_being_away_is_told_and_the_house_still_shows(rig, monkeypatch):
     me, mate = _joined(rig, "Mee", "Mate")
     rig["player_db"].update_social_profile(me, sin_profile_id="sin-1")
@@ -441,3 +454,33 @@ def test_a_search_metasync_never_answered_is_not_an_empty_one(rig, monkeypatch):
     monkeypatch.setattr(api_social.MS, "search", lambda *a, **k: {"ok": False, "error": "MetaSync didn't answer"})
     answer = client.get(f"/api/social/search?q=any&profile_id={me}")
     assert answer.status_code == 502 and "MetaSync" in answer.get_json()["message"]
+
+
+def test_a_phone_is_the_profile_it_picked_an_admins_too(rig, monkeypatch):
+    """a browser's admin may look after somebody. a phone lies around: naming
+    another profile in the request changes nothing"""
+    import api.helpers as helpers
+    import core.profile_context as context
+    from flask import g
+
+    music_db, player_db = rig["music_db"], rig["player_db"]
+    me, other = music_db.create_profile("Me"), music_db.create_profile("Mate")
+    for pid, handle in ((me, "me"), (other, "mate")):
+        player_db.create_social_profile(pid, profile_key="k" * 64)
+        player_db.update_social_profile(pid, enabled=True, handle=handle, display_name=handle.title())
+    monkeypatch.setattr(helpers, "may_name_profile", lambda request: True)
+    monkeypatch.setattr(context, "get_current_profile_id", lambda: me)
+    phone = []
+
+    @rig["app"].before_request
+    def _a_device():
+        g.device_auth = bool(phone)
+
+    client = rig["app"].test_client()
+    assert client.get(f"/api/social/overview?profile_id={other}").get_json()["profile"]["handle"] == "mate"
+    phone.append(True)
+    assert client.get(f"/api/social/overview?profile_id={other}").get_json()["profile"]["handle"] == "me"
+    asked = []
+    monkeypatch.setattr(api_social.MS, "friend_respond", lambda db, config, pid, *a: asked.append(pid) or {"ok": True})
+    assert client.post("/api/social/friends/respond", json={"profile_id": other, "friendship_id": "1", "action": "accept"}).status_code == 200
+    assert asked == [me]

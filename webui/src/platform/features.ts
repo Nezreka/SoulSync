@@ -30,6 +30,7 @@ export type FeatureId =
   | 'video_discover'
   | 'video_calendar'
   | 'chat'
+  | 'social'
   | 'automations'
   | 'tools';
 
@@ -110,6 +111,9 @@ export const MUSIC_PAGES: ReadonlySet<string> = new Set([
   'stats',
   'sample-studio',
   'hydrabase',
+  'social',
+  'video-social',
+  'games-social',
 ]);
 
 /** true while this side is off for the whole server (#2783) */

@@ -4054,9 +4054,9 @@ function initializeSpotifyAuthCompletionListener() {
     });
 }
 
-async function fetchAndUpdateServiceStatus() {
-    if (document.hidden) return; // Skip polling when tab is not visible
-    if (socketConnected) return; // WebSocket is pushing updates — skip HTTP poll
+async function fetchAndUpdateServiceStatus(now = false) {
+    if (document.hidden || window.managerCovered?.()) return; // nobody sees the manager
+    if (socketConnected && now !== true) return; // WebSocket is pushing updates — skip HTTP poll
     try {
         const response = await fetch('/status');
         if (!response.ok) return;

@@ -497,6 +497,15 @@ def test_non_finite_numbers_never_reach_the_page(db, shelf):
 
 # ── through the routes (web_server's app, the share-links harness) ──────
 
+@pytest.fixture(autouse=True)
+def nothing_kept():
+    """an answer is kept a minute, and these ask the same things"""
+    import api.playlist_catalog as route
+    route._searches.clear()
+    route._entries.clear()
+    yield
+
+
 def _route_client(pid):
     web_server = pytest.importorskip("web_server")
     c = web_server.app.test_client()

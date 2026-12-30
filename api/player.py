@@ -2654,6 +2654,8 @@ def get_player_settings():
     try:
         from core.player import setup as player_setup
         from core.player import song_convert
+        from core.settings import config_manager
+        from core.social import access as social_access
         server = player_setup.get(player_db())
         return jsonify({"success": True, "settings": track_choice.settled(settings.get(player_db(), pid)),
                         # what the language settings offer, by name
@@ -2661,6 +2663,8 @@ def get_player_settings():
                         # the smaller copies of a song a player can ask for (?kbps=)
                         "song_kbps": list(song_convert.SMALLER) if song_convert.available() else [],
                         "about": {k: v[2] for k, v in settings.SETTINGS.items()},
+                        # friends and the catalog: the apps have the page only with metasync connected
+                        "social": social_access.shown(get_database(), config_manager, pid),
                         # what the admin set for everyone: the name, the sidebar order a
                         # profile starts from, and the places nobody here gets
                         "server": {"name": server["server_name"],

@@ -101,6 +101,21 @@ def test_settings_routes(client):
     assert client.put("/api/player/settings", json={"autoplay_next": "x"}).status_code == 400
 
 
+@pytest.mark.parametrize("node, may, shown", [
+    ("http://192.168.1.9:8790", True, True),
+    ("http://192.168.1.9:8790", False, False),     # a child, or the switch is off
+    ("", True, False),
+    (None, True, False),
+])
+def test_the_apps_show_social_only_with_metasync(client, monkeypatch, node, may, shown):
+    from core.settings import config_manager
+    from core.social import access
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: node if key == "metasync.node_url" else default)
+    monkeypatch.setattr(access, "allowed", lambda db, pid: may)
+    _as(client, 2)
+    assert client.get("/api/player/settings").get_json()["social"] is shown
+
+
 def test_ask_resume_is_off_until_a_profile_turns_it_on(client):
     # web and the app both read this one key to show the resume or start over sheet
     _as(client, 2)

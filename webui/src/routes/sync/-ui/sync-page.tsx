@@ -50,6 +50,7 @@ import { MirrorMatchEditor } from './mirror-match-editor';
 import { MirroredTab, type SyncLibrarySummary } from './mirrored-tab';
 import { ServerCompareEditor } from './server-compare-editor';
 import { ServerPlaylistList } from './server-playlist-list';
+import { ShareALinkHost } from './share-a-link';
 import { SoulsyncDiscoveryTab } from './soulsync-discovery-tab';
 import { SyncModals } from './sync-modals';
 import { SyncShell } from './sync-shell';
@@ -73,7 +74,16 @@ declare global {
   }
 }
 
-export function SyncPage() {
+export function SyncPage({
+  openMirrored,
+  openMine,
+  onOpened,
+}: {
+  /** a playlist to open the window of, from another page's link */
+  openMirrored?: number;
+  openMine?: number;
+  onOpened?: () => void;
+} = {}) {
   const { t } = useTranslation();
   const page = useSyncPage();
   const [autoSyncOpen, setAutoSyncOpen] = useState(false);
@@ -176,6 +186,17 @@ export function SyncPage() {
     if (openMirroredDetail.current) openMirroredDetail.current(playlistId);
     else void window.openMirroredPlaylistModal?.(playlistId);
   }, []);
+  // SyncShell and the default tab have registered theirs by now
+  useEffect(() => {
+    if (openMirrored) {
+      openTab.current?.('mirrored');
+      showMirroredDetail(openMirrored);
+    } else if (openMine) {
+      openTab.current?.('my-playlists');
+      showMineDetail(openMine);
+    } else return;
+    onOpened?.();
+  }, [openMirrored, openMine, onOpened, showMirroredDetail, showMineDetail]);
   /**
    * The server editor for a mirror, from wherever the mirror shows: its window
    * on Mirrored, or its card on the source tab it came from. Same editor the
@@ -444,6 +465,8 @@ export function SyncPage() {
         standalone={page.standalone}
         mirroredSource={sourceName}
       />
+
+      <ShareALinkHost />
 
       <ActivityModal
         open={activityOpen}

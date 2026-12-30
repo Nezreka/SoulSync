@@ -328,7 +328,11 @@ export function TrailerButton({ kind, id }: { kind: 'movie' | 'show'; id: number
  * would be boxed into that element
  */
 export function inPlayer(node: ReactNode) {
+  // on a manager page it's the layer over it (manager-stage.tsx)
   const root =
-    typeof document !== 'undefined' ? document.querySelector('[data-player-root]') : null;
+    typeof document !== 'undefined'
+      ? (document.querySelector('[data-player-layer]') ??
+        document.querySelector('[data-player-root]'))
+      : null;
   return root ? createPortal(node, root) : node;
 }

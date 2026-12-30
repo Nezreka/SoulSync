@@ -1,0 +1,137 @@
+/* what the manager's Social page has of its own. the rest is the player's */
+
+.waiting {
+  height: 40vh;
+}
+
+.follows,
+.picks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.follow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.8) calc(var(--u) * 1.1);
+  align-items: center;
+  padding: calc(var(--u) * 0.9) 0;
+}
+
+.follow + .follow {
+  border-top: 1px solid var(--pl-line);
+}
+
+.followText {
+  display: flex;
+  flex: 1 1 calc(var(--u) * 16);
+  flex-direction: column;
+  gap: calc(var(--u) * 0.1);
+  min-width: 0;
+}
+
+.followName {
+  overflow: hidden;
+  color: var(--pl-text);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.followSub {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.88);
+  overflow-wrap: anywhere;
+}
+
+.problem {
+  color: var(--warning);
+  font-size: calc(var(--u) * 0.88);
+}
+
+.followActions,
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.5);
+}
+
+.emptyActions {
+  justify-content: center;
+  margin-top: calc(var(--u) * 1.2);
+}
+
+/* the three of them on one line on a phone */
+@media (max-width: 640px) {
+  .followActions {
+    width: 100%;
+  }
+
+  .followActions > * {
+    flex: 1 1 auto;
+    padding-inline: calc(var(--u) * 0.6);
+    font-size: calc(var(--u) * 0.9);
+  }
+}
+
+.connect {
+  margin-top: calc(var(--u) * 1);
+}
+
+.find {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+  align-items: center;
+  height: calc(var(--u) * 2.8);
+  margin-bottom: calc(var(--u) * 0.6);
+  padding: 0 calc(var(--u) * 1);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-3);
+}
+
+.find svg {
+  flex: none;
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+}
+
+.find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+}
+
+.find input:focus-visible {
+  box-shadow: none;
+}
+
+.pick {
+  display: flex;
+  gap: calc(var(--u) * 0.9);
+  align-items: center;
+  width: 100%;
+  padding: calc(var(--u) * 0.5);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pick:hover {
+  background: var(--elev-a06);
+}
+
+.none {
+  margin: calc(var(--u) * 0.8) 0 0;
+}

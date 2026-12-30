@@ -33,6 +33,7 @@ from core.connect.device_access import device_playback
 from core.library2.album_zip import zip_headers, zip_length, zip_stream
 from core.permissions import can, public, requires
 from core.player import party_links as PL
+from core.player import share_cover as SC
 from core.player import share_files as SF
 from core.player import share_links as SL
 from core.security.rate_limit import AttemptLimiter
@@ -329,11 +330,11 @@ def _card(row):
         # said as the playlist stands now, with its songs named: the list is
         # the public part of either kind of playlist link
         meta = SL.playlist_metadata(get_database(), row)
-        key = SL.picture_key(_secret(), row["id"])
-        art = None
-        if row["mode"] == "stream":
+        token = SL.token_of(None, row) if meta["cover"] else None
+        art = f"/api/shared/{token}/cover?v={meta['cover']}" if token else None
+        if art is None and row["mode"] == "stream":
             live = SL.playlist_items(get_database(), row)
-            art = SL.picture_url(live[0]["art"], key) if live else None
+            art = SL.picture_url(live[0]["art"], SL.picture_key(_secret(), row["id"])) if live else None
         return {"kind": "playlist", "mode": row["mode"], "title": meta["name"],
                 "subtitle": f"{meta['count']} song" + ("s" if meta["count"] != 1 else ""),
                 "overview": meta["description"], "count": meta["count"], "art": art, "wide": None,
@@ -436,6 +437,24 @@ def link_tracks(token):
         return jsonify({"success": True, "kind": "playlist", "mode": row["mode"],
                         "server": _server_fingerprint(),
                         **SL.playlist_metadata(db, row, for_server=True)})
+    return _guarded(work)
+
+
+@bp.route("/api/shared/<token>/cover", methods=["GET"])
+@public
+def link_cover(token):
+    """a playlist link's picture: for its page, for the chat it was sent in,
+    and for a server that follows it or found it in the catalog"""
+    def work():
+        db = get_database()
+        data = SC.picture(SL.playlist_row(db, _standing_row(db, token)))
+        if data is None:
+            return jsonify({"success": False, "error": "no_cover", "message": "This playlist has no picture."}), 404
+        response = make_response(data)
+        response.headers["Content-Type"] = "image/jpeg"
+        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
     return _guarded(work)
 
 

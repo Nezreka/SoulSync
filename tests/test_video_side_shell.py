@@ -33,7 +33,7 @@ _CSS_PATH = _ROOT / "webui" / "static" / "video" / "video-side.css"
 EXPECTED_VIDEO_PAGES = {
     "video-dashboard", "video-search", "video-discover", "video-library",
     "video-watchlist", "video-wishlist", "video-downloads", "video-requests",
-    "video-calendar", "video-automations", "video-chat", "video-tools", "video-import",
+    "video-calendar", "video-automations", "video-chat", "video-social", "video-tools", "video-import",
     "video-settings", "video-issues", "video-help",
 }
 
@@ -343,9 +343,11 @@ def test_video_enrichment_module_referenced_and_isolated():
     assert "(function" in src and "})();" in src
     # The only window.* touches are video globals: the (optional) handoff to
     # the VIDEO orbs, and the prime hook the React dashboard calls on mount.
+    # and the shell's word on whether the player lies over the manager.
     # Never a music global.
     assert all(
-        ref in ("window.videoWorkerOrbs", "window.videoEnrichmentPrime")
+        ref in ("window.videoWorkerOrbs", "window.videoEnrichmentPrime",
+                "window.managerCovered", "window.addEventListener")
         for ref in re.findall(r"window\.\w+", src)
     )
     assert "/api/video/enrichment/" in src

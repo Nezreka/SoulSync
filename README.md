@@ -346,7 +346,7 @@ Friends' copies and these downloads share one speed limit and the same few place
 
 ### A playlist, for as long as you like
 
-**Share a link** on one of your playlists makes a link that keeps working until you end it. Pick what it gives:
+**Share a link** on one of your playlists makes a link that keeps working until you end it. It's in the player, and on the playlist's own window in the manager (**Playlists**). The picture you gave the playlist goes with it. Pick what it gives:
 
 - **List only**: the songs, artists and albums, and nothing plays.
 - **Play from here**: they play it from your server. Everyone who opens it gets 24 hours, and can open it again after that.
@@ -357,11 +357,19 @@ It shows the playlist as it is now, so a song you add today is there today. In *
 
 With MetaSync connected (a version that has the catalog), a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window, and give it tags of your own there (workout, christmas) for people to find it by; its main genres are added for you. Up to 10 playlists of one server can be in it. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
 
-To find one, open **Music > Playlists > Catalog** in the player and search by playlist, person, artist or song.
+To find one, open **Social** in the manager's sidebar, or **Playlists** in the player, and pick **Catalog**. The newest are there right away. Search by playlist, person, artist or song, pick a genre or a tag, or put the ones that fit your library first. Open one to see its songs, with a tick on those you have, then:
+
+- **Mirror it**: it becomes a playlist here and changes when they change it. It can download what you don't have, like any mirrored playlist.
+- **Copy it**: its songs as they are now, as a playlist of your own.
+- **Follow** is there instead of Mirror when it plays from their server.
+
+### Social
+
+**Social** is next to Chat in the manager's sidebar, on the music, video and games side. Your friends, the catalog, the playlists you follow on other servers, the links you gave out and your own profile are all there, the same as in the player.
 
 ### Friends on other servers
 
-With MetaSync connected (a version that has profiles), **Friends** in the player lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Your page wears one of six templates (from a city at night to cream paper) with an accent colour of your choice. Everybody in the house with a profile shows up there too, without MetaSync.
+With MetaSync connected (a version that has profiles), **Friends**, in the player and on the manager's **Social** page, lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Your page wears one of six templates (from a city at night to cream paper) with an accent colour of your choice. Everybody in the house with a profile shows up there too, without MetaSync.
 
 Nothing is shared until you make a profile and switch it on. What you're playing is its own switch, off at first, and a private session is never shown. If a profile has no Last.fm or ListenBrainz of its own, what it plays is counted with the rest of the house, so its top plays aren't sent. Delete the profile and it's taken off MetaSync too. Children's profiles don't have it, and an admin can take the right **Friends on other servers** from any profile.
 
@@ -1111,11 +1119,11 @@ Charts are 25 albums and 50 songs, best songs first, and also come in **genre an
 They show as a **SoulSync Charts** tab on the dashboard and a **SoulSync Charts** shelf on Discover. **Charts are offers, never orders**: opening one gives your profile its own playlist on the Sync page with the matches already in it, and nothing reaches your media server, wishlist or downloads until you press **Sync & download** (or turn on Auto-Sync for it). When the chart updates, your copy updates in place and keeps its matches, and if a chart leaves the network your copy stays yours.
 
 <details>
-<summary><b>What gets shared</b>: the eight signals and their defaults</summary>
+<summary><b>What gets shared</b>: the nine signals and their defaults</summary>
 
 <br>
 
-Eight one-bit signals per album or artist per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
+Nine one-bit signals per album, artist or song per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
 
 | Signal | Means | Default |
 |---|---|---|
@@ -1127,6 +1135,7 @@ Eight one-bit signals per album or artist per week, covering the last full week.
 | `download_grab` | You re-grabbed, upgraded or gap-filled an album you already had | On |
 | `download_churn` | Downloaded 14+ days ago, then removed, confirmed by two weekly checks | **Off** (*Share drop signals*) |
 | `listen_album` | You played 3+ different songs from the album this week, your 50 most played at most | **Off** (*Share listening signals*) |
+| `listen_track` | You played this song on 2+ different days this week, your 50 most played at most | **Off** (*Share track listening signals*) |
 
 - With listening signals off, MetaSync doesn't read your listening history at all.
 - With them on, SoulSync only hands over the shared listening history, so a profile with its own listening account is never included.

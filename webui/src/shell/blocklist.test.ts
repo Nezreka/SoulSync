@@ -189,6 +189,7 @@ describe('the window contract', () => {
       'initializeSettings',
       'landPendingSettingsSave',
       'loadSettingsData',
+      'managerCovered',
       'navigateToArtistDetail',
       'onBlocklistSearchInput',
       'openBlocklistModal',

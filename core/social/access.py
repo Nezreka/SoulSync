@@ -19,4 +19,11 @@ def allowed(music_db: Any, profile_id: Any) -> bool:
         return False
 
 
-__all__ = ["PERMISSION", "allowed"]
+def shown(music_db: Any, config: Any, profile_id: Any) -> bool:
+    """do the apps show a Social page to this profile. without metasync there's
+    nobody on it: the page isn't there, instead of there and empty"""
+    from core.player import playlist_catalog
+    return playlist_catalog.configured(config) and allowed(music_db, profile_id)
+
+
+__all__ = ["PERMISSION", "allowed", "shown"]
