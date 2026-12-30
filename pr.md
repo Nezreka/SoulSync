@@ -169,6 +169,7 @@
 - **artist pictures** come from the source you put first (#3027), and one that couldn't be read is asked for again (#3062).
 - **an album a scan found has its year (#3099)**, thanks @ds1s1s1 (#3100).
 - **an album you cancel stays cancelled.** cancelled while its torrent or folder was still coming down, it started again song by song.
+- **another song from a finished torrent comes down.** the torrent had stopped by then and nobody started it again.
 
 ## charts and discover
 

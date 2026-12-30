@@ -68,7 +68,8 @@ def test_part_hash_is_read_once(patched):
 def test_stale_hashes_are_fetched_again(patched, monkeypatch):
     http = FakeHttp()
     clock = iter([0.0, 10.0, spotapi_hashes.TTL_SECONDS + 1, spotapi_hashes.TTL_SECONDS + 2])
-    monkeypatch.setattr(spotapi_hashes.time, 'monotonic', lambda: next(clock))
+    # only this module's clock, not the whole process's
+    monkeypatch.setattr(spotapi_hashes, 'time', SimpleNamespace(monotonic=lambda: next(clock)))
     _client(http).get_sha256_hash()   # fetch at 0
     _client(http).get_sha256_hash()   # fresh at 10
     _client(http).get_sha256_hash()   # stale: fetched again

@@ -222,6 +222,56 @@ def test_a_torrent_the_client_already_had_is_never_narrowed(monkeypatch):
     assert [c[2] for c in client2.calls] == [False]
 
 
+class _Finished(_Client):
+    """an album that's done, and what the client says at each look"""
+
+    def __init__(self, states):
+        from core.quality.torrent_contents import torrent_info_hash
+        super().__init__(held=[torrent_info_hash(_torrent())])
+        self.states, self.started = list(states), []
+
+    async def get_status(self, torrent_id):
+        state, progress = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+        if state is None:
+            return None
+        return base.TorrentStatus(id=torrent_id, name="GNX", state=state, progress=progress, size=9,
+                                  downloaded=9, download_speed=0, upload_speed=0)
+
+    async def resume(self, torrent_id):
+        self.started.append((torrent_id, len(self.states)))
+        return True
+
+
+def _second_song(monkeypatch, *states):
+    monkeypatch.setattr(base, "_LOOK_EVERY", 0)
+    client = _Finished(states)
+    ref, sel = _add(monkeypatch, client, lambda f: pick_requested_files(f, "Luther"), adopt_existing=True)
+    assert sel["applied"] is True
+    return client, ref
+
+
+def test_a_finished_torrent_that_stopped_goes_on_for_another_song(monkeypatch):
+    # it says finished twice more and can't be read once before it notices the new file
+    client, ref = _second_song(monkeypatch, ("completed", 1.0), ("completed", 1.0), (None, 0), ("completed", 1.0),
+                               ("paused", 0.9), ("downloading", 0.9))
+    assert client.started == [(ref, 1)]
+
+
+def test_a_finished_torrent_that_still_runs_needs_no_start(monkeypatch):
+    client, _ = _second_song(monkeypatch, ("seeding", 1.0), ("seeding", 1.0), ("downloading", 0.9))
+    assert client.started == [] and client.states == [("downloading", 0.9)]
+
+
+def test_a_song_that_was_there_all_along_starts_nothing(monkeypatch):
+    client, _ = _second_song(monkeypatch, ("completed", 1.0))
+    assert client.started == []
+
+
+def test_an_unfinished_torrent_somebody_paused_stays_paused(monkeypatch):
+    client, _ = _second_song(monkeypatch, ("paused", 0.4))
+    assert client.started == []
+
+
 def test_no_pick_means_the_whole_torrent(monkeypatch):
     client = _Client()
     _, sel = _add(monkeypatch, client, lambda f: None)

@@ -16,6 +16,7 @@ All three converge on the same eight verbs below.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import List, Optional, Protocol, runtime_checkable
 
@@ -321,6 +322,34 @@ class WrongContents(ReleaseRejected):
     reason is a whole sentence, it has nothing to do with the profile."""
 
 
+# a client counts a torrent as finished for a moment after it got another file
+_LOOKS = 10
+_LOOK_EVERY = 0.5
+
+
+def _is_finished(status) -> bool:
+    return status is not None and (status.state in ('seeding', 'completed') or status.progress >= 1)
+
+
+async def _get_the_new_file(adapter, torrent_id: str, before) -> None:
+    """a finished torrent was given another file to download. wait until the
+    client sees it has something to do again: read earlier, the song would be
+    imported before it's there, and started earlier, qbittorrent's share limit
+    stops it once more. then start it if it stands still. one that wasn't
+    finished is left alone, somebody may have paused it on purpose."""
+    if not _is_finished(before):
+        return
+    for _ in range(_LOOKS):
+        await asyncio.sleep(_LOOK_EVERY)
+        now = await adapter.get_status(torrent_id)
+        if now is None or _is_finished(now):
+            continue
+        if now.state == 'paused':
+            await adapter.resume(torrent_id)
+        return
+    # still finished: the file was there all along
+
+
 async def add_torrent_smart(
     adapter: "TorrentClientAdapter",
     url_or_magnet: str,
@@ -395,7 +424,10 @@ async def add_torrent_smart(
         if not torrent_id or not keep or not hasattr(adapter, 'set_wanted_files'):
             return False
         try:
+            before = None if only or not hasattr(adapter, 'get_status') else await adapter.get_status(str(torrent_id))
             done = bool(await adapter.set_wanted_files(str(torrent_id), keep, only=only))
+            if done and before is not None:
+                await _get_the_new_file(adapter, str(torrent_id), before)
         except Exception as e:  # the grab still stands, just whole
             logger.warning("Could not pick files in torrent %s: %s", str(torrent_id)[:12], e)
             return False
