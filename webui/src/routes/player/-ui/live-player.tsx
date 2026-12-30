@@ -21,6 +21,7 @@ import {
   type LiveChannel,
   type LiveDiagnostics,
 } from '../-lib/live';
+import { useLivePresence } from './playback/presence';
 
 /** seconds of sound with no picture before the player asks for a conversion */
 const NO_PICTURE_SECONDS = 6;
@@ -182,6 +183,32 @@ export function LivePlayerModal({
       void leaveLiveChannel(channel.id);
     };
   }, [channel.id, attempt]);
+
+  // the server hears what's on from the first picture, and while it tunes again
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (status === 'playing') setSeen(true);
+    if (status === 'error') setSeen(false);
+  }, [status]);
+  useLivePresence(
+    seen,
+    () => {
+      const number = Number(channel.guide_number);
+      return {
+        item_id: channel.id,
+        position: Math.round(videoRef.current?.currentTime || 0),
+        duration: null,
+        playing: !videoRef.current?.paused,
+        channel: {
+          id: channel.id,
+          name: channel.display_name,
+          number: Number.isInteger(number) && number > 0 ? number : null,
+        },
+        meta: { title: programTitle || channel.display_name, artwork: channel.logo ?? undefined },
+      };
+    },
+    onClose,
+  );
 
   const jumpToLive = () => {
     const v = videoRef.current;

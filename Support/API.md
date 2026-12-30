@@ -1368,7 +1368,7 @@ What's new for this profile (new episodes of shows it watches, well-rated films,
 
 #### Watching now
 
-- `POST /api/player/presence` with `{session, item_type, item_id, position, duration, playing, live, channel?, meta?}`: a screen is playing something. Sent every 15 seconds and on a start, pause or change; forgotten 75 seconds after the last one. Kept in memory only. A profile that doesn't share gets `{shared: false}` and nothing is kept.
+- `POST /api/player/presence` with `{session, item_type, item_id, position, duration, playing, live, channel?, meta?}`: a screen is playing something. Sent every 15 seconds and on a start, pause or change; forgotten 75 seconds after the last one. Kept in memory only. A profile that doesn't share gets `{shared: false}`: only the admin's Server Activity sees that screen. `item_type` `live_tv` (a tuner's or a playlist's channel, `item_id` its id) shows in the admin's Server Activity only, never in the list below.
   A browser that takes orders from the profile's other browsers adds `remote: {key, volume, muted}` (volume 0 to 100; the same `key` for every tab of one browser), and is answered `remote: {orders: [{id, action, args}], watched, known}` too: what to do now, whether somebody looks at its queue, and whether the server has it. See [your other browsers](#play-on-your-other-browsers).
 - `context` in a beat (`{type: "playlist", id}`): where the song came from. A song that has really started is sent to the profile's Last.fm / ListenBrainz as now playing, once; not in a private session, and not from a playlist that doesn't count plays.
 - `DELETE /api/player/presence?session=`: the screen stopped.

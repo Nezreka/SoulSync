@@ -113,11 +113,11 @@
 
 ## movies, shows and live tv
 
-- **an episode you finished shows as watched** when you're back on its list, and one you left part way shows how far you got. the page kept what it knew from before until you opened it again.
+- **an episode you finished shows as watched** when you're back on its list, and one you left part way shows how far you got.
 - **a season you picked stays just that season (#3082).** soulsync watched every show you had a part of, so the next seasons came by themselves. the dialog asks now, also when somebody requests a show.
 - **grab a whole show (#3006)** as one pack, else season by season, and grab season takes the pack when you prefer packs (#3005).
 - **packs.** a show you don't have yet gets its episode list from tmdb (#3010), "s2 - 05" is an episode and not seasons 2 to 5, thanks @alex00010 (#3096), and picking another order moves the files that are in already (#3036).
-- **continue watching** has one card a show again. a title you left in its credits is finished, and doesn't sit there for good.
+- **continue watching** has one card a show again. a title you left in its credits is finished.
 - **plex and jellyfin know where you stopped.** stop a film or episode halfway in the player and your place goes to the server, on your own account, so its other apps go on from there.
 - **plex and jellyfin side by side, thanks @PapaBearDoes.** connect the second one without switching to it. both hear about new and deleted files (#3177), and comparing what's watched no longer holds up everything that wants to save (#3174). a switch stops a library read first instead of filing shows twice and says what stays behind, and another jellyfin user takes no marks off plex (#3176).
 - **move from kometa (#2966).** five steps, from your config.yml to what's left to take out of kometa. each says whether it only reads or can change plex. it pairs every collection on your plex with something soulsync can follow and moves the ones you pick: same collection, same poster, title and order. each one can be undone.
@@ -126,8 +126,9 @@
 - **christmas music has a channel**, and so do hanukkah, new year's, valentine's, st. patrick's, the fourth of july and halloween when you have 12 songs for them. every holiday film channel has one for kids, pg and under.
 - **a film that's also in your 4k library** doesn't stop its collection from syncing.
 - episode counts leave the specials out (#3031), and converted films show picture subtitles from the first second.
-- **tvdb fills in what tmdb doesn't have yet.** its background worker stopped with an error at every season of every show, so titles and descriptions of new episodes only came when you opened the show.
+- **tvdb fills in what tmdb doesn't have yet.** its worker stopped with an error at every season, so titles and descriptions of new episodes only came when you opened the show.
 - **a show tmdb and tvdb cut at different places** comes in as one, not half one way and half the other. tvdb's own orders are in the list (#3036).
+- **live tv is in server activity**, from the apps, the roku and the browser, and heavy background work steps aside for it.
 - **an advert that's gone** no longer stops its channel, and old ones aren't deleted while the guide still plans to show them.
 - **subtitles nobody has** no longer hold up the search for newer ones (#3067, thanks @Randomname653).
 - **a show that ended** keeps looking for the last episodes you wished for (#3082).

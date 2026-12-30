@@ -102,6 +102,7 @@ export const RELEASES: Release[] = [
       'Films and shows start in your language, English until you pick another one, with subtitles when you need them. A track you pick is kept for that film or show on every device.',
       "A film that plays as it is stays that way past three minutes and after a skip, and a 1080p copy isn't passed over for a 720p one over its sound.",
       "An album's MusicBrainz ID is never its artist's: an album added from a MusicBrainz search gave its ID to the artist, and Make it perfect wrote that over the right one. IDs stored that way come off at the next start, and a file that names another artist than the library keeps its own (#3172).",
+      'Live TV shows in Server Activity, from the apps, the Roku and the browser, and heavy background work steps aside for it.',
       "An advert that's gone no longer stops its guide channel, and old ones aren't deleted while the guide still plans to show them.",
       'A show joined halfway from the guide has its sound on a Roku from the start. With Dolby sound it could play silent until you picked the track again.',
       'Anime is a library of its own: its own quality, sources, tabs, numbers, permissions and approval. It starts with the settings it used before, thanks to @PapaBearDoes (#3015 to #3024).',

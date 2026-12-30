@@ -58,6 +58,10 @@ KIND_PERMISSIONS: Dict[str, Tuple[str, ...]] = {
     "audiobook": ("books.access",),
     "podcast_episode": ("podcasts.access",),
 }
+# a real tv channel (a tuner or a playlist). the admin sees it in Server
+# Activity and background work steps aside for it. members' lists leave it
+# out: they offer to join a title at its place, and this has neither
+LIVE_TV = "live_tv"
 
 
 @dataclass
@@ -182,7 +186,7 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
     if item_type == ADVERT and session and item_id:
         return _through_the_break((int(profile_id), session), playing=bool(body.get("playing")),
                                   now=time.time() if now is None else now)
-    if not session or not item_id or item_type not in KIND_PERMISSIONS:
+    if not session or not item_id or not (item_type in KIND_PERMISSIONS or item_type == LIVE_TV):
         raise PresenceError("a heartbeat needs a session, an item_type and an item_id")
     t = time.time() if now is None else now
     key = (int(profile_id), session)
@@ -200,7 +204,7 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         s = Session(
             profile_id=int(profile_id), session=session, item_type=item_type, item_id=item_id,
             position=position, duration=duration,
-            playing=bool(body.get("playing")), live=bool(body.get("live")),
+            playing=bool(body.get("playing")), live=bool(body.get("live")) or item_type == LIVE_TV,
             channel=_channel(body.get("channel")),
             meta=meta,
             started=old.started if same and old else t, seen=t,
@@ -363,6 +367,8 @@ def visible_to(viewer_id: int, sessions: List[Session], *,
     admin's to see (Server Activity), never a member's."""
     out = []
     for s in sessions:
+        if s.item_type == LIVE_TV:
+            continue
         you = s.profile_id == int(viewer_id)
         if not you and (not s.shared or not shares(s.profile_id) or not may_see(s)):
             continue
