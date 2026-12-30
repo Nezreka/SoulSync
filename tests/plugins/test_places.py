@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -190,16 +192,53 @@ def test_a_link_becomes_a_playlist(db, plugin, library):
     assert [s["track_name"] for s in songs] == ["River Lights", "Night Shift"] and made["name"] == "From there"
     assert _look("https://example.com/no")["error"] == "Demo: That list is private"
     assert "no songs" in _look("https://example.com/empty")["error"]
+    again = from_link.make(db, 1, _look("https://music.example.com/list/1")["id"])
+    assert again["playlist_id"] == made["playlist_id"], "the same link is the same playlist"
     for other in ("https://notexample.com/1", "http://example.com/1", "https://example.com@evil.com/"):
         with pytest.raises(from_link.LinkError):
             from_link.start(1, other)
+
+
+def test_a_playlist_from_a_link_is_kept_up_to_date(db, plugin, library):
+    """each person's own plugin settings read it, and one that's off says so"""
+    from core.automation.handlers.refresh_mirrored import _fetch_detail
+    from core.playlists import from_link, source_state
+    from core.playlists.sources.bootstrap import build_playlist_source_registry
+    plugin("""
+        def playlist(ctx, url):
+            return {"name": "There", "songs": [{"title": f"Song {n}", "artist": ctx.mine["who"]} for n in (1, 2)]}
+    """, can=["playlists"], links=["example.com"],
+           personal_settings=[{"key": "who", "label": "Who", "type": "text", "default": "Nobody"}])
+    made = from_link.make(db, 1, _look("https://example.com/list")["id"])
+    mine = db.get_mirrored_playlist(made["playlist_id"], profile_id=1)
+    assert (mine["source"], mine["description"], mine["owner"]) == ("plugin", "https://example.com/list", "Demo")
+    nobody = lambda: None       # noqa: E731
+    deps = SimpleNamespace(playlist_source_registry=build_playlist_source_registry(
+        spotify_client_getter=nobody, tidal_client_getter=nobody, qobuz_client_getter=nobody,
+        deezer_client_getter=nobody), logger=logging.getLogger("test"))
+    store.put(db, store.get(db, "demo"), {"who": "June Reed"}, 1)
+    read = _fetch_detail("plugin", mine["source_playlist_id"], mine, deps, None)
+    assert [(t.track_name, t.artist_name) for t in read.tracks] == [("Song 1", "June Reed"), ("Song 2", "June Reed")]
+    assert read.meta.source_playlist_id == mine["source_playlist_id"]
+    store.switch(db, "demo", False)
+    with source_state.watch() as why:
+        assert _fetch_detail("plugin", mine["source_playlist_id"], mine, deps, None) is None
+    assert source_state.words(why["kind"], "plugin")["text"] == "The plugin that reads it is off"
+
+
+def test_search_says_a_plugin_reads_the_link(db, plugin):
+    from api.links import _a_plugin_reads_it
+    plugin(LINKS, can=["playlists"], links=["example.com"])
+    found = _a_plugin_reads_it("https://example.com/list")
+    assert found["from_link"] and found["message"].startswith("Demo reads this link")
+    assert _a_plugin_reads_it("https://elsewhere.com/list") is None
 
 
 def test_the_radio_takes_what_is_here(db, plugin, library):
     from core.player import radio
     plugin("""
         def radio(ctx, songs):
-            assert songs[0]["title"] == "River Lights"
+            assert "River Lights" in [s["title"] for s in songs]
             return [{"title": "Night Shift", "artist": "June Reed"}, {"title": "Not Here", "artist": "Nobody"},
                     {"title": "River Lights", "artist": "Halden Vale"}]
     """, can=["radio"])
@@ -207,6 +246,9 @@ def test_the_radio_takes_what_is_here(db, plugin, library):
         out = radio.track_radio(conn, db, library["river"], scope="shared", hide_explicit=False)
     assert library["shift"] in [t["track_id"] for t in out["tracks"]]
     assert library["river"] not in [t["track_id"] for t in out["tracks"]]
+    with db._get_connection() as conn:
+        out = radio.set_radio(conn, db, "artist", library["halden"], scope="shared", hide_explicit=True)
+    assert library["shift"] in [t["track_id"] for t in out["tracks"]], "a radio of an artist asks them too"
     store.switch(db, "demo", False)
     with db._get_connection() as conn:
         out = radio.track_radio(conn, db, library["river"], scope="shared", hide_explicit=False)

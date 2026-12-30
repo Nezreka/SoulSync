@@ -412,6 +412,7 @@ export function compareSourceLabel(
   if (source === 'newpipe') return 'NewPipe';
   if (source === 'setlistfm') return 'setlist.fm';
   if (source === 'road_trip') return 'Road trip';
+  if (source === 'plugin') return 'Plugin';
   if (!source) return i18nT('sync.server.sourceFallback', { defaultValue: 'Source' });
   return source.charAt(0).toUpperCase() + source.slice(1);
 }

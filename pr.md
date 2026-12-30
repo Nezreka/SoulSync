@@ -185,7 +185,7 @@
 
 ## plugins (#3138)
 
-- **small programs that add something.** rows on the player's pages, a page of their own, entries in menus, results in search, playlists out of links, songs for a radio, or a source to download from. an admin puts one in from github or a zip in settings > plugins.
+- **small programs that add something.** rows on the player's pages, a page of their own, entries in menus, results in search, playlists out of links that stay up to date, songs for a radio, or a source to download from. an admin puts one in from github or a zip in settings > plugins.
 - **you say what it may do.** soulsync shows what it wants first, and it gets only that. every plugin runs in a process of its own without your keys, one that breaks three times in a row is switched off, and safe mode switches all of them off at once. everybody can switch one off just for themselves.
 - **it is still a program on your server** and can do what a program there can do, so only put in ones from people you trust. your profile needs a pin or a password before it can add somebody else's. children and guests start without them.
 - **five come with soulsync**, one click each, no account and no key. **artist news**: what music magazines write about the artists you play. **film music**: the soundtrack on a movie's page, and the movie on its soundtrack. **lights and webhooks**: home assistant hears when a movie starts, pauses and ends, so the lights follow. **movie night**: say what you feel like and it picks one you haven't seen. **album birthdays**: records that turn 10, 25 or 50 this year.

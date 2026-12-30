@@ -12558,8 +12558,8 @@
       "asked": "guard-probe",
       "noSave": "Add a plugin: the GitHub repo, read only when Look is pressed; nothing is saved before Install is"
     },
-    "[data-card=\"Add a plugin\"] input[type=\"file\"]": {
-      "sel": "[data-card=\"Add a plugin\"] input[type=\"file\"]",
+    "[data-card=\"Add one from somebody else\"] input[type=\"file\"]": {
+      "sel": "[data-card=\"Add one from somebody else\"] input[type=\"file\"]",
       "weak": "context",
       "kind": "file",
       "sides": ["music", "video"],

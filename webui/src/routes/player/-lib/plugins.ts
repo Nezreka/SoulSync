@@ -166,6 +166,14 @@ export function useMyPlugins(): MyPlugin[] {
   return (may && mine.data) || NONE;
 }
 
+/** the one that reads this link. only https, as on the server */
+export function readerOf(plugins: MyPlugin[], raw: string): MyPlugin | null {
+  const text = raw.trim();
+  if (!text.startsWith('https://') || !URL.canParse(text)) return null;
+  const host = new URL(text).hostname.toLowerCase();
+  return plugins.find((p) => p.links.some((l) => host === l || host.endsWith(`.${l}`))) ?? null;
+}
+
 /** ask again while some of them are still at work */
 function again(answer: PluginRows | undefined, asked: number): number | false {
   return answer?.later?.length && asked < LATER_TIMES ? LATER_MS : false;

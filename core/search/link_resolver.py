@@ -994,6 +994,14 @@ def _public_playlist(tgt: ParsedLink, http_get: Callable[[str], Optional[str]]) 
             "total_tracks": len(found["tracks"]), "external_urls": {tgt.service: tgt.canonical_url}}
 
 
+def makes_a_playlist(raw: str, service: str, ident: str, url: str, title: str, said: str) -> Dict[str, Any]:
+    """the answer for a link that holds no songs itself"""
+    return {"available": True, "query": raw, "input_service": service, "source": service, "resolved_via": service,
+            "catalog_chain": [], "kind": "playlist", "id": ident, "url": url, "title": title, "artist": "",
+            "tracks": [], "from_link": True, "message": said + "Playlists, then Add by link.",
+            "library": {}, "actions": _build_actions({"kind": "playlist"}, {})}
+
+
 def resolve_music_link(
     raw: str,
     *,
@@ -1030,12 +1038,8 @@ def resolve_music_link(
         # nothing to look up: the player makes a playlist of these itself
         # (core/playlists/from_link), and only when you ask it to
         name, title = PLAYLIST_LINKS[parsed.service]
-        return {"available": True, "query": cleaned_raw, "input_service": parsed.service, "source": parsed.service,
-                "resolved_via": parsed.service, "catalog_chain": [], "kind": "playlist", "id": parsed.item_id,
-                "url": parsed.canonical_url, "title": title, "artist": "", "tracks": [], "from_link": True,
-                "message": f"That's a link to {name}. The player makes a playlist of it: "
-                           "Playlists, then Add by link.",
-                "library": {}, "actions": _build_actions({"kind": "playlist"}, {})}
+        return makes_a_playlist(cleaned_raw, parsed.service, parsed.item_id, parsed.canonical_url, title,
+                                f"That's a link to {name}. The player makes a playlist of it: ")
 
     cache_key = f"{parsed.service}:{parsed.kind or '*'}:{parsed.item_id}"
     if use_cache and client_resolver is None and http_get is None:

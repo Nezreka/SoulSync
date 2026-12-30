@@ -63,7 +63,7 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
             logger.warning("radio pick failed: %s", exc)
     kind = "sonic" if sounds else "artist"
     if seed:
-        picked = _with_plugins(conn, music_db, seed, picked, allow, profile_id=profile_id,
+        picked = _with_plugins(conn, music_db, [seed], picked, allow, profile_id=profile_id,
                                skip={seed_id, *(int(x) for x in exclude), *(int(x) for x in recent)})
     if len(picked) < MIN_SONIC:
         artist_id = (facts.get(seed_id) or {}).get("artist_id")
@@ -77,7 +77,7 @@ def track_radio(conn, music_db: Any, seed_id: int, *, scope: Any, hide_explicit:
     return _answer(conn, kind, seed_id, seed, picked, count)
 
 
-def _with_plugins(conn, music_db: Any, seed: Dict[str, Any], picked: List[int], allow, *, profile_id: int,
+def _with_plugins(conn, music_db: Any, seeds: List[Dict[str, Any]], picked: List[int], allow, *, profile_id: int,
                   skip: set) -> List[int]:
     """every third song is one a plugin would play, for as long as it has some"""
     try:
@@ -86,7 +86,7 @@ def _with_plugins(conn, music_db: Any, seed: Dict[str, Any], picked: List[int], 
         from core.subsonic.library import Library
         library = Library(conn, db_key="plugins", scope=current_library_scope(), hide_explicit=False)
         theirs = places.radio(music_db, profile_id, [
-            {k: seed[k] for k in ("title", "artist", "album", "duration_ms")}], library.find_tracks)
+            {k: seed[k] for k in ("title", "artist", "album", "duration_ms")} for seed in seeds], library.find_tracks)
     except Exception as exc:  # noqa: BLE001 - a radio without them is still one
         logger.warning("plugins had nothing for the radio: %s", exc)
         return picked
@@ -154,7 +154,10 @@ def set_radio(conn, music_db: Any, kind: str, ref: int, *, scope: Any, hide_expl
     except Exception as exc:  # noqa: BLE001 - its own songs still answer
         logger.warning("radio pick failed: %s", exc)
     first = seeds[0]
-    info = _facts(conn, [first])
+    info = _facts(conn, seeds)
+    picked = _with_plugins(conn, music_db, [_row(i, info[i]) for i in seeds if i in info], picked,
+                           lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide_explicit),
+                           profile_id=profile_id, skip=set(seeds))
     if len(picked) < MIN_SONIC:
         extra = [i for i in songs if i != first]
         artist_id = (info.get(first) or {}).get("artist_id")

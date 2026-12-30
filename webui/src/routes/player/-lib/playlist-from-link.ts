@@ -1,12 +1,13 @@
 /**
  * a link that isn't a playlist anywhere but makes one: a show or a tour on
- * setlist.fm, a drive on google maps (core/playlists/from_link.py). the server
+ * setlist.fm, a drive on google maps, whatever a plugin reads
+ * (core/playlists/from_link.py). the server
  * looks first, in the background, and makes nothing until it's told to.
  */
 
 import { apiClient, readJson } from '@/app/api-client';
 
-export type LinkKind = 'setlist' | 'trip';
+export type LinkKind = 'setlist' | 'trip' | 'plugin';
 
 export interface LinkLook {
   id: string;
@@ -29,7 +30,7 @@ export interface LinkLook {
 const GOOGLE = /^(?:www\.|maps\.)?google\.(?:com|[a-z]{2,3})(?:\.[a-z]{2})?$/;
 
 /** what kind of link it looks like. the server has the last word */
-export function linkKind(raw: string): LinkKind | null {
+export function linkKind(raw: string): Exclude<LinkKind, 'plugin'> | null {
   const text = raw.trim();
   if (!text || /\s/.test(text)) return null;
   let url: URL;

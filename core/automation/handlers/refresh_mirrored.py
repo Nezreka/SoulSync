@@ -33,8 +33,10 @@ from core.playlists.source_refs import URL_BACKED_SOURCES, require_refresh_url
 from core.playlists.sources import PlaylistDetail, to_mirror_track_dict
 from core.personalized import recipe_playlist
 from core.playlists import auto_identify, smart, source_state
+from core.playlists.sources.plugin import ref_of
 from core.playlists.user_playlists import has_upstream
 from core.playlists.sources.base import (
+    SOURCE_PLUGIN,
     SOURCE_SPOTIFY,
     SOURCE_SPOTIFY_PUBLIC,
     SOURCE_TIDAL,
@@ -442,6 +444,9 @@ def _fetch_detail(
         playlist_input = require_refresh_url(
             source, pl.get('description', ''), pl.get('name', '')
         )
+
+    if source == SOURCE_PLUGIN:
+        playlist_input = ref_of(pl.get('profile_id'), playlist_input)
 
     # Spotify-public refresh: prefer the authenticated Spotify API
     # when the user is signed in. Better album art, matches the

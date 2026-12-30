@@ -1,9 +1,9 @@
-/** what a setlist.fm or google maps link would make, before it's a playlist */
+/** what a setlist, a drive or a plugin's link would make, before it's a playlist */
 
 import { useQuery } from '@tanstack/react-query';
 
 import { runtime } from '../../-lib/format';
-import { linkKind, readLook, type LinkKind, type LinkLook } from '../../-lib/playlist-from-link';
+import { linkKind, readLook, type LinkLook } from '../../-lib/playlist-from-link';
 import { songCount } from '../../-lib/playlists';
 import f from './followed-playlists.module.css';
 
@@ -21,16 +21,21 @@ export function useLook(started: LinkLook | null) {
   return { look: started ? (data ?? started) : null, lost: error };
 }
 
-const BEFORE: Record<LinkKind, string> = {
+const BEFORE = {
   setlist:
     'A show becomes a playlist in the order they played it. An artist’s page becomes everything they play on their current tour.',
   trip: 'You get a playlist as long as the drive, with artists from the towns on the way. OpenStreetMap works out the route, so it sees where you start and end. SoulSync doesn’t keep the link.',
 };
 
 /** said while the link is only typed in */
-export function BeforeLook({ url }: { url: string }) {
+export function BeforeLook({ url, reader }: { url: string; reader?: string }) {
   const kind = linkKind(url);
-  return kind ? <p className={f.does}>{BEFORE[kind]}</p> : null;
+  const said = kind
+    ? BEFORE[kind]
+    : reader
+      ? `${reader} reads this link. You get a playlist.`
+      : null;
+  return said ? <p className={f.does}>{said}</p> : null;
 }
 
 export function LookResult({ look }: { look: LinkLook }) {
@@ -51,12 +56,12 @@ export function LookResult({ look }: { look: LinkLook }) {
             .filter(Boolean)
             .join(' · ')}
         </div>
-        <p className={f.does}>
-          {found.about ??
-            (found.refreshes
-              ? 'It’s read again when your playlists refresh, so songs added later turn up here.'
-              : null)}
-        </p>
+        {found.about ? <p className={f.does}>{found.about}</p> : null}
+        {found.refreshes ? (
+          <p className={f.does}>
+            It’s read again when your playlists refresh, so songs added later turn up here.
+          </p>
+        ) : null}
       </div>
       <ol className={f.songs} aria-label="Songs">
         {found.songs.map((x, i) => (

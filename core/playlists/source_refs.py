@@ -21,7 +21,7 @@ _SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{16,32}$")
 
 # sources whose source_playlist_id is a hash of the link, with the link itself
 # kept in description. a refresh needs the link, not the hash (#2147).
-URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link", "setlistfm"})
+URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link", "setlistfm", "plugin"})
 
 
 def stable_source_track_id(track: Mapping, existing: Optional[str] = None) -> str:
@@ -161,6 +161,22 @@ def normalize_mirrored_source_ref(
         if not parsed:
             raise ValueError("Use a valid Apple Music or iTunes album, track or playlist link")
         return MirroredSourceRef(itunes_link_url_hash(parsed), source_ref)
+
+    if source == "setlistfm":
+        from core.concerts_client import parse_setlistfm_url
+
+        link = parse_setlistfm_url(source_ref)
+        if not link:
+            raise ValueError("Use a link to a show or an artist on setlist.fm")
+        which = (f"show:{link['setlist_id']}" if link["kind"] == "single_show" else f"tour:{link['artist_code']}")
+        return MirroredSourceRef(which, link["url"])
+
+    if source == "plugin":
+        from core.playlists.sources.plugin import key_of
+
+        if not source_ref.startswith("https://"):
+            raise ValueError("Use the whole link, with https://")
+        return MirroredSourceRef(key_of(source_ref), source_ref)
 
     if source == "deezer" and source_ref.startswith(("http://", "https://")):
         from core.deezer_client import DeezerClient

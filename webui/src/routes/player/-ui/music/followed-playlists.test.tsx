@@ -12,6 +12,7 @@ const denied = vi.hoisted(() => new Set<string>());
 vi.mock('@/platform/shell/my-permissions', async (load) => ({
   ...(await load<object>()),
   usePermOn: (id: string) => !denied.has(id),
+  usePermNotOff: (id: string) => !denied.has(id),
 }));
 
 const navigate = vi.fn();
@@ -97,6 +98,7 @@ let card: Record<string, unknown> | null;
 let preview: Record<string, unknown> | null;
 let sent: [string, string, unknown][];
 let looks: Record<string, unknown>[];
+let plugins: Record<string, unknown>[];
 
 beforeEach(() => {
   follows = [MIRROR, STREAM];
@@ -106,6 +108,7 @@ beforeEach(() => {
   denied.clear();
   sent = [];
   looks = [];
+  plugins = [];
   navigate.mockReset();
   vi.stubGlobal(
     'fetch',
@@ -134,6 +137,11 @@ beforeEach(() => {
           ),
           { status: 200, headers: { 'content-type': 'application/json' } },
         );
+      if (path.endsWith('/player/plugins'))
+        return new Response(JSON.stringify({ plugins }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
       const at = path.split('/from-link')[1];
       const payload =
         at !== undefined
@@ -359,6 +367,21 @@ describe('a setlist or a drive', () => {
       to: '/player/music/playlist/$playlistId',
       params: { playlistId: '12' },
     });
+  });
+
+  it('sends a link to the plugin that reads it', async () => {
+    plugins = [{ id: 'demo', name: 'Demo', links: ['example.org'] }];
+    looks = [{ ...FOUND, kind: 'plugin', found: { ...FOUND.found, about: null, refreshes: true } }];
+    wrap(<AddByLink onClose={() => {}} />);
+    expect(await screen.findByText(/Your plugins read example\.org too/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Link'), {
+      target: { value: 'https://notexample.org/list' },
+    });
+    expect(screen.queryByText(/Demo reads this link/)).toBeNull();
+    paste('https://music.example.org/list');
+    expect(screen.getByText('Demo reads this link. You get a playlist.')).toBeTruthy();
+    expect(await screen.findByText(/read again when your playlists refresh/)).toBeTruthy();
+    expect(sent.map((x) => x[1])).toEqual(['/api/player/music/playlists/from-link']);
   });
 
   it('says what went wrong, and lets you try again', async () => {

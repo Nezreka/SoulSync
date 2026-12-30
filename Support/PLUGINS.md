@@ -153,9 +153,9 @@ All of it is optional: a few words, a page of the plugin, a link or a playlist t
 
 ## Playlists, radio, downloads
 
-`playlist(ctx, url)` gets a link somebody pasted under **Playlist from a link**, when its address is one in `links`. It answers `{"name": ..., "songs": [{"title": ..., "artist": ..., "album": ..., "duration_ms": ...}]}` with up to 1000 songs.
+`playlist(ctx, url)` gets a link somebody pasted under **Playlists > Add by link** or into the search box, when its address is one in `links`. It answers `{"name": ..., "songs": [{"title": ..., "artist": ..., "album": ..., "duration_ms": ...}]}` with up to 1000 songs. The person sees them before there is a playlist, and it is asked again whenever their playlists refresh: songs you added are added, songs you took out go.
 
-`radio(ctx, songs)` gets the song a radio starts from and answers a list of songs, the best first. The ones in the library are mixed into the radio.
+`radio(ctx, songs)` gets the song a radio starts from, or a few songs of the album, artist or playlist it starts from, and answers a list of songs, the best first. The ones in the library are mixed into the radio.
 
 `find(ctx, song)` gets `title`, `artist`, `album`, `duration_ms` and `words`, and answers a list of what it found:
 

@@ -33,6 +33,7 @@ import {
 } from '../../-lib/playlist-follows';
 import { linkKind, makeFromLook, startLook, type LinkLook } from '../../-lib/playlist-from-link';
 import { songCount, sourceName } from '../../-lib/playlists';
+import { readerOf, useMyPlugins } from '../../-lib/plugins';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
 import { Empty, PlayerLink, styles as k } from '../kit';
 import { longPress } from '../long-press';
@@ -95,7 +96,10 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       setBusy(false);
     }
   };
-  const makes = linkKind(url) !== null;
+  const plugins = useMyPlugins();
+  const reader = readerOf(plugins, url)?.name;
+  const theirs = [...new Set(plugins.flatMap((p) => p.links))];
+  const makes = linkKind(url) !== null || reader !== undefined;
   const look = () =>
     run(async () => {
       const link = url.trim();
@@ -231,11 +235,12 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
       ) : null}
       {linked && !failed ? <LookResult look={linked} /> : null}
       {linked || found || error ? null : url.trim() ? (
-        <BeforeLook url={url} />
+        <BeforeLook url={url} reader={reader} />
       ) : (
         <p className={f.does}>
           Three kinds of link work: music shared from another SoulSync, a show or an artist on
           setlist.fm, and driving directions shared from Google Maps.
+          {theirs.length ? ` Your plugins read ${theirs.join(', ')} too.` : null}
         </p>
       )}
       {seen || card ? (
