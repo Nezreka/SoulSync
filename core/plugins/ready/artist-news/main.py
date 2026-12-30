@@ -6,12 +6,13 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from email.utils import parsedate_to_datetime
+from html import unescape
 from pathlib import Path
 
 HOUR = 3600
 KEPT = 14 * 24 * HOUR           # older news are none
-MEDIA = "{http://search.yahoo.com/mrss/}"
 
 
 def tick(ctx):
@@ -39,12 +40,13 @@ def _names(ctx):
 
 
 def _about(news, names):
-    """the ones that name one of these. a name in quotes is the title of something"""
+    """the ones about one of these. a name in quotes is the title of something"""
     names = [n for n in names if len(n) > 1]
     if not names:
         return []
+    these = {n.lower() for n in names}
     any_of = re.compile(r"(?<![\w“\"‘])(?:" + "|".join(re.escape(n) for n in names) + r")(?![\w”\"])")
-    return [a for a in news if any_of.search(a["title"]) or any_of.search(a["text"])]
+    return [a for a in news if these & {x.lower() for x in a["about"]} or any_of.search(a["title"]) or any_of.search(a["text"])]
 
 
 def _card(a):
@@ -86,30 +88,46 @@ def _read(ctx, feed):
     except Exception as exc:
         ctx.log(f"{feed}: {exc}")
         return []
-    whose = re.sub(r"^RSS:\s*|\s*[-|–:].*$", "", tree.findtext("channel/title") or "").strip()
-    if not whose or whose.lower() == "news":
-        whose = re.sub(r"^www\.", "", feed.split("/")[2]).split(".")[0].title()
-    return [a for a in (_article(i, whose) for i in tree.iter("item")) if a]
+    for one in tree.iter():     # media:thumbnail is thumbnail, and atom reads like rss
+        one.tag = str(one.tag).split("}")[-1]
+    whose = _name(tree.findtext("channel/title") or tree.findtext("title") or "", feed)
+    return [a for a in (_article(i, whose) for i in tree.iter() if i.tag in ("item", "entry")) if a]
+
+
+def _name(title, feed):
+    """"Music News | First For Music News | NME" is NME, and "RSS: News" nobody's name"""
+    parts = [p.strip() for p in re.split(r"\s[-–|]\s|:\s", title)]
+    named = [p for p in parts if p and not re.search(r"\b(?:news|rss|feed|magazine|articles)\b", p, re.I)]
+    where = re.sub(r"^www\.", "", feed.split("/")[2]).split(".")[0]
+    return named[0] if named else {"rollingstone": "Rolling Stone"}.get(where, where.title())
 
 
 def _article(item, whose):
-    title, url = _plain(item.findtext("title")), (item.findtext("link") or "").strip()
-    try:
-        at = parsedate_to_datetime(item.findtext("pubDate") or "").timestamp()
-    except (TypeError, ValueError):
+    title, at = _plain(item.findtext("title")), _when(item)
+    links = [(x.get("href") or x.text or "").strip() for x in item.findall("link") if x.get("rel") in (None, "alternate")]
+    if not title or not at or time.time() - at > KEPT or not links or not links[0].startswith("https://"):
         return None
-    if not title or not url.startswith("https://") or time.time() - at > KEPT:
-        return None
-    inside = item.findtext("description") or ""
-    picture = next((e.get("url") for tag in ("thumbnail", "content") for e in item.iter(MEDIA + tag) if e.get("url")), "")
+    inside = item.findtext("description") or item.findtext("summary") or item.findtext("content") or ""
+    picture = next((e.get("url") for tag in ("thumbnail", "content") for e in item.iter(tag) if e.get("url")), "")
     if not picture:
         shown = re.search(r'<img[^>]+src="(https://[^"]+)"', inside)
         enclosed = item.find("enclosure")
         picture = shown[1] if shown else enclosed.get("url", "") if enclosed is not None else ""
-    return {"title": title, "url": url, "at": min(at, time.time()), "from": whose, "text": _plain(inside)[:400],
-            "image": picture if picture.startswith("https://") else ""}
+    # magazines say who an article is about
+    about = [c.text or c.get("term") or "" for c in item.findall("category")] + (item.findtext("keywords") or "").split(",")
+    return {"title": title, "url": links[0], "at": min(at, time.time()), "from": whose, "text": _plain(inside)[:400],
+            "about": [_plain(x) for x in about if x.strip()][:40], "image": picture if picture.startswith("https://") else ""}
+
+
+def _when(item):
+    said = next((x for x in map(item.findtext, ("pubDate", "published", "updated", "date")) if x), "").strip()
+    for read in (parsedate_to_datetime, datetime.fromisoformat):
+        try:
+            return read(said).timestamp()
+        except (TypeError, ValueError):
+            pass
+    return None
 
 
 def _plain(text):
-    from html import unescape
     return " ".join(unescape(re.sub(r"<[^>]+>", " ", text or "")).split())

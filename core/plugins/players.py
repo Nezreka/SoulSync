@@ -58,9 +58,8 @@ def _name(client: Mapping[str, Any]) -> str:
 
 
 def _private(db: Any, profile: int, context: Any) -> bool:
-    from core.guest import is_guest
     from core.personalized.listening_privacy import in_private_session, private_context
-    return is_guest(profile, db) or in_private_session(db, profile) or private_context(db, profile, context)
+    return in_private_session(db, profile) or private_context(db, profile, context)
 
 
 def _wanted(event: str) -> bool:

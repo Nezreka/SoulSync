@@ -92,6 +92,22 @@ def test_nobody_hears_what_is_private(db, ears, monkeypatch):
     assert ears() == []
 
 
+def test_nobody_hears_a_playlist_that_stays_out_of_the_history(db, ears, monkeypatch):
+    asked = []
+    monkeypatch.setattr("core.personalized.listening_privacy.private_context",
+                        lambda _db, who, where: asked.append((who, where)) or bool(where))
+    _beat(db, context={"kind": "playlist", "id": 5})
+    assert ears() == [] and asked[0][0] == 1 and "5" in str(asked[0][1])
+    _beat(db, "tab2")
+    assert len(ears()) == 1
+
+
+def test_nobody_hears_a_guest(db, ears, monkeypatch):
+    monkeypatch.setattr("core.guest.is_guest", lambda who, *_a: who == 1)
+    _beat(db)
+    assert ears() == []
+
+
 def test_who_switched_it_off_is_not_heard(db, ears):
     pid = db.create_profile("Ana")
     store.switch_for(db, "demo", pid, False)
@@ -159,7 +175,7 @@ def test_it_drives_the_browser_that_plays(db, wheel, library):
     wheel(do="volume", percent=30, player="browser:tab1")
     wheel(do="seek", seconds=90)
     wheel(do="put", how="next", items=[{"song": library["river"]}, {"song": {"title": "Night Shift", "artist": "June Reed"}},
-                                       {"song": 999999}])
+                                       {"song": 999999}, {"song": [1]}, {"movie": "x"}])
     pause, volume, seek, put = browsers.orders(1, "tab1")
     assert (pause["action"], volume["args"], seek["args"]) == ("pause", {"percent": 30}, {"ms": 90000})
     assert put["args"]["how"] == "next"

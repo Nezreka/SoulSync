@@ -108,7 +108,7 @@ export const RELEASES: Release[] = [
       "Christmas and other holidays have a music channel when you own 12 songs for them, and every holiday film channel has one for kids. An artist's tag no longer makes a song holiday music.",
       'A history of every metadata change: what was there before, who changed it and from which source, with Undo for a song, an album, an artist or a whole run, thanks to @nick2000713 (#3056).',
       "A re-tag can't give a song the title and length of its remix or live take, a source can't give anything another name, and Metadata Check puts right what went wrong before (#3056, #3090).",
-      "The Metadata Gap Filler no longer proposes the ID of a live take or another song: it goes by ISRC, singer and length, and closes the wrong findings you have, thanks to @nick2000713 (#3166).",
+      'The Metadata Gap Filler no longer proposes the ID of a live take or another song: it goes by ISRC, singer and length, and closes the wrong findings you have, thanks to @nick2000713 (#3166).',
       'One rule everywhere for whether two recordings are the same length, three seconds, and artist pages are matched by their releases, not by the name.',
       "Downloads: artist and length don't make up for another title, a finished Soulseek download says how it ended (#3058), and files AcoustID couldn't be asked about are held when only verified ones may come in.",
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112). A switch takes only folders with every song of the album.",

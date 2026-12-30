@@ -149,6 +149,26 @@ def test_artist_news(db, web, library):
     assert page == "4 articles"
 
 
+def test_magazines_say_who_an_article_is_about(db, web, library):
+    """also in atom, which has other words for everything"""
+    now = datetime.now(timezone.utc).isoformat()
+    web.says = f"""<feed xmlns="http://www.w3.org/2005/Atom"><title>Loud - Magazine</title>
+      <entry><title>Out of nowhere</title><link rel="self" href="https://example.com/no"/>
+        <link rel="alternate" href="https://example.com/5"/><published>{now}</published><category term="june reed"/>
+        <content type="html">&lt;img src="https://example.com/p.jpg"&gt; A record.</content></entry>
+      <entry><title>Not about anybody</title><link href="https://example.com/6"/><updated>{now}</updated></entry></feed>""".encode()
+    _add(db, "artist-news", feeds=[web.url])
+    [row] = places.rows(db, 1, "artist", library["june"])["sections"]
+    assert [(i["title"], i["url"], i["image"], i["subtitle"]) for i in row["items"]] == [
+        ("Out of nowhere", "https://example.com/5", "https://example.com/p.jpg", "Loud · just now")]
+
+
+@pytest.mark.parametrize("title, name", [
+    ("Music News | First For Music News | NME", "NME"), ("RSS: News", "Example"), ("Stereogum", "Stereogum"), ("", "Example")])
+def test_the_name_of_a_magazine(title, name):
+    assert _module("artist-news")._name(title, "https://www.example.com/feed") == name
+
+
 def test_album_birthdays(db, library):
     with db._get_connection() as conn:
         conn.execute("UPDATE lib2_albums SET year = ? WHERE id = ?", (date.today().year - 25, library["paper"]))

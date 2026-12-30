@@ -346,8 +346,11 @@ def put_on(who: Who, raw: Any) -> List[Dict[str, Any]]:
     many = [x for x in raw if isinstance(x, Mapping)][:players.MOST] if isinstance(raw, list) else []
     if not many:
         raise No("items has to be a list like [{'song': 12}, {'movie': 3}]")
-    whole = {k: [int(x[k]) for x in many if isinstance(x.get(k), int) and not isinstance(x[k], bool)]
-             for k in ("song", "movie", "episode")}
+
+    def number(one: Mapping[str, Any], kind: str) -> int:
+        raw = one.get(kind)
+        return raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+    whole = {k: [n for x in many if (n := number(x, k))] for k in ("song", "movie", "episode")}
     named = [x["song"] for x in many if isinstance(x.get("song"), Mapping)]
     songs: Dict[int, Dict[str, Any]] = {}
     found: List[Optional[int]] = []
@@ -369,17 +372,17 @@ def put_on(who: Who, raw: Any) -> List[Dict[str, Any]]:
     out = []
     for one in many:
         if one.get("song") is not None:
-            ident = next(named_ids) if isinstance(one["song"], Mapping) else one["song"]
-            if song := songs.get(ident):
+            ident = next(named_ids) if isinstance(one["song"], Mapping) else number(one, "song")
+            if song := songs.get(ident or 0):
                 out.append({"item_type": "track", "item_id": str(ident), "duration": (song["duration_ms"] or 0) / 1000,
                             "meta": {"title": song["title"], "subtitle": song["artist"], "parent_title": song["album"],
                                      "parent_id": song["album_id"], "href": f"/player/music/album/{song['album_id']}",
                                      "artwork": f"/api/library/v2/artwork/album/{song['album_id']}?size=thumb"}})
-        elif movie := seen["movie"].get(one.get("movie")):
+        elif movie := seen["movie"].get(number(one, "movie")):
             out.append({"item_type": "movie", "item_id": str(movie["id"]), "duration": None, "meta": {
                 "title": movie["title"], "subtitle": movie["year"], "href": f"/player/movies/{movie['id']}",
                 "artwork": f"/api/video/poster/movie/{movie['id']}?w=342"}})
-        elif part := seen["episode"].get(one.get("episode")):
+        elif part := seen["episode"].get(number(one, "episode")):
             out.append({"item_type": "episode", "item_id": str(part["id"]), "duration": None, "meta": {
                 "title": part["title"], "subtitle": f"S{part['season']} E{part['episode']}",
                 "parent_id": part["show_id"], "parent_title": part["show"], "href": f"/player/tv/{part['show_id']}",
