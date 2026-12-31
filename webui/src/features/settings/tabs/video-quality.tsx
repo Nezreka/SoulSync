@@ -162,6 +162,12 @@ export interface VideoProfile {
   max_season_pack_episode_gb?: number;
   preferred_movie_gb?: number;
   preferred_episode_gb?: number;
+  /** anime's own sizes in place of the TV ones; null = never set yet */
+  anime_sizes?: boolean;
+  anime_max_episode_gb?: number | null;
+  anime_preferred_episode_gb?: number | null;
+  anime_max_season_pack_gb?: number | null;
+  anime_max_season_pack_episode_gb?: number | null;
   min_seeders?: number | null;
   format_scores?: Record<string, number>;
   min_format_score?: number;
@@ -333,6 +339,14 @@ const seedersLabel = (raw: unknown) => {
         defaultValue_other: 'At least {{count}} seeders',
       });
 };
+/** anime's sizes as they stand: one never set yet starts from the TV number */
+const animeSizesOf = (p: VideoProfile) => ({
+  anime_max_episode_gb: p.anime_max_episode_gb ?? p.max_episode_gb ?? 0,
+  anime_preferred_episode_gb: p.anime_preferred_episode_gb ?? p.preferred_episode_gb ?? 0,
+  anime_max_season_pack_gb: p.anime_max_season_pack_gb ?? p.max_season_pack_gb ?? 0,
+  anime_max_season_pack_episode_gb:
+    p.anime_max_season_pack_episode_gb ?? p.max_season_pack_episode_gb ?? 0,
+});
 /** absent from a profile stored before the gate existed means the default 1 */
 const seedersOf = (p: VideoProfile) =>
   p.min_seeders === undefined || p.min_seeders === null ? 1 : p.min_seeders;
@@ -781,6 +795,21 @@ export function VideoQualitySections() {
   ];
   const usedFor = selected?.media_type || 'both';
   const usedForChoices = USED_FOR.filter(([v]) => v !== 'anime' || animeLib || usedFor === 'anime');
+  // sizes of anime's own: only where one profile serves both, and anime exists.
+  // a profile used only for anime has them already, its episode rows are anime's
+  const animeCanSplit = !!animeLib && (usedFor === 'tv' || usedFor === 'both');
+  const animeSizes = animeCanSplit && p?.anime_sizes ? animeSizesOf(p) : null;
+  const animeEpisode = t('settings.quality.video.sliderAnimeEpisode', {
+    defaultValue: 'Anime episode',
+  });
+  const episodeRow =
+    usedFor === 'anime'
+      ? animeEpisode
+      : t('settings.quality.video.sliderTvEpisode', { defaultValue: 'TV episode' });
+  const perEpisode = (v: number) =>
+    v > 0
+      ? t('settings.quality.video.gbPerEp', { defaultValue: '{{value}} GB/ep', value: v })
+      : t('settings.quality.video.sizeNoLimit', { defaultValue: 'No limit' });
   const tierName = (key: string) => TIER_LABEL[key] || key;
   const selectedName =
     selected?.name || t('settings.quality.video.profileDefaultName', { defaultValue: 'Default' });
@@ -1452,6 +1481,27 @@ export function VideoQualitySections() {
         })}
       />
       <Card>
+        {animeCanSplit && (
+          <Row
+            label={t('settings.quality.video.labelAnimeSizes', {
+              defaultValue: 'Separate sizes for anime',
+            })}
+            htmlFor="vq-anime-sizes"
+            help={t('settings.quality.video.helpAnimeSizes', {
+              defaultValue:
+                'Anime on this profile gets its own episode and season pack sizes, starting from the TV ones. Off, the TV sizes count for anime too.',
+            })}
+          >
+            <Switch
+              id="vq-anime-sizes"
+              checked={!!p?.anime_sizes}
+              onChange={(event) => {
+                const yes = event.target.checked;
+                change((cur) => ({ ...cur, ...(yes ? animeSizesOf(cur) : {}), anime_sizes: yes }));
+              }}
+            />
+          </Row>
+        )}
         <Row
           label={t('settings.quality.video.labelMaxSize', { defaultValue: 'Max size' })}
           help={t('settings.quality.video.helpMaxSize', {
@@ -1476,7 +1526,7 @@ export function VideoQualitySections() {
           key={`ep-${rows}`}
           id="vq-episode-size"
           labelId="vq-episode-label"
-          title={t('settings.quality.video.sliderTvEpisode', { defaultValue: 'TV episode' })}
+          title={episodeRow}
           min="0"
           max="200"
           step="1"
@@ -1485,6 +1535,21 @@ export function VideoQualitySections() {
           parse={(raw) => parseInt(raw, 10) || 0}
           commit={(v) => change((cur) => ({ ...cur, max_episode_gb: v }))}
         />
+        {animeSizes && (
+          <Slider
+            key={`aep-${rows}`}
+            id="vq-anime-size"
+            labelId="vq-anime-label"
+            title={animeEpisode}
+            min="0"
+            max="200"
+            step="1"
+            value={animeSizes.anime_max_episode_gb}
+            label={sizeLabel}
+            parse={(raw) => parseInt(raw, 10) || 0}
+            commit={(v) => change((cur) => ({ ...cur, anime_max_episode_gb: v }))}
+          />
+        )}
         <Row
           label={t('settings.quality.video.labelPreferredSize', { defaultValue: 'Preferred size' })}
           help={t('settings.quality.video.helpPreferredSize', {
@@ -1512,7 +1577,7 @@ export function VideoQualitySections() {
           key={`epp-${rows}`}
           id="vq-episode-pref"
           labelId="vq-episode-pref-label"
-          title={t('settings.quality.video.sliderTvEpisode', { defaultValue: 'TV episode' })}
+          title={episodeRow}
           min="0"
           max="10"
           step="0.1"
@@ -1521,6 +1586,21 @@ export function VideoQualitySections() {
           parse={(raw) => parseFloat(raw) || 0}
           commit={(v) => change((cur) => ({ ...cur, preferred_episode_gb: v }))}
         />
+        {animeSizes && (
+          <Slider
+            key={`aepp-${rows}`}
+            id="vq-anime-pref"
+            labelId="vq-anime-pref-label"
+            title={animeEpisode}
+            min="0"
+            max="10"
+            step="0.1"
+            value={animeSizes.anime_preferred_episode_gb}
+            label={prefLabel}
+            parse={(raw) => parseFloat(raw) || 0}
+            commit={(v) => change((cur) => ({ ...cur, anime_preferred_episode_gb: v }))}
+          />
+        )}
         <Seeders
           key={`sd-${rows}`}
           value={p ? seedersOf(p) : 1}
@@ -1607,6 +1687,23 @@ export function VideoQualitySections() {
           parse={(raw) => parseInt(raw, 10) || 0}
           commit={(v) => change((cur) => ({ ...cur, max_season_pack_gb: v }))}
         />
+        {animeSizes && (
+          <Slider
+            key={`aspmax-${rows}`}
+            id="vq-anime-pack-max-size"
+            labelId="vq-anime-pack-max-label"
+            title={t('settings.quality.video.sliderMaxPackSizeAnime', {
+              defaultValue: 'Max total pack size, anime',
+            })}
+            min="0"
+            max="200"
+            step="1"
+            value={animeSizes.anime_max_season_pack_gb}
+            label={sizeLabel}
+            parse={(raw) => parseInt(raw, 10) || 0}
+            commit={(v) => change((cur) => ({ ...cur, anime_max_season_pack_gb: v }))}
+          />
+        )}
         <Slider
           key={`spep-${rows}`}
           id="vq-pack-ep-avg"
@@ -1618,14 +1715,27 @@ export function VideoQualitySections() {
           max="20"
           step="0.5"
           value={p?.max_season_pack_episode_gb || 0}
-          label={(v) =>
-            v > 0
-              ? t('settings.quality.video.gbPerEp', { defaultValue: '{{value}} GB/ep', value: v })
-              : t('settings.quality.video.sizeNoLimit', { defaultValue: 'No limit' })
-          }
+          label={perEpisode}
           parse={(raw) => parseFloat(raw) || 0}
           commit={(v) => change((cur) => ({ ...cur, max_season_pack_episode_gb: v }))}
         />
+        {animeSizes && (
+          <Slider
+            key={`aspep-${rows}`}
+            id="vq-anime-pack-ep-avg"
+            labelId="vq-anime-pack-ep-avg-label"
+            title={t('settings.quality.video.sliderMaxAvgEpisodeAnime', {
+              defaultValue: 'Max avg episode in pack, anime',
+            })}
+            min="0"
+            max="20"
+            step="0.5"
+            value={animeSizes.anime_max_season_pack_episode_gb}
+            label={perEpisode}
+            parse={(raw) => parseFloat(raw) || 0}
+            commit={(v) => change((cur) => ({ ...cur, anime_max_season_pack_episode_gb: v }))}
+          />
+        )}
       </Card>
 
       <CustomFormats
