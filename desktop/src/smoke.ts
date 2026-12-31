@@ -47,6 +47,12 @@ export async function smoke(parts: Parts) {
   };
   const run = (code: string) => parts.window()?.webContents.executeJavaScript(code, true);
   let failed = '';
+  // the other start: no server on this computer, and it still has to quit
+  if (process.env.SOULSYNC_DESKTOP_SMOKE_QUIT) {
+    await wait(3000);
+    note('quits');
+    return app.quit();
+  }
   try {
     await wait(1500);
     note(`start page: ${parts.state().start.view}`);

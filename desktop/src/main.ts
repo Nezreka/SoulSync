@@ -578,7 +578,10 @@ else {
     // the server puts its things away before the app is gone
     void Promise.all([here.stop(), discordLink?.status.clear()]).finally(() => {
       ended = true;
-      app.quit();
+      // not from within this event: without a server here there's nothing to
+      // wait for, electron still held the first quit and ignored this one. the
+      // window was gone and the program stayed
+      setTimeout(() => app.quit(), 0);
     });
   });
 
