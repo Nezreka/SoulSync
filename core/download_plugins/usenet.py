@@ -59,6 +59,12 @@ from core.download_plugins.torrent import (
     _POLL_TIMEOUT_SECONDS,
 )
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
+from core.download_plugins.usenet_failures import (
+    is_known_broken,
+    is_the_releases_fault,
+    names_of,
+    remember_broken,
+)
 from core.prowlarr_client import (
     DEFAULT_MUSIC_CATEGORIES,
     ProwlarrClient,
@@ -318,6 +324,26 @@ def _folder_has_release(folder: Path) -> bool:
         return folder.suffix.lower() in (AUDIO_EXTENSIONS | ARCHIVE_EXTENSIONS)
     return any(p.suffix.lower() in (AUDIO_EXTENSIONS | ARCHIVE_EXTENSIONS)
                for p in folder.rglob('*') if p.is_file())
+
+
+def _kinds_in(folder: Path) -> set:
+    """the endings of the files in there; none for a folder we can't see"""
+    try:
+        return {p.suffix.lower() for p in (folder, *folder.rglob('*')) if p.is_file()}
+    except OSError:
+        return set()
+
+
+# a broken release is followed by the next that fits, this many in all
+_ALBUM_RELEASES_TRIED = 3
+
+
+def _without_release(candidates: list, picked: Any) -> list:
+    """The ones left after ``picked``: not its other indexers either, they
+    list the same post."""
+    gone = names_of(picked)
+    links = {source.download_url for source in release_sources(picked)}
+    return [c for c in candidates if c.download_url not in links and names_of(c) != gone]
 
 
 def _find_reusable_client_job(
@@ -1565,9 +1591,15 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         progress_callback=None,
         quality_profile_id=None,
         expected_duration_seconds=None,
+        still_wanted=None,
     ) -> Dict[str, Any]:
         """Usenet sibling of ``TorrentDownloadPlugin.download_album_to_staging``.
-        See that method's docstring for the contract."""
+        See that method's docstring for the contract.
+
+        A release that turns out broken is followed by the next one that fits,
+        ``_ALBUM_RELEASES_TRIED`` in all, then by the next source.
+        ``still_wanted`` says no once the album was cancelled.
+        """
         result: Dict[str, Any] = {'success': False, 'files': [], 'error': None}
         if not self.is_configured():
             result['error'] = 'Usenet source not configured'
@@ -1606,6 +1638,17 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             result['fallback'] = True
             return result
 
+        # one that failed before fails again
+        fresh = [r for r in candidates if not is_known_broken(r)]
+        if len(fresh) != len(candidates):
+            logger.info("[Usenet album] Passing over %d release(s) of '%s' that failed before",
+                        len(candidates) - len(fresh), album_name)
+        if not fresh:
+            result['error'] = f'Every usenet release found for "{query}" failed before'
+            result['fallback'] = True
+            return result
+        candidates = fresh
+
         # narrate the selection step (#1156), same as the torrent plugin
         _emit('selecting', count=len(candidates), query=query)
 
@@ -1614,30 +1657,51 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         # lossless-only profile after the torrent path correctly refused.
         allowed_formats = profile_allowed_formats(quality_profile_id)
         quality_targets, fallback_enabled = profile_quality_targets(quality_profile_id)
-        picked = pick_best_album_release(
-            candidates, _guess_quality_from_title, album_name=album_name,
-            artist_name=artist_name,
-            allowed_formats=allowed_formats,
-            quality_targets=quality_targets,
-            fallback_enabled=fallback_enabled,
-            expected_duration_seconds=expected_duration_seconds,
-        )
-        if picked is None:
-            # No candidate matched the requested album (or none passed filtering).
-            # Fall back to per-track rather than grabbing a wrong album (#730).
-            if allowed_formats:
-                result['error'] = (
-                    'No NZB candidate matched the requested album in '
-                    f"{'/'.join(sorted(allowed_formats)).upper()} "
-                    '(quality profile allows no other format)')
-            else:
-                result['error'] = 'No NZB candidate matched the requested album'
-            result['fallback'] = True
-            return result
+        for turn in range(1, _ALBUM_RELEASES_TRIED + 1):
+            picked = pick_best_album_release(
+                candidates, _guess_quality_from_title, album_name=album_name,
+                artist_name=artist_name,
+                allowed_formats=allowed_formats,
+                quality_targets=quality_targets,
+                fallback_enabled=fallback_enabled,
+                expected_duration_seconds=expected_duration_seconds,
+            )
+            if picked is None:
+                # No candidate matched the requested album (or none passed filtering).
+                # Fall back to per-track rather than grabbing a wrong album (#730).
+                # after a broken one, what went wrong with it says more
+                if turn == 1:
+                    result['error'] = 'No NZB candidate matched the requested album'
+                    if allowed_formats:
+                        result['error'] += (
+                            f" in {'/'.join(sorted(allowed_formats)).upper()} "
+                            '(quality profile allows no other format)')
+                break
 
-        logger.info("[Usenet album] Picked '%s' (size=%.1fMB grabs=%s indexer=%s)",
-                    picked.title, picked.size / 1_048_576, picked.grabs, picked.indexer_name)
-        _emit('queued', release=picked.title, size=picked.size, grabs=picked.grabs)
+            logger.info("[Usenet album] Picked '%s' (size=%.1fMB grabs=%s indexer=%s)",
+                        picked.title, picked.size / 1_048_576, picked.grabs, picked.indexer_name)
+            _emit('queued', release=picked.title, size=picked.size, grabs=picked.grabs)
+            result, another = self._album_release_to_staging(
+                picked, adapter, album_name, artist_name, staging_dir, _emit)
+            if result['success'] or (self.shutdown_check and self.shutdown_check()):
+                return result
+            if still_wanted is not None and not still_wanted():
+                return result
+            if not another:
+                break
+            candidates = _without_release(candidates, picked)
+            if turn < _ALBUM_RELEASES_TRIED and candidates:
+                logger.info("[Usenet album] '%s' didn't work out (%s), looking at the next release",
+                            picked.title, result['error'])
+        # nothing here could deliver it: the next source, or song by song
+        result['fallback'] = True
+        return result
+
+    def _album_release_to_staging(self, picked, adapter, album_name, artist_name, staging_dir,
+                                  _emit) -> Tuple[Dict[str, Any], bool]:
+        """One release, from the client to ``staging_dir``. Returns the result
+        and whether another release is worth a try."""
+        result: Dict[str, Any] = {'success': False, 'files': [], 'error': None}
 
         sources = release_sources(picked)
         shared_keys = _shared_release_keys(
@@ -1654,14 +1718,14 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         if not leader:
             if not shared['ready'].wait(timeout=600):
                 result['error'] = 'Usenet: the shared release never reached the client'
-                return result
+                return result, True
             job_id = shared.get('job_id')
             if not job_id:
                 result['error'] = (
                     shared.get('error')
                     or 'Usenet client refused the NZB on every indexer source'
                 )
-                return result
+                return result, True
             logger.info("[Usenet album] Following shared client job %s for '%s'",
                         job_id, picked.title)
         else:
@@ -1698,7 +1762,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                                None if job_id else submit_error)
             if not job_id:
                 result['error'] = submit_error
-                return result
+                return result, True
 
         # Persistent correlation (ADR-07): the bundle worker itself is not
         # restart-safe (P1-27), but the grab row keeps client + job id +
@@ -1711,10 +1775,25 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                           client=adapter.__class__.__name__)
 
         _emit('downloading', release=picked.title)
+        last_status = None
+        why = None
+
+        def _poll():
+            nonlocal last_status
+            last_status = run_async(adapter.get_status(job_id))
+            return last_status
+
+        def _progress(state: str, **extra) -> None:
+            nonlocal why
+            if state == 'failed':
+                why = extra.get('error')  # another release may follow, so not on the page yet
+            else:
+                _emit(state, **extra)
+
         save_path = poll_album_download(
-            get_status=lambda: run_async(adapter.get_status(job_id)),
+            get_status=_poll,
             title=picked.title,
-            emit=_emit,
+            emit=_progress,
             # Usenet completes into history as 'completed'; no 'seeding'
             # equivalent. Failed is explicit on history failures.
             complete_states=frozenset(['completed']),
@@ -1729,13 +1808,17 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             log_prefix='[Usenet album]',
         )
         if save_path is None:
-            # poll_album_download already emitted the terminal 'failed'
-            # state on every failure path (timeout / disappeared /
-            # explicit failure / unmapped). UI is unstuck either way.
             _forget_shared_job(job_id)
-            result['error'] = 'Usenet download failed or timed out'
+            result['error'] = f'Usenet download failed: {why}' if why else 'Usenet download failed or timed out'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            return result
+            # only the client's own word that it failed counts against the release:
+            # a job that vanished or takes forever may be fine
+            broken = (getattr(last_status, 'state', None) == 'failed'
+                      and not getattr(last_status, 'removed_by_user', False)
+                      and is_the_releases_fault(why))
+            if broken:
+                remember_broken(picked, why)
+            return result, broken
 
         _emit('staging', release=picked.title)
         # SAB reports its own container path; SoulSync may mount the same
@@ -1749,19 +1832,26 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             _forget_shared_job(job_id)
             result['error'] = f'Failed to walk audio files: {e}'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            return result
+            return result, False
         if not audio_files:
             _forget_shared_job(job_id)
             suffix = f' (resolved: {local_path})' if local_path != save_path else ''
             result['error'] = f'No audio files found in {save_path}{suffix}'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            return result
+            # an empty or missing folder is one we can't see from here, and the
+            # next would be too. an archive that didn't open can be a full disk,
+            # so only files without any music are held against the release
+            from core.archive_pipeline import ARCHIVE_EXTENSIONS
+            left = _kinds_in(Path(local_path))
+            if left and not left & set(ARCHIVE_EXTENSIONS):
+                remember_broken(picked, 'no audio files in it')
+            return result, bool(left)
 
         copied = copy_audio_files_atomically(audio_files, Path(staging_dir))
         if not copied:
             result['error'] = 'No audio files copied to staging'
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            return result
+            return result, False
         logger.info("[Usenet album] Staged %d audio files for '%s'", len(copied), album_name)
         _emit('staged', count=len(copied))
         self._update_grab(grab_id, status=STATUS_COMPLETED, output_path=str(local_path))
@@ -1772,4 +1862,4 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         # import fails keeps its files for a retry or a manual import.
         result['client_job_id'] = job_id
         result['client_job_label'] = picked.title
-        return result
+        return result, False

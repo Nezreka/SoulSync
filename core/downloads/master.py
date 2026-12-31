@@ -1447,6 +1447,7 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
             if source == 'plugin':
                 kwargs['expected_tracks'] = tracks_json
                 kwargs['release_year'] = bundle_release_year_of(tracks_json)
+            if source in ('plugin', 'usenet'):
                 kwargs['still_wanted'] = lambda: not _batch_stopped(batch_id)
             return kwargs or None
 

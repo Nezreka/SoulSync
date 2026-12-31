@@ -121,6 +121,7 @@ export const RELEASES: Release[] = [
       'One rule everywhere for whether two recordings are the same length, three seconds, and artist pages are matched by their releases, not by the name.',
       "Downloads: artist and length don't make up for another title, a finished Soulseek download says how it ended (#3058), and files AcoustID couldn't be asked about are held when only verified ones may come in.",
       "An album's files are matched to its songs all at once, so a bonus track or another edition no longer moves the others, and a Soulseek folder of silent fake files is passed over (#3112). A switch takes only folders with every song of the album.",
+      'When the release of a Usenet album turns out broken, the next one that fits is taken, up to three, and then the next source in your order. A broken one is passed over from then on (#3192).',
       "An automatic upgrade no longer downloads the same Usenet album again for every song of it, only to find out it's no better (#3175), thanks to @PapaBearDoes.",
       "Lidarr imports are settled song by song and never give up a better copy or your only one, thanks to @savemosca (#3097). SABnzbd's history is cleaned up and a shared release is sent once, thanks to @Randomname653 (#3087, #3089).",
       'A song you own goes on the playlist whatever found it, the right song can be picked from its own row, and a refresh keeps your pick.',

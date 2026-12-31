@@ -168,20 +168,20 @@ this one was going to be 3.7.6, and many answers on issues still say so.
 
 - **"song 2" isn't "song".** artist and length can't make up for another title anymore, and "ultra slowed" isn't "slowed". a title in another alphabet or with "pt. 2" for "part two" is still taken.
 - **an album's files go to the right songs together (#3112).** every pair is weighed at once, so a file no longer takes a better one's place, and a bonus track or another edition leaves the rest alone. in 780 made-up messy folders wrong files went from 1,366 to 1,087. soulseek's album picks work the same way.
-- **fake albums and holes (#3112).** a soulseek folder full of files that say they're flac and hold only silence is passed over, an album with short silent tracks isn't one. and a youtube upload by the artist's own topic channel is preferred.
-- **your own file for a song.** "use a file i have" takes one from the computer you're at, dropped in or chosen, and you can listen first. a song that has a file can swap it for yours: both are shown side by side, and the old one waits in the recycle bin. it's in a song's interactive search too.
+- **fake albums and holes (#3112).** a soulseek folder of flacs that hold only silence is passed over, an album with short silent tracks isn't one. and a youtube upload by the artist's own topic channel is preferred.
+- **your own file for a song.** "use a file i have" takes one from the computer you're at, dropped in or chosen, and you can listen first. a song that has a file can swap it: both are shown side by side, and the old one goes to the recycle bin. it's in a song's interactive search too.
 - **lidarr (#3097, thanks @savemosca).** it judged a manual import as one whole album, so a part of one was refused for good. it's settled song by song now, and a better copy, or your only one, is never given up.
-- **usenet (thanks @Randomname653, #3087, #3089).** sabnzbd's history is cleaned up after an import, a release that several indexers list is sent once, and only jobs soulsync sent itself are touched.
+- **usenet.** an album whose release is broken takes the next that fits, up to three, then the next source (#3192). sabnzbd's history is cleaned up after an import, a release on several indexers is sent once, and only soulsync's own jobs are touched, thanks @Randomname653 (#3087, #3089).
 - **an album isn't fetched nine times for one better song (#3175).** an upgrade downloads it to see how good it is. that's remembered now, for its other songs and for reposts. thanks @PapaBearDoes.
-- **only take whole albums**, a switch for soulseek: a folder that misses a song of the release is passed over.
+- **only take whole albums**, a switch for soulseek: a folder missing a song of it is passed over.
 - **a finished soulseek download says how it really ended (#3058)**, and a file slskd owns under another user is tagged as a copy instead of coming in without tags.
 - **a power cut in the middle of an album upgrade (#3142)** can't mix the old album with the new one anymore. it also cleans up the copies a killed import leaves next to your music, and a song that was just being put in place no longer shows as missing.
 - **a restart in the middle of a download (#3140)** doesn't lose the rest of it anymore. the songs that hadn't come yet go on your wishlist when SoulSync starts again, for whoever asked for them, and Activity says how many. what you cancelled stays cancelled.
-- **compacting the database (#3140)** writes its temp copy next to the database now and says beforehand how much room it needs. a 12 gb library could fill up another drive.
+- **compacting the database (#3140)** writes its temp copy next to the database now and says beforehand how much room it needs. a 12 gb one could fill another drive.
 - **a container with a cpu limit (#3140)** steps aside for your streams in time. with 2 of 16 cores both full it still read 12%.
 - **one dead network share (#3140)** can't stop the watch over your other music folders anymore.
 - **an album name in another script is recognised (#3150, thanks @rogerr90).** with duplicates allowed, a watched single called "東京" or "÷" was wishlisted and downloaded again on every scan.
-- **a hundred playlist files at once (#3156).** pick or drop csv, tsv, txt and m3u files, or a zip of them, and tick what you want. or put them into the watched folder: each moves to `processed`, or to `failed` with the reason beside it. exportify, tunemymusic and soundiiz files work as they are, and their ids find the exact song.
+- **a hundred playlist files at once (#3156).** drop csv, tsv, txt and m3u files, or a zip, and tick what you want. or put them into the watched folder: each moves to `processed`, or to `failed` with the reason beside it. exportify, tunemymusic and soundiiz files work as they are, and their ids find the exact song.
 - **clean up finished folders (#3159).** history on the import page goes over everything finished before too, says why the rest stays, and deletes what you tick, each song checked once more.
 - **the import page, thanks @lozog.** waiting files can be taken out, one ticked row is enough to start (#3184), and a song no catalogue has goes in with its own tags (#3183).
 - **a search that couldn't happen says so (#3185).** a source without a key, or a busy one, no longer reads "no results", and a new discogs token counts at once, thanks @Naveen-chava (#3186, #3191).
@@ -481,7 +481,7 @@ new: a program for a computer that stands around. it does soulsync's heavy work 
 - **older music backups can be compressed (#3148, thanks @rogerr90).** a switch in settings > system > backups, off by default. each one is read back before the plain copy goes. three backups of a 29 gb database went from 87 gb to about 37.
 - **nobody waits minutes for the database (#3149, thanks @rogerr90).** seven places held it while they were still reading, one for 26 minutes on 1.2 million files, and everything that wanted to save failed.
 - **the check after a navidrome update (#3151, thanks @rogerr90)** never got through a very large library, so songs that were gone stayed listed. it only asks about the few it isn't sure of now.
-- **an acoustid scan takes turns (#3152, thanks @rogerr90).** the first one over a big library takes weeks, and the hourly jobs get in between now. a dash in one title and brackets in the other isn't a wrong song anymore.
+- **an acoustid scan takes turns (#3152, thanks @rogerr90).** a big library's first takes weeks, and hourly jobs get in between now. a dash in one title and brackets in the other isn't a wrong song anymore.
 - **long jobs keep moving** when musicbrainz doesn't answer, and short ones don't wait for hours behind them, thanks @rogerr90 (#3011, #3012).
 
 **things that were never let go**

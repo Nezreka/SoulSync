@@ -21,6 +21,6 @@ It was to be 3.7.6.
 
 **Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you shared one, make new keys.
 
-**Fixes.** #3004 to #3191. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
+**Fixes.** #3004 to #3192. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
 
 With app 1.0.33, Roku 0.3.31, MetaSync 0.5.0 and Processync 0.3.2. Full notes on GitHub.
