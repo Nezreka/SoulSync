@@ -214,7 +214,7 @@
     },
     {
       "match": "^#devices-short-code$",
-      "why": "Link a device: the code on a TV's screen, looked up when Continue is pressed; nothing is saved"
+      "why": "Link a device: the code on a TV's screen, looked up when Next is pressed; nothing is saved"
     },
     {
       "match": "^#vo-hardlinks-folder$",
