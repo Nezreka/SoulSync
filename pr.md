@@ -1,6 +1,6 @@
 # soulsync 3.7.6: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.31, roku 0.3.29, metasync 0.4.0 and processync 0.3.2 further down.
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.31, roku 0.3.30, metasync 0.4.0 and processync 0.3.2 further down.
 
 ## before you update
 
@@ -8,7 +8,7 @@
 - **your listening history is cleaned once.** plays that came back from listenbrainz or last.fm as a second play are put into the first one at the first start. both listening tables are backed up before that.
 - **if you ever gave somebody a settings export "without credentials", make new keys.** up to 3.7.5 it could still hold the video side's plex token and metadata keys, and a few on the music side (ticketmaster, the chat's). a file from this version has none.
 - **if you only let files in that acoustid confirmed**, one it couldn't be asked about, because it was down or too busy, waits in quarantine now instead of coming in unchecked. the next try of the song asks again.
-- **what belongs together:** android app 1.0.31, roku 0.3.29, metasync 0.4.0 and processync 0.3.2.
+- **what belongs together:** android app 1.0.31, roku 0.3.30, metasync 0.4.0 and processync 0.3.2.
 
 ## skins for now playing
 
@@ -86,12 +86,12 @@
 - **a friend's music in your own library.** for a linked server, tick show their music in our library (settings > devices > friend servers > sharing). what you don't have stands between yours with their name on it, in lists, search, shuffle, playlists and music apps. it plays from their server, nothing is copied, and your own copy comes first.
 - **your friend still decides.** their server checks every song, and it never goes on to your other friends.
 - **metasync starts with one command.** `docker compose --profile metasync up -d` with our compose file, and the dashboard's setup card offers to connect it once it runs.
-- **friends on other servers.** make a profile (the phone and tv apps can too), swap friend codes, and see what they're playing. your page has a banner, your top artists, songs and albums, how close your tastes are, and six looks with your own accent colour. view public profile shows what they get. it needs metasync 0.4.0, the look the version after that. everybody in your house is there without it.
+- **friends on other servers.** make a profile, in the apps too, swap friend codes, and see what they're playing. your page has a banner, your top artists, songs and albums, how close your tastes are, and six looks with your own accent colour. view public profile shows what they get. it needs metasync 0.4.0, the look the version after that. everybody in your house is there without it.
 - **messages between friends**, sealed on your server and opened on theirs, so nobody in between can read them. sent, delivered, read, unread numbers in every menu, and a safety code to compare. your history stays on your server. needs metasync's next version on both sides.
 - **one odd id doesn't keep your profile off metasync.** some artists held several musicbrainz ids in one. they're taken off once and looked up again.
 - **how close you are.** a match in percent, and the artists they play that you don't have.
 - **a blend**: one playlist from both of you. their published playlists can be followed from their page.
-- **on the phone, the tv and the roku too**, with app 1.0.30 and roku 0.3.29: who's listening right now, your friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
+- **on the phone, the tv and the roku too** (app 1.0.31, roku 0.3.30): who's listening right now, friends and their pages, a blend, the catalog with mirror and copy, and what you follow. the page is only there while your server is connected to metasync.
 - **nothing leaves until you say so.** no profile until you make one, what you're playing is its own switch and off at first, and if your plays are counted with the rest of the house they aren't sent as yours. deleting the profile takes it off metasync too.
 - **children's profiles don't have it**, and an admin can take it from anybody.
 
@@ -282,13 +282,11 @@ for phones and tvs. an older server works too, the app leaves out what it doesn'
 
 **new in 1.0.30:** social on phones and tvs, and a new hear page: a button that moves with the music around you, the song on a page in its cover's colours with the line being sung, "play from here", and a list of what you heard before.
 
-**new in 1.0.31:** messages with friends, and your own page made and changed in the app, on a tv too. the tv finds people by name or friend code and searches the catalog.
+**new in 1.0.31:** messages with friends, and your own page made in the app, on a tv too. the tv finds people and searches the catalog.
 
-## the roku channel, 0.3.26 to 0.3.29
+## the roku channel, 0.3.26 to 0.3.30
 
-soulsync on a roku tv or stick.
-
-- **films and shows** start in your language, and a track you pick is kept. hevc films play as they are: the app asked the roku in the wrong words, so every one was converted.
+- **films and shows** start in your language, and a track you pick is kept. hevc films play as they are, every one was converted before.
 - **your place is safe.** playing on after a pause could start a film over, and leaving while it loaded could save the beginning. a converted film goes on within seconds.
 - **the 4k copy you pick is the one that plays**, with its own languages, subtitles and chapters.
 - **volume from 0 to 150 %**, films and music each their own. press audio while something plays.
@@ -303,7 +301,9 @@ soulsync on a roku tv or stick.
 - crossfade, gapless and preload left the settings: a roku can't do them.
 - **a demo** without a server.
 
-**new in 0.3.29:** social with the catalog, guide channels that go on at night, an error page that says what the server said, and a roku you took off in the settings asks to be connected again.
+**new in 0.3.29:** social with the catalog, guide channels that go on at night, error pages that say what the server said, and a roku you took off in the settings asks to be connected again.
+
+**new in 0.3.30:** messages with friends, your own page, music by genre, mood, label and folder, and searches with accents ("beyoncé") find something.
 
 ## metasync 0.4.0
 
