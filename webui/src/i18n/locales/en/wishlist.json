@@ -10,7 +10,7 @@
       "calloutFailed": "{{count}} kept failing to download",
       "calloutHeadline": "{{count}} tracks stuck",
       "calloutNotFound": "{{count}} had no match on your sources",
-      "calloutRejected": "{{count}} came in bad and were rejected",
+      "calloutRejected": "{{count}} came in bad and got rejected",
       "downloadAlbumAria": "Download album {{album}} now",
       "downloadAlbumTitle": "Download \"{{album}}\" now",
       "downloadAllTitle_one": "Download all {{count}} track by {{artist}} now",
@@ -32,7 +32,6 @@
       "stuckCount": " · {{count}} stuck",
       "tracksWanted_one": "{{count}} track wanted",
       "tracksWanted_other": "{{count}} tracks wanted",
-      "triedTimes": "Tried {{count}}×",
       "tries": "{{count}} tries",
       "useAFileButton": "Use a file",
       "useAFileForTrack": "Use a file I have for {{track}}",
@@ -308,11 +307,7 @@
       "waiting": "waiting"
     },
     "nebula": {
-      "closeArtistPanel": "Close artist panel",
-      "open": "Open"
-    },
-    "orb": {
-      "viewArtist": "View artist"
+      "closeArtistPanel": "Close artist panel"
     },
     "page": {
       "albumsEps": "Albums/EPs",
@@ -632,8 +627,6 @@
       "showOrb": {
         "episodeCount_one": "{{count}} episode",
         "episodeCount_other": "{{count}} episodes",
-        "openChannelTitle": "Open channel page",
-        "openShowTitle": "Open show page",
         "videoCount_one": "{{count}} video",
         "videoCount_other": "{{count}} videos"
       },

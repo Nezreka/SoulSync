@@ -46,7 +46,7 @@ import {
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
 import { VideoDestinationsDialog } from './video-destinations';
-import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
+import { VideoMovieSheet, VideoShowSheet } from './video-sheets';
 import { WishlistExportDialog } from './wishlist-export';
 
 // Anime sits right after TV, and only while an anime library is usable
@@ -761,20 +761,6 @@ function ShowOrb({
             })
       }
       onToggle={onToggle}
-      onOpen={() =>
-        youtube
-          ? openVideoDetail('channel', show.youtube_id || '', 'youtube')
-          : openVideoDetail(
-              'show',
-              show.library_id != null ? show.library_id : show.tmdb_id,
-              show.library_id != null ? 'library' : 'tmdb',
-            )
-      }
-      openTitle={
-        youtube
-          ? t('wishlist.videoPage.showOrb.openChannelTitle', { defaultValue: 'Open channel page' })
-          : t('wishlist.videoPage.showOrb.openShowTitle', { defaultValue: 'Open show page' })
-      }
     />
   );
 }

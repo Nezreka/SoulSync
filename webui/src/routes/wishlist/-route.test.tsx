@@ -321,16 +321,52 @@ describe('wishlist route', () => {
     expect(screen.getByRole('note')).toHaveTextContent('Only ~30s of 3:54 actually played');
   });
 
-  it('opening the artist link does not also expand the orb', async () => {
+  it('the name under an orb opens the panel, like the picture (#3188)', async () => {
     stubFetch();
     window._navigateToArtistFromWishlist = vi.fn();
     renderRoute();
 
     await waitFor(() => expect(document.querySelector('.wl-orb-label')).toBeTruthy());
     fireEvent.click(document.querySelector('.wl-orb-label')!);
+    expect(document.querySelector('.wlp-sheet')).toBeTruthy();
+    expect(window._navigateToArtistFromWishlist).not.toHaveBeenCalled();
 
+    // the artist's page is one step further, in the panel
+    fireEvent.click(screen.getByRole('button', { name: 'Open artist' }));
     expect(window._navigateToArtistFromWishlist).toHaveBeenCalledWith('Aphex Twin');
-    expect(document.querySelector('.wl-orb-group')!.classList.contains('expanded')).toBe(false);
+
+    fireEvent.click(document.querySelector('.wl-orb-label')!);
+    expect(document.querySelector('.wlp-sheet')).toBeNull();
+  });
+
+  it('one stuck song has its reason said once, two have theirs in the rows (#3189)', async () => {
+    const stuck = (name: string) => ({
+      ...albumRow('Nomatch', 'Nomatch LP', name, 4),
+      failure_reason: 'No matching track found',
+    });
+    const reason = 'None of your sources had a match yet.';
+    const open = async () => {
+      await waitFor(() => expect(document.querySelector('.wl-orb')).toBeTruthy());
+      fireEvent.click(document.querySelector('.wl-orb')!);
+    };
+    stubFetch({ albums: [stuck('A Song With Quite a Long Name')] });
+    const { unmount } = renderRoute();
+    await open();
+    const row = document.querySelector('.wlp-sheet-song')!;
+    expect(row.querySelector('.wlp-sheet-track-name')).toHaveTextContent(
+      /^A Song With Quite a Long Name$/,
+    );
+    expect(row).toHaveTextContent('4 tries');
+    expect(row).not.toHaveTextContent(reason);
+    expect(screen.getByRole('note')).toHaveTextContent(reason);
+    unmount();
+
+    stubFetch({ albums: [stuck('First'), stuck('Second')] });
+    renderRoute();
+    await open();
+    const rows = [...document.querySelectorAll('.wlp-sheet-song')];
+    expect(rows).toHaveLength(2);
+    for (const each of rows) expect(each).toHaveTextContent(reason);
   });
 
   it('filters orbs by the query in the URL', async () => {
