@@ -23,6 +23,8 @@ def rig(tmp_path, monkeypatch):
     config = ConfigManager(str(tmp_path / "config.json"))  # no node_url: unconfigured
     music_db = MusicDatabase(str(tmp_path / "music.db"))
     player_db = PlayerDatabase(str(tmp_path / "player.db"))
+    # everybody here agreed long ago. asking is tested in test_rules_and_reports.py
+    monkeypatch.setattr(api_social.rules, "accepted", lambda db, pid: True)
     api_social.configure(get_database=lambda: music_db, config_manager=config,
                          get_player_database=lambda: player_db)
     app = Flask(__name__)
@@ -323,9 +325,12 @@ def test_the_right_is_asked_on_every_route(rig):
     from core.permissions import CATALOGUE, declared_access
     from core.social.access import PERMISSION
     rules = [r for r in rig["app"].url_map.iter_rules() if r.rule.startswith("/api/social/")]
-    assert len(rules) == 10
+    assert len(rules) == 14
     for rule in rules:
-        assert declared_access(rig["app"].view_functions[rule.endpoint]) == ("perm", PERMISSION), rule.rule
+        # who may only share playlists agrees to the rules as well
+        wanted = (("perm_any", (PERMISSION, "share.links")) if rule.rule.startswith("/api/social/rules")
+                  else ("perm", PERMISSION))
+        assert declared_access(rig["app"].view_functions[rule.endpoint]) == wanted, rule.rule
     assert PERMISSION in CATALOGUE
 
 

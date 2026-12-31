@@ -285,6 +285,18 @@
   font-weight: 600;
 }
 
+.page .more {
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 2.5);
+  padding: 0;
+}
+
+.more svg {
+  width: calc(var(--u) * 1.2);
+  height: calc(var(--u) * 1.2);
+}
+
 /* ── below it ──────────────────────────────────────────────────────────── */
 
 .wrap {

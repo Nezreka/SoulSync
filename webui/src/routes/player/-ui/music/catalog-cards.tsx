@@ -17,6 +17,7 @@ import { songCount } from '../../-lib/playlists';
 import { CheckIcon } from '../icons';
 import { PlayerLink } from '../kit';
 import { notify, notifyError } from '../notice';
+import { ReportSheet } from '../report-sheet';
 import { Sheet } from '../sheet';
 import sh from '../sheet.module.css';
 import { useStage } from '../stage';
@@ -92,6 +93,7 @@ export function CatalogSheet({
   const navigate = useNavigate();
   const stage = useStage();
   const whole = useQuery(catalogEntryQuery(first.key));
+  const [reporting, setReporting] = useState(false);
   const entry = whole.data?.entry ?? first;
   const have = whole.data?.have ?? null;
   const changed = () =>
@@ -271,6 +273,17 @@ export function CatalogSheet({
               ? `${songCount(entry.track_count - entry.tracks.length)} more. Search again to see them.`
               : `${songCount(entry.track_count - entry.tracks.length)} more on their server.`}
         </p>
+      ) : null}
+      {entry.catalog_id && !entry.playlist_id && !entry.from_here ? (
+        <button type="button" className={f.report} onClick={() => setReporting(true)} data-nav>
+          Report this playlist
+        </button>
+      ) : null}
+      {reporting ? (
+        <ReportSheet
+          about={{ kind: 'playlist', id: entry.catalog_id!, name: entry.name }}
+          onClose={() => setReporting(false)}
+        />
       ) : null}
     </Sheet>
   );

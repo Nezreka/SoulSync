@@ -9,6 +9,8 @@ import { apiClient, readJson } from '@/app/api-client';
 
 import type { PublicCard } from './-social.types';
 
+import { withRules } from '../-lib/rules';
+
 /** how messages stand for you. only `on` and `waits` can write */
 export type MessagesState = 'on' | 'waits' | 'off' | 'no_profile' | 'no_metasync' | 'no_library';
 
@@ -103,8 +105,10 @@ export const unreadQuery = () =>
   });
 
 export const sendMessage = (handle: string, text: string, id: string) =>
-  readJson<{ message: ChatMessage }>(
-    apiClient.post('social/messages/send', { json: { handle, text, id }, timeout: 30_000 }),
+  withRules(() =>
+    readJson<{ message: ChatMessage }>(
+      apiClient.post('social/messages/send', { json: { handle, text, id }, timeout: 30_000 }),
+    ),
   );
 
 export const sendAgain = (id: string) =>

@@ -25,10 +25,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
-from core.permissions import requires
+from core.permissions import requires, requires_any
+from core.player.share_links import PERMISSION as SHARING
 from core.social import boxes as MB
 from core.social import metasync_social as MS
-from core.social import looks, page, snapshots, telemetry
+from core.social import looks, page, reports, rules, snapshots, telemetry
 from core.social.access import PERMISSION
 from utils.logging_config import get_logger
 
@@ -59,6 +60,16 @@ def create_blueprint():
 
 def _no(words: str, status: int):
     return jsonify({"ok": False, "success": False, "error": words, "message": words}), status
+
+
+def rules_first(profile_id: int):
+    """None once this profile agreed to the rules, else what the page gets: it
+    shows them and asks again. every route that puts something in front of
+    other people asks here"""
+    if rules.accepted(get_player_database(), profile_id):
+        return None
+    return jsonify({"ok": False, "success": False, "code": "rules", "error": rules.FIRST,
+                    "message": rules.FIRST}), 409
 
 
 def _said(result: Dict[str, Any]):
@@ -613,6 +624,9 @@ def profile_save():
     problem = _validate_save_fields(player_db, pid, fields)
     if problem:
         return _no(problem, 400)
+    # switched off, nobody sees it: nothing to agree to
+    if fields.get("enabled", row.get("enabled")) and (first := rules_first(pid)) is not None:
+        return first
     if fields:
         row = player_db.update_social_profile(pid, **fields)
     # saved here either way. "sent" says whether metasync heard it too, on or off
@@ -665,6 +679,8 @@ def friends_request():
     if (handle and handle == str(me.get("handle") or "").lower()) or \
             (code and code == str(me.get("friend_code") or "").upper()):
         return _no("that's you", 400)
+    if (first := rules_first(pid)) is not None:
+        return first
     result = MS.friend_request(get_player_database(), config_manager, pid, target_handle=handle or None,
                                target_code=code or None)
     return _said(result)
@@ -695,6 +711,69 @@ def friends_remove():
     result = (MS.unfriend(get_player_database(), config_manager, pid, handle) if handle
               else MS.friend_remove(get_player_database(), config_manager, pid, str(body.get("friendship_id") or "")))
     return _said(result)
+
+
+@bp.route("/api/social/friends/block", methods=["POST"])
+@requires(PERMISSION)
+@device_playback
+def friends_block():
+    body = _body()
+    pid, err = _actor(body.get("profile_id"))
+    if err is not None:
+        return err
+    player_db = get_player_database()
+    handle = MS.clean_handle(body.get("target_handle"))
+    if not handle:
+        return _no("that profile wasn't found", 404)
+    if handle == str((player_db.get_social_profile(pid) or {}).get("handle") or "").lower():
+        return _no("that's you", 400)
+    return _said(MS.block(player_db, config_manager, pid, handle))
+
+
+# ── rules and reports ────────────────────────────────────────────────────
+
+@bp.route("/api/social/rules", methods=["GET"])
+@requires_any(PERMISSION, SHARING)
+@device_playback
+def rules_shown():
+    pid, err = _actor(request.args.get("profile_id"))
+    if err is not None:
+        return err
+    return jsonify({"ok": True, **rules.shown(get_player_database(), pid),
+                    "reasons": reports.reasons(), "note_max": reports.NOTE_MAX,
+                    "messages_max": reports.MESSAGES_MAX})
+
+
+@bp.route("/api/social/rules/accept", methods=["POST"])
+@requires_any(PERMISSION, SHARING)
+@device_playback
+def rules_accept():
+    body = _body()
+    pid, err = _actor(body.get("profile_id"))
+    if err is not None:
+        return err
+    if body.get("version") != rules.VERSION:
+        return _no("The rules have changed. Read them once more", 409)
+    rules.accept(get_player_database(), pid)
+    return jsonify({"ok": True})
+
+
+@bp.route("/api/social/report", methods=["POST"])
+@requires(PERMISSION)
+@device_playback
+def report():
+    body = _body()
+    pid, err = _actor(body.get("profile_id"))
+    if err is not None:
+        return err
+    handle = MS.clean_handle(body.get("target_handle"))
+    if not handle:
+        return _no("that profile wasn't found", 404)
+    try:
+        return _said(reports.person(get_player_database(), config_manager, pid, handle,
+                                    body.get("reason"), body.get("note")))
+    except reports.Bad as e:
+        return _no(str(e), 400)
 
 
 @bp.route("/api/social/search", methods=["GET"])

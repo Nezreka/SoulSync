@@ -18,6 +18,8 @@ export interface CatalogTrack {
 export interface CatalogEntry {
   /** this server's own key for it: opens it whole */
   key: string;
+  /** the catalog's own name for it: what a report goes by */
+  catalog_id?: string;
   entry_key: string;
   publisher_fingerprint: string;
   name: string;

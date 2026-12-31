@@ -79,9 +79,14 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
 
       # the tagging tests build their audio files with ffmpeg; without it 895
-      # of them skipped quietly and ci passed on 47
+      # of them skipped quietly and ci passed on 47. a download that crawls (it
+      # took 26 minutes once instead of 17 seconds) is asked for again
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: |
+          for try in 1 2 3; do
+            sudo timeout 120 sh -c 'apt-get update -qq && apt-get install -y -qq --download-only ffmpeg' && break
+          done
+          sudo apt-get install -y -qq ffmpeg
 
       # Chunked on purpose: one pytest process over the whole suite leaks
       # background workers and a shared asyncio loop between files, and a single

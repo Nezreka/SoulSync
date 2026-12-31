@@ -39,6 +39,11 @@ OPTED_IN = {
     "social.friends_request": A.PLAYBACK,
     "social.friends_respond": A.PLAYBACK,
     "social.friends_remove": A.PLAYBACK,
+    "social.friends_block": A.PLAYBACK,
+    # the rules, once, and telling metasync about somebody. google wants both in the app
+    "social.rules_shown": A.PLAYBACK,
+    "social.rules_accept": A.PLAYBACK,
+    "social.report": A.PLAYBACK,
     "social.blend": A.PLAYBACK,
     "social.profile_save": A.PLAYBACK,
     "social.profile_rotate_code": A.PLAYBACK,
@@ -51,9 +56,11 @@ OPTED_IN = {
     "social_messages.read": A.PLAYBACK,
     "social_messages.clear": A.PLAYBACK,
     "social_messages.settings": A.PLAYBACK,
+    "social_messages.report": A.PLAYBACK,
     # public playlists: looking, and keeping one here. publishing is the web's
     "playlist_catalog.search": A.PLAYBACK,
     "playlist_catalog.entry_songs": A.PLAYBACK,
+    "playlist_catalog.report": A.PLAYBACK,
     "playlist_follows.preview_follow": A.PLAYBACK,
     "playlist_follows.create_follow": A.PLAYBACK,
     "playlist_follows.copy_list": A.PLAYBACK,

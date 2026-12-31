@@ -5,6 +5,8 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 
+import { withRules } from './rules';
+
 export const SHARE_LINKS_PERMISSION = 'share.links';
 /** letting whoever opens a music link save its files */
 export const SHARE_FILES_PERMISSION = 'share.files';
@@ -136,10 +138,11 @@ export const rotateShareLink = async (id: number) =>
 
 /** publish (or unpublish) a playlist in the MetaSync catalog */
 export const setCatalogPublished = async (playlistId: number, published: boolean) =>
-  apiClient
-    .post('playlist-catalog/publish', { json: { playlist_id: playlistId, published } })
-    .json<{ catalog: ShareLinkCatalog }>()
-    .then((d) => d.catalog);
+  withRules(() =>
+    apiClient
+      .post('playlist-catalog/publish', { json: { playlist_id: playlistId, published } })
+      .json<{ catalog: ShareLinkCatalog }>(),
+  ).then((d) => d.catalog);
 
 /** save the maker's own catalog tags for a playlist, published or not */
 export const setCatalogUserTags = async (playlistId: number, userTags: string[]) =>

@@ -64,6 +64,7 @@ import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
+import { RulesHost } from './rules-host';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
@@ -675,6 +676,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       <MusicView />
       <ChannelBanner />
       <NoticeHost />
+      <RulesHost />
       <ServerOrderHost />
       <FourKAskHost />
       <ReminderBell />

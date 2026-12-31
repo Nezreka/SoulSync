@@ -1353,6 +1353,15 @@
           "updated": "Settings updated."
         }
       },
+      "socialRules": {
+        "honest": "Be yourself. Don't pretend to be somebody else, and no spam or scams.",
+        "intro": "Your profile, your playlists and your messages reach people on other servers. Going on means you agree to these rules.",
+        "kind": "Be kind. No harassment, no threats, no hate.",
+        "outro": "You can report or block anybody. The people who run MetaSync read every report, and breaking the rules can cost you your profile or your playlist.",
+        "safe": "Nothing sexual, nothing violent, and nothing that harms a child.",
+        "title": "Before you share",
+        "yours": "Only share what's yours to share."
+      },
       "tasks": {
         "controls": {
           "clearStuck": "Clear stuck",
