@@ -216,6 +216,23 @@ def test_it_runs_once_and_backs_up_first(db, tmp_path):
     assert any(r[2] == '2026-10-07T10:00:00' for r in _rows(db))  # untouched: it doesn't run again
 
 
+def test_two_repairs_in_one_second_keep_a_backup_each(db, tmp_path, monkeypatch):
+    import core.listening_import.history_repair as hr
+    monkeypatch.setattr(hr, 'time', SimpleNamespace(strftime=lambda _: '20261230_200000'))
+    _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex')
+    _lastfm(db, 'Roar', 'Katy Perry', '2026-10-06 17:00:00')
+    assert repair_once(db) is not None
+    assert hr.one_play_once(db) is not None
+    assert db.get_metadata(DONE_KEY) and db.get_metadata(hr.ONE_PLAY_KEY)
+    kept = []
+    for name in sorted(f for f in os.listdir(tmp_path) if f.startswith('listening_backup_')):
+        bak = sqlite3.connect(str(tmp_path / name))
+        kept.append((name, bak.execute("SELECT COUNT(*) FROM listening_history").fetchone()[0]))
+        bak.close()
+    # the first one still holds what was there before anything was touched
+    assert kept == [('listening_backup_20261230_200000.db', 2), ('listening_backup_20261230_200000_2.db', 1)]
+
+
 def test_a_failed_repair_rolls_back_and_is_retried(db, monkeypatch):
     import core.listening_import.history_repair as hr
     _raw(db, 'Roar', 'Katy Perry', '2026-10-06T10:00:00', 'plex')
