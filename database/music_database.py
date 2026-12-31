@@ -13736,7 +13736,7 @@ class MusicDatabase:
         Returns ``[{path, title, artist, duration}]`` ordered by artist / album / track number.
         ``duration`` is converted to SECONDS here (the schema stores milliseconds)."""
         from core.library2.track_files import primary_order
-        from core.library2.sql_util import owner_clause
+        from core.library2.sql_util import owner_clause, server_path_sql
         if server_source is None:
             from core.settings import config_manager
             server_source = (config_manager.get_active_media_server()
@@ -13746,7 +13746,7 @@ class MusicDatabase:
             conn = self._get_connection()
             cursor = conn.cursor()
             cursor.execute(f"""
-                SELECT COALESCE((SELECT NULLIF(m.server_path, '')
+                SELECT COALESCE((SELECT {server_path_sql('m.server_path')}
                            FROM lib2_media_server_mappings m
                           WHERE m.entity_type='track' AND m.entity_id=t.id
                             AND m.server_source=? AND m.match_status='recognized'
@@ -14096,7 +14096,7 @@ class MusicDatabase:
         ``track_artist`` the per-track credit text, so "A & B" on A's album
         resolves for a playlist that says "A & B" or just "B" (#2214)."""
         try:
-            from core.library2.sql_util import scoped_primary_file_join
+            from core.library2.sql_util import scoped_primary_file_join, server_path_sql
             conn = self._get_connection()
             cursor = conn.cursor()
             sql = ("SELECT tracks.title AS title, artists.name AS artist_name, "
@@ -14104,7 +14104,7 @@ class MusicDatabase:
                    "       (SELECT GROUP_CONCAT(ca.name, char(31)) FROM lib2_track_artists ta "
                    "        JOIN lib2_artists ca ON ca.id = ta.artist_id "
                    "        WHERE ta.track_id = tracks.id) AS credit_names, "
-                   "       COALESCE((SELECT NULLIF(m.server_path, '') "
+                   f"       COALESCE((SELECT {server_path_sql('m.server_path')} "
                    "FROM lib2_media_server_mappings m "
                    "WHERE m.entity_type='track' AND m.entity_id=tracks.id "
                    "AND m.server_source=? AND m.match_status='recognized' "
