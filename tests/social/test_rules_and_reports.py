@@ -191,12 +191,19 @@ def test_messages_of_somebody_else_or_too_many_stay_here(client):
     client.alice.store.receive(1, "other", "sp_carol", "text", "a secret", 1.0, 1.0)
     ask = lambda **k: client.post("/api/social/messages/report", json={"handle": "bob", "reason": "spam", **k})  # noqa: E731
     for bad in ({"ids": ["other"]}, {"ids": [ids["no"], "gone"]}, {"ids": []}, {},
-                {"ids": [str(n) for n in range(reports.MESSAGES_MAX + 1)]},
                 {"ids": [ids["no"]], "reason": "boring"}, {"ids": [ids["no"]], "note": "x" * 501}):
         said = ask(**bad)
         assert said.status_code == 400 and said.get_json()["message"], bad
     assert client.post("/api/social/messages/report", json={"handle": "carol", "reason": "spam", "ids": ["other"]}).status_code == 404
+    # every one of them real, and one too many
+    for n in range(reports.MESSAGES_MAX + 1):
+        client.alice.store.receive(1, f"r{n}", client.bob.sin, "text", f"no {n}", float(n), float(n))
+    real = [f"r{n}" for n in range(reports.MESSAGES_MAX + 1)]
+    said = ask(ids=real)
+    assert said.status_code == 400 and "Up to 10" in said.get_json()["message"]
     assert not _reports(client)
+    client.node["/local/social/reports"] = (True, {"ok": True, "result": {"ok": True}})
+    assert ask(ids=real[1:]).status_code == 200 and len(_reports(client)[0]["messages"]) == 10
 
 
 def test_no_api_key_reports_messages(client, monkeypatch):
