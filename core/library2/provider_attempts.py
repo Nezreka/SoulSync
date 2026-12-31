@@ -25,6 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from core.lookup_failures import was_refused
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.provider_attempts")
@@ -188,6 +189,9 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
     state = str(status or "").strip().lower()
     if state not in STATUSES:
         raise ValueError(f"Unknown attempt status: {status!r}")
+    if state == "not_found" and was_refused():
+        # nobody looked: the key is missing or wasn't accepted (#3185)
+        state = "skipped"
     when = attempted_at or None
     # The MetaSync export projects a row's ledger statuses into its payload as
     # <service>_match_status, so a status CHANGE here changes what the export
@@ -226,6 +230,28 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
                      previous[1] if previous is not None else None, state, when)
         except Exception as exc:  # noqa: BLE001 - a count never fails the write
             logger.debug("attempt listener failed: %s", exc)
+
+
+def ask_again(conn, service: str, *, not_found: bool = False, batch: int = 2000) -> int:
+    """the service has a key now that it hadn't: what it was never really asked
+    about is due at once. ``not_found``: what it doesn't have too, for a source
+    that said so to every search without a key (discogs). commits in between,
+    so nobody waits for a big library"""
+    key = _service(service)
+    states = ("skipped", "not_found", "error") if not_found else ("skipped",)
+    marks = ", ".join("?" for _ in states)
+    released = 0
+    for entity in _TABLES:
+        while True:
+            gone = conn.execute(
+                f"DELETE FROM lib2_provider_attempts WHERE rowid IN (SELECT rowid FROM lib2_provider_attempts "
+                f"WHERE entity_type=? AND service=? AND status IN ({marks}) LIMIT ?)",
+                (entity, key, *states, int(batch))).rowcount
+            conn.commit()
+            released += max(0, gone)
+            if gone < batch:
+                break
+    return released
 
 
 def attempt_state(conn, *, entity_type: str, entity_id: int) -> Dict[str, Dict[str, Any]]:

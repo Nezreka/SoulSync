@@ -5,6 +5,7 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import type { CandidateDecision } from '@/features/downloads/decisions';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { searchFailure, type SearchRefusal } from '@/features/match-search/search-problem';
 import { t as i18nT } from '@/i18n';
 
 import type {
@@ -781,10 +782,15 @@ export async function searchLibraryV2MatchService(input: {
   entity_type: 'artist' | 'album' | 'track';
   query: string;
 }): Promise<LibraryV2MatchSearchResult[]> {
-  const payload = await lib2Json<Ok & { results: LibraryV2MatchSearchResult[] }>(
+  const payload = await readJson<SearchRefusal & { results?: LibraryV2MatchSearchResult[] }>(
     apiClient.post('library/search-service', { json: input }),
-    i18nT('library.api.providerSearchFailed', { defaultValue: 'Provider search failed' }),
   );
+  if (!payload.success)
+    throw searchFailure(
+      payload,
+      input.service,
+      i18nT('library.api.providerSearchFailed', { defaultValue: 'Provider search failed' }),
+    );
   return payload.results ?? [];
 }
 

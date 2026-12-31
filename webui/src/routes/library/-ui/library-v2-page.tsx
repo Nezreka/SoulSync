@@ -50,6 +50,7 @@ import {
   useSetAudiobookRoute,
 } from '@/features/audiobook-routes/audiobook-routes.queries';
 import { useLeftOut } from '@/features/left-out/left-out';
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { t as i18nT, useTranslation } from '@/i18n';
 import { thumb } from '@/platform/artwork-thumb';
@@ -2234,7 +2235,7 @@ function ManualMatchModal({
       ) : (
         <div className={styles.matchNoCurrent}>
           {t('library.page.manualMatch.noCurrent', {
-            defaultValue: 'No current {{service}} identity is linked.',
+            defaultValue: 'Not matched on {{service}} yet.',
             service: service.label,
           })}
         </div>
@@ -2269,9 +2270,15 @@ function ManualMatchModal({
       </div>
       {search.isError ? (
         <div className={styles.searchError}>
-          {mutationErrorMessage(
-            search.error,
-            t('library.page.manualMatch.searchFailed', { defaultValue: 'Provider search failed' }),
+          {search.error instanceof SearchProblem ? (
+            <SearchProblemText problem={search.error} />
+          ) : (
+            mutationErrorMessage(
+              search.error,
+              t('library.page.manualMatch.searchFailed', {
+                defaultValue: 'Provider search failed',
+              }),
+            )
           )}
         </div>
       ) : null}

@@ -10,8 +10,9 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.genius_client import GeniusClient, as_record
+from core.lookup_failures import watch_lookup_failures
 from core.library2.ours import Ours, said
-from core.library2.worker_support import MATCHED, NO_STORED_ID, honor_stored_match, match_artist
+from core.library2.worker_support import MATCHED, NO_STORED_ID, honor_stored_match, look_again, match_artist
 from core.settings import config_manager
 from core.worker_utils import interruptible_sleep
 from core.item_clock import ItemClock
@@ -32,6 +33,7 @@ class GeniusWorker:
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
+    _ask_again = False  # after a new token
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -66,7 +68,10 @@ class GeniusWorker:
     def _init_client(self):
         """Initialize or reinitialize the Genius client from config"""
         access_token = config_manager.get('genius.access_token', '')
+        had = getattr(self, 'client', None)
         self.client = GeniusClient(access_token=access_token)
+        self._ask_again = self._ask_again or bool(had is not None and access_token
+                                                  and access_token != had.access_token)
 
     def start(self):
         """Start the background worker"""
@@ -148,6 +153,9 @@ class GeniusWorker:
                         continue
 
                 self.current_item = None
+                if self._ask_again:
+                    self._ask_again = False
+                    look_again(self, 'genius')
                 item = self._get_next_item()
 
                 if not item:
@@ -248,10 +256,12 @@ class GeniusWorker:
 
             logger.debug(f"Processing {item_type} #{item_id}: {item_name}")
 
-            if item_type == 'artist':
-                self._process_artist(item_id, item_name)
-            elif item_type == 'track':
-                self._process_track(item_id, item_name, item.get('artist', ''))
+            # a refused token is no "not found" (provider_attempts)
+            with watch_lookup_failures():
+                if item_type == 'artist':
+                    self._process_artist(item_id, item_name)
+                elif item_type == 'track':
+                    self._process_track(item_id, item_name, item.get('artist', ''))
 
         except Exception as e:
             logger.error(f"Error processing {item['type']} #{item['id']}: {e}")

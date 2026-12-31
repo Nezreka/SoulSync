@@ -614,6 +614,13 @@
           "tooManyClaims": "too many pairing asks are waiting on this server; approve or deny some in Settings first"
         }
       },
+      "match": {
+        "busy": "{{service}} gets too many requests right now. Try again in a minute.",
+        "lastfmPro": "Last.fm only answers API keys with a Pro subscription since 1 December 2026. SoulSync uses free sources instead. Scrobbling still works with your key.",
+        "notSetUp": "{{service}} isn't set up yet, so it couldn't be searched. You can add it in Settings > Connections.",
+        "refused": "{{service}} didn't accept the saved key or login, so it couldn't be searched. Check it in Settings > Connections.",
+        "unreachable": "{{service}} couldn't be reached. Try again in a moment."
+      },
       "metasync": {
         "answeredHttp": "MetaSync answered HTTP {{status}}.",
         "claimNoAnswer": "MetaSync at {{url}} did not answer. The claim may or may not have completed — check the MetaSync dashboard before retrying.",

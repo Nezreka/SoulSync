@@ -1075,6 +1075,7 @@ class SpotifyClient:
 
     def reload_config(self):
         """Reload configuration and re-initialize client"""
+        self._discogs_client = None  # it read its token when it was made (#3186)
         self._invalidate_auth_cache()
         self._setup_client()
     

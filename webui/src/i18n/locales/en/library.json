@@ -1706,7 +1706,7 @@
         "matchFailed": "Manual match failed",
         "matched": "Matched{{note}}",
         "matching": "Matching…",
-        "noCurrent": "No current {{service}} identity is linked.",
+        "noCurrent": "Not matched on {{service}} yet.",
         "noResults": "No results — try a different search.",
         "openAria": "Open this {{entity}} on {{service}}",
         "openOn": "Open on {{service}}",

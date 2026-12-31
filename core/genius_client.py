@@ -5,6 +5,7 @@ import threading
 from typing import Dict, Optional, Any, List
 from functools import wraps
 from core.http_error_status import http_error_status
+from core.lookup_failures import REFUSED, report_lookup_failure
 from utils.logging_config import get_logger
 
 logger = get_logger("genius_client")
@@ -111,6 +112,7 @@ class GeniusClient:
         """Make an authenticated request to the Genius API"""
         if not self.access_token:
             logger.warning("Genius access token not configured")
+            report_lookup_failure(REFUSED)
             return None
 
         headers = {

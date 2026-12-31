@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
 import { t as i18nT, useTranslation } from '@/i18n';
 
 import type {
@@ -53,6 +54,7 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
   const [query, setQuery] = useState(artistName);
   const [results, setResults] = useState<ProviderSearchResult[] | null>(null);
   const [searchState, setSearchState] = useState<'idle' | 'searching' | 'error'>('idle');
+  const [problem, setProblem] = useState<SearchProblem | null>(null);
 
   const refetchConfig = () =>
     queryClient.invalidateQueries({
@@ -100,8 +102,9 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
     try {
       setResults(await searchProviderArtists(provider, trimmed));
       setSearchState('idle');
-    } catch {
+    } catch (error) {
       setResults(null);
+      setProblem(error instanceof SearchProblem ? error : null);
       setSearchState('error');
     }
   };
@@ -238,7 +241,11 @@ export function WatchlistLinkedProviders({ profileId, artistId, payload }: Props
             ) : null}
             {searchState === 'error' ? (
               <div style={{ padding: 12, color: 'var(--danger)', textAlign: 'center' }}>
-                {t('watchlist.linkedProviders.searchError', { defaultValue: 'Search error' })}
+                {problem ? (
+                  <SearchProblemText problem={problem} />
+                ) : (
+                  t('watchlist.linkedProviders.searchError', { defaultValue: 'Search error' })
+                )}
               </div>
             ) : null}
             {searchState === 'idle' && results?.length === 0 ? (

@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { normalizeStatuses, type ReleaseStatus } from '@/components/release-statuses';
+import { searchFailure, type SearchRefusal } from '@/features/match-search/search-problem';
 import { t as i18nT } from '@/i18n';
 
 import type {
@@ -532,18 +533,16 @@ export async function searchProviderArtists(
   service: string,
   query: string,
 ): Promise<ProviderSearchResult[]> {
-  const payload = await readJson<{
-    success?: boolean;
-    error?: string;
-    results?: ProviderSearchResult[];
-  }>(
+  const payload = await readJson<SearchRefusal & { results?: ProviderSearchResult[] }>(
     apiClient.post('library/search-service', {
       json: { service, entity_type: 'artist', query },
     }),
   );
   if (payload.success === false) {
-    throw new Error(
-      payload.error || i18nT('watchlist.api.searchFailed', { defaultValue: 'Search failed' }),
+    throw searchFailure(
+      payload,
+      service,
+      i18nT('watchlist.api.searchFailed', { defaultValue: 'Search failed' }),
     );
   }
   return payload.results ?? [];

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
 import { useTranslation } from '@/i18n';
 
 import type { EnrichmentOutcome, MatchSearchResult } from '../-artist-detail.enrich-match';
@@ -38,6 +39,7 @@ interface Props {
 
 type Results =
   | { kind: 'hint'; text: string }
+  | { kind: 'problem'; problem: SearchProblem }
   | { kind: 'loading' }
   | { kind: 'loaded'; results: MatchSearchResult[] };
 
@@ -89,6 +91,10 @@ export function ManualMatchModal({
             },
       );
     } catch (error) {
+      if (error instanceof SearchProblem) {
+        setResults({ kind: 'problem', problem: error });
+        return;
+      }
       setResults({
         kind: 'hint',
         text: t('artist.manualMatchModal.errorPrefix', {
@@ -236,6 +242,10 @@ export function ManualMatchModal({
         <div className="enhanced-match-results">
           {results.kind === 'hint' ? (
             <div className="enhanced-match-results-hint">{results.text}</div>
+          ) : results.kind === 'problem' ? (
+            <div className="enhanced-match-results-hint">
+              <SearchProblemText problem={results.problem} />
+            </div>
           ) : results.kind === 'loading' ? (
             <div className="enhanced-loading">
               {t('artist.manualMatchModal.searching', { defaultValue: 'Searching...' })}

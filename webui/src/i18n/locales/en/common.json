@@ -316,6 +316,9 @@
     },
     "onDemand": {
       "failed": "That didn't load. Check the connection to your server and try again."
+    },
+    "matchSearch": {
+      "openSettings": "Open its settings"
     }
   }
 }

@@ -283,6 +283,18 @@ def song_on_its_album(db, ours: Any, title: str, fits: Callable[[str], bool]) ->
     return song
 
 
+def look_again(worker: Any, service: str, *, not_found: bool = False) -> None:
+    """a new key was saved: what a missing or refused one left is asked now, not
+    in a month (#3185, ``provider_attempts.ask_again``)"""
+    from core.library2.provider_attempts import ask_again
+    from core.library2.worker_queue import invalidate_pending_cache
+    with closing(worker.db._get_connection()) as conn:
+        released = ask_again(conn, service, not_found=not_found)
+    if released:
+        invalidate_pending_cache()
+        logger.info("[%s] a new key: %d items are looked up again", service, released)
+
+
 def match_artist(worker: Any, service: str, artist_id: Any, name: str, *, read: Callable[[str], Any],
                  search: Callable[[str], Any], client: Any = None, whole: bool = False,
                  answers: Optional[Callable[[str, Any], str]] = None) -> None:
