@@ -145,6 +145,12 @@ describe('what lies under the player', () => {
     const page = file('index.html');
     const rule = /html\.ss-player-boot body > \*[^{]*\{([^}]*)\}/.exec(page)?.[1];
     expect(rule).toContain('content-visibility: hidden');
+    // what comes before the player, or asks over it, still shows
+    const hidden = /html\.ss-player-boot body > \*([^{]*)\{/.exec(page)?.[1];
+    for (const id of ['soulsync-onboarding-root', 'proxy-link-overlay', 'login-overlay'])
+      expect(hidden).toContain(`:not(#${id})`);
+    expect(file('src/features/onboarding/host.tsx')).toContain("'soulsync-onboarding-root'");
+    expect(file('src/shell/proxy-link.ts')).toContain("'proxy-link-overlay'");
     expect(page).toMatch(
       /body\[data-player-open\]::before,\s*html\.ss-player-boot body\[data-player-open\]::after \{ display: none; \}/,
     );

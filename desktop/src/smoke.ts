@@ -15,6 +15,14 @@ interface Parts {
   call(name: string, value?: unknown): unknown;
 }
 
+// words somebody can read in there. innerText alone counts a page that lies
+// under a rule hiding it: this said "drawn" to a logo that never went away
+const readable = (where: string) => `(() => {
+  const seen = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+  return [...document.querySelectorAll('${where} :is(h1, h2, h3, p, button, a)')]
+    .filter((el) => el.checkVisibility(seen)).map((el) => el.innerText.trim()).join(' ').length > 40;
+})()`;
+
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 
 export async function smoke(parts: Parts) {
@@ -51,7 +59,12 @@ export async function smoke(parts: Parts) {
       if (view === 'failed') throw new Error(`${words} ${detail ?? ''}`);
       return parts.window()?.webContents.getURL().startsWith('http://127.0.0.1:');
     }, 420);
-    await until('the page is drawn', () => run('document.body && document.body.innerText.trim().length > 40'), 90);
+    // a new server's first page is its setup, and the player comes after it
+    await until('the setup is there to see', () => run(readable('[data-onboarding-step]')), 90);
+    await wait(1500);
+    await shot('3-setup');
+    await run('window.closeSetupWizard()');
+    await until('the player is there to see', () => run(readable('[data-player-root]')), 90);
     await wait(9000);
     await shot('3-first-page');
     note(`page: ${await run('location.pathname')} "${await run('document.title')}"`);
