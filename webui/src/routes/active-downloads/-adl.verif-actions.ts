@@ -13,6 +13,7 @@ import { t as i18nT } from '@/i18n';
 import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 import { approveQuarantined } from '@/shell/quarantine-approve';
 
+import type { QuarantineApproveResult } from './-adl.api';
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
 import {
@@ -513,12 +514,31 @@ export function quarantineAudit(entry: AdlQuarantineEntry) {
   return openAudit(() => quarantineEntry(entry.id));
 }
 
+/**
+ * One approve. When the page stops waiting the server still goes on, so a
+ * timeout only counts as a failure while the file is still held (#3182).
+ */
+async function approveHeld(
+  id: string,
+  extra?: Record<string, unknown>,
+): Promise<QuarantineApproveResult> {
+  try {
+    return await quarantineApprove(id, extra);
+  } catch (error) {
+    if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
+    const held = await quarantineIds().catch(() => [id]);
+    if (held.includes(id)) throw error;
+    return { success: true };
+  }
+}
+
+/** Settles once the list is loaded again, so the button is busy until its row goes. */
 export async function quarantineApproveEntry(
   entry: AdlQuarantineEntry,
-  onDone: () => void,
+  onDone: () => void | Promise<void>,
 ): Promise<void> {
   try {
-    const data = await approveQuarantined((extra) => quarantineApprove(entry.id, extra));
+    const data = await approveQuarantined((extra) => approveHeld(entry.id, extra));
     if (!data) return;
     if (data.success) {
       const removed = data.removed_siblings?.length ?? 0;
@@ -535,7 +555,7 @@ export async function quarantineApproveEntry(
         }) + extra,
         'success',
       );
-      onDone();
+      await onDone();
     } else
       toast(
         data.error || i18nT('downloads.actions.approveFailed', { defaultValue: 'Approve failed' }),
@@ -555,7 +575,7 @@ export async function quarantineApproveEntry(
 /** The only option for a legacy sidecar with no embedded pipeline context. */
 export async function quarantineRecoverEntry(
   entry: AdlQuarantineEntry,
-  onDone: () => void,
+  onDone: () => void | Promise<void>,
 ): Promise<void> {
   try {
     const data = await quarantineRecover(entry.id);
@@ -566,7 +586,7 @@ export async function quarantineRecoverEntry(
         }),
         'success',
       );
-      onDone();
+      await onDone();
     } else
       toast(
         data.error || i18nT('downloads.actions.recoverFailed', { defaultValue: 'Recover failed' }),
@@ -781,7 +801,7 @@ export async function approveAllQuarantine(
   let kept = 0;
   for (const id of approvable) {
     try {
-      const data = await quarantineApprove(id);
+      const data = await approveHeld(id);
       if (data.success) ok += 1;
       if (data.kept_library_copy) kept += 1;
     } catch {

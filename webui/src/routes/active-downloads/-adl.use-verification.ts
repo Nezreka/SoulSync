@@ -103,6 +103,9 @@ export function useAdlVerification(): AdlVerificationController {
    */
   const loadingRef = useRef(false);
   const loadedRef = useRef(false);
+  /** the load in flight, and whether the list changed again since it was asked */
+  const flightRef = useRef<Promise<void> | null>(null);
+  const againRef = useRef(false);
   const deletedLoadingRef = useRef(false);
   const deletedLoadedRef = useRef(false);
   /**
@@ -129,10 +132,27 @@ export function useAdlVerification(): AdlVerificationController {
   const loadQuarantine = useCallback(async (force = false) => {
     // One in flight at a time, and skip entirely unless forced once loaded —
     // this hits a filesystem scan server-side.
-    if (loadingRef.current || (loadedRef.current && !force)) return;
+    if (loadingRef.current) {
+      // approving two files in a row: the list in flight may still hold the
+      // second one, so it's asked for once more, and both wait for that (#3182)
+      if (force) againRef.current = true;
+      return force ? (flightRef.current ?? undefined) : undefined;
+    }
+    if (loadedRef.current && !force) return;
 
     loadingRef.current = true;
-    const result = await fetchQuarantine({ limit: QUARANTINE_PAGE_SIZE, offset: 0 });
+    const load = async () => {
+      let result: Awaited<ReturnType<typeof fetchQuarantine>>;
+      do {
+        againRef.current = false;
+        result = await fetchQuarantine({ limit: QUARANTINE_PAGE_SIZE, offset: 0 });
+      } while (againRef.current);
+      return result;
+    };
+    const pending = load();
+    flightRef.current = pending.then(() => undefined);
+    const result = await pending;
+    flightRef.current = null;
     loadedRef.current = true;
     loadingRef.current = false;
     if ('entries' in result) {

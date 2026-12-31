@@ -123,10 +123,7 @@ export function ActiveDownloadsPage() {
   });
 
   const refresh = useCallback(() => void downloads.refresh(), [downloads]);
-  const refreshQuarantine = useCallback(
-    () => void verification.loadQuarantine(true),
-    [verification],
-  );
+  const refreshQuarantine = useCallback(() => verification.loadQuarantine(true), [verification]);
   const refreshDeleted = useCallback(() => void verification.loadDeleted(true), [verification]);
   const onKeepDays = useCallback(
     async (days: number) => {
@@ -528,10 +525,10 @@ export function ActiveDownloadsPage() {
       const historyId = verificationHistoryId(dl);
       if (!historyId) return null;
       return {
-        onPlay: () => void unverifiedPlay(dl, historyId),
+        onPlay: () => unverifiedPlay(dl, historyId),
         onCompare: (setBusy) => void unverifiedCompare(historyId, setBusy),
         onAudit: () => void unverifiedAudit(historyId),
-        onApprove: () => void unverifiedApprove(historyId, refresh),
+        onApprove: () => unverifiedApprove(historyId, refresh),
         onDelete: () => void unverifiedDelete(historyId, refresh, dl.file_path),
         // only when we know what was asked for: that's what it searches for
         ...(dl.expected_title
@@ -560,14 +557,14 @@ export function ActiveDownloadsPage() {
 
   const quarantineHandlers = useCallback(
     (entry: AdlQuarantineEntry): ReviewActionHandlers => ({
-      onPlay: () => void quarantinePlayEntry(entry),
+      onPlay: () => quarantinePlayEntry(entry),
       onCompare: (setBusy) => void quarantineCompare(entry, setBusy),
       onAudit: () => void quarantineAudit(entry),
       // Legacy sidecars have no context to re-import from; recovery is it.
       onApprove: () =>
-        void (entry.has_full_context
+        entry.has_full_context
           ? quarantineApproveEntry(entry, refreshQuarantine)
-          : quarantineRecoverEntry(entry, refreshQuarantine)),
+          : quarantineRecoverEntry(entry, refreshQuarantine),
       onDelete: () => void quarantineDeleteEntry(entry, refreshQuarantine),
     }),
     [refreshQuarantine],

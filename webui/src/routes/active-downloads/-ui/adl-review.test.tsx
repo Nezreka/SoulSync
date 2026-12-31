@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from '../-adl.types';
@@ -338,6 +338,40 @@ describe('AdlQuarantineRow', () => {
       'Recover to Staging',
     );
   });
+
+  // #3182: on a small machine this takes seconds, and the button showed nothing
+  it.each([
+    ['Approve', 'Approving…', 'onApprove' as const, {}],
+    ['Recover', 'Recovering…', 'onApprove' as const, { has_full_context: false }],
+    ['Play it', 'Loading…', 'onPlay' as const, { thumb_url: '/cover.jpg' }],
+  ])(
+    '%s is busy until it is done, and a second click does nothing',
+    async (name, busy, on, over) => {
+      let done = () => {};
+      const work = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+      const { container } = render(
+        <AdlQuarantineRow
+          entry={entry(over)}
+          open
+          onToggle={vi.fn()}
+          handlers={{ ...handlers(), [on]: work }}
+        />,
+      );
+      fireEvent.click(screen.getAllByRole('button', { name })[0]!);
+      const buttons = screen.getAllByRole<HTMLButtonElement>('button', { name: busy });
+      expect(buttons.every((button) => button.disabled)).toBe(true);
+      expect(screen.queryByRole('button', { name })).toBeNull();
+      fireEvent.click(buttons[0]!);
+      if (on === 'onPlay') {
+        // the cover's own play button starts the same thing
+        expect(container.querySelector('.dlc-spin')).not.toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+      }
+      expect(work).toHaveBeenCalledTimes(1);
+      await act(async () => done());
+      expect(screen.getAllByRole<HTMLButtonElement>('button', { name })[0]!.disabled).toBe(false);
+    },
+  );
 
   it('leads with Delete when the track is already in the library, and says why', () => {
     const acts = handlers();

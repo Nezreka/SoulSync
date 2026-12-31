@@ -6,7 +6,7 @@
 
 import type { TFunction } from 'i18next';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 
@@ -35,11 +35,11 @@ import {
 } from './dl-parts';
 
 export interface ReviewActionHandlers {
-  onPlay: () => void;
+  onPlay: () => void | Promise<void>;
   onCompare: (setBusy: (busy: boolean) => void) => void;
   onAudit: () => void;
   /** Approve, or Recover for a legacy quarantine sidecar. */
-  onApprove: () => void;
+  onApprove: () => void | Promise<void>;
   onDelete: () => void;
   /** reject it and search for the song that was asked for. unverified rows only. */
   onWrongSong?: () => void;
@@ -97,6 +97,28 @@ function useCompare(handlers: ReviewActionHandlers | null) {
     run: () => {
       if (!handlers || busy) return;
       handlers.onCompare(setBusy);
+    },
+  };
+}
+
+/**
+ * One button's work: busy until it settles, and a click meanwhile does nothing.
+ * On a small machine an approve takes seconds, and a button that shows nothing
+ * gets clicked again (#3182).
+ */
+function useWork(work?: () => void | Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const running = useRef(false);
+  return {
+    busy,
+    run: () => {
+      if (!work || running.current) return;
+      running.current = true;
+      setBusy(true);
+      void Promise.resolve(work()).finally(() => {
+        running.current = false;
+        setBusy(false);
+      });
     },
   };
 }
@@ -214,6 +236,14 @@ export function AdlUnverifiedRow({
 }) {
   const { t } = useTranslation();
   const compare = useCompare(handlers);
+  const play = useWork(handlers?.onPlay);
+  const approve = useWork(handlers?.onApprove);
+  const playLabel = play.busy
+    ? t('downloads.review.loadingFile', { defaultValue: 'Loading…' })
+    : t('downloads.review.playMyCopy', { defaultValue: 'Play my copy' });
+  const approveLabel = approve.busy
+    ? t('downloads.review.approving', { defaultValue: 'Approving…' })
+    : t('downloads.review.approve', { defaultValue: 'Approve' });
   const tag = unverifiedTag(dl, t);
   const quality = formatTag(dl.quality);
   const when = relTime(parseStamp(dl.created_at ?? null), Date.now());
@@ -224,8 +254,9 @@ export function AdlUnverifiedRow({
     ? [
         {
           key: 'play',
-          label: t('downloads.review.playMyCopy', { defaultValue: 'Play my copy' }),
-          onSelect: handlers.onPlay,
+          label: playLabel,
+          disabled: play.busy,
+          onSelect: play.run,
         },
         {
           key: 'compare',
@@ -290,7 +321,8 @@ export function AdlUnverifiedRow({
           <DlLead
             art={dl.artwork}
             avatar={dl.artist_image}
-            onPlay={handlers?.onPlay}
+            busy={play.busy}
+            onPlay={handlers ? play.run : undefined}
             fallback={(dl.title || '?').charAt(0).toUpperCase()}
           />
           {onSelect ? <SelectBox selected={Boolean(selected)} onSelect={onSelect} /> : null}
@@ -323,8 +355,8 @@ export function AdlUnverifiedRow({
           {/* no history id means no endpoint to act on: the row is display-only */}
           {handlers ? (
             <>
-              <DlButton primary onClick={handlers.onApprove}>
-                {t('downloads.review.approve', { defaultValue: 'Approve' })}
+              <DlButton primary disabled={approve.busy} onClick={approve.run}>
+                {approveLabel}
               </DlButton>
               <DlMore items={menu} />
             </>
@@ -349,11 +381,11 @@ export function AdlUnverifiedRow({
           actions={
             handlers ? (
               <>
-                <DlButton primary onClick={handlers.onApprove}>
-                  {t('downloads.review.approve', { defaultValue: 'Approve' })}
+                <DlButton primary disabled={approve.busy} onClick={approve.run}>
+                  {approveLabel}
                 </DlButton>
-                <DlButton icon={DlIcon.play} onClick={handlers.onPlay}>
-                  {t('downloads.review.playMyCopy', { defaultValue: 'Play my copy' })}
+                <DlButton icon={DlIcon.play} disabled={play.busy} onClick={play.run}>
+                  {playLabel}
                 </DlButton>
                 <DlButton disabled={compare.busy} onClick={compare.run}>
                   {compare.busy
@@ -455,6 +487,8 @@ export function AdlQuarantineRow({
 }) {
   const { t } = useTranslation();
   const compare = useCompare(handlers);
+  const play = useWork(handlers.onPlay);
+  const approve = useWork(handlers.onApprove);
   const owned = entry.library_status === 'present';
   const legacy = !entry.has_full_context;
   const fileName =
@@ -475,12 +509,24 @@ export function AdlQuarantineRow({
     : [entry.expected_artist, source, uploader].filter(Boolean).join(' · ');
   const quality = formatTag(entry.quality);
   const when = quarantineTime(entry);
-  const approveLabel = legacy
-    ? t('downloads.review.recover', { defaultValue: 'Recover' })
-    : t('downloads.review.approve', { defaultValue: 'Approve' });
-  const approveAnyway = legacy
-    ? t('downloads.review.recoverAnyway', { defaultValue: 'Recover anyway' })
-    : t('downloads.review.approveAnyway', { defaultValue: 'Approve anyway' });
+  const approving = !approve.busy
+    ? ''
+    : legacy
+      ? t('downloads.review.recovering', { defaultValue: 'Recovering…' })
+      : t('downloads.review.approving', { defaultValue: 'Approving…' });
+  const approveLabel =
+    approving ||
+    (legacy
+      ? t('downloads.review.recover', { defaultValue: 'Recover' })
+      : t('downloads.review.approve', { defaultValue: 'Approve' }));
+  const approveAnyway =
+    approving ||
+    (legacy
+      ? t('downloads.review.recoverAnyway', { defaultValue: 'Recover anyway' })
+      : t('downloads.review.approveAnyway', { defaultValue: 'Approve anyway' }));
+  const playLabel = play.busy
+    ? t('downloads.review.loadingFile', { defaultValue: 'Loading…' })
+    : t('downloads.review.playIt', { defaultValue: 'Play it' });
   const approveTitle = legacy
     ? t('downloads.review.recoverTitle', {
         defaultValue:
@@ -497,15 +543,16 @@ export function AdlQuarantineRow({
       {t('common.action.delete', { defaultValue: 'Delete' })}
     </DlButton>
   ) : (
-    <DlButton primary title={approveTitle} onClick={handlers.onApprove}>
+    <DlButton primary title={approveTitle} disabled={approve.busy} onClick={approve.run}>
       {approveLabel}
     </DlButton>
   );
   const menu = [
     {
       key: 'play',
-      label: t('downloads.review.playIt', { defaultValue: 'Play it' }),
-      onSelect: handlers.onPlay,
+      label: playLabel,
+      disabled: play.busy,
+      onSelect: play.run,
     },
     {
       key: 'compare',
@@ -525,7 +572,8 @@ export function AdlQuarantineRow({
           key: 'approve',
           label: approveAnyway,
           title: approveTitle,
-          onSelect: handlers.onApprove,
+          disabled: approve.busy,
+          onSelect: approve.run,
         }
       : {
           key: 'delete',
@@ -588,7 +636,7 @@ export function AdlQuarantineRow({
       >
         <div className="dlc-lead-wrap">
           {entry.thumb_url && !inGroup ? (
-            <DlLead art={entry.thumb_url} onPlay={handlers.onPlay} />
+            <DlLead art={entry.thumb_url} busy={play.busy} onPlay={play.run} />
           ) : (
             <DlFileBadge
               ext={fileExt(entry.original_filename, entry.filename, entry.source_filename)}
@@ -701,8 +749,8 @@ export function AdlQuarantineRow({
           actions={
             <>
               {primary}
-              <DlButton icon={DlIcon.play} onClick={handlers.onPlay}>
-                {t('downloads.review.playIt', { defaultValue: 'Play it' })}
+              <DlButton icon={DlIcon.play} disabled={play.busy} onClick={play.run}>
+                {playLabel}
               </DlButton>
               <DlButton disabled={compare.busy} onClick={compare.run}>
                 {compare.busy
@@ -714,7 +762,7 @@ export function AdlQuarantineRow({
               </DlButton>
               <span className="dlc-spacer" />
               {owned ? (
-                <DlButton title={approveTitle} onClick={handlers.onApprove}>
+                <DlButton title={approveTitle} disabled={approve.busy} onClick={approve.run}>
                   {approveAnyway}
                 </DlButton>
               ) : (

@@ -380,6 +380,39 @@ describe('single quarantine actions', () => {
     expect(toasts[0].message).toContain('Import page');
   });
 
+  // #3182: "Request timed out" for an approve that went through a second later
+  it.each([
+    [[], 'success'],
+    [['q1', 'q2'], 'error'],
+  ])('a timeout only fails while the file is still held: %j', async (held, type) => {
+    vi.useFakeTimers();
+    try {
+      const never = (request: Request) =>
+        new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(request.signal.reason as Error));
+        });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((request: Request) =>
+          request.url.includes('/approve')
+            ? never(request)
+            : Promise.resolve(HttpResponse.json({ success: true, ids: held })),
+        ),
+      );
+      const onDone = vi.fn();
+      const approve = quarantineApproveEntry(entry({ id: 'q1' }), onDone);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(toasts).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await approve;
+      expect(toasts.map((said) => said.type)).toEqual([type]);
+      expect(onDone).toHaveBeenCalledTimes(type === 'success' ? 1 : 0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('surfaces the server error message when approve returns HTTP 4xx/5xx', async () => {
     server.use(
       http.post('/api/quarantine/:id/approve', () =>

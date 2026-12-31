@@ -270,6 +270,41 @@ def quarantine_group_key(
     return f"nm:{artist}|{track}"
 
 
+# {folder: {entry id: (the sidecar's mtime and size, its group key)}}
+_group_keys: Dict[str, Dict[str, Tuple[Tuple[int, int], Optional[str]]]] = {}
+
+
+def _sidecar_stamp(quarantine_dir: str, entry_id: str) -> Optional[Tuple[int, int]]:
+    """changes when the sidecar does, None without one"""
+    try:
+        st = os.stat(os.path.join(quarantine_dir, f"{entry_id}.json"))
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _all_group_keys(quarantine_dir: str) -> Dict[str, Optional[str]]:
+    """{entry id: group key} of everything held. a sidecar is read once, and
+    again only when it changed: approving one of 500 files read all 500 (#3182)"""
+    kept = _group_keys.get(quarantine_dir, {})
+    fresh: Dict[str, Tuple[Tuple[int, int], Optional[str]]] = {}
+    keys: Dict[str, Optional[str]] = {}
+    for entry_id, name in _entry_names(quarantine_dir).items():
+        stamp = _sidecar_stamp(quarantine_dir, entry_id)
+        hit = kept.get(entry_id)
+        if stamp is not None and hit is not None and hit[0] == stamp:
+            keys[entry_id] = hit[1]
+        else:
+            keys[entry_id] = _build_quarantine_entry(quarantine_dir, name)["group_key"]
+            # nothing is kept of a sidecar that couldn't be read
+            hit = _group_keys.get(quarantine_dir, {}).get(entry_id)
+        if hit is not None:
+            fresh[entry_id] = hit
+    # what left the folder goes from here too
+    _group_keys[quarantine_dir] = fresh
+    return keys
+
+
 def find_quarantine_siblings(quarantine_dir: str, entry_id: str) -> List[str]:
     """Other entry ids that share ``entry_id``'s intended-target group key.
 
@@ -281,19 +316,12 @@ def find_quarantine_siblings(quarantine_dir: str, entry_id: str) -> List[str]:
     """
     if not entry_id:
         return []
-    entries = list_quarantine_entries(quarantine_dir)
-    target_key = None
-    for e in entries:
-        if e.get("id") == entry_id:
-            target_key = e.get("group_key")
-            break
+    keys = _all_group_keys(quarantine_dir)
+    target_key = keys.get(entry_id)
     if target_key is None:
         return []
-    return [
-        e["id"]
-        for e in entries
-        if e.get("id") != entry_id and e.get("group_key") == target_key
-    ]
+    return [other for other in sorted(keys, reverse=True)
+            if other != entry_id and keys[other] == target_key]
 
 
 def count_quarantine_entries(quarantine_dir: str) -> int:
@@ -345,13 +373,23 @@ def quarantine_entries_by_id(quarantine_dir: str, entry_ids: List[str]) -> List[
     return [_build_quarantine_entry(quarantine_dir, names[entry_id]) for entry_id in entry_ids if entry_id in names]
 
 
+def quarantine_entry(quarantine_dir: str, entry_id: str) -> Optional[Dict[str, Any]]:
+    """One entry, or None when it's gone. Reads its own sidecar and no other."""
+    file_path, _ = _resolve_entry_paths(quarantine_dir, entry_id)
+    if not file_path or not os.path.isfile(file_path):
+        return None
+    return _build_quarantine_entry(quarantine_dir, os.path.basename(file_path))
+
+
 def _build_quarantine_entry(quarantine_dir: str, name: str) -> Dict[str, Any]:
     """Build one entry dict for a `.quarantined` file name."""
     full_path = os.path.join(quarantine_dir, name)
     entry_id = _entry_id_from_filename(name)
     sidecar_path = os.path.join(quarantine_dir, f"{entry_id}.json")
     sidecar: Dict[str, Any] = {}
-    if os.path.isfile(sidecar_path):
+    # before the read: a sidecar rewritten meanwhile is read again next time
+    stamp = _sidecar_stamp(quarantine_dir, entry_id)
+    if stamp is not None:
         try:
             with open(sidecar_path, encoding="utf-8") as f:
                 loaded = json.load(f)
@@ -359,6 +397,7 @@ def _build_quarantine_entry(quarantine_dir: str, name: str) -> Dict[str, Any]:
                 sidecar = loaded
         except Exception as exc:
             logger.debug("sidecar read failed for %s: %s", entry_id, exc)
+            stamp = None
 
     try:
         size_bytes = os.path.getsize(full_path)
@@ -375,6 +414,15 @@ def _build_quarantine_entry(quarantine_dir: str, name: str) -> Dict[str, Any]:
     source_username = osr.get("username", "") if isinstance(osr, dict) else ""
     source_filename = osr.get("filename", "") if isinstance(osr, dict) else ""
 
+    group_key = quarantine_group_key(
+        sidecar.get("expected_artist", ""),
+        sidecar.get("expected_track", ""),
+        ctx,
+    )
+    if stamp is not None:
+        # opening the list already knows the keys an approve asks for
+        _group_keys.setdefault(quarantine_dir, {})[entry_id] = (stamp, group_key)
+
     return {
         "id": entry_id,
         "filename": name,
@@ -382,11 +430,7 @@ def _build_quarantine_entry(quarantine_dir: str, name: str) -> Dict[str, Any]:
         "reason": sidecar.get("quarantine_reason", "Unknown reason"),
         "expected_track": sidecar.get("expected_track", ""),
         "expected_artist": sidecar.get("expected_artist", ""),
-        "group_key": quarantine_group_key(
-            sidecar.get("expected_artist", ""),
-            sidecar.get("expected_track", ""),
-            ctx,
-        ),
+        "group_key": group_key,
         "timestamp": sidecar.get("timestamp", ""),
         "size_bytes": size_bytes,
         "has_full_context": isinstance(sidecar.get("context"), dict),

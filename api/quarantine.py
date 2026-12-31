@@ -582,11 +582,8 @@ def stream_quarantine_item(entry_id):
 
 
 def _get_quarantine_entry(entry_id):
-    from core.imports.quarantine import list_quarantine_entries
-    for entry in list_quarantine_entries(_get_quarantine_dir()):
-        if entry.get('id') == entry_id:
-            return entry
-    return None
+    from core.imports.quarantine import quarantine_entry
+    return quarantine_entry(_get_quarantine_dir(), entry_id)
 
 
 @bp.route('/api/quarantine/<entry_id>/play', methods=['POST'])

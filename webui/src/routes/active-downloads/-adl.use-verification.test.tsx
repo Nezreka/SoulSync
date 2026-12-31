@@ -22,11 +22,15 @@ function stubConfig(config: Record<string, unknown>) {
 
 /** Stub the quarantine list and count how many times it is actually hit. */
 function stubQuarantine(entries: AdlQuarantineEntry[] = [], delayMs = 0) {
-  const state = { calls: 0 };
+  const state = { calls: 0, most: 0 };
+  let now = 0;
   server.use(
     http.get('/api/quarantine/list', async () => {
       state.calls += 1;
+      now += 1;
+      state.most = Math.max(state.most, now);
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      now -= 1;
       return HttpResponse.json({ success: true, entries });
     }),
   );
@@ -163,7 +167,9 @@ describe('loading the quarantine', () => {
     expect(quar.calls).toBe(2);
   });
 
-  it('allows only one request in flight', async () => {
+  // forced while one is in flight: that one may be from before the change, so
+  // the list is read once more after it, never twice at a time (#3182)
+  it('allows only one request in flight, and one more for what changed meanwhile', async () => {
     const quar = stubQuarantine([entry()], 30);
     const { result } = renderHook(() => useAdlVerification());
     await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
@@ -175,7 +181,8 @@ describe('loading the quarantine', () => {
         result.current.loadQuarantine(true),
       ]);
     });
-    expect(quar.calls).toBe(1);
+    expect(quar.calls).toBe(2);
+    expect(quar.most).toBe(1);
   });
 
   it('marks itself loaded even when the list comes back empty', async () => {

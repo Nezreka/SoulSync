@@ -184,7 +184,7 @@
 - **"not downloaded" goes away when the song arrives (#3155).** a playlist kept saying it until the next sync.
 - **lyric timing is saved beside its own song (#3154, thanks @alex00010).** for "01. Song.flac" it went to "01.lrc", so nothing found it, and a second song with a 01 wrote over it.
 - **hearting an album you don't have** puts its songs on the wishlist as soon as its track list is in, not an hour later.
-- **"delete all in your library"** in quarantine opens its dialog right away and counts in it, instead of a minute of nothing (#3104). the covers line up, and the attempts hang under their song (#3105). thanks @lozog.
+- **quarantine, thanks @lozog.** playing or approving one file doesn't read all of them anymore: with 500 held a small machine took 10 seconds, and the page called it failed (#3182). "delete all in your library" opens its dialog right away and counts in it (#3104), the covers line up, and attempts hang under their song (#3105).
 - **a slash in a podcast's or audiobook's title** no longer makes folders, thanks @DaniilPak (#3004), and audiobook folders can carry the language with `$lang` and `$language` (#3098).
 - **a lossless copy that only has less silence at the end** isn't too short (#3028), a flac with a damaged last frame isn't downloaded over and over (#3029), and approving a song you have by now asks which copy stays (#3040).
 - **guests, brackets and two artists in one name.** (feat. x) and [feat. x] are left out of a search, a guest isn't added twice, and a name with a bracket in it isn't cut in half, thanks @dchaudhari7177 (#3033, #3038, #3041, #3042).
@@ -192,10 +192,10 @@
 - **an album's id is never its artist's (#3172).** an album added from a musicbrainz search gave its id to the artist, and "make it perfect" wrote that over the right one. ids stored that way come off at the next start, and a file that names another artist keeps its own. thanks @Aroy-Art.
 - **artist pictures** come from the source you put first (#3027), and one that couldn't be read is asked for again (#3062).
 - **an album a scan found has its year (#3099)**, thanks @ds1s1s1 (#3100).
-- **an album you cancel stays cancelled.** it started again song by song when its torrent was still coming down.
+- **an album you cancel stays cancelled.** it started again while its torrent was coming down.
 - **"a • b" is two artists (#3038, thanks @the-hang-man).** navidrome writes them that way, and it became one artist, in the files too. split artists offers the ones you have. "use file tags" no longer counts as an edit by hand, so keep best works on those albums, and a download is never linked to a file known as another song.
 - **"not this one" on a playlist counts everywhere.** the wishlist and download missing took the refused song again, so the right one never came. and a song you own under another name isn't fetched twice.
-- **a file acoustid couldn't be asked about** shows in review as unverified when you don't insist on acoustid. it came in without a word (#3090).
+- **a file acoustid couldn't be asked about** shows in review as unverified when you don't insist on acoustid (#3090).
 - **update discography by a member** no longer hides new releases. they were marked as known and never downloaded. and "also download existing releases" works for a member too (#3082).
 - **a deluxe download** doesn't turn the next plain copy of that album into a "(deluxe edition)" (#3076, thanks @Randomname653).
 - "double-edged" stays one word when a file's name is read (#3083, thanks @alex00010), an audiobook with a long russian or korean title gets its folder on linux, and a playlist request says how many songs arrived, not 0.

@@ -364,18 +364,28 @@ export function verificationCleanOrphans(): Promise<CleanOrphansResult> {
 
 // ── Quarantine (never imported) ───────────────────────────────────────────
 
+// a small machine with hundreds of files held needs more than ky's 10s: the
+// page called an approve failed that went through a second later (#3182)
+const HELD_FILE_TIMEOUT_MS = 60_000;
+
 export function quarantinePlay(id: string): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post(`quarantine/${encodeURIComponent(id)}/play`));
+  return readJson<AdlResult>(
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/play`, { timeout: HELD_FILE_TIMEOUT_MS }),
+  );
 }
 
 export function quarantineCompareStream(id: string): Promise<CompareStreamResult> {
   return readJson<CompareStreamResult>(
-    apiClient.post(`quarantine/${encodeURIComponent(id)}/compare-stream`),
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/compare-stream`, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
   );
 }
 
 export function quarantineEntry(id: string): Promise<EntryResult> {
-  return readJson<EntryResult>(apiClient.get(`quarantine/${encodeURIComponent(id)}/entry`));
+  return readJson<EntryResult>(
+    apiClient.get(`quarantine/${encodeURIComponent(id)}/entry`, { timeout: HELD_FILE_TIMEOUT_MS }),
+  );
 }
 
 export interface QuarantineApproveResult extends AdlResult, ApproveAnswer {
@@ -403,13 +413,18 @@ export function quarantineApprove(
   return readJson<QuarantineApproveResult>(
     apiClient.post(`quarantine/${encodeURIComponent(id)}/approve`, {
       json: { remove_siblings: true, ...extra },
+      timeout: HELD_FILE_TIMEOUT_MS,
     }),
   );
 }
 
 /** For legacy sidecars with no embedded context — the only option they have. */
 export function quarantineRecover(id: string): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post(`quarantine/${encodeURIComponent(id)}/recover`));
+  return readJson<AdlResult>(
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/recover`, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
+  );
 }
 
 /**
@@ -423,7 +438,9 @@ export function quarantineDelete(
 ): Promise<QuarantineDeleteResult> {
   const path = `quarantine/${encodeURIComponent(id)}`;
   return readJson<QuarantineDeleteResult>(
-    apiClient.delete(options.siblings ? `${path}?siblings=1` : path),
+    apiClient.delete(options.siblings ? `${path}?siblings=1` : path, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
   );
 }
 
@@ -465,7 +482,7 @@ export async function quarantineIdsInLibrary(ids: string[]): Promise<string[]> {
 }
 
 export function quarantineClear(): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post('quarantine/clear'));
+  return readJson<AdlResult>(apiClient.post('quarantine/clear', { timeout: 300000 }));
 }
 
 // ── The Clients tab (external download clients) ───────────────────────────
