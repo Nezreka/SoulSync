@@ -636,7 +636,7 @@ function createVideoServer() {
     const moviesMore = otherMovies(l)
       .map((x) => x.title)
       .filter((t) => l.moviesMore.includes(t));
-    // the main TV pick is always scanned; it keeps an Anime mark it had
+    // the main TV pick is always scanned; its Anime switch is on its own row
     const anime = [
       ...shown.filter((t) => l.anime.includes(t)),
       ...(l.show && l.anime.includes(l.show) ? [l.show] : []),

@@ -12686,6 +12686,26 @@
       "asked": "",
       "showsEndpoint": "/api/video/libraries"
     },
+    "input[data-video-lib-tv-anime=\"TV\"]": {
+      "sel": "input[data-video-lib-tv-anime=\"TV\"]",
+      "kind": "checkbox",
+      "only": "video",
+      "sides": ["video"],
+      "scenario": "video",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/libraries",
+            "body": "{\"movies\":\"Movies\",\"movies_more\":[],\"tv\":\"TV\",\"tv_more\":[\"Kids TV\"],\"anime\":[]}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/video/libraries"
+    },
     "input[data-video-lib-tv-scan=\"Anime\"]": {
       "sel": "input[data-video-lib-tv-scan=\"Anime\"]",
       "kind": "checkbox",
@@ -19300,6 +19320,13 @@
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
+    },
+    "#stg-video-server-card \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-video-server-card",
+      "count": 1,
+      "sides": ["video"],
+      "scenario": "video"
     },
     "#service-tile-grid \"TMDB: Key saved. Settings\"": {
       "label": "TMDB: Key saved. Settings",
