@@ -23,4 +23,4 @@ It was to be 3.7.6.
 
 **Fixes.** #3004 to #3191. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
 
-With app 1.0.32, Roku 0.3.30, MetaSync 0.4.0 and Processync 0.3.2. Full notes on GitHub.
+With app 1.0.33, Roku 0.3.31, MetaSync 0.5.0 and Processync 0.3.2. Full notes on GitHub.
