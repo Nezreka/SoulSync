@@ -2821,9 +2821,18 @@ def _search_for_retry(query, max_seconds=55):
         stop_search(sid)
 
 
+def _retry_profile(db, dl):
+    """the profile the original grab was judged with (P2), anime's sizes in it
+    for an anime show, so a retry never takes what the search refused"""
+    from core.video.quality_profile import profile_by_id, title_kind, with_anime_sizes
+    profile = profile_by_id(db, dl.get("quality_profile_id"), kind=dl.get("kind"))
+    if title_kind(dl.get("kind")) != "show":
+        return profile
+    return with_anime_sizes(db, profile, lambda: db.routing_series_type(tmdb_id=_wishlist_ids(db, dl)[1]))
+
+
 def _requery_worker(dl_id) -> None:
     from core.video.custom_formats import load_formats
-    from core.video.quality_profile import profile_by_id
     from core.video.release_parse import parse_release
     from core.video.release_rank import judge, sort_ranked
     from core.video.retry import exhausted_reason, merge_candidates, plan_retry
@@ -2833,7 +2842,7 @@ def _requery_worker(dl_id) -> None:
             return
         first = db.get_video_download(dl_id) or {}
         # requery under the profile the ORIGINAL grab was judged with (P2)
-        profile = profile_by_id(db, first.get("quality_profile_id"), kind=first.get("kind"))
+        profile = _retry_profile(db, first)
         # What the retries actually SAW, so giving up can say why instead of the
         # one generic sentence every exhausted download used to record.
         seen = {"searches": 0, "hits": 0, "accepted": 0, "refusals": []}
