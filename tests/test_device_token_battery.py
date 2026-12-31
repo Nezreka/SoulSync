@@ -42,6 +42,15 @@ OPTED_IN = {
     "social.blend": A.PLAYBACK,
     "social.profile_save": A.PLAYBACK,
     "social.profile_rotate_code": A.PLAYBACK,
+    # messages with friends: the picked profile's own, whoever's phone it is
+    "social_messages.conversations": A.PLAYBACK,
+    "social_messages.unread": A.PLAYBACK,
+    "social_messages.conversation": A.PLAYBACK,
+    "social_messages.send": A.PLAYBACK,
+    "social_messages.again": A.PLAYBACK,
+    "social_messages.read": A.PLAYBACK,
+    "social_messages.clear": A.PLAYBACK,
+    "social_messages.settings": A.PLAYBACK,
     # public playlists: looking, and keeping one here. publishing is the web's
     "playlist_catalog.search": A.PLAYBACK,
     "playlist_catalog.entry_songs": A.PLAYBACK,

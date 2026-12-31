@@ -1,11 +1,14 @@
 /** shared bits of the Social pages: a person's circle, the match badge, Now Playing */
 
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState, type CSSProperties } from 'react';
 
 import type { FriendCard, PublicCard, SocialPresence } from './-social.types';
 
+import { MessageIcon } from '../-ui/icons';
 import { PlayerLink } from '../-ui/kit';
 import { dressOf, LOOKS, templateOf } from './-looks';
+import { unreadQuery } from './-messages.api';
 import s from './-social.module.css';
 
 /** presence counts only while it is fresh: the SIN row lives for 5 minutes.
@@ -84,8 +87,40 @@ export function PresenceLine({ presence }: { presence: SocialPresence | null | u
   );
 }
 
+/** both of you have messages on */
+export function useCanWrite(friend: Pick<FriendCard, 'enc_public_key'> | undefined): boolean {
+  const key = !!friend?.enc_public_key;
+  return !!useQuery({ ...unreadQuery(), enabled: key }).data?.on && key;
+}
+
 /** a friend's card, with a strip of the page it opens */
-export function FriendCardView({ friend }: { friend: FriendCard }) {
+export function FriendCardView({
+  friend,
+  write,
+}: {
+  friend: FriendCard;
+  /** a friend on another server, not you or somebody in this house */
+  write?: boolean;
+}) {
+  const card = <CardLink friend={friend} />;
+  if (!useCanWrite(write ? friend : undefined)) return card;
+  return (
+    <div className={s.cardBox}>
+      {card}
+      <PlayerLink
+        href={`/player/social/messages/${encodeURIComponent(friend.handle)}`}
+        className={s.write}
+        aria-label={`Message ${friend.display_name}`}
+        title="Message"
+        data-nav
+      >
+        <MessageIcon />
+      </PlayerLink>
+    </div>
+  );
+}
+
+function CardLink({ friend }: { friend: FriendCard }) {
   const look = LOOKS[templateOf(friend.template_id)];
   return (
     <PlayerLink

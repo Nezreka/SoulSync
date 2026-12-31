@@ -8,6 +8,13 @@
   gap: calc(var(--u) * 2.2);
 }
 
+/* a phone shows the conversation and nothing over it */
+@media (max-width: 900px) {
+  .above {
+    display: none;
+  }
+}
+
 /* who you have, and beside it (or below, on a small screen) finding more */
 .sides {
   display: flex;
@@ -65,6 +72,35 @@ a.card:hover {
   position: relative;
   padding-top: calc(var(--u) * 4.2);
   overflow: hidden;
+}
+
+/* the card is one link and writing to them another, so they're side by side */
+.cardBox {
+  position: relative;
+  display: grid;
+}
+
+.write {
+  position: absolute;
+  top: calc(var(--u) * 0.6);
+  right: calc(var(--u) * 0.6);
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 2.3);
+  height: calc(var(--u) * 2.3);
+  border-radius: var(--radius-circle);
+  background: rgba(var(--black-rgb), 0.55);
+  color: var(--white-a90);
+}
+
+.write svg {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+}
+
+.write:hover {
+  background: var(--accent);
+  color: var(--pl-bg);
 }
 
 /* their own banner, melting into the card. the name stays below it */

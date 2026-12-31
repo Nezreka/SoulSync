@@ -5498,6 +5498,10 @@ a.crewRow:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.tabBadge {
+  margin-left: calc(var(--u) * 0.45);
+}
+
 .side[data-collapsed='true'] .navBadge {
   position: absolute;
   top: calc(var(--u) * 0.3);

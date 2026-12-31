@@ -911,6 +911,16 @@ Open **Friends** in the player, or **Social** in the manager's sidebar: it's on 
 
 **A friend's page** shows what they're playing now (**Play it too** starts it here), how close your tastes are with every artist you both play, and their top artists, songs and albums of the last 30 days or 6 months. Songs you have play from your library. Below are the artists they play that you don't have, and their playlists to follow. **Make a blend** makes a playlist from both of you, with the songs you have already in place. Press it again later and the same playlist is made new.
 
+**Messages.** Write to a friend from the bubble on their card, **Message** on their page, or **Messages** beside your friends. What you write is sealed on your server and opened on theirs. MetaSync only carries it, it can't read it, and it forgets it once it arrived.
+
+- Under your last message it says **Sent**, **Delivered** or **Read**. If you'd rather not say when you've read something, switch that off with the cog above the list.
+- A message that couldn't go says why and has **Try again**. One that nobody picked up in 30 days says that too.
+- **The three dots** in a conversation show a safety code. Your friend sees the same digits; compare them once if you want to be sure nobody is in between. If they make a new key, the conversation says so.
+- **Clear my copy** deletes a conversation here. Your friend keeps theirs.
+- Text only, up to 4,000 characters, between two friends. When you stop being friends you can still read what's there, but not write.
+
+If you made your profile before messages existed, they're off until you press **Turn on messages**. Both servers need a MetaSync that has them. The phone and TV app has messages too, under Social, from version 1.0.31.
+
 **Leaving.** Switched off, your page is emptied and nobody finds you; friends keep your name. **Delete profile** takes it off MetaSync with all friendships. When MetaSync can't be reached at that moment, SoulSync keeps trying once a day.
 
 An admin can take **Friends on other servers** from a profile in **Settings > People**. Children's profiles start without it.

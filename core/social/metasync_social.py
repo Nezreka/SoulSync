@@ -50,6 +50,9 @@ ERROR_WORDS = {
     "shared_key_cannot_publish": "this server's MetaSync key can only read. An admin needs one of its own",
     "no_pool_configured": "MetaSync isn't connected to anybody yet",
     "owner_key_unreadable": "this profile's key can't be read on this server",
+    "not_friends": "You are no longer friends.",
+    "queue_full": "They haven't picked up your last messages yet. Try again when they've been online",
+    "timestamp_out_of_window": "this server's clock is wrong, so MetaSync won't take it",
 }
 
 # publish refusals that mean "your portal key no longer owns this
@@ -173,6 +176,10 @@ def ensure_local_profile(player_db, config: Any, profile_id: int) -> Dict[str, A
         enc, pub = generate_owner_keypair(config)
         row = player_db.create_social_profile(profile_id, profile_key=generate_profile_key(),
                                               owner_private_key_enc=enc, owner_public_key=pub)
+        # a new profile can be written to from the start. one from before messages
+        # is asked first (messages.turn)
+        from core.social import messages
+        row = messages.make_ready(player_db, config, row)
     else:
         fixes: Dict[str, Any] = {}
         if not row.get("profile_key"):
@@ -188,14 +195,14 @@ def ensure_local_profile(player_db, config: Any, profile_id: int) -> Dict[str, A
 
 def local_view(row: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """the row as the API hands it out: everything but the encrypted
-    private key AND the profile_key (the bearer token that names this
+    private keys AND the profile_key (the bearer token that names this
     profile to the node — handing it to the browser would let any
     script act as the profile; the friend_code stays, it's the public
     share-by-design identifier), plus the sync state said plainly"""
     if row is None:
         return None
     out = {k: v for k, v in row.items()
-           if k not in ("owner_private_key_enc", "profile_key")}
+           if k not in ("owner_private_key_enc", "profile_key", "enc_private_key_enc", "enc_key_history", "enc_key_out")}
     out["synced"] = bool(row.get("sin_profile_id") and row.get("last_synced_at")
                          and not row.get("last_error"))
     return out
@@ -240,22 +247,34 @@ def build_payload(player_db, music_db, config: Any, row: Dict[str, Any],
                                 if row.get("show_playlists") else []),
         **looks.to_send(row),
     }
+    # the key friends seal their messages to. nothing is said by a profile that
+    # never had one, null takes it back
+    if row.get("enc_public_key"):
+        payload[_KEY] = row["enc_public_key"] if row.get("messages_on") else None
     return payload
 
 
 _LOOK = ("template_id", "accent")
+_KEY = "enc_public_key"
 
 
-def _knows_no_looks(answer: Dict[str, Any]) -> bool:
-    """a metasync from before the page templates turns the whole profile down
-    over the two fields it doesn't know, and one from before the newest
-    template over a name"""
-    return (answer.get("error") == "invalid_social_profile"
-            and bool(re.search(r"unknown field: (template_id|accent)|\b(template_id|accent) must be one of", str(answer))))
+def _too_new(payload: Dict[str, Any], answer: Dict[str, Any]) -> Tuple[str, ...]:
+    """what of this profile metasync is too old for. it turns the whole profile
+    down over one field it doesn't know, and over a template newer than itself"""
+    if answer.get("error") != "invalid_social_profile":
+        return ()
+    said = str(answer)
+    out: Tuple[str, ...] = ()
+    if re.search(r"unknown field: (template_id|accent)|\b(template_id|accent) must be one of", said):
+        out += _LOOK
+    if re.search(r"unknown field: " + _KEY, said):
+        out += (_KEY,)
+    return tuple(k for k in out if k in payload)
 
 
-def _persist_sync(player_db, profile_id: int, answer: Dict[str, Any]) -> Dict[str, Any]:
-    fixes: Dict[str, Any] = {"last_synced_at": time.time(), "last_error": None, "hidden_at": None}
+def _persist_sync(player_db, profile_id: int, answer: Dict[str, Any], key_out: Optional[str]) -> Dict[str, Any]:
+    fixes: Dict[str, Any] = {"last_synced_at": time.time(), "last_error": None, "hidden_at": None,
+                             "enc_key_out": key_out}
     sin_id = answer.get("id") or answer.get("profile_id")
     if sin_id:
         fixes["sin_profile_id"] = str(sin_id)
@@ -280,15 +299,18 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
         if signature:
             payload["owner_proof"] = {"timestamp": timestamp, "signature": signature}
     ok, answer, reclaimed = _publish(player_db, config, row, payload)
-    plain = not ok and _knows_no_looks(answer)
-    if plain:       # everything but the look, which goes out again every day
+    waits: Tuple[str, ...] = ()
+    while not ok and (over := _too_new(payload, answer)):       # everything but that, which goes out again every day
+        waits += over
         row = player_db.get_social_profile(profile_id) or row
-        ok, answer, reclaimed = _publish(player_db, config, row, {
-            **{k: v for k, v in payload.items() if k not in _LOOK}, "profile_key": row["profile_key"]})
+        payload = {**{k: v for k, v in payload.items() if k not in over}, "profile_key": row["profile_key"]}
+        ok, answer, back = _publish(player_db, config, row, payload)
+        reclaimed = reclaimed or back
     if ok:
-        saved = _persist_sync(player_db, profile_id, answer)
+        saved = _persist_sync(player_db, profile_id, answer, payload.get(_KEY))
         return {"ok": True, "profile": local_view(saved), **({"reclaimed": True} if reclaimed else {}),
-                **({"look_waits": True} if plain else {})}
+                **({"look_waits": True} if waits and waits != (_KEY,) else {}),
+                **({"messages_wait": True} if _KEY in waits else {})}
     logger.warning("metasync didn't take profile %s: %s", profile_id, _words(answer))
     player_db.update_social_profile(profile_id, last_error=_words(answer))
     return _fail(answer)
@@ -324,11 +346,15 @@ def hide_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
         return {"ok": True}
     quiet = {**row, "visibility": "friends_only", "show_now_playing": False,
              "show_top_plays": False, "show_playlists": False, "bio": "", "avatar_data_url": "",
-             "template_id": None, "accent": None}
+             "template_id": None, "accent": None, "messages_on": False}
     payload = build_payload(player_db, None, config, quiet)
     ok, answer, _ = _publish(player_db, config, row, payload)
+    if not ok and _KEY in _too_new(payload, answer):
+        payload.pop(_KEY)
+        row = player_db.get_social_profile(profile_id) or row
+        ok, answer, _ = _publish(player_db, config, row, {**payload, "profile_key": row["profile_key"]})
     if ok or _is_gone(answer):
-        player_db.update_social_profile(profile_id, hidden_at=time.time(), last_error=None)
+        player_db.update_social_profile(profile_id, hidden_at=time.time(), last_error=None, enc_key_out=None)
         return {"ok": True}
     player_db.update_social_profile(profile_id, last_error=_words(answer))
     return _fail(answer)
@@ -439,7 +465,7 @@ def delete_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
     if row is None:
         return {"ok": True}
     if not row.get("sin_profile_id"):
-        player_db.delete_social_profile(profile_id)
+        _delete_here(player_db, profile_id)
         return {"ok": True}
     if not CAT.configured(config):
         return {"ok": False,
@@ -448,9 +474,16 @@ def delete_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
                          "so the published one isn't orphaned"}
     gone, answer = _delete_there(player_db, config, row)
     if gone:
-        player_db.delete_social_profile(profile_id)
+        _delete_here(player_db, profile_id)
         return {"ok": True}
     return _fail(answer)
+
+
+def _delete_here(player_db, profile_id: int) -> None:
+    from core.social.message_store import Store
+
+    Store(player_db).forget(profile_id)
+    player_db.delete_social_profile(profile_id)
 
 
 def search(config: Any, q: str, limit: int = 20, offset: int = 0) -> Dict[str, Any]:
@@ -483,6 +516,9 @@ def friends(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
     accepted = answer.get("friends")
     if isinstance(accepted, list) and len(accepted) != int(row.get("accepted_friend_count") or 0):
         player_db.update_social_profile(profile_id, accepted_friend_count=len(accepted))
+    if isinstance(accepted, list) and row.get("enc_public_key"):
+        from core.social.message_store import Store
+        Store(player_db).note_friends(profile_id, [f for f in accepted if isinstance(f, dict)])
     return answer
 
 

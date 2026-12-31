@@ -135,3 +135,15 @@
 .none {
   margin: calc(var(--u) * 0.8) 0 0;
 }
+
+/* only there to be left out: a phone shows the conversation and nothing over it */
+.always,
+.above {
+  display: contents;
+}
+
+@media (max-width: 900px) {
+  .above {
+    display: none;
+  }
+}

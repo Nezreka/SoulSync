@@ -106,7 +106,7 @@ export function FriendsTab({
         {data.friends.length ? (
           <section className={s.grid}>
             {data.friends.map((f) => (
-              <FriendCardView key={f.profile_id} friend={f} />
+              <FriendCardView key={f.profile_id} friend={f} write />
             ))}
           </section>
         ) : !data.configured ? (
