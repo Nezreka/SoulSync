@@ -10,7 +10,7 @@ bring everything again:
 
 runs on the system it packs for, from a checkout with a built web ui:
 
-    python desktop/scripts/build-server.py --version 3.7.6 --out desktop/build [--native native/wheels]
+    python desktop/scripts/build-server.py --version 3.8.0 --out desktop/build [--native native/wheels]
 
 everything from outside is a fixed file with its checksum. for a newer one
 change FILES, both the address and the sum. the libraries come in the versions

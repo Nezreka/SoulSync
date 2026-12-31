@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Version tag (e.g. 3.7.6)'
+        description: 'Version tag (e.g. 3.8.0)'
         required: true
-        default: '3.7.6'
+        default: '3.8.0'
 
 jobs:
   build-and-push:

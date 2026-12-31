@@ -1,6 +1,8 @@
-# soulsync 3.7.6: `dev` → `main`
+# soulsync 3.8.0: `dev` → `main`
 
-**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix anymore. and every side, music too, can be turned off for the whole server. and it's faster and lighter everywhere, with the numbers below. #3004 to #3179, with android app 1.0.31, roku 0.3.30, metasync 0.4.0 and processync 0.3.2 further down.
+this one was going to be 3.7.6, and many answers on issues still say so.
+
+**47 skins for now playing, a jukebox and guests in your listening party, playlists you can share by link, films that start in your language, anime as a library of its own, songs that go over into each other on the beat, and a history of every change to your library's metadata, with a way back.** songs you don't own play from your own qobuz, tidal or deezer login. a source can't turn a song into its remix. every side, music too, can be turned off. and it's faster and lighter everywhere, with the numbers below. #3004 to #3182.
 
 ## before you update
 

@@ -62,7 +62,7 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.7.6',
+    version: '3.8.0',
     month: 'December 2026',
     headline:
       'Skins for Now Playing, a jukebox, films in your language, anime as its own library and a way back for every metadata change',

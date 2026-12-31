@@ -1,4 +1,5 @@
-**SoulSync 3.7.6 is out** :musical_note:
+**SoulSync 3.8.0 is out** :musical_note:
+It was going to be 3.7.6.
 
 **Skins.** 47 looks for Now Playing on the web, 15 of them a whole player, from a 1995 desktop to a stack of hi-fi. Make one and share it on your server.
 
@@ -16,10 +17,10 @@
 
 **Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins add news, lights and more (#3138).
 
-**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 seconds, and the manager rests under the player.
+**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 s, and the manager rests under the player.
 
-**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you gave one to somebody, make new keys.
+**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you shared one, make new keys.
 
-**Fixes.** #3004 to #3178. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy and @iAmR4j35h for PRs, and everyone who reported.
+**Fixes.** #3004 to #3182. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy and @iAmR4j35h for PRs, and everyone who reported.
 
 With app 1.0.31, Roku 0.3.30, MetaSync 0.4.0 and Processync 0.3.2. Full notes on GitHub.
