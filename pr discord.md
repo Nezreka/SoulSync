@@ -22,4 +22,4 @@
 
 **Fixes.** #3004 to #3178. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy and @iAmR4j35h for PRs, and everyone who reported.
 
-With app 1.0.30, Roku 0.3.29, MetaSync 0.4.0 and Processync 0.3.2. Full notes on GitHub.
+With app 1.0.31, Roku 0.3.29, MetaSync 0.4.0 and Processync 0.3.2. Full notes on GitHub.

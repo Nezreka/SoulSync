@@ -169,7 +169,7 @@ export const RELEASES: Release[] = [
       'Less memory: a recap search takes half, the guide keeps eight days a channel, Discover is held to 32 MB, and lists that grew until a restart are let go, thanks to @Randomname653 (#3072, #3076 to #3080, #3094).',
       'Quieter background work: backups run in the background with their progress, and backups, scans and Discover make room for whoever is playing something (#3091, #3094, #3102).',
       'The manager rests while the player is open: its animations, its clocks and the messages about workers and tools nobody can see stop, and its numbers are right again as soon as you are back.',
-      'The Android app 1.0.30: Social, a new Hear page that works on the lock screen too, a new phone player with skins that move, Sonos and DLNA speakers, your whole library in Android Auto, and a PC in up to 4K with HDR on the TV.',
+      'The Android app 1.0.31: Social with messages and your own page, a new Hear page that works on the lock screen too, a new phone player with skins that move, Sonos and DLNA speakers, your whole library in Android Auto, and a PC in up to 4K with HDR on the TV.',
       'The Roku channel 0.3.29: Social, home in 4 seconds, films in your language, HEVC films as they are, volume up to 150 %, 32 skins, and new pages for books and podcasts.',
       'Processync 0.3.2 keeps the computer awake while there is work, and gives films, music and fingerprints a fair turn each.',
       'All of Settings and more pages in Russian, thanks to @fenihx (#3008, #3013, #3070, #3081, #3088, #3092, #3095, #3135, #3153, #3160, #3163, #3168, #3169, #3171), and big libraries keep moving, thanks to @rogerr90 and @DCFrost (#3009, #3011, #3012, #3014).',
