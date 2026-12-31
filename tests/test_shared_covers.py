@@ -355,6 +355,7 @@ def test_publishing_is_seen_at_once(shelf, member, catalog, monkeypatch):
     _as(member).get("/api/playlist-catalog/search")
     monkeypatch.setattr(CAT, "set_published", lambda *a, **k: {"published": True, "last_error": None, "user_tags": []})
     _share_playlist(shelf["mine"])
+    monkeypatch.setattr("api.playlist_catalog.rules.accepted", lambda db, pid: True)
     assert _as(1).post("/api/playlist-catalog/publish",
                        json={"playlist_id": shelf["mine"], "published": True}).status_code == 200
     _as(member).get("/api/playlist-catalog/search")

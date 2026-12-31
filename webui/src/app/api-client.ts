@@ -98,9 +98,13 @@ function getHttpErrorMessage(data: unknown, fallback: string): string {
   return fallback;
 }
 
+/** somebody was asked and said no. nothing went wrong, and the words are for them */
+export class SaidNo extends Error {}
+
 /** the words a refused request carries (ky reads the body into error.data
  * before our code sees it, so the response can't be read a second time) */
 export async function refusalText(e: unknown, fallback: string): Promise<string> {
+  if (e instanceof SaidNo) return e.message;
   if (e instanceof HTTPError) {
     let data: unknown = e.data;
     if (data === undefined) {

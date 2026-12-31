@@ -34,7 +34,7 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_
                         "player_ratings", "player_reviews", "player_review_helpful",
                         "player_rate_prompts", "player_watchlist_links", "player_watchlist_sync_state",
                         "player_discord", "player_explore", "social_profiles_local",
-                        "social_messages_local", "social_message_peers")
+                        "social_messages_local", "social_message_peers", "social_rules_accepted")
 
 # MetaSync Social (design-metasync-social.md §7.1): one row per SoulSync
 # profile that has touched Social. the row is created lazily by

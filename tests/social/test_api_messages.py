@@ -18,6 +18,7 @@ def client(two, monkeypatch):  # noqa: F811
     for part in (api_social, api):
         part.configure(get_database=lambda: None, config_manager=alice.config, get_player_database=lambda: alice.db)
     monkeypatch.setattr(api.message_worker, "_worker", None)
+    api_social.rules.accept(alice.db, 1)
     app = Flask(__name__)
     app.register_blueprint(api.create_blueprint())
     app.config["who"] = 1

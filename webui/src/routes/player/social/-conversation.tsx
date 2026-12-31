@@ -26,6 +26,7 @@ import {
   sendMessage,
 } from './-messages.api';
 import m from './-messages.module.css';
+import { Choices, useBlocking } from './-safety';
 import { freshPresence, SocialAvatar, useNowTick } from './-social-ui';
 import { socialOverviewQuery } from './-social.api';
 import { dayName, linesOf, onlyEmoji, pieces, STATE_WORDS, timeOf, together } from './-talk';
@@ -110,15 +111,23 @@ function Bubble({
 }
 
 function About({
+  profileId,
   talk,
+  messages,
   onClose,
   onClear,
 }: {
+  profileId: number;
   talk: Talk;
+  /** what's on the screen, the oldest first */
+  messages: ChatMessage[];
   onClose: () => void;
   onClear: () => void;
 }) {
-  const name = talk.person.display_name;
+  const { display_name: name, handle } = talk.person;
+  const { reachable } = useBlocking(profileId, handle);
+  // the newest first: what somebody wants to report is rarely the first hello
+  const words = messages.filter((x) => x.kind === 'text' && x.n < Number.MAX_SAFE_INTEGER);
   return (
     <Sheet title={name} subtitle="Only you two can read what you write here." onClose={onClose}>
       <div className={m.about}>
@@ -146,6 +155,20 @@ function About({
             Clear my copy
           </button>
         </section>
+        {reachable ? (
+          <section>
+            <h3 className={m.aboutHead}>Something isn&apos;t right</h3>
+            <Choices
+              profileId={profileId}
+              handle={handle}
+              about={
+                words.length
+                  ? { kind: 'messages', handle, messages: words.toReversed() }
+                  : { kind: 'person', handle }
+              }
+            />
+          </section>
+        ) : null}
       </div>
     </Sheet>
   );
@@ -489,7 +512,13 @@ export function Conversation({ profileId, handle }: { profileId: number; handle:
       ) : null}
       <Composer key={handle} handle={handle} max={talk.text_max} why={why} onSend={send} />
       {about ? (
-        <About talk={talk} onClose={() => setAbout(false)} onClear={() => setClearing(true)} />
+        <About
+          profileId={profileId}
+          talk={talk}
+          messages={messages}
+          onClose={() => setAbout(false)}
+          onClear={() => setClearing(true)}
+        />
       ) : null}
       {clearing ? (
         <ConfirmSheet

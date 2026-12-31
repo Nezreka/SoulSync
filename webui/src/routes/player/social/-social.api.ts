@@ -17,6 +17,8 @@ import type {
   SocialView,
 } from './-social.types';
 
+import { withRules } from '../-lib/rules';
+
 const MINUTE = 60_000;
 
 export const socialOverviewQuery = (profileId: number) =>
@@ -63,7 +65,7 @@ export const socialSearchQuery = (q: string, profileId: number) =>
   });
 
 export const saveSocialProfile = (body: ProfileSaveBody) =>
-  readJson<SaveResult>(apiClient.post('social/profile/save', { json: body }));
+  withRules(() => readJson<SaveResult>(apiClient.post('social/profile/save', { json: body })));
 
 export const rotateFriendCode = (profileId: number) =>
   readJson<{ ok: boolean; friend_code: string }>(
@@ -79,8 +81,10 @@ export const requestFriend = (
   profileId: number,
   target: { target_handle?: string; target_code?: string },
 ) =>
-  readJson<{ ok: boolean }>(
-    apiClient.post('social/friends/request', { json: { profile_id: profileId, ...target } }),
+  withRules(() =>
+    readJson<{ ok: boolean }>(
+      apiClient.post('social/friends/request', { json: { profile_id: profileId, ...target } }),
+    ),
   );
 
 export const respondFriend = (
@@ -98,6 +102,14 @@ export const removeFriend = (profileId: number, friendshipId: string) =>
   readJson<{ ok: boolean }>(
     apiClient.post('social/friends/remove', {
       json: { profile_id: profileId, friendship_id: friendshipId },
+    }),
+  );
+
+/** anybody, a friend or not */
+export const blockSomebody = (profileId: number, handle: string) =>
+  readJson<{ ok: boolean }>(
+    apiClient.post('social/friends/block', {
+      json: { profile_id: profileId, target_handle: handle },
     }),
   );
 

@@ -57,6 +57,7 @@ ERROR_WORDS = {
     # no full stop: it's read out in the middle of a line
     "publish_cap_reached": "this server already has 10 playlists in the catalog, the most one "
                            "server can have. Unpublish one to make room",
+    "playlist_removed": "MetaSync took this playlist down after a report",
 }
 
 

@@ -13,6 +13,8 @@ playlist_catalog.py).
   is the newest ones. a page of them carries the first few songs of each.
 * one entry: GET /api/playlist-catalog/entries/<key> has all its songs, and
   which of them are in this library.
+* reporting one: POST /api/playlist-catalog/report, by the id the catalog
+  gave it (core/social/reports.py).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from core.player import playlist_follows as F
 from core.player import share_links as SL
 from core.player import shared_covers as COVERS
 from core.profile_context import get_current_profile_id
+from core.social import reports, rules
 from utils.logging_config import get_logger
 
 logger = get_logger("api.playlist_catalog")
@@ -41,11 +44,16 @@ bp = Blueprint("playlist_catalog", __name__)
 
 get_database = None
 config_manager = None
+get_player_database = None
 
 
-def configure(*, get_database, config_manager):
+def configure(*, get_database, config_manager, get_player_database=None):
     globals()["get_database"] = get_database
     globals()["config_manager"] = config_manager
+    if get_player_database is None:
+        from database.player_database import get_player_database as _gpd
+        get_player_database = _gpd
+    globals()["get_player_database"] = get_player_database
 
 
 def create_blueprint():
@@ -152,6 +160,7 @@ def _clean_entry(db, pid, raw):
         if len(tracks) >= 5000:
             break
     return {"key": O.link_key(origin, token),
+            "catalog_id": _text(raw.get("id"), 128),
             "entry_key": _text(raw.get("entry_key"), 200),
             "publisher_fingerprint": _text(raw.get("publisher_fingerprint"), 200),
             "name": _text(raw.get("name"), 300) or "Untitled playlist",
@@ -259,6 +268,8 @@ def publish():
     if SL.playlist_row(db, probe) is None:
         return jsonify({"success": False, "error": "not_found",
                         "message": "There's no playlist there to publish."}), 404
+    if body.get("published") is True and not rules.accepted(get_player_database(), pid):
+        return jsonify({"success": False, "error": "rules", "code": "rules", "message": rules.FIRST}), 409
     try:
         state = None
         if "user_tags" in body:
@@ -275,6 +286,27 @@ def publish():
         return jsonify({"success": False, "error": e.code, "message": e.words}), status
     forget_searches()
     return jsonify({"success": True, "catalog": state})
+
+
+@bp.route("/api/playlist-catalog/report", methods=["POST"])
+@requires("music.access")
+@device_playback
+def report():
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    pid, catalog_id = _pid(), _text(body.get("catalog_id"), 128).strip()
+    if pid is None or not catalog_id:
+        return jsonify({"success": False, "error": "bad_request", "message": "Say which playlist."}), 400
+    try:
+        said = reports.playlist(get_player_database(), config_manager, pid, catalog_id,
+                                body.get("reason"), body.get("note"))
+    except reports.Bad as e:
+        return jsonify({"success": False, "error": "bad_request", "message": str(e)}), 400
+    if said.get("ok"):
+        return jsonify({"success": True, "ok": True})
+    words = ("that playlist isn't in the catalog any more" if said.get("code") == "not_found"
+             else str(said.get("error") or "MetaSync didn't answer"))
+    return jsonify({"success": False, "error": str(said.get("code") or ""), "message": words}), 502
 
 
 @bp.route("/api/playlist-catalog/search", methods=["GET"])

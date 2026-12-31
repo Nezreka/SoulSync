@@ -35,6 +35,7 @@ import {
   useFollow,
 } from './-profile-parts';
 import p from './-profile.module.css';
+import { PersonMore } from './-safety';
 import { freshPresence, SocialAvatar, useCanWrite } from './-social-ui';
 import {
   createBlend,
@@ -80,6 +81,7 @@ function FriendButton({ profileId, handle }: { profileId: number; handle: string
   const is = (list: { handle: string }[] | undefined) => !!list?.some((x) => x.handle === handle);
   if (!overview?.profile?.enabled || !overview.configured || is(overview.household)) return null;
   const quiet = `${k.btn} ${p.quiet}`;
+  if (is(overview.blocked?.map((x) => x.profile))) return <span className={p.asked}>Blocked</span>;
   if (is(overview.outgoing.map((x) => x.profile))) return <span className={p.asked}>Asked</span>;
   if (is(overview.incoming.map((x) => x.profile)))
     return (
@@ -369,6 +371,13 @@ export function ProfilePage({ profileId, handle }: { profileId: number; handle: 
               ) : null}
               {own ? null : <MessageButton profileId={profileId} handle={profile.handle} />}
               {own ? null : <FriendButton profileId={profileId} handle={profile.handle} />}
+              {own ? null : (
+                <PersonMore
+                  profileId={profileId}
+                  handle={profile.handle}
+                  className={`${k.btn} ${p.quiet} ${p.more}`}
+                />
+              )}
             </span>
           </div>
         </div>

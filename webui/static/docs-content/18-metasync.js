@@ -167,7 +167,7 @@ Counts under 15 are kept for 3 weeks, used for nothing public, then deleted.
 
 Everything above is about the anonymous charts. A **profile** for friends on other servers is the opposite: it has a name, and it's there to be seen. That's why it's off until somebody makes one, and why each person decides for their own profile what it shows. MetaSync keeps the name, bio and picture, the top plays if they are shared, and what's playing for up to 5 minutes. Deleting the profile deletes all of it.
 
-**Messages** between friends are sealed on one server and opened on the other. MetaSync sees who writes to whom, when, and roughly how long it is, because it has to deliver it. It can't read it. A delivered one is gone after a day, one nobody picked up after 30. More under **Player \u2192 Friends on Other Servers**.
+**Messages** between friends are sealed on one server and opened on the other. MetaSync sees who writes to whom, when, and roughly how long it is, because it has to deliver it. It can't read it. A delivered one is gone after a day, one nobody picked up after 30. The one exception is a **report**: the messages somebody ticks go along with it so a person can read them, and only those. Closed reports are deleted after 90 days. More under **Player \u2192 Friends on Other Servers**.
 
 ## What MusicBrainz and ListenBrainz see
 

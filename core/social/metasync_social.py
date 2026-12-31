@@ -51,6 +51,9 @@ ERROR_WORDS = {
     "no_pool_configured": "MetaSync isn't connected to anybody yet",
     "owner_key_unreadable": "this profile's key can't be read on this server",
     "not_friends": "You are no longer friends.",
+    "profile_removed": "MetaSync took this profile down after a report, so nobody else can see it",
+    "cannot_block_self": "that's you",
+    "cannot_report_self": "that's you",
     "queue_full": "They haven't picked up your last messages yet. Try again when they've been online",
     "timestamp_out_of_window": "this server's clock is wrong, so MetaSync won't take it",
 }
@@ -313,6 +316,8 @@ def sync_profile(player_db, music_db, config: Any, profile_id: int,
                 **({"messages_wait": True} if _KEY in waits else {})}
     logger.warning("metasync didn't take profile %s: %s", profile_id, _words(answer))
     player_db.update_social_profile(profile_id, last_error=_words(answer))
+    if _taken_down(answer):
+        _start_over(player_db, profile_id)
     return _fail(answer)
 
 
@@ -330,6 +335,17 @@ def _publish(player_db, config: Any, row: Dict[str, Any],
     ok, answer = _call(config, "POST", "/local/social/profile",
                        json={**payload, "profile_key": row["profile_key"]}, timeout=CAT.WRITE_TIMEOUT)
     return ok, answer, True
+
+
+def _taken_down(answer: Dict[str, Any]) -> bool:
+    return str(answer.get("error") or "") == "profile_removed"
+
+
+def _start_over(player_db, profile_id: int) -> None:
+    """there's nothing of it on metasync any more. the daily send knocks like a
+    new profile from now on, and gets in once it's allowed again"""
+    player_db.update_social_profile(profile_id, sin_profile_id=None, last_synced_at=None, friend_code=None,
+                                    hidden_at=None, accepted_friend_count=0)
 
 
 def still_out(row: Dict[str, Any]) -> bool:
@@ -353,6 +369,9 @@ def hide_profile(player_db, config: Any, profile_id: int) -> Dict[str, Any]:
         payload.pop(_KEY)
         row = player_db.get_social_profile(profile_id) or row
         ok, answer, _ = _publish(player_db, config, row, {**payload, "profile_key": row["profile_key"]})
+    if _taken_down(answer):
+        _start_over(player_db, profile_id)
+        return {"ok": True}
     if ok or _is_gone(answer):
         player_db.update_social_profile(profile_id, hidden_at=time.time(), last_error=None, enc_key_out=None)
         return {"ok": True}
@@ -583,6 +602,46 @@ def unfriend(player_db, config: Any, profile_id: int, handle: str) -> Dict[str, 
     if not asked.get("friendship_id"):
         return _fail({"error": "not_found"})
     return friend_remove(player_db, config, profile_id, str(asked["friendship_id"]))
+
+
+def too_old(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """a refusal, with "this metasync can't do that yet" said about the part that's
+    missing: the rest of social works there"""
+    failed = _fail(answer)
+    if failed["code"] in ("no_social", "not_supported"):
+        failed["error"] = "blocking and reporting take a newer MetaSync than this one"
+    return failed
+
+
+def block(player_db, config: Any, profile_id: int, handle: str) -> Dict[str, Any]:
+    """nobody by that name gets to ask, write or look any more, friend or not.
+    friend_remove with the friendship_id lifts it"""
+    row = ensure_local_profile(player_db, config, profile_id)
+    ok, answer = _call(config, "POST", "/local/social/friends/block",
+                       json={"profile_key": row["profile_key"], "target_handle": handle}, timeout=CAT.WRITE_TIMEOUT)
+    if not ok:
+        failed = too_old(answer)
+        # metasync has always known how to block somebody there's a tie to
+        if failed["code"] not in ("no_social", "not_supported") or not _tied(player_db, config, profile_id, handle):
+            return failed
+        asked = friend_request(player_db, config, profile_id, target_handle=handle)
+        if not asked.get("friendship_id"):
+            return failed
+        return friend_respond(player_db, config, profile_id, str(asked["friendship_id"]), "block")
+    _after_friend_mutation(player_db, config, profile_id)
+    return answer
+
+
+def _tied(player_db, config: Any, profile_id: int, handle: str) -> bool:
+    """a friend already, or somebody who asked or was asked"""
+    lists = friends(player_db, config, profile_id)
+    for entry in (e for key in ("friends", "incoming", "outgoing") for e in lists.get(key) or []):
+        # a friend comes as they are, a request holds the profile
+        inner = entry.get("profile") if isinstance(entry, dict) else None
+        who = inner if isinstance(inner, dict) else entry
+        if isinstance(who, dict) and str(who.get("handle") or "").lower() == handle:
+            return True
+    return False
 
 
 def baselines(config: Any) -> Dict[str, Any]:

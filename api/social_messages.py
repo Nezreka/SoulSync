@@ -8,6 +8,7 @@
 * POST /api/social/messages/read                 {handle, n}: read up to there
 * POST /api/social/messages/clear                {handle}: this server's copy
 * POST /api/social/messages/settings             {on, read_receipts, new_key}
+* POST /api/social/messages/report               {handle, ids, reason, note}: only the messages named go along
 
 always the profile that's signed in, for an admin too: nobody reads somebody
 else's by naming them, and no api key gets in at all.
@@ -21,10 +22,10 @@ from typing import Any, Dict, Optional, Tuple
 
 from flask import Blueprint, g, jsonify, request
 
-from api.social import _body, _color, _no, _picture, _text
+from api.social import _body, _color, _no, _picture, _said, _text, rules_first
 from core.connect.device_access import device_playback
 from core.permissions import requires
-from core.social import boxes, message_worker
+from core.social import boxes, message_worker, reports
 from core.social import messages as M
 from core.social import metasync_social as MS
 from core.social.access import PERMISSION
@@ -192,6 +193,8 @@ def send():
     peer = _peer(pid, body.get("handle"))
     if peer is None:
         return _no("that profile wasn't found", 404)
+    if (first := rules_first(pid)) is not None:
+        return first
     try:
         kept = M.write(db, config_manager, pid, peer, body.get("text"), body.get("id"))
     except M.Refused as e:
@@ -245,6 +248,24 @@ def clear():
     if peer is None:
         return _no("that conversation wasn't found", 404)
     return jsonify({"ok": True, "cleared": Store(get_player_database()).clear(pid, peer["peer_id"])})
+
+
+@bp.route("/api/social/messages/report", methods=["POST"])
+@requires(PERMISSION)
+@device_playback
+def report():
+    pid, err = _me()
+    if err is not None:
+        return err
+    body, db = _body(), get_player_database()
+    peer = _peer(pid, body.get("handle"), ask=False)
+    if peer is None:
+        return _no("that profile wasn't found", 404)
+    try:
+        return _said(reports.messages(db, config_manager, pid, peer, body.get("ids"),
+                                      body.get("reason"), body.get("note")))
+    except reports.Bad as e:
+        return _no(str(e), 400)
 
 
 @bp.route("/api/social/messages/settings", methods=["POST"])

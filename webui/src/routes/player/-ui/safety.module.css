@@ -1,0 +1,127 @@
+/* the rules before something is shared, reporting, and blocking */
+
+.lead {
+  margin: 0 0 calc(var(--u) * 0.9);
+}
+
+.rules {
+  display: grid;
+  gap: calc(var(--u) * 0.5);
+  margin: 0 0 calc(var(--u) * 1);
+  padding: calc(var(--u) * 0.9) calc(var(--u) * 1) calc(var(--u) * 0.9) calc(var(--u) * 2);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a05);
+  color: var(--pl-text);
+  list-style: disc;
+}
+
+.terms {
+  color: var(--pl-text);
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.group {
+  margin: 0 0 calc(var(--u) * 1.1);
+  padding: 0;
+  border: none;
+}
+
+.group legend {
+  margin-bottom: calc(var(--u) * 0.45);
+  padding: 0;
+  color: var(--pl-text);
+  font-weight: 700;
+}
+
+.group legend small {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 500;
+}
+
+.reasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 11), 1fr));
+  gap: 0 calc(var(--u) * 0.6);
+}
+
+.reason,
+.pick {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.5);
+  border-radius: var(--radius-md);
+  color: var(--pl-text);
+  cursor: pointer;
+}
+
+.reason {
+  align-items: center;
+}
+
+.reason:hover,
+.pick:hover {
+  background: var(--elev-a06);
+}
+
+.reason input,
+.pick input {
+  flex: none;
+  width: calc(var(--u) * 1.05);
+  height: calc(var(--u) * 1.05);
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.pick input {
+  margin-top: calc(var(--u) * 0.2);
+}
+
+.picks {
+  max-height: calc(var(--u) * 15);
+  padding: calc(var(--u) * 0.3);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-lg);
+  overflow-y: auto;
+}
+
+.pick span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.pick small {
+  display: block;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.78);
+}
+
+/* its words line up with what's above it, the hover reaches into the margin */
+.choice {
+  display: block;
+  width: calc(100% + var(--u) * 1.8);
+  margin: 0 calc(var(--u) * -0.9);
+  padding: calc(var(--u) * 0.7) calc(var(--u) * 0.9);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.88);
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--elev-a08);
+}
+
+.choice b {
+  display: block;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1);
+}

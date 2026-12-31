@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 
 import c from './manager-stage.module.css';
 import { NoticeHost } from './notice';
+import { RulesHost } from './rules-host';
 import { StageContext, type Stage } from './stage';
 
 /** ``media``: the side the page was opened from, kept by its own links */
@@ -51,6 +52,7 @@ export function ManagerStage({
         <div className={`${c.root} ${c.layer}`} data-player-root data-player-layer>
           {hosts}
           <NoticeHost />
+          <RulesHost />
         </div>,
         document.body,
       )}
