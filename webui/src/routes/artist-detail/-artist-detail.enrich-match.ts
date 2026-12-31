@@ -4,6 +4,7 @@
  * the modal UI lives in -ui/manual-match-modal.tsx.
  */
 
+import { searchFailure } from '@/features/match-search/search-problem';
 import { t as i18nT } from '@/i18n';
 
 import type { EnhancedData } from './-artist-detail.enhanced';
@@ -219,7 +220,7 @@ export async function searchServiceRequest(
     body: JSON.stringify({ service, entity_type: entityType, query: query.trim() }),
   });
   const data = await response.json();
-  if (!data.success) throw new Error(data.error);
+  if (!data.success) throw searchFailure(data, service, 'Search failed');
   return data.results || [];
 }
 

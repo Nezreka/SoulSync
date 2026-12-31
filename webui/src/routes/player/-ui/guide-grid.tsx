@@ -8,7 +8,15 @@
  * music block's track list.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+} from 'react';
 
 import type { Channel } from '../-lib/channels';
 import type { GuideBlock, GuideProgram, LiveFacts } from '../-lib/schedule';
@@ -248,6 +256,8 @@ export function GuideGrid({
   onRowsView,
   columnKey,
   layoutKey = '',
+  open,
+  detail,
 }: {
   groups: { kind: string; label: string; channels: Channel[] }[];
   schedules: Map<string, GuideProgram[]>;
@@ -257,7 +267,8 @@ export function GuideGrid({
   pxPerMinute: number;
   favorites: ReadonlySet<string>;
   onFavorite: (channel: Channel) => void;
-  onPick: (picked: Picked, at?: HTMLElement) => void;
+  /** `byKey`: picked with a keyboard or a remote, so focus goes along */
+  onPick: (picked: Picked, at?: HTMLElement, byKey?: boolean) => void;
   /** a program the pointer or focus rests on: the panel above shows it */
   onPreview?: (picked: Picked) => void;
   label: string;
@@ -272,6 +283,10 @@ export function GuideGrid({
   columnKey?: string;
   /** what the rows are (a filter, a search): a new one starts the rows from the top */
   layoutKey?: string;
+  /** the program that's open, and its panel, drawn under that channel's row (#3190).
+   *  by its start: a live listing's key changes when the hours move on */
+  open?: { channel: string; start: number } | null;
+  detail?: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const stored = useChannelColumn(columnKey);
@@ -330,6 +345,8 @@ export function GuideGrid({
       const corner = el.querySelector<HTMLElement>('[data-guide-corner]');
       const lane = el.clientWidth - (corner?.offsetWidth ?? 0) - 2;
       setFit(Math.max(pxPerMinute, lane / minutes));
+      // the open program's panel is as wide as the window onto the guide
+      el.style.setProperty('--g-box', `${el.clientWidth}px`);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -344,6 +361,14 @@ export function GuideGrid({
   const marks: number[] = [];
   for (let t = Math.ceil(from / 1_800_000) * 1_800_000; t < to; t += 1_800_000) marks.push(t);
   const nowVisible = now >= from && now < to;
+  // scrolled past, the line of now would lie over the channels' names: a row is
+  // its own layer, so no z-index gets the line between it and its first cell
+  const nowAt = x(now);
+  const lineBehind = () => {
+    const el = box.current;
+    if (el) el.toggleAttribute('data-now-behind', el.scrollLeft > nowAt);
+  };
+  useEffect(lineBehind, [nowAt]);
 
   // eighty channels of cells is a lot to mount at once on a TV: rows come in
   // a couple of dozen at a time, ahead of the scroll
@@ -365,6 +390,7 @@ export function GuideGrid({
       ref={box}
       className={s.guide}
       role="grid"
+      onScroll={lineBehind}
       aria-label={label}
       style={
         column.width ? ({ '--g-chan-want': `${column.width}px` } as React.CSSProperties) : undefined
@@ -473,84 +499,95 @@ export function GuideGrid({
                     premiere: p.premiere,
                     live: p.live,
                   }));
+              const openHere = open?.channel === channel.id;
               return (
-                <div key={channel.id} className={s.guideRow} role="row">
-                  <ChannelCell
-                    channel={channel}
-                    favorite={favorites.has(channel.id)}
-                    onFavorite={onFavorite}
-                    viewers={viewers.get(channel.id)}
-                  />
-                  <div className={s.guideLane} style={{ width }}>
-                    {channel.music ? null : (
-                      <ViewerPins
-                        sessions={viewers.get(channel.id)}
-                        programs={programs}
-                        x={x}
-                        width={width}
-                      />
-                    )}
-                    {cells.map((cell) => {
-                      const left = Math.max(0, x(cell.start));
-                      const right = Math.min(width, x(cell.end));
-                      if (right <= left) return null;
-                      const clippedLeft = cell.start < from;
-                      const live = cell.start <= now && cell.end > now;
-                      const visibleW = Math.max(1, right - left);
-                      // Progress bar tracks the visible slice so it terminates at the exact NOW needle
-                      const done = live ? Math.max(0, Math.min(1, (x(now) - left) / visibleW)) : 0;
-                      const timeText = clippedLeft
-                        ? `Started ${clock(cell.start)}`
-                        : clock(cell.start);
-                      const badges = liveBadges(cell.live, cell.title);
-                      const tone =
-                        colors && cell.live && !cell.live.placeholder
-                          ? categoryTone(cell.live.categories)
-                          : undefined;
-                      const marks = badges.map((b) => BADGE_LABEL[b]).join(' ');
-                      return (
-                        <button
-                          key={cell.key}
-                          type="button"
-                          role="gridcell"
-                          className={s.guideProgram}
-                          data-now={live ? 'true' : undefined}
-                          data-past={cell.end <= now ? 'true' : undefined}
-                          data-premiere={cell.premiere ? 'true' : undefined}
-                          data-clipped-left={clippedLeft ? 'true' : undefined}
-                          data-tone={tone}
-                          data-previewed={previewKey === cell.key ? 'true' : undefined}
-                          style={{ left: left + 2, width: Math.max(8, right - left - 4) }}
-                          title={`${cell.premiere ? 'New: ' : ''}${marks ? `${marks} · ` : ''}${cell.title}${cell.sub ? ` · ${cell.sub}` : ''}${tone ? ` · ${cell.live?.categories[0] ?? ''}` : ''}\n${clock(cell.start)} – ${clock(cell.end)}`}
-                          onClick={(e) => onPick(cell.picked, e.currentTarget)}
-                          onMouseEnter={() => onPreview?.(cell.picked)}
-                          onFocus={() => onPreview?.(cell.picked)}
-                          data-nav
-                        >
-                          <span className={s.guideProgramTitle}>
-                            {clippedLeft ? (
-                              <span className={s.guideClipped} aria-hidden="true">
-                                ◀
+                <Fragment key={channel.id}>
+                  <div className={s.guideRow} role="row">
+                    <ChannelCell
+                      channel={channel}
+                      favorite={favorites.has(channel.id)}
+                      onFavorite={onFavorite}
+                      viewers={viewers.get(channel.id)}
+                    />
+                    <div className={s.guideLane} style={{ width }}>
+                      {channel.music ? null : (
+                        <ViewerPins
+                          sessions={viewers.get(channel.id)}
+                          programs={programs}
+                          x={x}
+                          width={width}
+                        />
+                      )}
+                      {cells.map((cell) => {
+                        const left = Math.max(0, x(cell.start));
+                        const right = Math.min(width, x(cell.end));
+                        if (right <= left) return null;
+                        const clippedLeft = cell.start < from;
+                        const live = cell.start <= now && cell.end > now;
+                        const visibleW = Math.max(1, right - left);
+                        // Progress bar tracks the visible slice so it terminates at the exact NOW needle
+                        const done = live
+                          ? Math.max(0, Math.min(1, (x(now) - left) / visibleW))
+                          : 0;
+                        const timeText = clippedLeft
+                          ? `Started ${clock(cell.start)}`
+                          : clock(cell.start);
+                        const badges = liveBadges(cell.live, cell.title);
+                        const tone =
+                          colors && cell.live && !cell.live.placeholder
+                            ? categoryTone(cell.live.categories)
+                            : undefined;
+                        const marks = badges.map((b) => BADGE_LABEL[b]).join(' ');
+                        return (
+                          <button
+                            key={cell.key}
+                            type="button"
+                            role="gridcell"
+                            className={s.guideProgram}
+                            data-now={live ? 'true' : undefined}
+                            data-past={cell.end <= now ? 'true' : undefined}
+                            data-premiere={cell.premiere ? 'true' : undefined}
+                            data-clipped-left={clippedLeft ? 'true' : undefined}
+                            data-tone={tone}
+                            data-previewed={previewKey === cell.key ? 'true' : undefined}
+                            aria-expanded={openHere && open.start === cell.start}
+                            style={{ left: left + 2, width: Math.max(8, right - left - 4) }}
+                            title={`${cell.premiere ? 'New: ' : ''}${marks ? `${marks} · ` : ''}${cell.title}${cell.sub ? ` · ${cell.sub}` : ''}${tone ? ` · ${cell.live?.categories[0] ?? ''}` : ''}\n${clock(cell.start)} – ${clock(cell.end)}`}
+                            onClick={(e) => onPick(cell.picked, e.currentTarget, e.detail === 0)}
+                            onMouseEnter={() => onPreview?.(cell.picked)}
+                            onFocus={() => onPreview?.(cell.picked)}
+                            data-nav
+                          >
+                            <span className={s.guideProgramTitle}>
+                              {clippedLeft ? (
+                                <span className={s.guideClipped} aria-hidden="true">
+                                  ◀
+                                </span>
+                              ) : null}
+                              {cell.premiere ? <span className={s.guideNew}>New</span> : null}
+                              {right - left > 90 ? <LiveBadges badges={badges} /> : null}
+                              {cell.title}
+                            </span>
+                            {right - left > 110 ? (
+                              <span className={s.guideProgramSub}>
+                                {cell.sub ? `${cell.sub} · ` : ''}
+                                {timeText}
                               </span>
                             ) : null}
-                            {cell.premiere ? <span className={s.guideNew}>New</span> : null}
-                            {right - left > 90 ? <LiveBadges badges={badges} /> : null}
-                            {cell.title}
-                          </span>
-                          {right - left > 110 ? (
-                            <span className={s.guideProgramSub}>
-                              {cell.sub ? `${cell.sub} · ` : ''}
-                              {timeText}
-                            </span>
-                          ) : null}
-                          {live ? (
-                            <span className={s.guideLive} style={{ width: `${done * 100}%` }} />
-                          ) : null}
-                        </button>
-                      );
-                    })}
+                            {live ? (
+                              <span className={s.guideLive} style={{ width: `${done * 100}%` }} />
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                  {openHere && detail ? (
+                    <div role="row">
+                      <div role="gridcell">{detail}</div>
+                    </div>
+                  ) : null}
+                </Fragment>
               );
             })}
           </div>
@@ -648,7 +685,7 @@ export function OnNow({
 }
 
 /** remind me when this starts: kept for the profile, rung on whichever screen is open */
-function RemindButton({
+export function RemindButton({
   channel,
   program,
   start,

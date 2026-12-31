@@ -49,8 +49,10 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        id: push
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
+        with: &push
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
@@ -68,6 +70,13 @@ jobs:
             ghcr.io/${{ env.OWNER }}/soulsync:latest
             ${{ inputs.version_tag && format('boulderbadgedad/soulsync:{0}', inputs.version_tag) || '' }}
             ${{ inputs.version_tag && format('ghcr.io/{0}/soulsync:{1}', env.OWNER, inputs.version_tag) || '' }}
+
+      # ghcr sometimes loses a piece while it's coming in ("blob unknown to
+      # registry"). everything is in the cache by now, so this only sends it again
+      - name: Build and push, second try
+        if: steps.push.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with: *push
 
       - name: Announce release to Discord
         if: success() && inputs.version_tag

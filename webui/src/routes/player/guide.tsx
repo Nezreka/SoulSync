@@ -72,6 +72,7 @@ import {
 } from './-player.api';
 import { ChannelForm } from './-ui/guide-form';
 import { GuideDetail, GuideGrid, OnNow, type Picked } from './-ui/guide-grid';
+import { GuideInline } from './-ui/guide-inline';
 import { GuidePop, GuideStrip } from './-ui/guide-pop';
 import { SearchIcon } from './-ui/icons';
 import { Empty, PageTitle, Tabs, styles as s } from './-ui/kit';
@@ -151,6 +152,9 @@ function pickedKey(p: Picked | null): string | undefined {
   if (!p) return undefined;
   return p.block ? `${p.block.start}` : `${p.program.key}-${p.program.start}`;
 }
+
+/** when the grid draws it: a set starts with its first song */
+const startOf = (p: Picked): number => p.block?.start ?? p.program.start;
 
 function useFavorites() {
   const queryClient = useQueryClient();
@@ -345,9 +349,11 @@ function GuidePage() {
   });
   // the program it was picked from: the card pops in beside it
   const [pickedAt, setPickedAt] = useState<HTMLElement | null>(null);
-  const setPicked = (next: Picked | null, at?: HTMLElement) => {
+  const [pickedByKey, setPickedByKey] = useState(false);
+  const setPicked = (next: Picked | null, at?: HTMLElement, byKey = false) => {
     setPickedOnly(next);
     setPickedAt(at ?? null);
+    setPickedByKey(byKey);
   };
   // what the pointer or focus rests on in the grid; settles before the panel follows
   const [preview, setPreview] = useState<Picked | null>(null);
@@ -640,7 +646,15 @@ function GuidePage() {
       endTs: airing?.end_ts,
     });
   };
-  const pickProgram = (next: Picked, at?: HTMLElement) => {
+  const openAt = picked ? { channel: picked.channel.id, start: startOf(picked) } : null;
+  const pickProgram = (next: Picked, at?: HTMLElement, byKey = false) => {
+    // in the grid every program opens under its own row, and picking it again
+    // closes it (#3190). its Watch now, or the channel's name, tunes in
+    if (view === 'grid') {
+      const same = openAt?.channel === next.channel.id && openAt.start === startOf(next);
+      setPicked(same ? null : next, at, byKey);
+      return;
+    }
     const liveId = next.channel.liveChannelId;
     if (!liveId) {
       setPicked(next, at);
@@ -649,6 +663,12 @@ function GuidePage() {
     const t = Date.now();
     if (next.program.start <= t && next.program.end > t) watchLive(liveId, t);
     else setPreview(next);
+  };
+  const closePicked = () => {
+    const inside = document.activeElement?.closest('[data-guide-detail]');
+    setPicked(null);
+    // back on the program it was opened from
+    if (inside && pickedAt?.isConnected) pickedAt.focus({ preventScroll: true });
   };
   // a live channel tuned from its row or On Now (playback/tuner sends it here)
   useEffect(() => {
@@ -660,10 +680,15 @@ function GuidePage() {
     return () => document.removeEventListener('soulsync:live-watch', onWatch);
   });
 
-  // the made channel the panel shows, when it is one: changed or removed from there
+  // the made channel the panel shows, when it is one and this viewer may
+  // change or remove it from there
   const pickedMade = picked
     ? madeList.find((m) => `made-${m.id}` === picked.channel.id)
     : undefined;
+  const mayChange =
+    pickedMade && (pickedMade.scope === 'mine' || made.data?.can_edit_server)
+      ? pickedMade
+      : undefined;
 
   // the panel above the grid starts on what's on now on the first channel
   const firstChannel = groups[0]?.channels[0];
@@ -671,7 +696,8 @@ function GuidePage() {
   const filtersKey = JSON.stringify(liveFilters.filters);
   useEffect(() => {
     setPreview(null);
-  }, [filter, find, sourceView, filtersKey]);
+    setPickedOnly(null);
+  }, [filter, find, sourceView, filtersKey, view]);
   const firstOn = useMemo<Picked | null>(() => {
     if (!firstChannel) return null;
     const programs = allSchedules.get(firstChannel.id) ?? [];
@@ -936,7 +962,7 @@ function GuidePage() {
           />
         ) : null}
 
-        {picked ? (
+        {picked && view === 'now' ? (
           <GuidePop anchor={pickedAt} onClose={() => setPicked(null)}>
             <GuideDetail
               picked={picked}
@@ -945,16 +971,8 @@ function GuidePage() {
               favorite={favorites.set.has(picked.channel.id)}
               onFavorite={favorites.toggle}
               onClose={() => setPicked(null)}
-              onRemoveRule={
-                pickedMade && (pickedMade.scope === 'mine' || made.data?.can_edit_server)
-                  ? () => setRemoving(pickedMade)
-                  : undefined
-              }
-              onEditRule={
-                pickedMade && (pickedMade.scope === 'mine' || made.data?.can_edit_server)
-                  ? () => setMaking(pickedMade)
-                  : undefined
-              }
+              onRemoveRule={mayChange ? () => setRemoving(mayChange) : undefined}
+              onEditRule={mayChange ? () => setMaking(mayChange) : undefined}
             />
           </GuidePop>
         ) : null}
@@ -1043,6 +1061,25 @@ function GuidePage() {
             }
             columnKey={`ss.guide.chanWidth.${profileId}`}
             layoutKey={`${filter}|${find}|${sourceView}|${filtersKey}`}
+            open={openAt}
+            detail={
+              picked ? (
+                <div data-guide-detail>
+                  <GuideInline
+                    picked={picked}
+                    programs={allSchedules.get(picked.channel.id) ?? []}
+                    now={now}
+                    favorite={favorites.set.has(picked.channel.id)}
+                    onFavorite={favorites.toggle}
+                    onPick={(next) => setPicked(next, pickedAt ?? undefined)}
+                    onClose={closePicked}
+                    onRemoveRule={mayChange ? () => setRemoving(mayChange) : undefined}
+                    onEditRule={mayChange ? () => setMaking(mayChange) : undefined}
+                    takeFocus={pickedByKey}
+                  />
+                </div>
+              ) : null
+            }
           />
         ) : null}
 

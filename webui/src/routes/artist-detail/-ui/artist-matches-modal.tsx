@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
 import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { MatchSearchResult } from '../-artist-detail.enrich-match';
@@ -94,6 +95,7 @@ interface ModalProps {
 
 type Results =
   | { kind: 'hint'; text: string }
+  | { kind: 'problem'; problem: SearchProblem }
   | { kind: 'loading' }
   | { kind: 'loaded'; results: MatchSearchResult[] };
 
@@ -511,6 +513,10 @@ function MatchSearch({
             },
       );
     } catch (err) {
+      if (err instanceof SearchProblem) {
+        setResults({ kind: 'problem', problem: err });
+        return;
+      }
       setResults({
         kind: 'hint',
         text: t('artist.matchesModal.searchFailed', {
@@ -553,6 +559,10 @@ function MatchSearch({
       <div className="amx-results">
         {results.kind === 'hint' ? (
           <div className="amx-results-hint">{results.text}</div>
+        ) : results.kind === 'problem' ? (
+          <div className="amx-results-hint">
+            <SearchProblemText problem={results.problem} />
+          </div>
         ) : results.kind === 'loading' ? (
           <div className="amx-results-hint">
             {t('artist.matchesModal.searching', {

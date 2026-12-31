@@ -66,7 +66,7 @@ function troubleCallout(stuck: ParsedWishlistTrack[]): { headline: string; detai
   const parts = [
     counts.rejected
       ? i18nT('wishlist.artistSheet.calloutRejected', {
-          defaultValue: '{{count}} came in bad and were rejected',
+          defaultValue: '{{count}} came in bad and got rejected',
           count: counts.rejected,
         })
       : '',
@@ -251,6 +251,7 @@ export function WishlistArtistSheet({
             <SheetTrack
               key={track.id || track.track}
               track={track}
+              reasonAbove={stuck.length === 1}
               onRemove={() => onRemoveTrack(track.id)}
             />
           ))}
@@ -267,6 +268,7 @@ export function WishlistArtistSheet({
               key={track.id || track.track}
               track={track}
               withCover
+              reasonAbove={stuck.length === 1}
               onRemove={() => onRemoveTrack(track.id)}
             />
           ))}
@@ -294,26 +296,27 @@ export function WishlistArtistSheet({
   );
 }
 
+/** one wanted song: its name over the whole row, then how it's going, then what
+ *  can be done. side by side the buttons left "N…" of the name (#3189). */
 function SheetTrack({
   track,
   withCover = false,
+  reasonAbove,
   onRemove,
 }: {
   track: ParsedWishlistTrack;
   withCover?: boolean;
+  /** the box at the top already tells this one stuck song's story. */
+  reasonAbove: boolean;
   onRemove: () => void;
 }) {
   const { t } = useTranslation();
   const trouble = describeTrouble(track);
+  const told = track.failing && reasonAbove;
   const last = shortStamp(track.lastTried);
   const pill = track.failing
     ? t('wishlist.artistSheet.tries', { count: track.retry, defaultValue: '{{count}} tries' })
-    : track.retry > 0
-      ? t('wishlist.artistSheet.triedTimes', {
-          count: track.retry,
-          defaultValue: 'Tried {{count}}×',
-        })
-      : t('wishlist.common.waiting', { defaultValue: 'Waiting' });
+    : t('wishlist.common.waiting', { defaultValue: 'Waiting' });
   const line = track.failing
     ? last
       ? t('wishlist.artistSheet.lineWithLast', {
@@ -324,7 +327,7 @@ function SheetTrack({
       : trouble.headline
     : trouble.detail;
   return (
-    <div className={`wlp-sheet-track${track.failing ? ' is-stuck' : ''}`}>
+    <div className={`wlp-sheet-track wlp-sheet-song${track.failing ? ' is-stuck' : ''}`}>
       {withCover ? (
         <WishlistCover
           className="wlp-sheet-track-cover"
@@ -338,59 +341,64 @@ function SheetTrack({
         />
       ) : null}
       <div className="wlp-sheet-track-main">
-        <div className="wlp-sheet-track-top">
-          <span className="wlp-sheet-track-name" title={track.track}>
-            {track.track}
-          </span>
+        <span className="wlp-sheet-track-name" title={track.track}>
+          {track.track}
+        </span>
+        <div className="wlp-sheet-track-state">
           <span
             className={`wlp-sheet-pill${track.failing ? ' is-stuck' : ''}`}
             title={track.failing ? failingTitle(track) : undefined}
           >
             {pill}
           </span>
-        </div>
-        <div className="wlp-sheet-track-why" title={track.failReason || undefined}>
-          {line}
+          {told ? null : (
+            <span className="wlp-sheet-track-why" title={track.failReason || undefined}>
+              {line}
+            </span>
+          )}
         </div>
         {/* why it keeps failing, on screen: in a tooltip it never reached a
             phone or a screenshot (TheHomeGuy's Chicken Fried said nothing) */}
-        {track.failing && track.failReason.trim() ? (
+        {!told && track.failing && track.failReason.trim() ? (
           <div className="wlp-sheet-track-why" title={track.failReason}>
             {trouble.detail}
           </div>
         ) : null}
+        <div className="wlp-sheet-track-acts">
+          <button
+            type="button"
+            className="wlp-sheet-chip"
+            title={t('wishlist.artistSheet.interactiveSearchTitle', {
+              defaultValue: 'Interactive Search — pick a source yourself',
+            })}
+            aria-label={t('wishlist.artistSheet.interactiveSearchAria', {
+              defaultValue: 'Interactive Search for {{track}}',
+              track: track.track,
+            })}
+            // the library's Interactive Search for a library track, else the inspector
+            onClick={() => void openWishlistSearch(track)}
+          >
+            {t('common.action.search', { defaultValue: 'Search' })}
+          </button>
+          {!track.upgrade && mayUseFile() ? (
+            <button
+              type="button"
+              className="wlp-sheet-chip"
+              title={t('wishlist.artistSheet.useAFileTitle', {
+                defaultValue:
+                  'Use a file I have: link a file you already have instead of downloading',
+              })}
+              aria-label={t('wishlist.artistSheet.useAFileForTrack', {
+                defaultValue: 'Use a file I have for {{track}}',
+                track: track.track,
+              })}
+              onClick={() => void openWishlistUseFile(track)}
+            >
+              {t('wishlist.artistSheet.useAFileButton', { defaultValue: 'Use a file' })}
+            </button>
+          ) : null}
+        </div>
       </div>
-      <button
-        type="button"
-        className="wlp-sheet-chip"
-        title={t('wishlist.artistSheet.interactiveSearchTitle', {
-          defaultValue: 'Interactive Search — pick a source yourself',
-        })}
-        aria-label={t('wishlist.artistSheet.interactiveSearchAria', {
-          defaultValue: 'Interactive Search for {{track}}',
-          track: track.track,
-        })}
-        // the library's Interactive Search for a library track, else the inspector
-        onClick={() => void openWishlistSearch(track)}
-      >
-        {t('common.action.search', { defaultValue: 'Search' })}
-      </button>
-      {!track.upgrade && mayUseFile() ? (
-        <button
-          type="button"
-          className="wlp-sheet-chip"
-          title={t('wishlist.artistSheet.useAFileTitle', {
-            defaultValue: 'Use a file I have: link a file you already have instead of downloading',
-          })}
-          aria-label={t('wishlist.artistSheet.useAFileForTrack', {
-            defaultValue: 'Use a file I have for {{track}}',
-            track: track.track,
-          })}
-          onClick={() => void openWishlistUseFile(track)}
-        >
-          {t('wishlist.artistSheet.useAFileButton', { defaultValue: 'Use a file' })}
-        </button>
-      ) : null}
       <button
         type="button"
         className="wlp-sheet-x"

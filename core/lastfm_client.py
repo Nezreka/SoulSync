@@ -4,6 +4,7 @@ import threading
 from typing import Dict, Optional, Any, List
 from functools import wraps
 from core.http_error_status import http_error_status
+from core.lookup_failures import REFUSED, report_lookup_failure
 from core.outage import blocked as outage_blocked, guard_session
 from utils.logging_config import get_logger
 
@@ -408,10 +409,12 @@ class LastFMClient:
         """
         if not self.api_key:
             logger.warning("Last.fm API key not configured")
+            report_lookup_failure(REFUSED)
             return None
 
         # a key last.fm refused lately: no request, same empty answer
         if not ignore_key_memory and key_rejection(self.api_key):
+            report_lookup_failure(REFUSED)
             if raise_on_transient:
                 raise LastFMKeyRejected()
             return None
@@ -442,6 +445,7 @@ class LastFMClient:
                     error_code is None and isinstance(status, int) and status in KEY_REJECTED_HTTP):
                 note_key_rejected(self.api_key, error_code if error_code is not None else status,
                                   (data or {}).get('message', '') if isinstance(data, dict) else '')
+                report_lookup_failure(REFUSED)
                 if raise_on_transient:
                     raise LastFMKeyRejected(rejection_message(error_code), code=error_code)
                 return None

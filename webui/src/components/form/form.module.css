@@ -128,7 +128,8 @@
   flex-shrink: 0;
   box-sizing: border-box;
   margin: 0;
-  border: 2px solid var(--white-a20);
+  /* a line token: white on white could not be seen in the light themes */
+  border: 2px solid var(--line-a20);
   border-radius: var(--radius-xs);
   background: transparent;
   color: #000;

@@ -1035,6 +1035,209 @@ describe('import route', () => {
     expect(screen.getByText(/Tagged as/)).toHaveTextContent('Tagged as Loose Song by Artist B');
   });
 
+  describe('files nobody asked for, and albums nobody lists (#3183, #3184)', () => {
+    const LOOSE = '/music/Staging/loose.flac';
+    let removed: string[][];
+    let sent: Record<string, unknown>[];
+
+    beforeEach(() => {
+      removed = [];
+      sent = [];
+      server.use(
+        http.post('/api/import/staging/remove', async ({ request }) => {
+          const { files } = (await request.json()) as { files: string[] };
+          removed.push(files);
+          return HttpResponse.json({ success: true, removed: files.length, kept: [] });
+        }),
+        http.post('/api/import/singles/process', async ({ request }) => {
+          const { files } = (await request.json()) as { files: Record<string, unknown>[] };
+          sent.push(...files);
+          return HttpResponse.json({ success: true, processed: files.length, errors: [] });
+        }),
+      );
+    });
+
+    const row = async (key: string) => {
+      await screen.findAllByTestId('import-inbox-row');
+      return document.querySelector<HTMLElement>(`[data-inbox-key="${key}"]`)!;
+    };
+    /** a song of its own with an album tag, the way the scan groups it */
+    const taggedSong = () =>
+      albumItem({
+        key: 'hash-4',
+        name: 'Rare Record',
+        guessed_name: 'Rare Record',
+        files: [{ ...FILE_ONE, title: 'Rare Song', album: 'Rare Record' }],
+        file_count: 1,
+        status: 'waiting',
+        confidence: null,
+        // the worker had no release in mind, or the matcher would open on it
+        album_id: null,
+        match: null,
+        history_id: null,
+      });
+
+    it('a waiting file can be taken out again, after a word that names it', async () => {
+      renderImportRoute(['/import?filter=all']);
+      const waiting = await row('hash-2');
+      fireEvent.click(
+        within(waiting).getByRole('button', { name: 'Remove Loose Song from the import folder' }),
+      );
+      await waitFor(() => expect(removed).toEqual([[LOOSE]]));
+      expect(window.showConfirmDialog).toHaveBeenCalledWith(
+        expect.objectContaining({
+          destructive: true,
+          message: expect.stringContaining('"Loose Song"'),
+        }),
+      );
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith('Removed 1 file', 'success'),
+      );
+    });
+
+    it('saying no keeps the file', async () => {
+      window.showConfirmDialog = vi.fn(async () => false);
+      renderImportRoute(['/import?filter=all']);
+      fireEvent.click(
+        within(await row('hash-2')).getByRole('button', { name: /^Remove Loose Song/ }),
+      );
+      await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
+      expect(removed).toEqual([]);
+    });
+
+    it('what stayed is named with its reason', async () => {
+      server.use(
+        http.post('/api/import/staging/remove', () =>
+          HttpResponse.json({
+            success: true,
+            removed: 0,
+            kept: [{ name: 'loose.flac', why: 'importing' }],
+          }),
+        ),
+      );
+      renderImportRoute(['/import?filter=all']);
+      fireEvent.click(
+        within(await row('hash-2')).getByRole('button', { name: /^Remove Loose Song/ }),
+      );
+      await waitFor(() =>
+        expect(window.showToast).toHaveBeenCalledWith(
+          '"loose.flac" is being imported right now, so it stayed',
+          'error',
+        ),
+      );
+    });
+
+    it('one ticked row is enough for the buttons, also when it is the only one', async () => {
+      inbox = inboxPayload([inbox.items![1]]);
+      renderImportRoute(['/import?filter=all']);
+      expect(screen.queryByRole('button', { name: 'Select all' })).toBeNull();
+      fireEvent.click(within(await row('hash-2')).getByRole('checkbox'));
+      expect(await screen.findByText('1 selected')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Remove 1' }));
+      await waitFor(() => expect(removed).toEqual([[LOOSE]]));
+    });
+
+    it('a, d and del answer for the ticked rows, else for the one the keys stand on', async () => {
+      const said: string[] = [];
+      server.use(
+        http.post('/api/auto-import/approve/:id', ({ params }) => {
+          said.push(`approve ${String(params.id)}`);
+          return HttpResponse.json({ success: true });
+        }),
+        http.post('/api/auto-import/reject/:id', ({ params }) => {
+          said.push(`dismiss ${String(params.id)}`);
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      inbox = inboxPayload([
+        albumItem(),
+        albumItem({ key: 'hash-5', name: 'Album B', history_id: 5 }),
+        albumItem({ key: 'hash-6', name: 'Album C', history_id: 6 }),
+      ]);
+      renderImportRoute(['/import?filter=all']);
+      // the keys stand on the first row, the other two are ticked
+      await row('hash-1');
+      fireEvent.keyDown(document.body, { key: 'j' });
+      for (const key of ['hash-5', 'hash-6'])
+        fireEvent.click(within(await row(key)).getByRole('checkbox'));
+      expect(screen.getByText(/for the ticked rows/)).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'd' });
+      await waitFor(() => expect(said).toEqual(['dismiss 5', 'dismiss 6']));
+      // ticks are gone after that: now it's the row the keys stand on
+      await waitFor(() => expect(screen.queryByText(/for the ticked rows/)).toBeNull());
+      fireEvent.keyDown(document.body, { key: 'a' });
+      await waitFor(() => expect(said.at(-1)).toBe('approve 4'));
+      fireEvent.keyDown(document.body, { key: 'Delete' });
+      await waitFor(() => expect(removed).toEqual([[FILE_ONE.full_path, FILE_TWO.full_path]]));
+    });
+
+    it('a song with an album tag shows its title, and goes in by its own tags', async () => {
+      inbox = inboxPayload([taggedSong()]);
+      const { history } = renderImportRoute(['/import?filter=all']);
+      const song = await row('hash-4');
+      expect(within(song).getByText('Rare Song')).toBeInTheDocument();
+      expect(within(song).getByText('from “Rare Record”')).toBeInTheDocument();
+      fireEvent.click(within(song).getByRole('button', { name: 'Identify' }));
+      expect(
+        await screen.findByText('No release picked: imported from its own tags'),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Import 1 file' }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(sent[0]).toMatchObject({ full_path: FILE_ONE.full_path, from_own_tags: true });
+      expect(sent[0]).not.toHaveProperty('album_files');
+      expect(history.location.pathname).toBe('/import');
+    });
+
+    it('it can be looked up as a song too, and back as a release', async () => {
+      inbox = inboxPayload([taggedSong()]);
+      renderImportRoute(['/import/match/hash-4']);
+      fireEvent.click(await screen.findByRole('button', { name: 'Search for the song instead' }));
+      expect(await screen.findByText('Which track is this?')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Search for the release instead' }));
+      expect(
+        await screen.findByText('No release picked: imported from its own tags'),
+      ).toBeInTheDocument();
+    });
+
+    it('an album says its files belong together, numbered as shown', async () => {
+      inbox = inboxPayload([
+        albumItem({
+          status: 'needs_identify',
+          album_id: null,
+          files: [FILE_ONE, { ...FILE_TWO, title: '', track_number: null }] as never,
+        }),
+      ]);
+      renderImportRoute(['/import/match/hash-1']);
+      expect(
+        await screen.findByText(/1 without a title goes by its file name/),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Import 2 files' }));
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(sent.map((f) => [f.track_number, f.album_files, f.from_own_tags])).toEqual([
+        [1, 2, true],
+        [2, 2, true],
+      ]);
+    });
+
+    it('ticked albums go in from tags as themselves, loose songs together', async () => {
+      inbox = inboxPayload([
+        albumItem({ key: 'hash-7', status: 'waiting', match: null, history_id: null }),
+        inbox.items![1],
+      ]);
+      renderImportRoute(['/import?filter=all']);
+      await row('hash-7');
+      fireEvent.click(screen.getByRole('button', { name: 'Select all' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Import 2 from tags' }));
+      await waitFor(() => expect(sent).toHaveLength(3));
+      const of = (path: string) => sent.find((f) => f.full_path === path)?.album_files;
+      expect([of(FILE_ONE.full_path), of(FILE_TWO.full_path), of(LOOSE)]).toEqual([
+        2,
+        2,
+        undefined,
+      ]);
+    });
+  });
+
   it('importing a single with no track picked sends from_own_tags and no manual match (#1772)', async () => {
     let bodies: Record<string, unknown>[] = [];
     server.use(

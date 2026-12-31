@@ -684,18 +684,20 @@ describe('tv', { timeout: 45_000 }, () => {
     expect(posts('video/wishlist/remove')).toHaveLength(0);
   });
 
-  it('the orb name opens the show page, the bubble opens the panel', async () => {
+  it('the orb name opens the panel, which leads to the show page (#3188)', async () => {
     renderRoute('/wishlist?media=tv');
     await waitFor(() =>
       expect(document.querySelector('[data-show="1399"] .wl-orb-label')).toBeTruthy(),
     );
     fireEvent.click(document.querySelector('[data-show="1399"] .wl-orb-label')!);
+    expect(document.querySelector('.wlp-sheet')).toBeTruthy();
+    expect(window.SoulSyncVideo!.openDetail).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Open show' }));
     expect(window.SoulSyncVideo!.openDetail).toHaveBeenCalledWith({
       kind: 'show',
       id: 77,
       source: 'library',
     });
-    expect(document.querySelector('.wlp-sheet')).toBeNull();
   });
 });
 

@@ -169,6 +169,9 @@ export interface ImportStagingFile {
   /** the user declined a catalogue match: import from the file's own tags,
    * with no further automatic lookup on the server (#1772) */
   from_own_tags?: boolean;
+  /** with from_own_tags: how many files of one album are coming, so the server
+   * files them as that album and not as singles (#3183) */
+  album_files?: number;
 }
 
 /** While a large staging folder is still being scanned in the background (#947), the

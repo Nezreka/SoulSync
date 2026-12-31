@@ -68,7 +68,6 @@
       "tracksWanted_many": "{{count}} треков в списке желаний",
       "tracksWanted_one": "{{count}} трек в списке желаний",
       "tracksWanted_other": "{{count}} трека в списке желаний",
-      "triedTimes": "Попыток: {{count}}",
       "tries": "{{count}} попытки",
       "tries_few": "{{count}} попытки",
       "tries_many": "{{count}} попыток",
@@ -422,11 +421,7 @@
       "waiting": "ожидает"
     },
     "nebula": {
-      "closeArtistPanel": "Закрыть панель артиста",
-      "open": "Открыть"
-    },
-    "orb": {
-      "viewArtist": "Открыть артиста"
+      "closeArtistPanel": "Закрыть панель артиста"
     },
     "page": {
       "albumsEps": "Альбомы/EP",
@@ -810,8 +805,6 @@
         "episodeCount_many": "{{count}} эпизодов",
         "episodeCount_one": "{{count}} эпизод",
         "episodeCount_other": "{{count}} эпизода",
-        "openChannelTitle": "Открыть страницу канала",
-        "openShowTitle": "Открыть страницу сериала",
         "videoCount_few": "{{count}} видео",
         "videoCount_many": "{{count}} видео",
         "videoCount_one": "{{count}} видео",

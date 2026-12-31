@@ -470,8 +470,13 @@
 .wlp-sheet-track.is-stuck { background: rgba(var(--wlp-warn), 0.05); }
 .wlp-sheet-track-cover { width: 40px; height: 40px; flex: none; border-radius: var(--radius-sm); object-fit: cover; }
 .wlp-sheet-track-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.wlp-sheet-track-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.wlp-sheet-track-name { font-size: 13.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* the name comes first at any width: two lines before anything is cut */
+.wlp-sheet-track-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+  overflow: hidden; overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 13.5px; font-weight: 650; line-height: 1.35;
+}
 .wlp-sheet-track-why { font-size: 12px; color: var(--fg-a50); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wlp-sheet-pill {
   flex: none;
@@ -483,6 +488,11 @@
   font-variant-numeric: tabular-nums;
 }
 .wlp-sheet-pill.is-stuck { background: rgba(var(--wlp-warn), 0.14); color: rgb(var(--wlp-warn)); }
+/* a song's row reads top to bottom: name, how it's going, what to do */
+.wlp-sheet-song { align-items: flex-start; }
+.wlp-sheet-song .wlp-sheet-track-why { white-space: normal; line-height: 1.45; overflow-wrap: anywhere; }
+.wlp-sheet-track-state { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.wlp-sheet-track-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 
 .wlp-sheet-chip {
   flex: none;
@@ -543,7 +553,7 @@
 /* the sidebar eats 240px above 768px, so 1300px of window leaves ~1000px of
    page: enough for the field and a 420px panel side by side */
 @media (min-width: 1300px) {
-  .wlp-stage.has-sheet { grid-template-columns: minmax(0, 1fr) 420px; }
+  .wlp-stage.has-sheet { grid-template-columns: minmax(0, 1fr) clamp(420px, 28vw, 540px); }
   .wlp-sheet {
     /* sticks below the sticky command bar (one 70px row at these widths),
        or the bar would slide over the panel's head on scroll */

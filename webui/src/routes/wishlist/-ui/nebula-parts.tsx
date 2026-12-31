@@ -107,14 +107,11 @@ export interface NebulaOrbProps {
   data?: Record<string, string>;
   tooltipSub: string;
   onToggle: () => void;
-  /** the name under the orb: a link to the artist / show / channel. */
-  onOpen?: () => void;
-  openTitle?: string;
   /** an image that fails to load falls back to the initials. */
   onImageError?: () => void;
 }
 
-/** one orb: a bubble that opens the panel, and a name that opens the page. */
+/** one orb: the picture and the name under it both open the panel. */
 export function NebulaOrb({
   name,
   image,
@@ -133,10 +130,7 @@ export function NebulaOrb({
   data = {},
   tooltipSub,
   onToggle,
-  onOpen,
-  openTitle,
 }: NebulaOrbProps) {
-  const { t } = useTranslation();
   // the entrance plays once. a poll refetch can reorder orbs, and moving a node
   // restarts its css animations, so without this every moved orb blinked out
   // and faded back in while a wishlist run was going.
@@ -194,16 +188,15 @@ export function NebulaOrb({
         ) : null}
       </button>
 
-      {/* a sibling of .wl-orb, not a child, so its click can't reach the
-          toggle. stopPropagation stays as a guard against future nesting. */}
+      {/* the same button once more: picture and name read as one thing, so they
+          do one thing (#3188). the orb already says the name to a screen reader
+          and takes the tab stop. */}
       <button
         type="button"
         className="wl-orb-label"
-        title={openTitle ?? t('wishlist.nebula.open', { defaultValue: 'Open' })}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpen?.();
-        }}
+        tabIndex={-1}
+        aria-hidden="true"
+        onClick={onToggle}
       >
         {name}
       </button>

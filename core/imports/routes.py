@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.imports.album import build_album_import_context, build_album_import_match_payload, resolve_album_artist_context
-from core.imports.context import get_import_context_artist, get_import_track_info, normalize_import_context
+from core.imports.context import (
+    get_import_context_artist,
+    get_import_track_info,
+    has_real_album_name,
+    normalize_import_context,
+)
 from core.imports.filename import parse_filename_metadata
 from core.imports.pipeline import import_rejection_reason, kept_existing_library_file
 from core.imports.staging import (
@@ -2005,6 +2010,13 @@ def process_single_import_file(runtime: ImportRouteRuntime, file_info: Dict[str,
             album_artist = file_info.get("albumartist")
             if isinstance(album_artist, str) and album_artist.strip():
                 context['album']['artists'] = [{'name': album_artist.strip()}]
+            # an album taken in by its own tags (#3183). one file at a time
+            # looked like singles: the title song, and every song of a
+            # self-titled album, got a folder of its own
+            together = file_info.get("album_files")
+            if type(together) is int and 1 < together < 10000 and has_real_album_name(file_info.get("album")):
+                context['is_album_download'] = True
+                context['album']['total_tracks'] = together
         context['is_local_import'] = True  # user's own file, not an slskd transfer (#804)
         # Manual import = the user explicitly matched this exact file to this
         # track, so the quality profile has no veto here (#1017). AcoustID,

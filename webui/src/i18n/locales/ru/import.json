@@ -75,13 +75,16 @@
         "dismiss": "Отклонить",
         "fixMatch": "Исправить совпадение",
         "identify": "Опознать",
-        "retry": "Повторить"
+        "retry": "Повторить",
+        "remove": "Убрать",
+        "removeNamed": "Убрать {{name}} из папки импорта"
       },
       "bulk": {
         "approve": "Одобрить {{n}}",
         "dismiss": "Отклонить {{n}}",
         "importSingles": "Импортировать {{n}} из тегов",
-        "importSinglesHint": "Импортировать эти файлы как есть, с тегами из них самих"
+        "importSinglesHint": "Импортировать эти файлы как есть, с тегами из них самих",
+        "remove": "Убрать {{n}}"
       },
       "clearHistory": "Очистить историю",
       "confirm": {
@@ -91,7 +94,13 @@
         "dismissMany_one": "Отклонить {{count}} элемент? Его файлы останутся в папке импорта.",
         "dismissMany_few": "Отклонить {{count}} элемента? Их файлы останутся в папке импорта.",
         "dismissMany_many": "Отклонить {{count}} элементов? Их файлы останутся в папке импорта.",
-        "dismissMany_other": "Отклонить {{count}} элемента? Их файлы останутся в папке импорта."
+        "dismissMany_other": "Отклонить {{count}} элемента? Их файлы останутся в папке импорта.",
+        "removeTitle": "Убрать из папки импорта",
+        "removeOne": "Убрать «{{name}}»? Администратор сможет вернуть файл из удалённых на странице загрузок.",
+        "removeMany_one": "Убрать {{count}} файл{{name}}? Администратор сможет вернуть его из удалённых на странице загрузок.",
+        "removeMany_few": "Убрать {{count}} файла{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок.",
+        "removeMany_many": "Убрать {{count}} файлов{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок.",
+        "removeMany_other": "Убрать {{count}} файла{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок."
       },
       "describe": {
         "liveTrack": "Трек {{index}}/{{total}}: {{name}}",
@@ -119,7 +128,9 @@
         "dismiss": "отклонить",
         "move": "перемещение",
         "open": "открыть",
-        "tick": "отметить"
+        "tick": "отметить",
+        "remove": "убрать",
+        "ticked": "для отмеченных строк"
       },
       "outcome": {
         "alreadyInLibrary": "{{n}} уже в библиотеке",
@@ -149,7 +160,8 @@
         "showFiles_one": "Показать {{count}} файл",
         "showFiles_few": "Показать {{count}} файла",
         "showFiles_many": "Показать {{count}} файлов",
-        "showFiles_other": "Показать {{count}} файла"
+        "showFiles_other": "Показать {{count}} файла",
+        "fromAlbum": "из «{{name}}»"
       },
       "scan": {
         "progress": "{{scanned}} из {{total}} файлов",
@@ -226,7 +238,13 @@
         "dismissed_one": "Отклонено",
         "dismissed_few": "Отклонено {{count}}",
         "dismissed_many": "Отклонено {{count}}",
-        "dismissed_other": "Отклонено {{count}}"
+        "dismissed_other": "Отклонено {{count}}",
+        "removed_one": "Убран {{count}} файл",
+        "removed_few": "Убрано {{count}} файла",
+        "removed_many": "Убрано {{count}} файлов",
+        "removed_other": "Убрано {{count}} файла",
+        "removeImporting": "«{{name}}» сейчас импортируется, поэтому файл остался на месте",
+        "removeFailed": "Не удалось убрать «{{name}}»"
       },
       "trackOutcome": {
         "completed": "Импортировано",
@@ -422,7 +440,24 @@
       "queueLabel_one": "{{artist}} · {{count}} трек",
       "queueLabel_few": "{{artist}} · {{count}} трека",
       "queueLabel_many": "{{artist}} · {{count}} треков",
-      "queueLabel_other": "{{artist}} · {{count}} трека"
+      "queueLabel_other": "{{artist}} · {{count}} трека",
+      "asSong": "Искать песню",
+      "asRelease": "Искать релиз",
+      "ownTags": {
+        "instead": "Взять из их тегов",
+        "note_one": "Релиз не выбран: импорт по тегам самого файла",
+        "note_few": "Релиз не выбран: импорт по тегам самих файлов",
+        "note_many": "Релиз не выбран: импорт по тегам самих файлов",
+        "note_other": "Релиз не выбран: импорт по тегам самих файлов",
+        "untitled_one": "{{count}} без названия получит имя файла",
+        "untitled_few": "{{count}} без названия получат имена файлов",
+        "untitled_many": "{{count}} без названия получат имена файлов",
+        "untitled_other": "{{count}} без названия получат имена файлов",
+        "import_one": "Импортировать {{count}} файл",
+        "import_few": "Импортировать {{count}} файла",
+        "import_many": "Импортировать {{count}} файлов",
+        "import_other": "Импортировать {{count}} файла"
+      }
     },
     "page": {
       "refresh": "Обновить",

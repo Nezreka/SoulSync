@@ -24,6 +24,7 @@ const RECORD = {
 let calls: { url: string; method: string; body: Record<string, unknown> | null }[] = [];
 let record: unknown = RECORD;
 let searchResults: unknown[] = [];
+let searchRefusal: Record<string, unknown> | null = null;
 
 function stubFetch() {
   calls = [];
@@ -42,7 +43,8 @@ function stubFetch() {
           headers: { 'Content-Type': 'application/json' },
         });
       if (url.endsWith('/record')) return json(record);
-      if (url.endsWith('search-service')) return json({ success: true, results: searchResults });
+      if (url.endsWith('search-service'))
+        return json(searchRefusal ?? { success: true, results: searchResults });
       if (url.endsWith('/enrich'))
         return json({ success: true, results: { deezer: { success: true } } });
       return json({ success: true, updated_data: null });
@@ -150,6 +152,22 @@ describe('the Wrong match? button', () => {
 });
 
 describe('changing a match', () => {
+  it('a source that could not be asked says why, not "Nothing found" (#3185)', async () => {
+    searchRefusal = {
+      success: false,
+      service: 'deezer',
+      why: 'busy',
+      error: 'Deezer gets too many requests right now.',
+    };
+    mount();
+    await open();
+    fireEvent.click(within(row('spotify')).getByText('Change'));
+    // the sentence as it is, with no "Search failed:" before it
+    expect(await screen.findByText('Deezer gets too many requests right now.')).toBeTruthy();
+    expect(screen.queryByText(/Nothing found/)).toBeNull();
+    searchRefusal = null;
+  });
+
   it('searches the source with the artist name, applies the pick and re-reads the record', async () => {
     searchResults = [
       { id: 'sp-old', name: 'Aphex Twin (wrong)', image: '' },

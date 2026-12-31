@@ -9,11 +9,12 @@ import type { TFunction } from 'i18next';
 import { t as i18nT } from '@/i18n';
 
 import type {
-  ImportInboxFilter,
   ImportInboxFile,
+  ImportInboxFilter,
   ImportInboxItem,
   ImportInboxStatus,
   ImportOutcomeSummary,
+  ImportStagingFile,
   ImportTrackOutcome,
 } from './-import.types';
 
@@ -212,28 +213,59 @@ export function countInbox(items: ImportInboxItem[], workerRunning: boolean): In
   };
 }
 
-export type InboxAction = 'approve' | 'identify' | 'dismiss' | 'retry';
+export type InboxAction = 'approve' | 'identify' | 'dismiss' | 'retry' | 'remove';
 
 /**
  * Which buttons a row shows. The rule is "what can a person do about this
  * state", not "what endpoints exist": a waiting item can be identified by
  * hand, a needs-review item can be approved or corrected, a failure retried
- * or corrected, and history rows earn nothing.
+ * or corrected, and history rows earn nothing. dismissing leaves the files in
+ * the folder, removing takes them out (#3184).
  */
 export function inboxActions(item: ImportInboxItem): InboxAction[] {
   if (!item.in_staging) return [];
   switch (item.status) {
     case 'needs_review':
-      return ['approve', 'identify', 'dismiss'];
+      return ['approve', 'identify', 'dismiss', 'remove'];
     case 'needs_identify':
-      return ['identify', 'dismiss'];
+      return ['identify', 'dismiss', 'remove'];
     case 'failed':
-      return ['retry', 'identify'];
+      return ['retry', 'identify', 'remove'];
     case 'waiting':
-      return ['identify'];
+      return ['identify', 'remove'];
     default:
       return [];
   }
+}
+
+/** what a row is called: one file by its song, an album by its folder (#1289,
+ * #3183: a song with an album tag showed the album and never its own title) */
+export function itemTitle(item: ImportInboxItem): string {
+  const song = item.kind === 'single' || item.files.length === 1 ? item.files[0]?.title : null;
+  return song || item.name || item.folder_name;
+}
+
+/** the files as they are sent to be imported by nothing but their own tags. the
+ * files of an album say so, or its songs would be filed as singles (#3183) */
+export function ownTagsFiles(item: ImportInboxItem): ImportStagingFile[] {
+  const together = item.kind === 'album' && item.files.length > 1;
+  return item.files.map((file, index) => ({
+    filename: file.filename,
+    rel_path: file.rel_path,
+    full_path: file.full_path,
+    title: file.title,
+    artist: file.artist,
+    album: file.album,
+    track_number: file.track_number || (together ? index + 1 : file.track_number),
+    disc_number: file.disc_number,
+    extension: file.extension,
+    size: file.size,
+    duration_ms: file.duration_ms,
+    bitrate: file.bitrate,
+    // "from tags" is a promise: no catalogue lookup on the server (#1772)
+    from_own_tags: true,
+    ...(together ? { album_files: item.files.length } : {}),
+  }));
 }
 
 /** "12 tracks · FLAC · 48:12 · 412 MB", dropping the parts that are zero */

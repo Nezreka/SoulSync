@@ -8,12 +8,7 @@ import { Notice } from '@/components/primitives';
 import { useTranslation } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
-import type {
-  ImportInboxFilter,
-  ImportInboxItem,
-  ImportInboxPayload,
-  ImportStagingFile,
-} from '../-import.types';
+import type { ImportInboxFilter, ImportInboxItem, ImportInboxPayload } from '../-import.types';
 
 import {
   approveAutoImportResult,
@@ -23,6 +18,7 @@ import {
   invalidateAutoImportQueries,
   invalidateImportStagingQueries,
   rejectAutoImportResult,
+  removeStagingFiles,
   retryAutoImportResult,
   toggleAutoImport,
   triggerAutoImportScan,
@@ -43,7 +39,9 @@ import {
   inboxActions,
   type ImportOutcomeLine,
   itemSubtitle,
+  itemTitle,
   methodLabel,
+  ownTagsFiles,
   secondsToNextScan,
   timeAgo,
   TRACK_OUTCOME_META,
@@ -58,6 +56,7 @@ import {
   getErrorMessage,
   NoteIcon,
   RefreshIcon,
+  TrashIcon,
   useImportQueueActions,
 } from './import-shared';
 import { UploadZone } from './upload-zone';
@@ -268,6 +267,38 @@ export function Inbox({
     },
     onError,
   });
+  const remove = useMutation({
+    mutationFn: removeStagingFiles,
+    onSuccess: ({ removed, kept }) => {
+      if (removed > 0)
+        window.showToast?.(
+          t('import.inbox.toast.removed', {
+            count: removed,
+            defaultValue_one: 'Removed {{count}} file',
+            defaultValue_other: 'Removed {{count}} files',
+          }),
+          'success',
+        );
+      // one that was gone already is what they wanted
+      const stayed = kept.filter((file) => file.why !== 'gone');
+      if (stayed.length > 0)
+        window.showToast?.(
+          stayed.some((file) => file.why === 'importing')
+            ? t('import.inbox.toast.removeImporting', {
+                name: stayed[0].name,
+                defaultValue: '"{{name}}" is being imported right now, so it stayed',
+              })
+            : t('import.inbox.toast.removeFailed', {
+                name: stayed[0].name,
+                defaultValue: 'Could not remove "{{name}}"',
+              }),
+          'error',
+        );
+      setSelected(new Set());
+      refreshAll();
+    },
+    onError,
+  });
   const clearHistory = useMutation({
     mutationFn: async () => {
       const ok = await confirmAction({
@@ -309,32 +340,26 @@ export function Inbox({
   });
 
   const selectedItems = visible.filter((item) => selected.has(item.key));
-  // loose files with no worker verdict can go in straight from their own tags,
-  // which is what the old singles tab did with one button
-  const selectedSingles = selectedItems.filter(
-    (item) => item.kind === 'single' && item.status === 'waiting' && item.files.length === 1,
+  // what the worker has no match for can go in straight from its own tags,
+  // loose songs in one go and every album as itself (#3183)
+  const selectedOwnTags = selectedItems.filter(
+    (item) => ['waiting', 'needs_identify'].includes(item.status) && item.files.length > 0,
   );
-  const importSinglesFromTags = () => {
-    if (selectedSingles.length === 0) return;
-    const files: ImportStagingFile[] = selectedSingles.map((item) => {
-      const f = item.files[0];
-      return {
-        filename: f.filename,
-        rel_path: f.rel_path,
-        full_path: f.full_path,
-        title: f.title,
-        artist: f.artist,
-        album: f.album,
-        track_number: f.track_number,
-        disc_number: f.disc_number,
-        extension: f.extension,
-        size: f.size,
-        duration_ms: f.duration_ms,
-        bitrate: f.bitrate,
-        // "from tags" is a promise: no catalogue lookup on the server (#1772)
-        from_own_tags: true,
-      };
-    });
+  const importFromTags = () => {
+    const loose = selectedOwnTags.filter((item) => item.files.length === 1 && !item.history_id);
+    for (const item of selectedOwnTags.filter((one) => !loose.includes(one))) {
+      addQueueJob({
+        type: 'singles',
+        label: itemTitle(item),
+        sublabel: item.artist,
+        imageUrl: null,
+        items: ownTagsFiles(item),
+        historyId: item.history_id,
+      });
+    }
+    setSelected(new Set());
+    if (loose.length === 0) return;
+    const files = loose.flatMap(ownTagsFiles);
     addQueueJob({
       type: 'singles',
       label: t('import.inbox.singlesFromTags', {
@@ -350,11 +375,67 @@ export function Inbox({
       imageUrl: null,
       items: files,
     });
-    setSelected(new Set());
   };
 
-  // j/k move, enter opens the matcher, a approves, d dismisses, x ticks.
-  // only while nothing else has the keyboard.
+  const approvable = (list: ImportInboxItem[]) =>
+    list.filter((item) => inboxActions(item).includes('approve') && item.history_id != null);
+  const dismissable = (list: ImportInboxItem[]) =>
+    list.filter((item) => inboxActions(item).includes('dismiss') && item.history_id != null);
+  const removable = (list: ImportInboxItem[]) =>
+    list.filter((item) => inboxActions(item).includes('remove') && item.files.length > 0);
+
+  const askDismiss = async (list: ImportInboxItem[]) => {
+    const going = dismissable(list);
+    if (going.length === 0) return;
+    const ok = await confirmAction({
+      title: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
+      message:
+        going.length === 1
+          ? t('import.inbox.confirm.dismissOne', {
+              name: itemTitle(going[0]),
+              defaultValue: 'Dismiss "{{name}}"? Its files stay in the import folder.',
+            })
+          : t('import.inbox.confirm.dismissMany', {
+              count: going.length,
+              defaultValue_one: 'Dismiss 1 item? Its files stay in the import folder.',
+              defaultValue_other: 'Dismiss {{count}} items? Their files stay in the import folder.',
+            }),
+      confirmText: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
+    });
+    if (ok) dismiss.mutate(going.map((item) => item.history_id!));
+  };
+  const askRemove = async (list: ImportInboxItem[]) => {
+    const going = removable(list);
+    if (going.length === 0) return;
+    const files = going.flatMap((item) => item.files.map((file) => file.full_path));
+    const ok = await confirmAction({
+      title: t('import.inbox.confirm.removeTitle', {
+        defaultValue: 'Remove from the import folder',
+      }),
+      message:
+        going.length === 1 && files.length === 1
+          ? t('import.inbox.confirm.removeOne', {
+              name: itemTitle(going[0]),
+              defaultValue:
+                'Remove "{{name}}"? An admin can put it back from the deleted files on the Downloads page.',
+            })
+          : t('import.inbox.confirm.removeMany', {
+              count: files.length,
+              name: going.length === 1 ? ` (${itemTitle(going[0])})` : '',
+              defaultValue_one:
+                'Remove {{count}} file{{name}}? An admin can put it back from the deleted files on the Downloads page.',
+              defaultValue_other:
+                'Remove {{count}} files{{name}}? An admin can put them back from the deleted files on the Downloads page.',
+            }),
+      confirmText: t('import.inbox.action.remove', { defaultValue: 'Remove' }),
+      destructive: true,
+    });
+    if (ok) remove.mutate(files);
+  };
+
+  // j/k move, enter opens the matcher, x ticks. a approves, d dismisses and
+  // del removes: the ticked rows, or the one j/k stands on when none is ticked
+  // (#3184). only while nothing else has the keyboard.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -365,6 +446,7 @@ export function Inbox({
       if (visible.length === 0) return;
       const index = focused ? visible.findIndex((item) => item.key === focused) : -1;
       const current = index >= 0 ? visible[index] : null;
+      const meant = selectedItems.length > 0 ? selectedItems : current ? [current] : [];
       switch (event.key) {
         case 'j':
         case 'ArrowDown':
@@ -383,24 +465,14 @@ export function Inbox({
           }
           break;
         case 'a':
-          if (current && inboxActions(current).includes('approve') && current.history_id != null) {
-            approve.mutate([current.history_id]);
-          }
+          if (approvable(meant).length > 0 && !approve.isPending)
+            approve.mutate(approvable(meant).map((item) => item.history_id!));
           break;
         case 'd':
-          if (current && inboxActions(current).includes('dismiss') && current.history_id != null) {
-            void (async () => {
-              const ok = await confirmAction({
-                title: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
-                message: t('import.inbox.confirm.dismissOne', {
-                  name: current.name,
-                  defaultValue: 'Dismiss "{{name}}"? Its files stay in the import folder.',
-                }),
-                confirmText: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
-              });
-              if (ok) dismiss.mutate([current.history_id!]);
-            })();
-          }
+          void askDismiss(meant);
+          break;
+        case 'Delete':
+          void askRemove(meant);
           break;
         case 'x':
           if (current && inboxActions(current).length > 0) {
@@ -418,19 +490,16 @@ export function Inbox({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visible, focused, navigate, approve, dismiss, t]);
+  });
   useEffect(() => {
     if (!focused) return;
     const el = document.querySelector(`[data-inbox-key="${CSS.escape(focused)}"]`);
     // jsdom has no scrollIntoView; a missing method must not take the page down
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [focused]);
-  const selectedApprovable = selectedItems.filter(
-    (item) => item.status === 'needs_review' && item.history_id != null,
-  );
-  const selectedDismissable = selectedItems.filter(
-    (item) => inboxActions(item).includes('dismiss') && item.history_id != null,
-  );
+  const selectedApprovable = approvable(selectedItems);
+  const selectedDismissable = dismissable(selectedItems);
+  const selectedRemovable = removable(selectedItems);
   const selectable = visible.filter((item) => inboxActions(item).length > 0);
 
   return (
@@ -504,7 +573,7 @@ export function Inbox({
             {t('import.inbox.clearHistory', { defaultValue: 'Clear history' })}
           </Button>
         ) : null}
-        {selectable.length > 1 ? (
+        {selectable.length > 1 || selected.size > 0 ? (
           <div className={styles.toolbarActions}>
             {selected.size > 0 ? (
               <span className={styles.selectionNote}>
@@ -539,17 +608,17 @@ export function Inbox({
                 })}
               </Button>
             ) : null}
-            {selectedSingles.length > 0 ? (
+            {selectedOwnTags.length > 0 ? (
               <Button
                 variant={selectedApprovable.length > 0 ? 'secondary' : 'primary'}
                 size="sm"
                 title={t('import.inbox.bulk.importSinglesHint', {
                   defaultValue: 'Import these files as they are, tagged from what they carry',
                 })}
-                onClick={importSinglesFromTags}
+                onClick={importFromTags}
               >
                 {t('import.inbox.bulk.importSingles', {
-                  n: selectedSingles.length,
+                  n: selectedOwnTags.length,
                   defaultValue: 'Import {{n}} from tags',
                 })}
               </Button>
@@ -559,23 +628,24 @@ export function Inbox({
                 variant="secondary"
                 size="sm"
                 disabled={dismiss.isPending}
-                onClick={async () => {
-                  const ok = await confirmAction({
-                    title: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
-                    message: t('import.inbox.confirm.dismissMany', {
-                      count: selectedDismissable.length,
-                      defaultValue_one: 'Dismiss 1 item? Its files stay in the import folder.',
-                      defaultValue_other:
-                        'Dismiss {{count}} items? Their files stay in the import folder.',
-                    }),
-                    confirmText: t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' }),
-                  });
-                  if (ok) dismiss.mutate(selectedDismissable.map((item) => item.history_id!));
-                }}
+                onClick={() => void askDismiss(selectedItems)}
               >
                 {t('import.inbox.bulk.dismiss', {
                   n: selectedDismissable.length,
                   defaultValue: 'Dismiss {{n}}',
+                })}
+              </Button>
+            ) : null}
+            {selectedRemovable.length > 0 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={remove.isPending}
+                onClick={() => void askRemove(selectedItems)}
+              >
+                {t('import.inbox.bulk.remove', {
+                  n: selectedRemovable.length,
+                  defaultValue: 'Remove {{n}}',
                 })}
               </Button>
             ) : null}
@@ -625,7 +695,7 @@ export function Inbox({
                 focused={focused === item.key}
                 selectable={inboxActions(item).length > 0}
                 selected={selected.has(item.key)}
-                busy={approve.isPending || dismiss.isPending || retry.isPending}
+                busy={approve.isPending || dismiss.isPending || retry.isPending || remove.isPending}
                 onSelectedChange={(next) =>
                   setSelected((current) => {
                     const copy = new Set(current);
@@ -635,15 +705,8 @@ export function Inbox({
                   })
                 }
                 onApprove={() => item.history_id != null && approve.mutate([item.history_id])}
-                onDismiss={async () => {
-                  if (item.history_id == null) return;
-                  const ok = await confirmAction({
-                    title: 'Dismiss',
-                    message: `Dismiss "${item.name}"? Its files stay in the import folder.`,
-                    confirmText: 'Dismiss',
-                  });
-                  if (ok) dismiss.mutate([item.history_id]);
-                }}
+                onDismiss={() => void askDismiss([item])}
+                onRemove={() => void askRemove([item])}
                 onRetry={() => item.history_id != null && retry.mutate(item.history_id)}
               />
             ))}
@@ -654,8 +717,12 @@ export function Inbox({
             <kbd>j</kbd> <kbd>k</kbd> {t('import.inbox.kbd.move', { defaultValue: 'move' })} ·{' '}
             <kbd>x</kbd> {t('import.inbox.kbd.tick', { defaultValue: 'tick' })} · <kbd>a</kbd>{' '}
             {t('import.inbox.kbd.approve', { defaultValue: 'approve' })} · <kbd>d</kbd>{' '}
-            {t('import.inbox.kbd.dismiss', { defaultValue: 'dismiss' })} · <kbd>↵</kbd>{' '}
+            {t('import.inbox.kbd.dismiss', { defaultValue: 'dismiss' })} · <kbd>del</kbd>{' '}
+            {t('import.inbox.kbd.remove', { defaultValue: 'remove' })} · <kbd>↵</kbd>{' '}
             {t('import.inbox.kbd.open', { defaultValue: 'open' })}
+            {selected.size > 0
+              ? ` · ${t('import.inbox.kbd.ticked', { defaultValue: 'for the ticked rows' })}`
+              : null}
           </div>
         ) : null}
       </UploadZone>
@@ -892,36 +959,6 @@ function EmptyState({
   );
 }
 
-/**
- * Static action slot: an inapplicable action renders an invisible,
- * non-focusable placeholder of identical size, so Approve / Retry /
- * Identify / Dismiss keep the same home on every row instead of
- * shifting with each row's action set.
- */
-function ActionPlaceholder({
-  variant,
-  label,
-  minWidth,
-}: {
-  variant: 'primary' | 'secondary' | 'ghost';
-  label: string;
-  minWidth?: number;
-}) {
-  return (
-    <span aria-hidden="true" className={styles.actionPlaceholder}>
-      <Button
-        variant={variant}
-        size="sm"
-        disabled
-        tabIndex={-1}
-        style={minWidth ? { minWidth } : undefined}
-      >
-        {label}
-      </Button>
-    </span>
-  );
-}
-
 function InboxRow({
   item,
   focused,
@@ -931,6 +968,7 @@ function InboxRow({
   onSelectedChange,
   onApprove,
   onDismiss,
+  onRemove,
   onRetry,
 }: {
   item: ImportInboxItem;
@@ -941,6 +979,7 @@ function InboxRow({
   onSelectedChange: (next: boolean) => void;
   onApprove: () => void;
   onDismiss: () => void;
+  onRemove: () => void;
   onRetry: () => void;
 }) {
   const { t } = useTranslation();
@@ -971,12 +1010,9 @@ function InboxRow({
       ? (item.live.track_index / item.live.track_total) * 100
       : null;
   const openMatcher = () => void navigate({ to: '/import/match/$key', params: { key: item.key } });
-  // #1289: singles lead with the title tag (the prettiest signal); the
-  // filename stays as the subtitle below. Albums keep the folder-name
-  // primary from fix 1. guessed_name is the *album* guess, not the title —
-  // the title tag lives on files[0].
-  const singleTitle = item.kind === 'single' ? item.files[0]?.title : null;
-  const displayTitle = singleTitle || item.name || item.folder_name;
+  const displayTitle = itemTitle(item);
+  // one song with an album tag: its album is a fact, not a second opinion
+  const oneSong = item.kind === 'album' && item.files.length === 1;
 
   return (
     <article
@@ -1011,7 +1047,7 @@ function InboxRow({
         />
       ) : (
         <div className={styles.rowArtEmpty} aria-hidden="true">
-          {item.kind === 'single' ? <NoteIcon /> : <DiscIcon />}
+          {item.kind === 'single' || oneSong ? <NoteIcon /> : <DiscIcon />}
         </div>
       )}
 
@@ -1023,10 +1059,15 @@ function InboxRow({
         </div>
         {item.guessed_name && item.guessed_name !== displayTitle ? (
           <span className={styles.rowGuessed} title={item.guessed_name}>
-            {t('import.inbox.row.tagsSay', {
-              name: item.guessed_name,
-              defaultValue: 'tags say “{{name}}”',
-            })}
+            {oneSong
+              ? t('import.inbox.row.fromAlbum', {
+                  name: item.guessed_name,
+                  defaultValue: 'from “{{name}}”',
+                })
+              : t('import.inbox.row.tagsSay', {
+                  name: item.guessed_name,
+                  defaultValue: 'tags say “{{name}}”',
+                })}
           </span>
         ) : null}
         {item.artist ? (
@@ -1118,59 +1159,56 @@ function InboxRow({
         ) : null}
         {actions.length > 0 ? (
           <div className={styles.rowActions}>
-            {/* Static homes: all four slots render in the same order on every
-                row; inapplicable actions are invisible placeholders so the
-                visible buttons never shift. */}
+            {/* counted from the right edge: remove, identify, dismiss or
+                retry, approve. so a button keeps its place from row to row
+                without holding one open for what a row can't do (#3184) */}
             {actions.includes('approve') ? (
               <Button variant="primary" size="sm" disabled={busy} onClick={onApprove}>
                 {t('import.inbox.action.approve', { defaultValue: 'Approve' })}
               </Button>
-            ) : (
-              <ActionPlaceholder
-                variant="primary"
-                label={t('import.inbox.action.approve', { defaultValue: 'Approve' })}
-              />
-            )}
+            ) : null}
             {actions.includes('retry') ? (
               <Button variant="secondary" size="sm" disabled={busy} onClick={onRetry}>
                 {t('import.inbox.action.retry', { defaultValue: 'Retry' })}
               </Button>
-            ) : (
-              <ActionPlaceholder
-                variant="secondary"
-                label={t('import.inbox.action.retry', { defaultValue: 'Retry' })}
-              />
-            )}
+            ) : null}
+            {actions.includes('dismiss') ? (
+              <Button variant="ghost" size="sm" disabled={busy} onClick={onDismiss}>
+                {t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' })}
+              </Button>
+            ) : null}
             {actions.includes('identify') ? (
               <Button
                 variant={actions.includes('approve') ? 'secondary' : 'primary'}
                 size="sm"
                 onClick={openMatcher}
-                // Static home: "Fix match" is wider than "Identify" — pin the
-                // width so Dismiss never shifts between rows.
+                // "Fix match" is wider than "Identify": one width, or the
+                // buttons left of it shift between rows
                 style={{ minWidth: 86 }}
               >
                 {item.status === 'needs_review' || item.status === 'failed'
                   ? t('import.inbox.action.fixMatch', { defaultValue: 'Fix match' })
                   : t('import.inbox.action.identify', { defaultValue: 'Identify' })}
               </Button>
-            ) : (
-              <ActionPlaceholder
-                variant="primary"
-                label={t('import.inbox.action.identify', { defaultValue: 'Identify' })}
-                minWidth={86}
-              />
-            )}
-            {actions.includes('dismiss') ? (
-              <Button variant="ghost" size="sm" disabled={busy} onClick={onDismiss}>
-                {t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' })}
-              </Button>
-            ) : (
-              <ActionPlaceholder
+            ) : null}
+            {actions.includes('remove') && item.files.length > 0 ? (
+              <Button
                 variant="ghost"
-                label={t('import.inbox.action.dismiss', { defaultValue: 'Dismiss' })}
-              />
-            )}
+                size="sm"
+                className={styles.removeButton}
+                disabled={busy}
+                aria-label={t('import.inbox.action.removeNamed', {
+                  name: displayTitle,
+                  defaultValue: 'Remove {{name}} from the import folder',
+                })}
+                title={t('import.inbox.confirm.removeTitle', {
+                  defaultValue: 'Remove from the import folder',
+                })}
+                onClick={onRemove}
+              >
+                <TrashIcon />
+              </Button>
+            ) : null}
           </div>
         ) : null}
       </div>

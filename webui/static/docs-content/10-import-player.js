@@ -40,7 +40,7 @@ The strip under the page header shows the folder, how many items and files are i
 | **Failed** | The import did not finish. Retry it, or fix the match. |
 | **Imported** / **Dismissed** | History. |
 
-**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve or dismiss several at once, or to import waiting singles straight from their own tags. **Show files** opens the per-file list with length, bitrate, and size.
+**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve, dismiss or remove them, or to import what has no match straight from its own tags. The bin at the end of a row takes its files out of the import folder; they go to the deleted files, where an admin can put them back. Dismiss leaves the files where they are. The keys \`a\`, \`d\` and \`del\` answer for the ticked rows, or for the row \`j\`/\`k\` stand on. **Show files** opens the per-file list with length, bitrate, and size.
 
 Keyboard: \`j\`/\`k\` move, \`x\` tick, \`a\` approve, \`d\` dismiss, \`Enter\` opens the matcher.
 
@@ -107,7 +107,9 @@ Under the table, **before it imports**: where each file will land on your naming
             title: 'Singles',
             lede: 'Single files get the same matcher with track candidates instead of releases.',
             body: `
-A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import — or pick nothing and it imports from its own tags.
+A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import, or pick nothing and it imports from its own tags. A song with an album tag opens on releases; **Search for the song instead** switches over.
+
+No catalogue has the release? Pick none: the right side lists the files with the tags they carry, and **Import** takes them in like that, as one album. With a release picked, **Use their own tags** gets you there.
 
 ![The matcher in singles mode with track candidates](imp-singles.jpg)
 `
@@ -799,7 +801,7 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 
 **Shared tuners**: when several people watch the same channel, SoulSync relays one shared HLS stream instead of taking a second tuner. When the last viewer leaves, the tuner is released automatically.
 
-**In the guide**: live channels have their own **Live TV** rows on the same timeline as SoulSync's channels, with their real listings: Earlier and Later, the find box, Favorites and On Now all reach them. Pick what's airing to watch it; a later program shows in the panel above. **Show** beside the filters picks every channel, Live TV only or SoulSync channels only, remembered on that screen. An admin can hide a whole source from the guide under Live TV settings (playlists, antenna tuners, SoulSync's channels, channels people made); it stays set up.
+**In the guide**: live channels have their own **Live TV** rows on the same timeline as SoulSync's channels, with their real listings: Earlier and Later, the find box, Favorites and On Now all reach them. Pick a program and its details open right under its channel, with nothing playing yet: what it's about, **Watch now**, **Record**, a reminder and what's up next. Pick it again or press Esc to close it. Pick the channel's name to tune in at once. **Show** beside the filters picks every channel, Live TV only or SoulSync channels only, remembered on that screen. An admin can hide a whole source from the guide under Live TV settings (playlists, antenna tuners, SoulSync's channels, channels people made); it stays set up.
 
 **Logos, marks and colours**: each live channel shows its station logo (an admin's own, set per channel in Live TV settings, then the playlist's, then the guide's), or its call sign when there is none. Airings carry the guide feed's own marks: **LIVE**, **NEW**, **REPEAT**, **PREMIERE**, **HD** and **4K**, never guessed. **Colour by category** tints sports, movies, kids and news airings, with a legend; switch it off beside the filters. The panel above the grid is the **Program preview**: the airing it shows is outlined in the grid, it has the episode, times, rating, categories and the whole description (behind **More**), and **Hide** folds it away. **Details** opens the full listing without tuning.
 

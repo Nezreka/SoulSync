@@ -583,6 +583,16 @@ def owned_in_library_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str
     return f" AND {owned_sql(entity_type, alias, scope=separated(scope))}"
 
 
+def server_path_sql(column: str) -> str:
+    """the path a media server reported, NULL when it is no place on a disk.
+    navidrome makes one up from the tags unless Report Real Path is on:
+    Artist/Album/01-02 - Title.flac, a file that isn't there (#3187)."""
+    if not re.match(r"^[A-Za-z_]+\.[A-Za-z_]+$", column):
+        raise ValueError(f"Invalid column: {column!r}")
+    return (f"(CASE WHEN SUBSTR({column}, 1, 1) IN ('/', '\\') OR {column} GLOB '[A-Za-z]:*'"
+            f" THEN {column} END)")
+
+
 def scoped_primary_file_join(track_alias: str, file_alias: str, *, scope=_AMBIENT) -> str:
     """The ON condition joining a track to the file a matcher reports: the
     primary flag, or -- when libraries are separated -- the best file of THIS

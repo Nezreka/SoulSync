@@ -4820,6 +4820,8 @@ def _get_enrichment_status():
         'amazon_enrichment': lambda: _amazon_host_configured(config_manager),
         'lastfm': lambda: bool(config_manager.get('lastfm.api_key', '')),
         'genius': lambda: bool(config_manager.get('genius.access_token', '')),
+        # discogs answers no search without one (#3185)
+        'discogs': lambda: bool(config_manager.get('discogs.token', '')),
         'jiosaavn_enrichment': is_jiosaavn_enabled,
         'bandcamp_enrichment': lambda: is_source_enabled('bandcamp'),
     }
@@ -5899,6 +5901,8 @@ def handle_settings():
                 lastfm_worker._init_client()
             if genius_worker:
                 genius_worker._init_client()
+            if discogs_worker:
+                discogs_worker._init_client()
             if tidal_enrichment_worker:
                 tidal_enrichment_worker.client = tidal_client
             if repair_worker and hasattr(repair_worker, 'refresh_acoustid_config'):
@@ -13440,7 +13444,12 @@ def library_search_service():
         if not service or not entity_type or not query:
             return jsonify({"success": False, "error": "service, entity_type, and query are required"}), 400
 
-        results = _search_service(service, entity_type, query)
+        from core.library.search_or_say_why import CouldNotSearch, search_or_say_why
+        try:
+            results = search_or_say_why(_search_service, service, entity_type, query,
+                                        configured=_is_service_configured)
+        except CouldNotSearch as problem:
+            return jsonify({"success": False, "error": str(problem), "why": problem.why, "service": service})
         return jsonify({"success": True, "results": results})
 
     except Exception as e:

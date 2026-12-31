@@ -232,6 +232,23 @@ def test_export_uses_the_selected_servers_own_mount(tmp_path, library):
     assert _paths(db, tid)[0] == str(library / _REL)
 
 
+@pytest.mark.parametrize(('reported', 'real'), [
+    ('Artist/Album/01-02 - Title.flac', False),  # navidrome with Report Real Path off (#3187)
+    ('/music/Artist/2020 - Album/02 Title.flac', True),
+    ('M:\\music\\Artist\\02 Title.flac', True),
+    ('\\\\nas\\music\\Artist\\02 Title.flac', True),
+])
+def test_export_never_writes_a_path_the_server_made_up(tmp_path, library, reported, real):
+    from core.library2.media_mappings import upsert_mapping
+    db, tid = _db(tmp_path, library)
+    with db._get_connection() as conn:
+        upsert_mapping(conn, 'track', tid, 'navidrome', 'nd-1', server_path=reported)
+        conn.commit()
+    expected = reported if real else str(library / _REL)
+    assert [e['path'] for e in db.get_all_library_tracks_for_export(server_source='navidrome')] == [expected]
+    assert [e['file_path'] for e in db.get_tracks_for_m3u_resolution(server_source='navidrome')] == [expected]
+
+
 @pytest.mark.parametrize('scope,expected', [('shared', '/shared/song.flac'), (7, '/private/song.flac')])
 def test_export_selects_the_mapping_of_the_files_library(tmp_path, library, monkeypatch, scope, expected):
     from core.library2 import sql_util

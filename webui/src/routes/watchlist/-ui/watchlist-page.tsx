@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { AudiobookRouteBadge } from '@/features/audiobook-routes/audiobook-route-badge';
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
 import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { useFeatureOn, useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
@@ -1633,10 +1634,14 @@ function WatchlistAddArtistSheet({
           <div className={home.results}>
             {resultsQuery.isError ? (
               <p className={home.hint}>
-                {t('watchlist.page.add.searchFailed', {
-                  defaultValue: 'Could not search {{provider}}.',
-                  provider: providerLabel(provider),
-                })}
+                {resultsQuery.error instanceof SearchProblem ? (
+                  <SearchProblemText problem={resultsQuery.error} />
+                ) : (
+                  t('watchlist.page.add.searchFailed', {
+                    defaultValue: 'Could not search {{provider}}.',
+                    provider: providerLabel(provider),
+                  })
+                )}
               </p>
             ) : results.length > 0 ? (
               results.slice(0, 8).map((result) => (

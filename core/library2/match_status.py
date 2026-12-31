@@ -96,6 +96,9 @@ _CLEARED_DETAIL = "cleared by user"
 
 # no id, and the ledger says why
 _UNMATCHED_STATUS = {"not_found": "not_found", "error": "error", "manual": "cleared"}
+# without its key this one was asked all the same and answered no search, so its
+# old "not found" says nothing (#3185). the others wait for theirs
+_ASKED_WITHOUT_KEY = frozenset({"discogs"})
 
 
 def _native_chips(
@@ -125,6 +128,8 @@ def _native_chips(
         attempt_status, attempted_at = ledger.get(service) or (None, None)
         status = ("matched" if external_id
                   else _UNMATCHED_STATUS.get(str(attempt_status or ""), "pending"))
+        if status == "not_found" and service in _ASKED_WITHOUT_KEY and not _available(service, available_services):
+            status = "pending"
         chips.append({
             "service": service,
             "label": label,
