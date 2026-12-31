@@ -164,8 +164,10 @@ jobs:
         run: bash .github/scripts/smoke-image.sh soulsync:smoke
 
       - name: Build and push to GHCR
+        id: push
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
+        with: &push
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
@@ -179,3 +181,10 @@ jobs:
             ghcr.io/${{ env.OWNER }}/soulsync:dev
             ghcr.io/${{ env.OWNER }}/soulsync:dev-${{ steps.tag.outputs.date }}-${{ steps.tag.outputs.short_sha }}
             ${{ github.event_name == 'schedule' && format('ghcr.io/{0}/soulsync:nightly', env.OWNER) || '' }}
+
+      # ghcr sometimes loses a piece while it's coming in ("blob unknown to
+      # registry"). everything is in the cache by now, so this only sends it again
+      - name: Build and push to GHCR, second try
+        if: steps.push.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with: *push
