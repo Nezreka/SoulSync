@@ -5899,6 +5899,8 @@ def handle_settings():
                 lastfm_worker._init_client()
             if genius_worker:
                 genius_worker._init_client()
+            if discogs_worker:
+                discogs_worker._init_client()
             if tidal_enrichment_worker:
                 tidal_enrichment_worker.client = tidal_client
             if repair_worker and hasattr(repair_worker, 'refresh_acoustid_config'):

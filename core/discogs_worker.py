@@ -66,7 +66,7 @@ class DiscogsWorker:
 
     def __init__(self, database: MusicDatabase):
         self.db = database
-        self.client = DiscogsClient()
+        self._init_client()
 
         # Worker state
         self.running = False
@@ -93,6 +93,10 @@ class DiscogsWorker:
         self.name_similarity_threshold = 0.80
 
         logger.info(f"Discogs background worker initialized (authenticated: {self.client.is_authenticated()})")
+
+    def _init_client(self):
+        """Initialize or reinitialize the Discogs client from config"""
+        self.client = DiscogsClient()
 
     def start(self):
         """Start the background worker."""
