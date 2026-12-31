@@ -213,6 +213,10 @@
       "why": "ticks devices in the paired list for Unpair, which is its own request: saves nothing"
     },
     {
+      "match": "^#devices-short-code$",
+      "why": "Link a device: the code on a TV's screen, looked up when Continue is pressed; nothing is saved"
+    },
+    {
       "match": "^#vo-hardlinks-folder$",
       "why": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
     },
