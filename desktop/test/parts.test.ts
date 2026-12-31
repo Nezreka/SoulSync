@@ -86,8 +86,33 @@ async function release(dir: string) {
   return { info, asked, state, end: () => web.close() };
 }
 
+/** another file for a part, with its right size and sum */
+function swap(it: Part, state: { bytes: Record<string, Buffer> }, tar: Buffer): Part {
+  const bytes = zstdCompressSync(tar);
+  state.bytes[it.file] = bytes;
+  return { ...it, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+}
+
 const quiet = () => undefined;
 const going = () => new AbortController().signal;
+
+test('tar being done before the last bytes are through is no failure, half an archive is', async () => {
+  const dir = temp();
+  const { info, state, end } = await release(dir);
+  const [python, soulsync, pictures] = info.parts as [Part, Part, Part];
+  // what comes after the end mark: tar has no use for it and leaves
+  const long = swap(python, state, Buffer.concat([readFileSync(join(dir, 'python.tar')), Buffer.alloc(24_000_000)]));
+  const places = await serverPlaces({ ...info, parts: [long, soulsync, pictures] }, join(dir, 'a'), quiet, going());
+  assert.ok(existsSync(join(places.python, 'python', 'bin', 'python3')));
+  assert.ok(existsSync(join(places.soulsync, 'soulsync', 'web_server.py')));
+
+  const whole = readFileSync(join(dir, 'soulsync.tar'));
+  const half = swap(soulsync, state, whole.subarray(0, Math.floor(whole.length / 2)));
+  await assert.rejects(serverPlaces({ ...info, parts: [long, half, pictures] }, join(dir, 'a2'), quiet, going()), /Couldn't unpack the server/);
+  assert.equal(readdirSync(join(dir, 'a2')).includes('soulsync-s1'), false);
+  end();
+  rmSync(dir, { recursive: true });
+});
 
 test('every part is fetched once, goes on after a cut, and only what changed comes again', async () => {
   const dir = temp();

@@ -118,6 +118,8 @@ async function download(
   }
 }
 
+const TAR_WAS_DONE = new Set(['ERR_STREAM_PREMATURE_CLOSE', 'EPIPE', 'ECONNRESET', 'EOF']);
+
 async function unpack(file: string, into: string): Promise<void> {
   // windows has its own tar since 2018; a gnu one from git takes c: for a computer
   const tar = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
@@ -134,8 +136,13 @@ async function unpack(file: string, into: string): Promise<void> {
     const open = file.endsWith('.zst') ? [createZstdDecompress({ params: { [constants.ZSTD_d_windowLogMax]: 27 } })] : [];
     await pipeline([createReadStream(file), ...open, child.stdin]);
   } catch (err) {
-    broken = (err as Error).message;
-    child.kill();
+    // tar stops reading at the archive's end mark, and on linux it was often
+    // gone before the few bytes after that were through. it had unpacked it
+    // all, so its own word counts then
+    if (!TAR_WAS_DONE.has((err as NodeJS.ErrnoException).code ?? '')) {
+      broken = (err as Error).message;
+      child.kill();
+    }
   }
   const why = (await ended) || broken;
   if (why) throw new BundleError(`Couldn't unpack the server: ${why}`);

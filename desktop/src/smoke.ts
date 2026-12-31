@@ -15,6 +15,14 @@ interface Parts {
   call(name: string, value?: unknown): unknown;
 }
 
+// words somebody can read in there. innerText alone counts a page that lies
+// under a rule hiding it: this said "drawn" to a logo that never went away
+const readable = (where: string, letters = 40) => `(() => {
+  const seen = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
+  return [...document.querySelectorAll('${where} :is(h1, h2, h3, p, button, a)')]
+    .filter((el) => el.checkVisibility(seen)).map((el) => el.innerText.trim()).join(' ').length > ${letters};
+})()`;
+
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
 
 export async function smoke(parts: Parts) {
@@ -39,6 +47,12 @@ export async function smoke(parts: Parts) {
   };
   const run = (code: string) => parts.window()?.webContents.executeJavaScript(code, true);
   let failed = '';
+  // the other start: no server on this computer, and it still has to quit
+  if (process.env.SOULSYNC_DESKTOP_SMOKE_QUIT) {
+    await wait(3000);
+    note('quits');
+    return app.quit();
+  }
   try {
     await wait(1500);
     note(`start page: ${parts.state().start.view}`);
@@ -51,7 +65,16 @@ export async function smoke(parts: Parts) {
       if (view === 'failed') throw new Error(`${words} ${detail ?? ''}`);
       return parts.window()?.webContents.getURL().startsWith('http://127.0.0.1:');
     }, 420);
-    await until('the page is drawn', () => run('document.body && document.body.innerText.trim().length > 40'), 90);
+    // a new server's first page is its setup, and the player comes after it
+    await until('the setup is there to see', () => run(readable('[data-onboarding-step]')), 90);
+    await wait(1500);
+    await shot('3-setup');
+    await run('window.closeSetupWizard()');
+    // a new server has the admin and a guest. picking one loads the page again,
+    // and the setup stays put off
+    await until('who is here', () => run(readable('#profile-picker-overlay', 15)), 60);
+    await run(`document.querySelector('#profile-picker-overlay .pf-tile').click()`);
+    await until('the player is there to see', () => run(readable('[data-player-root]')), 90);
     await wait(9000);
     await shot('3-first-page');
     note(`page: ${await run('location.pathname')} "${await run('document.title')}"`);

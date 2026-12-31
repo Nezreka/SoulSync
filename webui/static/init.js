@@ -4631,7 +4631,7 @@ whenPageReady(async function () {
             if (setupResp.ok) {
                 const setupData = await setupResp.json();
                 if (setupData.setup_complete === false) {
-                    showWizard = true;
+                    showWizard = !_setupPutOffJustNow();
                     localStorage.removeItem('soulsync_setup_complete');
                 }
             }
@@ -4642,7 +4642,7 @@ whenPageReady(async function () {
 
     if (showWizard && await _setupFlowReady()) {
         window._onSetupWizardComplete = function () {
-            _continueAppInit();
+            _continueAppInit(true);
         };
         // the wizard runs before any profile is picked, let its calls through
         window.SoulSyncProfileGate?.setProfile(null);
@@ -4671,10 +4671,26 @@ function _setupFlowReady() {
     });
 }
 
-async function _continueAppInit() {
+// "Finish later" goes on to the profile picker, and a pick there loads the page
+// again. that load doesn't open the setup a second time. the next one does.
+const SETUP_PUT_OFF = 'ss-setup-put-off';
+function _setupPutOffJustNow() {
+    try {
+        const yes = sessionStorage.getItem(SETUP_PUT_OFF) === '1';
+        sessionStorage.removeItem(SETUP_PUT_OFF);
+        return yes;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function _continueAppInit(afterSetup = false) {
     // Check profiles first — may show picker instead of app
     const profileReady = await initProfileSystem();
     if (!profileReady) {
+        if (afterSetup) {
+            try { sessionStorage.setItem(SETUP_PUT_OFF, '1'); } catch (e) { /* private mode: it asks again */ }
+        }
         console.log('Waiting for profile selection...');
         return; // App init deferred until profile is selected via picker
     }

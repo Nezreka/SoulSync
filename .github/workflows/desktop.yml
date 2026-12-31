@@ -125,6 +125,24 @@ jobs:
           cp "$RUNNER_TEMP"/home/soulsync/logs/*.log smoke/ 2>/dev/null || true
           test -f smoke/ok.txt
 
+      # most people open a server that runs somewhere else. then there's none
+      # here to wait for, and quitting did nothing
+      - name: It quits without a server of its own
+        working-directory: desktop
+        run: |
+          mkdir -p quits
+          export SOULSYNC_DESKTOP_SMOKE="$PWD/quits" SOULSYNC_DESKTOP_HOME="$RUNNER_TEMP/home2" SOULSYNC_DESKTOP_SMOKE_QUIT=1
+          if [ "$RUNNER_OS" = Windows ]; then SOULSYNC_DESKTOP_SMOKE="$(cygpath -w "$SOULSYNC_DESKTOP_SMOKE")"; fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a "$PWD/${{ matrix.program }}" --no-sandbox > quits/said.txt 2>&1 &
+          else
+            "$PWD/${{ matrix.program }}" > quits/said.txt 2>&1 &
+          fi
+          app=$!
+          for _ in $(seq 60); do kill -0 $app 2>/dev/null || break; sleep 1; done
+          cat quits/log.txt
+          if kill -0 $app 2>/dev/null; then echo "it is still there"; kill $app; exit 1; fi
+
       - name: Nothing is left running, and nothing was written into the server
         working-directory: desktop
         run: |

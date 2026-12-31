@@ -69,7 +69,12 @@ def backup_listening_tables(db_path: str) -> Optional[str]:
     """copy listening_history + listening_import_events to a side file next to
     the database. small (the listening tables, not the whole library)"""
     folder = os.path.dirname(os.path.abspath(db_path))
-    target = os.path.join(folder, f"listening_backup_{time.strftime('%Y%m%d_%H%M%S')}.db")
+    stamp = os.path.join(folder, f"listening_backup_{time.strftime('%Y%m%d_%H%M%S')}")
+    # two repairs run right after each other, often within one second. the second
+    # wrote into the first one's file, failed, and took that backup away with it
+    target, n = f"{stamp}.db", 2
+    while os.path.exists(target):
+        target, n = f"{stamp}_{n}.db", n + 1
     src = sqlite3.connect(db_path, timeout=30)
     done = False
     try:
