@@ -2,7 +2,8 @@
 
 - an artist's most played recordings (popularity, needs a token since nov 2026)
 - similar artists (the labs dataset)
-- a user's top artists (stats)
+- a user's top artists and recordings (stats), and who listens like them
+- what everybody is releasing around now
 
 the api reads send a saved listenbrainz token when there is one
 (core.listenbrainz_auth): better rate limits, and the top recordings answer
@@ -180,6 +181,14 @@ def similar_artists(mbid: str, limit: int = 30) -> List[Dict[str, Any]]:
     return list(rows or [])[:limit]
 
 
+def fresh_releases(days: int = 90) -> Optional[List[Dict[str, Any]]]:
+    """everything released or announced within ``days`` either side of today,
+    everybody's (about 40,000, one answer of 4 MB). None when it didn't answer"""
+    data = _get(f"{API}/explore/fresh-releases/", {"days": int(days), "past": "true", "future": "true"}, timeout=60)
+    found = ((data or {}).get("payload") or {}).get("releases") if isinstance(data, dict) else None
+    return found if isinstance(found, list) and found else None
+
+
 def user_top_artists(username: str, limit: int = 200, range_: str = "all_time") -> List[Dict[str, Any]]:
     """[{name, playcount, mbid}] from the user's listenbrainz stats."""
     user = str(username or "").strip()
@@ -200,3 +209,45 @@ def user_top_artists(username: str, limit: int = 200, range_: str = "all_time") 
     rows, _how = provider_cache.cached("listenbrainz", "user-top-artists",
                                        {"user": user, "range": range_, "count": count}, USER_TTL, fetch)
     return list(rows or [])[:limit]
+
+
+def user_top_recordings(username: str, range_: str = "month", limit: int = 100) -> List[Dict[str, Any]]:
+    """[{name, artist, album, plays, mbid, release_mbid}], most played first."""
+    user = str(username or "").strip()
+    if not user:
+        return []
+    count = max(1, min(int(limit or 100), 1000))
+
+    def fetch():
+        raw = _get(f"{API}/stats/user/{requests.utils.quote(user, safe='')}/recordings",
+                   {"range": range_, "count": count})
+        if not isinstance(raw, dict):
+            return None
+        songs = (raw.get("payload") or {}).get("recordings") or []
+        return [{"name": s["track_name"], "artist": s["artist_name"], "album": s.get("release_name") or "",
+                 "plays": int(s.get("listen_count") or 0), "mbid": s.get("recording_mbid") or "",
+                 "release_mbid": s.get("caa_release_mbid") or s.get("release_mbid") or ""}
+                for s in songs if isinstance(s, dict) and s.get("track_name") and s.get("artist_name")]
+
+    rows, _how = provider_cache.cached("listenbrainz", "user-top-recordings",
+                                       {"user": user, "range": range_, "count": count}, USER_TTL, fetch)
+    return list(rows or [])
+
+
+def similar_users(username: str) -> List[Dict[str, Any]]:
+    """[{name, similarity}], the most alike first."""
+    user = str(username or "").strip()
+    if not user:
+        return []
+
+    def fetch():
+        raw = _get(f"{API}/user/{requests.utils.quote(user, safe='')}/similar-users")
+        people = raw.get("payload") if isinstance(raw, dict) else None
+        if not isinstance(people, list):
+            return None
+        return sorted(({"name": p["user_name"], "similarity": float(p.get("similarity") or 0)}
+                       for p in people if isinstance(p, dict) and p.get("user_name")),
+                      key=lambda p: -p["similarity"])
+
+    rows, _how = provider_cache.cached("listenbrainz", "similar-users", {"user": user}, USER_TTL, fetch)
+    return list(rows or [])

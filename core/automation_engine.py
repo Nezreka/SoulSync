@@ -18,7 +18,7 @@ import time
 import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional
-from utils.logging_config import get_logger
+from utils.logging_config import get_logger, redact
 from utils.log_context import with_job
 
 from core.automation.schedule import next_run_at
@@ -42,6 +42,19 @@ def _utcnow_str():
 def _utc_after(seconds):
     """Return UTC time N seconds from now as naive string for DB storage."""
     return (datetime.now(timezone.utc) + timedelta(seconds=seconds)).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _without_secrets(value):
+    """what a run hands back, with the keys and tokens in its texts replaced.
+    an http error's text is the address that failed, and most providers carry
+    the key in it: it was saved, shown on the page and sent to Discord"""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, dict):
+        return {k: _without_secrets(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_secrets(v) for v in value]
+    return value
 
 
 def _note_sentence(t, outcome):
@@ -779,11 +792,14 @@ class AutomationEngine:
 
     def feature_paused(self, auto) -> str | None:
         """#1909: an admin paused a part every profile hid (podcasts,
-        audiobooks). the reason string, or None when it may run. live read,
-        so a profile turning the part back on resumes it on the next slot."""
+        audiobooks), or turned a side off for the server (#3051). the reason
+        string, or None when it may run. live read, so turning the part back
+        on resumes it on the next slot."""
         try:
             from core import ui_features
             feature = ui_features.feature_for_automation(auto)
+            if feature == "music" and ui_features.music_off(self.db):
+                return 'music is off on this server'
             if feature and ui_features.background_paused(self.db, feature):
                 return f'{feature} is hidden for everyone and paused'
         except Exception as e:  # noqa: BLE001 - a failed check never stops a job
@@ -1346,6 +1362,8 @@ class AutomationEngine:
             name=f'automation-event-{event_type}'
         )
         thread.start()
+        from core.plugins.background import heard
+        heard(event_type, data, data.get(self.EVENT_OWNER_KEY))
 
     def is_event_action_enabled(self, event_type: str, action_type: str) -> bool:
         """True if an ENABLED automation exists for (event_type → action_type).
@@ -1673,10 +1691,10 @@ class AutomationEngine:
                     from core.profile_context import set_background_profile, reset_background_profile
                     _bg_token = set_background_profile(auto.get('profile_id') or 1)
                     try:
-                        result = handler_info['handler'](action_config) or {}
+                        result = _without_secrets(handler_info['handler'](action_config) or {})
                         logger.info(f"Event automation '{auto.get('name')}' executed: {result.get('status', 'ok')}")
                     except Exception as e:
-                        result = {'status': 'error', 'error': str(e)}
+                        result = {'status': 'error', 'error': redact(str(e))}
                         logger.error(f"Event automation '{auto.get('name')}' action failed: {e}")
                     finally:
                         reset_background_profile(_bg_token)
@@ -1889,7 +1907,7 @@ class AutomationEngine:
         from core.profile_context import set_background_profile, reset_background_profile
         _bg_token = set_background_profile(_effective_profile_id)
         try:
-            result = handler_info['handler'](action_config) or {}
+            result = _without_secrets(handler_info['handler'](action_config) or {})
             logger.info(f"Automation '{auto['name']}' (id={automation_id}) executed: {result.get('status', 'ok')}")
             # Handlers may signal failure by RETURNING {'status': 'error', ...} instead of
             # raising. Surface that to the DB so `last_error` reflects every failure mode,
@@ -1903,7 +1921,7 @@ class AutomationEngine:
                     or 'Handler reported failure'
                 )
         except Exception as e:
-            error = str(e)
+            error = redact(str(e))
             result = {'status': 'error', 'error': error}
             logger.error(f"Automation '{auto['name']}' (id={automation_id}) failed: {e}")
         finally:

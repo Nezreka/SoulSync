@@ -76,7 +76,6 @@ def test_albums_are_never_offered(worker):
 def test_artist_description_and_alt_names_land_in_enrichment(worker):
     worker._update_artist(
         1,
-        {"id": 77, "url": "https://genius.com/artists/MA"},
         {"id": 77, "description": "A Bristol collective.",
          "alternate_names": ["MA"], "image_url": "http://img/genius",
          "url": "https://genius.com/artists/MA"},
@@ -96,21 +95,20 @@ def test_lyrics_replace_what_is_already_stored(worker):
     conn.commit()
     conn.close()
 
-    worker._update_track(1, {"id": 5}, {"id": 5, "url": "https://genius.com/x"},
-                         "new words")
+    worker._update_track(1, {"id": 5, "url": "https://genius.com/x"}, "new words")
 
     assert _row(worker, "lib2_tracks")["genius_lyrics"] == "new words"
 
 
 def test_a_failed_lyrics_fetch_does_not_erase_them(worker):
-    worker._update_track(1, {"id": 5}, {"id": 5}, "the words")
-    worker._update_track(1, {"id": 5}, {"id": 5}, None)
+    worker._update_track(1, {"id": 5}, "the words")
+    worker._update_track(1, {"id": 5}, None)
 
     assert _row(worker, "lib2_tracks")["genius_lyrics"] == "the words"
 
 
 def test_the_attempt_is_recorded(worker):
-    worker._update_track(1, {"id": 5}, {"id": 5}, "words")
+    worker._update_track(1, {"id": 5}, "words")
 
     with closing(worker.db._get_connection()) as conn:
         state = attempt_state(conn, entity_type="track", entity_id=1)

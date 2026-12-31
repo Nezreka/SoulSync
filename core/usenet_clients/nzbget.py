@@ -214,7 +214,10 @@ class NZBGetAdapter:
         # History entries have ``Status`` like ``SUCCESS/HEALTH``,
         # ``SUCCESS/UNPACK``, ``FAILURE/PAR``, etc.
         status_field = entry.get('Status') or ''
-        is_failed = status_field.startswith('FAILURE')
+        # deleted by hand or as a duplicate: it never came down, but read as
+        # finished it was looked for on the disk
+        deleted = status_field.startswith('DELETED')
+        is_failed = deleted or status_field.startswith('FAILURE')
         size_mb = self._mb_value(entry, 'FileSize')
         size_bytes = int(size_mb * 1024 * 1024) if size_mb else 0
         return UsenetStatus(
@@ -236,6 +239,7 @@ class NZBGetAdapter:
                        or None),
             category=entry.get('Category'),
             error=status_field if is_failed else None,
+            removed_by_user=deleted,
         )
 
     @staticmethod

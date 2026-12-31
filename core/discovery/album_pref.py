@@ -94,6 +94,12 @@ def on_a_hits_album(candidate: Any) -> bool:
             or bool(_HITS_ALBUM.search(_words(album_name(candidate_album(candidate))))))
 
 
+def another_recording(album: Any) -> bool:
+    """an album whose name says its songs aren't the ones everybody knows: a
+    concert, a karaoke or a tribute"""
+    return bool(_OTHER_RECORDING.search(_words(album_name(album))))
+
+
 def is_the_original_of(candidate: Any, held: Any) -> bool:
     """for two copies that score the same: whether ``candidate`` is on the
     song's own album or single and ``held`` is on a hits compilation. which one

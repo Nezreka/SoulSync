@@ -44,6 +44,10 @@ SOURCE_LISTENBRAINZ = "listenbrainz"
 SOURCE_LASTFM = "lastfm"
 SOURCE_SOULSYNC_DISCOVERY = "soulsync_discovery"
 SOURCE_BEATPORT = "beatport"
+SOURCE_SHARED = "shared"        # followed on another soulsync server
+SOURCE_SETLISTFM = "setlistfm"
+SOURCE_ROAD_TRIP = "road_trip"
+SOURCE_PLUGIN = "plugin"        # a link a plugin reads
 
 ALL_SOURCES = (
     SOURCE_SPOTIFY,
@@ -58,6 +62,10 @@ ALL_SOURCES = (
     SOURCE_LASTFM,
     SOURCE_SOULSYNC_DISCOVERY,
     SOURCE_BEATPORT,
+    SOURCE_SHARED,
+    SOURCE_SETLISTFM,
+    SOURCE_ROAD_TRIP,
+    SOURCE_PLUGIN,
 )
 
 

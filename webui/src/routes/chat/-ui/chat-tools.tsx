@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { ChatFileMeta } from '../-chat.logic';
@@ -17,13 +18,62 @@ export const FORMATS: readonly {
   label: string;
   title: string;
 }[] = [
-  { kind: 'bold', pair: ['**', '**'], label: 'B', title: 'Bold, **text**' },
-  { kind: 'italic', pair: ['*', '*'], label: 'I', title: 'Italic, *text*' },
-  { kind: 'strike', pair: ['~~', '~~'], label: 'S', title: 'Strikethrough, ~~text~~' },
-  { kind: 'code', pair: ['`', '`'], label: '<>', title: 'Code, `text`' },
-  { kind: 'codeblock', pair: ['```\n', '\n```'], label: '{ }', title: 'Code block, ```' },
-  { kind: 'quote', pair: ['> ', ''], label: '❝', title: 'Quote, > text' },
-  { kind: 'spoiler', pair: ['||', '||'], label: '👁', title: 'Spoiler, ||text||' },
+  {
+    kind: 'bold',
+    pair: ['**', '**'],
+    label: 'B',
+    get title() {
+      return i18nT('chat.tools.formatBold', { defaultValue: 'Bold, **text**' });
+    },
+  },
+  {
+    kind: 'italic',
+    pair: ['*', '*'],
+    label: 'I',
+    get title() {
+      return i18nT('chat.tools.formatItalic', { defaultValue: 'Italic, *text*' });
+    },
+  },
+  {
+    kind: 'strike',
+    pair: ['~~', '~~'],
+    label: 'S',
+    get title() {
+      return i18nT('chat.tools.formatStrike', { defaultValue: 'Strikethrough, ~~text~~' });
+    },
+  },
+  {
+    kind: 'code',
+    pair: ['`', '`'],
+    label: '<>',
+    get title() {
+      return i18nT('chat.tools.formatCode', { defaultValue: 'Code, `text`' });
+    },
+  },
+  {
+    kind: 'codeblock',
+    pair: ['```\n', '\n```'],
+    label: '{ }',
+    get title() {
+      return i18nT('chat.tools.formatCodeBlock', { defaultValue: 'Code block, ```' });
+    },
+  },
+  {
+    kind: 'quote',
+    pair: ['> ', ''],
+    label: '❝',
+    get title() {
+      return i18nT('chat.tools.formatQuote', { defaultValue: 'Quote, > text' });
+    },
+  },
+  {
+    kind: 'spoiler',
+    pair: ['||', '||'],
+    label: '👁',
+    get title() {
+      return i18nT('chat.tools.formatSpoiler', { defaultValue: 'Spoiler, ||text||' });
+    },
+  },
 ];
 
 /** the new value and caret after wrapping [start, end) in a pair */
@@ -53,8 +103,13 @@ export function FormatToolbar({
 }: {
   onFormat: (pair: readonly [string, string]) => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <div className="chat-toolbar" role="toolbar" aria-label="Formatting">
+    <div
+      className="chat-toolbar"
+      role="toolbar"
+      aria-label={t('chat.tools.formatting', { defaultValue: 'Formatting' })}
+    >
       {FORMATS.map((f) => (
         <button
           key={f.kind}
@@ -133,6 +188,7 @@ export function EmojiPicker({
   onPick: (text: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const data = emojiData();
   const [q, setQ] = useState('');
   const scroll = useRef<HTMLDivElement>(null);
@@ -148,7 +204,7 @@ export function EmojiPicker({
     <div
       className="chat-emoji-pop chat-emoji-picker"
       role="dialog"
-      aria-label="Emoji"
+      aria-label={t('chat.tools.emoji', { defaultValue: 'Emoji' })}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
@@ -162,8 +218,10 @@ export function EmojiPicker({
           <input
             type="search"
             className="chat-emoji-search"
-            placeholder="Search emoji (try fire, party, love)…"
-            aria-label="Search emoji"
+            placeholder={t('chat.tools.emojiSearchPlaceholder', {
+              defaultValue: 'Search emoji (try fire, party, love)…',
+            })}
+            aria-label={t('chat.tools.emojiSearch', { defaultValue: 'Search emoji' })}
             autoComplete="off"
             autoFocus
             value={q}
@@ -195,7 +253,9 @@ export function EmojiPicker({
         {results ? (
           <div className="chat-emoji-section">
             <div className="chat-emoji-cat-header">
-              {results.length ? 'Results' : 'No emoji match that'}
+              {results.length
+                ? t('chat.tools.results', { defaultValue: 'Results' })
+                : t('chat.tools.emojiNoMatch', { defaultValue: 'No emoji match that' })}
             </div>
             <div className="chat-emoji-grid">
               {results.map((n) => (
@@ -207,7 +267,9 @@ export function EmojiPicker({
           <>
             {recent.length ? (
               <div className="chat-emoji-section" data-emoji-section="recent">
-                <div className="chat-emoji-cat-header">Frequently Used</div>
+                <div className="chat-emoji-cat-header">
+                  {t('chat.tools.emojiFrequentlyUsed', { defaultValue: 'Frequently Used' })}
+                </div>
                 <div className="chat-emoji-grid">
                   {recent.map((n) => (
                     <EmojiButton key={n} data={data} name={n} onPick={pick} />
@@ -242,6 +304,7 @@ export function GifPicker({
   /** a search already typed (/gif <search>) */
   initial?: string;
 }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState(initial);
   const [state, setState] = useState<{
     q: string;
@@ -270,7 +333,12 @@ export function GifPicker({
             setState({
               q: text,
               gifs: [],
-              error: e instanceof Error ? e.message : 'GIF search unavailable',
+              error:
+                e instanceof Error
+                  ? e.message
+                  : i18nT('chat.tools.gifSearchUnavailable', {
+                      defaultValue: 'GIF search unavailable',
+                    }),
             }),
         );
     }, 300);
@@ -280,12 +348,16 @@ export function GifPicker({
     };
   }, [q, api]);
   return (
-    <div className="chat-gif-pop" role="dialog" aria-label="GIFs">
+    <div
+      className="chat-gif-pop"
+      role="dialog"
+      aria-label={t('chat.tools.gifs', { defaultValue: 'GIFs' })}
+    >
       <input
         className="chat-input chat-gif-search"
         type="search"
-        placeholder="Search GIPHY…"
-        aria-label="Search GIFs"
+        placeholder={t('chat.tools.gifSearchPlaceholder', { defaultValue: 'Search GIPHY…' })}
+        aria-label={t('chat.tools.gifSearch', { defaultValue: 'Search GIFs' })}
         autoComplete="off"
         autoFocus
         value={q}
@@ -293,20 +365,26 @@ export function GifPicker({
       />
       <div className="chat-gif-grid">
         {!q.trim() ? (
-          <div className="chat-gif-hint">Type to search GIPHY</div>
+          <div className="chat-gif-hint">
+            {t('chat.tools.gifHint', { defaultValue: 'Type to search GIPHY' })}
+          </div>
         ) : state.error ? (
           <div className="chat-gif-hint">{state.error}</div>
         ) : state.gifs === null ? (
-          <div className="chat-gif-hint">Searching…</div>
+          <div className="chat-gif-hint">
+            {t('chat.tools.searching', { defaultValue: 'Searching…' })}
+          </div>
         ) : !state.gifs.length ? (
-          <div className="chat-gif-hint">No results</div>
+          <div className="chat-gif-hint">
+            {t('chat.tools.noResults', { defaultValue: 'No results' })}
+          </div>
         ) : (
           state.gifs.map((g) => (
             <button
               key={g.url}
               type="button"
               className="chat-gif-cell"
-              aria-label="Send this GIF"
+              aria-label={t('chat.tools.sendGif', { defaultValue: 'Send this GIF' })}
               onClick={() => onSend(g.url)}
             >
               <img src={g.preview} loading="lazy" referrerPolicy="no-referrer" alt="" />
@@ -358,6 +436,7 @@ export function UploadModal({
   onDone: (up: ChatUploaded, caption: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [caption, setCaption] = useState('');
   const [pct, setPct] = useState<number | null>(null);
   const [error, setError] = useState('');
@@ -381,7 +460,11 @@ export function UploadModal({
         onDone(up, caption);
       })
       .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : 'Upload failed');
+        setError(
+          e instanceof Error
+            ? e.message
+            : t('chat.tools.uploadFailed', { defaultValue: 'Upload failed' }),
+        );
       });
   };
   return (
@@ -389,7 +472,7 @@ export function UploadModal({
       className="chat-upload-modal-overlay"
       role="dialog"
       aria-modal="true"
-      aria-label="Upload and share a file"
+      aria-label={t('chat.tools.uploadAria', { defaultValue: 'Upload and share a file' })}
       onKeyDown={(e) => e.key === 'Escape' && !busy && onClose()}
     >
       <div className="chat-upload-modal">
@@ -397,14 +480,21 @@ export function UploadModal({
           <div className="chat-upload-modal-title">
             <span className="chat-upload-modal-icon">📁</span>
             <div>
-              <h3 className="chat-upload-modal-heading">Upload &amp; Share File</h3>
-              <p className="chat-upload-modal-sub">Share to {target} via filepost.dev</p>
+              <h3 className="chat-upload-modal-heading">
+                {t('chat.tools.uploadHeading', { defaultValue: 'Upload & Share File' })}
+              </h3>
+              <p className="chat-upload-modal-sub">
+                {t('chat.tools.uploadShareTo', {
+                  defaultValue: 'Share to {{target}} via filepost.dev',
+                  target,
+                })}
+              </p>
             </div>
           </div>
           <button
             type="button"
             className="chat-peer-close"
-            aria-label="Cancel"
+            aria-label={t('common.action.cancel', { defaultValue: 'Cancel' })}
             disabled={busy}
             onClick={onClose}
           >
@@ -426,7 +516,7 @@ export function UploadModal({
           </div>
           <div className="chat-upload-caption-wrap">
             <label className="chat-upload-caption-label">
-              Add a comment (optional):
+              {t('chat.tools.uploadComment', { defaultValue: 'Add a comment (optional):' })}
               <textarea
                 className="chat-upload-caption"
                 rows={2}
@@ -450,7 +540,12 @@ export function UploadModal({
                 <div className="chat-upload-progress-fill" style={{ width: `${pct}%` }} />
               </div>
               <div className="chat-upload-progress-text">
-                {pct >= 100 ? 'Shared to chat!' : `Uploading… ${pct}%`}
+                {pct >= 100
+                  ? t('chat.tools.uploadShared', { defaultValue: 'Shared to chat!' })
+                  : t('chat.tools.uploadProgress', {
+                      defaultValue: 'Uploading… {{pct}}%',
+                      pct,
+                    })}
               </div>
             </div>
           ) : null}
@@ -467,7 +562,7 @@ export function UploadModal({
             disabled={busy}
             onClick={onClose}
           >
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -475,7 +570,9 @@ export function UploadModal({
             disabled={busy}
             onClick={go}
           >
-            {error ? 'Try again' : 'Upload & share'}
+            {error
+              ? t('chat.tools.tryAgain', { defaultValue: 'Try again' })
+              : t('chat.tools.uploadShare', { defaultValue: 'Upload & share' })}
           </button>
         </div>
       </div>
@@ -496,6 +593,7 @@ export function AttachPanel({
   /** open the overlay picker (rooms in SoulSync format only, as chat.js) */
   onShareOverlay?: () => void;
 }) {
+  const { t } = useTranslation();
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState('');
   const [tracks, setTracks] = useState<
@@ -521,37 +619,55 @@ export function AttachPanel({
     };
   }, [q, api]);
   const share = (id: number | string, label: string) => {
-    setStatus({ text: `Uploading ${label}…` });
+    setStatus({
+      text: t('chat.tools.uploadingTrack', {
+        defaultValue: 'Uploading {{label}}…',
+        label,
+      }),
+    });
     api
       .uploadTrack(id)
       .then((up) => {
-        if (!up?.ok) throw new Error('Upload failed');
+        if (!up?.ok)
+          throw new Error(t('chat.tools.uploadFailed', { defaultValue: 'Upload failed' }));
         setStatus(null);
         onShared(up);
       })
       .catch((e: unknown) =>
-        setStatus({ text: e instanceof Error ? e.message : 'Upload failed', error: true }),
+        setStatus({
+          text:
+            e instanceof Error
+              ? e.message
+              : t('chat.tools.uploadFailed', { defaultValue: 'Upload failed' }),
+          error: true,
+        }),
       );
   };
   return (
-    <div className="chat-gif-pop chat-attach-pop" role="dialog" aria-label="Share a file">
+    <div
+      className="chat-gif-pop chat-attach-pop"
+      role="dialog"
+      aria-label={t('chat.tools.shareAria', { defaultValue: 'Share a file' })}
+    >
       <div className="chat-attach-tabs">
         <button type="button" className="chat-fmt-btn" onClick={() => input.current?.click()}>
-          Upload a file
+          {t('chat.tools.uploadFile', { defaultValue: 'Upload a file' })}
         </button>
         {/* a template is a card, not a link, so the reader adopts it in one click */}
         {onShareOverlay ? (
           <button type="button" className="chat-fmt-btn" onClick={onShareOverlay}>
-            Share an overlay
+            {t('chat.tools.shareOverlay', { defaultValue: 'Share an overlay' })}
           </button>
         ) : null}
-        <span className="chat-attach-or">or share from your library:</span>
+        <span className="chat-attach-or">
+          {t('chat.tools.orShareLibrary', { defaultValue: 'or share from your library:' })}
+        </span>
       </div>
       <input
         ref={input}
         type="file"
         hidden
-        aria-label="Pick a file to share"
+        aria-label={t('chat.tools.pickFile', { defaultValue: 'Pick a file to share' })}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
@@ -561,28 +677,30 @@ export function AttachPanel({
       <input
         className="chat-input chat-gif-search"
         type="search"
-        placeholder="Search your library…"
-        aria-label="Search your library"
+        placeholder={t('chat.tools.libraryPlaceholder', { defaultValue: 'Search your library…' })}
+        aria-label={t('chat.tools.librarySearch', { defaultValue: 'Search your library' })}
         autoComplete="off"
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
       <div className="chat-attach-results">
         {q.trim().length >= 2 && !tracks.length ? (
-          <div className="chat-side-none">No matches with files on disk</div>
+          <div className="chat-side-none">
+            {t('chat.tools.libraryNoMatches', { defaultValue: 'No matches with files on disk' })}
+          </div>
         ) : null}
-        {tracks.map((t) => {
-          const label = `${t.artist ? `${t.artist} · ` : ''}${t.title}`;
+        {tracks.map((trk) => {
+          const label = `${trk.artist ? `${trk.artist} · ` : ''}${trk.title}`;
           return (
             <button
-              key={t.id}
+              key={trk.id}
               type="button"
               className="chat-browse-row"
-              onClick={() => share(t.id, label)}
+              onClick={() => share(trk.id, label)}
             >
               <span className="chat-browse-icon">🎵</span>
               <span className="chat-browse-name">{label}</span>
-              {t.size ? <span className="chat-browse-meta">{fmtBytes(t.size)}</span> : null}
+              {trk.size ? <span className="chat-browse-meta">{fmtBytes(trk.size)}</span> : null}
             </button>
           );
         })}
@@ -613,6 +731,7 @@ export function OverlayPicker({
   onClose: () => void;
   onPick: (name: string, definition: unknown) => void;
 }) {
+  const { t } = useTranslation();
   const [rows, setRows] = useState<OverlayRow[] | null>(null);
   const [note, setNote] = useState('');
   const [noShot, setNoShot] = useState<Record<string, true>>({});
@@ -621,11 +740,17 @@ export function OverlayPicker({
     api
       .overlayTemplates()
       .then((d) => alive && setRows(d.templates ?? []))
-      .catch(() => alive && setNote('Could not load your templates.'));
+      .catch(
+        () =>
+          alive &&
+          setNote(
+            t('chat.tools.overlayLoadFailed', { defaultValue: 'Could not load your templates.' }),
+          ),
+      );
     return () => {
       alive = false;
     };
-  }, [api]);
+  }, [api, t]);
   useEffect(() => {
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -633,18 +758,27 @@ export function OverlayPicker({
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const pick = (t: OverlayRow) => {
+  const pick = (row: OverlayRow) => {
     api
-      .overlayTemplate(t.id)
+      .overlayTemplate(row.id)
       .then((full) => {
         const defn = full.definition;
         if (!defn?.layers?.length) {
-          setNote('That template has no layers to share.');
+          setNote(
+            t('chat.tools.overlayNoLayers', {
+              defaultValue: 'That template has no layers to share.',
+            }),
+          );
           return;
         }
-        onPick(t.name || full.name || 'Overlay template', defn);
+        // a name posted into the room's card stays English when the template has none
+        onPick(row.name || full.name || 'Overlay template', defn);
       })
-      .catch(() => setNote('Could not read that template.'));
+      .catch(() =>
+        setNote(
+          t('chat.tools.overlayReadFailed', { defaultValue: 'Could not read that template.' }),
+        ),
+      );
   };
   return (
     <div
@@ -655,12 +789,16 @@ export function OverlayPicker({
         className="chat-settings-modal chat-ovl-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Share an overlay"
+        aria-label={t('chat.tools.shareOverlay', { defaultValue: 'Share an overlay' })}
       >
-        <h3 className="chat-settings-title">&#9720; Share an overlay</h3>
+        <h3 className="chat-settings-title">
+          &#9720; {t('chat.tools.shareOverlay', { defaultValue: 'Share an overlay' })}
+        </h3>
         <p className="chat-ovl-sub">
-          Pick a template to post in the room. Anyone reading can add it to their own Overlay Studio
-          in one click.
+          {t('chat.tools.overlaySub', {
+            defaultValue:
+              'Pick a template to post in the room. Anyone reading can add it to their own Overlay Studio in one click.',
+          })}
         </p>
         <div className="chat-ovl-grid">
           {note ? (
@@ -668,23 +806,32 @@ export function OverlayPicker({
               {note}
             </div>
           ) : rows === null ? (
-            <div className="chat-ovl-empty">Loading your templates…</div>
+            <div className="chat-ovl-empty">
+              {t('chat.tools.overlayLoading', { defaultValue: 'Loading your templates…' })}
+            </div>
           ) : !rows.length ? (
             <div className="chat-ovl-empty">
-              You have no overlay templates yet. Design one in the Overlay Studio and it will show
-              up here.
+              {t('chat.tools.overlayEmpty', {
+                defaultValue:
+                  'You have no overlay templates yet. Design one in the Overlay Studio and it will show up here.',
+              })}
             </div>
           ) : (
-            rows.map((t) => {
-              const layers = Number(t.layer_count || 0);
-              const key = String(t.id);
+            rows.map((row) => {
+              const layers = Number(row.layer_count || 0);
+              const key = String(row.id);
               return (
                 <button
                   key={key}
                   type="button"
                   className="chat-ovl-card"
-                  title={`Share ${t.name || 'this template'}`}
-                  onClick={() => pick(t)}
+                  title={t('chat.tools.overlayShareTitle', {
+                    defaultValue: 'Share {{name}}',
+                    name:
+                      row.name ||
+                      t('chat.tools.overlayThisTemplate', { defaultValue: 'this template' }),
+                  })}
+                  onClick={() => pick(row)}
                 >
                   {/* the studio gallery's own preview: what you pick is what they get */}
                   <span className={`chat-ovl-shot${noShot[key] ? ' is-noshot' : ''}`}>
@@ -700,10 +847,16 @@ export function OverlayPicker({
                     )}
                   </span>
                   <span className="chat-ovl-meta">
-                    <span className="chat-ovl-cardname">{t.name || 'Untitled'}</span>
+                    <span className="chat-ovl-cardname">
+                      {row.name || t('chat.tools.overlayUntitled', { defaultValue: 'Untitled' })}
+                    </span>
                     <span className="chat-ovl-cardsub">
-                      {layers} {layers === 1 ? 'layer' : 'layers'}
-                      {t.kind && t.kind !== 'poster' ? ` · ${t.kind}` : ''}
+                      {t('chat.tools.layers', {
+                        count: layers,
+                        defaultValue_one: '{{count}} layer',
+                        defaultValue_other: '{{count}} layers',
+                      })}
+                      {row.kind && row.kind !== 'poster' ? ` · ${row.kind}` : ''}
                     </span>
                   </span>
                 </button>
@@ -713,7 +866,7 @@ export function OverlayPicker({
         </div>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Close
+            {t('common.action.close', { defaultValue: 'Close' })}
           </button>
         </div>
       </div>

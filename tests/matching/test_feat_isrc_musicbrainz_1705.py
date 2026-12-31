@@ -310,12 +310,10 @@ def test_isrc_resolves_the_exact_recording_without_a_name_search(service):
         REC_ISRC_EXACT["id"], REC_ISRC_EXACT, 100)
 
 
-def test_isrc_rescues_a_plain_title_the_name_chain_scores_sub_bar(service):
-    # Plain title: the name chain runs first (today's behaviour, no
-    # extra lookup for the common case) — here it only reaches 50, so
-    # the ISRC rung gets its say.
-    weak = {"id": "rec-weak", "title": "Rather Be", "score": 0}
-    service.mb_client.search_recording.return_value = [weak]
+def test_isrc_goes_before_the_name_for_a_plain_title_too(service):
+    # the name search has a good answer as well, another recording of the
+    # same name. the file's own code says which one it is
+    service.mb_client.search_recording.return_value = [REC_SOLO]
     service.mb_client.lookup_recordings_by_isrc.return_value = [REC_ISRC_EXACT]
 
     out = service.match_recording("Rather Be", "Clean Bandit", isrc=ISRC)
@@ -323,16 +321,28 @@ def test_isrc_rescues_a_plain_title_the_name_chain_scores_sub_bar(service):
     assert out is not None
     assert out["mbid"] == REC_ISRC_EXACT["id"]
     assert out["confidence"] == 100
+    service.mb_client.search_recording.assert_not_called()
 
 
-def test_isrc_is_not_consulted_when_the_name_chain_accepts(service):
+def test_a_code_musicbrainz_does_not_know_leaves_it_to_the_name(service):
+    service.mb_client.lookup_recordings_by_isrc.return_value = []
     service.mb_client.search_recording.return_value = [REC_SOLO]
 
     out = service.match_recording("Rather Be", "Clean Bandit", isrc=ISRC)
 
     assert out is not None
     assert out["mbid"] == "rec-solo"
-    service.mb_client.lookup_recordings_by_isrc.assert_not_called()
+    service.mb_client.lookup_recordings_by_isrc.assert_called_once()
+
+
+def test_of_two_recordings_with_the_files_code_the_closest_is_taken(service):
+    # both are the file's, listed twice. without a length it stays a tie (below)
+    service.mb_client.lookup_recordings_by_isrc.return_value = [
+        REC_ISRC_EXACT, dict(REC_ISRC_EXACT, id="rec-twin", length=226000)]
+
+    out = service.match_recording(FEAT_TITLE, "Clean Bandit", isrc=ISRC, duration_ms=226200)
+
+    assert out["mbid"] == "rec-twin"
 
 
 def test_isrc_garbled_duplicate_alone_is_not_a_match(service):

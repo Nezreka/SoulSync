@@ -158,6 +158,13 @@ def _season_from_dirs(filename: str) -> Optional[int]:
     return None
 
 
+def _int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _coerce_season(want_season: Any) -> Optional[int]:
     if want_season is None:
         return None
@@ -355,6 +362,30 @@ def _inside(path: Any, root: Any) -> str:
     return norm[len(r) + 1:] if norm.startswith(r + "/") else p
 
 
+def _says_episode(path: Any) -> bool:
+    """the name says which episode it is ('S01E03', 'S01 - 03', 'E03'), not
+    only a number that may be one ('Show 10', '07 - Title')"""
+    from core.video.release_parse import parse_release
+    base = os.path.basename(str(path or ""))
+    return (parse_release(base).get("episode") is not None or bool(_SEASON_DASH_EP.search(base))
+            or bool(_BARE_EXX.search(os.path.splitext(base)[0])))
+
+
+def _before_number(path: Any, numbers: Iterable[Any]) -> str:
+    """what a file's name says before its number, tags off: 'hellsingultimate'
+    for 'Hellsing Ultimate 10.mkv', '' for '07 - Title.mkv'. ``numbers``:
+    what the number may be, the first one the name carries counts"""
+    stem = _TAGS.sub(" ", os.path.splitext(os.path.basename(str(path or "")))[0])
+    head = stem
+    for n in numbers:
+        hits = [] if n is None else list(
+            re.finditer(r"(?<![^\W_])0*%d(?:v\d+)?(?![^\W_])" % int(n), stem))
+        if hits:
+            head = stem[:hits[-1].start()]
+            break
+    return "".join(c for c in head.lower() if c.isalnum())
+
+
 def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
              air_dates: Optional[Dict[str, tuple]] = None,
              absolute_map: Optional[Dict[int, tuple]] = None,
@@ -385,7 +416,9 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
     * **Largest wins a contested episode.** Packs routinely carry a sample or a
       duplicate that parses to the same numbers; the real episode is the big
       one. Music's staging picks by similarity score, which has no equivalent
-      here — size is the honest signal.
+      here — size is the honest signal. Between files that carry only a number,
+      the one named like the rest of the pack comes first: 'Show Movie 1' is
+      bigger than 'Show 01' and still not episode 1 (#3010).
     * **A wrong-season file is skipped, not re-homed.** A pack of season 2 that
       contains a stray season 1 file must not quietly file it, because the
       caller asked for one season and the wishlist rows it will satisfy are
@@ -394,6 +427,9 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
     skipped: List[Dict[str, str]] = []
     movies: List[Dict[str, Any]] = []
     extras: List[Dict[str, Any]] = []
+    numbered: Dict[str, int] = {}     # how many files share a name before their number
+    contested: Dict[tuple, List[Dict[str, Any]]] = {}
+    counted = {key: n for n, key in (absolute_map or {}).items()}
 
     for entry in (files or []):
         if isinstance(entry, dict):
@@ -422,7 +458,7 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
         # stand in for a season the file's name leaves out (#2861)
         hint = None if numbering else want_season
         keys = episode_keys_for(path, want_season=hint)
-        named = bool(keys)
+        named = bool(keys) and _says_episode(path)
         if keys and numbering:
             # season 0 that the order doesn't list stays a special as named
             missing = [k for k in keys if k not in numbering and k[0] != 0]
@@ -462,7 +498,13 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
                     continue
                 keys = [k for k in keys if k[0] in (wanted, 0)]
 
+        if not named:
+            like = _before_number(path, (counted.get(keys[0]), keys[0][1]))
+            numbered[like] = numbered.get(like, 0) + 1
         for key in keys:
+            if not named:
+                contested.setdefault(key, []).append(
+                    {"path": str(path), "size_bytes": size, "like": like})
             prev = claimed.get(key)
             if prev is None:
                 claimed[key] = {"path": str(path), "size_bytes": size, "named": named}
@@ -488,6 +530,20 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             if not (named and prev.get("named")):
                 skip["unplaced"] = True
             skipped.append(skip)
+
+    # several files with only a number for one episode: the one named like the
+    # rest of the pack, then the bigger
+    for key, rivals in contested.items():
+        held = claimed.get(key)
+        if len(rivals) < 2 or not held or held.get("named"):
+            continue
+        best = max(rivals, key=lambda r: (numbered.get(r["like"], 0), _int(r["size_bytes"])))
+        if best["path"] == held["path"]:
+            continue
+        for s in skipped:
+            if s["path"] == best["path"]:
+                s.update(path=held["path"], why="S%02dE%02d is another file, named like the rest of the pack" % key)
+        claimed[key] = {"path": best["path"], "size_bytes": best["size_bytes"], "named": False}
 
     loose = [m for m in movies if not m.get("in_movie_dir")]
     if len(loose) > MAX_LOOSE_MOVIES:

@@ -28,6 +28,7 @@ import pytest
 from core.socketio_cors import (
     RejectionLogger,
     log_startup_status,
+    origin_check,
     resolve_cors_origins,
     will_reject,
 )
@@ -440,3 +441,57 @@ def test_startup_status_silent_on_default_same_origin():
 
     assert log.warnings == []
     assert log.infos == []
+
+
+# ── the check in the server itself (#3025) ────────────────────────────────
+
+HERE = "10.0.0.5:8008"
+PROXY = {"Origin": "https://music.example", "X-Forwarded-Proto": "https", "X-Forwarded-Host": "music.example"}
+
+
+def _knock(allowed, headers):
+    """(let in, what the log says) of a page with these headers. a whole
+    flask-socketio app: engineio 4.16 changed the rule under us, and a test of
+    our own function alone stayed green"""
+    from flask import Flask
+    from flask_socketio import SocketIO
+    import json
+    app, logger = Flask("knock"), _CapturingLogger()
+    SocketIO(app, async_mode="threading", cors_allowed_origins=origin_check(allowed, RejectionLogger(logger)))
+    page, polling = app.test_client(), "/socket.io/?EIO=4&transport=polling"
+    hello = page.get(polling, headers={"Host": HERE}).get_data(as_text=True)
+    sid = json.loads(hello[1:])["sid"]
+    codes = [page.post(f"{polling}&sid={sid}", data="40", headers={"Host": HERE, **headers}).status_code,
+             page.get(polling, headers={"Host": HERE, **headers}).status_code]
+    assert len(set(codes)) == 1, codes
+    return codes[0] == 200, logger.warnings
+
+
+@pytest.mark.parametrize("what, allowed, headers, welcome", [
+    ("the page itself", None, {"Origin": f"http://{HERE}"}, True),
+    ("no origin at all", None, {}, True),
+    ("an https proxy", None, PROXY, True),
+    ("a proxy that sends only the scheme", None, {"Origin": f"https://{HERE}", "X-Forwarded-Proto": "https"}, True),
+    ("two proxies", None, {**PROXY, "X-Forwarded-Proto": "https, http",
+                           "X-Forwarded-Host": "music.example, inner:80"}, True),
+    ("another site", None, {"Origin": "https://evil.example"}, False),
+    ("another site through the proxy", None, {**PROXY, "Origin": "https://evil.example"}, False),
+    ("one on the list", ["https://wrapper.example"], {"Origin": "https://wrapper.example"}, True),
+    ("the page itself, with a list", ["https://wrapper.example"], {"Origin": f"http://{HERE}"}, True),
+    ("the proxy, with a list", ["https://wrapper.example"], PROXY, True),
+    ("one that isn't on the list", ["https://wrapper.example"], {"Origin": "https://evil.example"}, False),
+    ("anybody, when all are allowed", "*", {"Origin": "https://evil.example"}, True),
+])
+def test_who_gets_in(what, allowed, headers, welcome):
+    let_in, said = _knock(allowed, headers)
+    assert let_in is welcome, what
+    # refused twice, said once
+    assert len(said) == (0 if welcome else 1), said
+    if not welcome:
+        assert "https://evil.example" in said[0] and "Allowed WebSocket Origins" in said[0]
+
+
+def test_the_server_uses_it():
+    from pathlib import Path
+    source = (Path(__file__).parent.parent / "web_server.py").read_text(encoding="utf-8")
+    assert "cors_allowed_origins=_socketio_origin_check(" in source.replace("\n", "").replace(" ", "")

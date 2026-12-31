@@ -4,8 +4,14 @@ Download management endpoints — list, cancel active downloads.
 
 from flask import request, current_app
 from .auth import require_api_key
-from .helpers import api_success, api_error
+from .helpers import api_error, api_success, build_pagination, parse_pagination
 from core.runtime_state import download_tasks, tasks_lock
+
+
+# of a library_history row: what came in, from where, and how sure SoulSync is
+_HISTORY_FIELDS = ("id", "event_type", "title", "artist_name", "album_name", "quality", "download_source",
+                   "source_track_title", "source_artist", "source_filename", "acoustid_result",
+                   "verification_status", "file_path", "created_at")
 
 
 def _serialize_download(task_id, task):
@@ -105,6 +111,18 @@ def register_routes(bp):
             return api_error("NOT_AVAILABLE", "Download tracking not available.", 501)
         except Exception as e:
             return api_error("DOWNLOAD_ERROR", str(e), 500)
+
+    @bp.route("/downloads/history", methods=["GET"])
+    @require_api_key
+    def download_history():
+        """What was downloaded and imported, newest first. ?type is download,
+        import or podcast."""
+        from database.music_database import get_database
+        page, limit = parse_pagination(request, default_limit=50, max_limit=200)
+        rows, total = get_database().get_library_history(
+            event_type=request.args.get("type") or None, page=page, limit=limit)
+        return api_success({"history": [{key: row[key] for key in _HISTORY_FIELDS if row.get(key)} for row in rows]},
+                           pagination=build_pagination(page, limit, total))
 
     @bp.route("/downloads/<download_id>/cancel", methods=["POST"])
     @require_api_key

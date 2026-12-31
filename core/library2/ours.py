@@ -8,19 +8,22 @@ a live cut or a remix isn't the song. ``on_its_album`` finds a song on the
 release its album is matched to, and ``refuses`` doubts an id stored already.
 
 ``Ours.named`` does the same for a caller that has names and no library row.
+
+The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
 
 from __future__ import annotations
 
 import re
 from contextlib import closing
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Tuple
 
 from core.library2.whose import (
-    LENGTH, OTHER, SAME, UNKNOWN, HeldAlbum, HeldSong, held_album, held_song, number, real_names,
+    OTHER, SAME, UNKNOWN, HeldAlbum, HeldSong, held_album, held_song, its_recording, number, real_names,
     whose_album, whose_song,
 )
+from core.matching.recording_length import same_length
 
 #: a source is asked for the songs of this many releases per album
 ASKED = 2
@@ -84,6 +87,17 @@ def read(record: Any) -> Hit:
     return Hit(title, tuple(artists), plausible_isrc(code), _length(record), record)
 
 
+def said(record: Any, its_id: Any) -> Dict[str, Any]:
+    """what a source says its match for a song is, kept with the match
+    (``enrichment``): title, length, isrc and who it is by. without it nobody
+    can tell later whether it is the recording on disk"""
+    hit = read(record)
+    artists = [{"id": str(field(one, "id")), "name": str(field(one, "name"))} for one in hit.artists
+               if not isinstance(one, str) and field(one, "id") and field(one, "name")]
+    return {"provider_entity_id": str(its_id), "title": hit.title, "duration_ms": hit.length, "isrc": hit.code,
+            "artists": list({one["id"]: one for one in artists}.values())}
+
+
 def song_of(record: Any) -> Dict[str, Any]:
     """a song of a source's tracklist, the way ``whose_album`` reads it"""
     hit = read(record)
@@ -99,7 +113,7 @@ def _another_version(title: Any, other: str) -> bool:
 
 
 def _alike(title: Any, other: str) -> float:
-    return SequenceMatcher(None, str(title or "").casefold(), other.casefold()).ratio()
+    return sequence_ratio(str(title or "").casefold(), other.casefold())
 
 
 class Ours:
@@ -138,7 +152,7 @@ class Ours:
         def ask(conn: Any) -> str:
             if isinstance(self.held, HeldAlbum):
                 return whose_album(self.held, self.service, hit.artists, songs, conn)
-            return whose_song(self.held, self.service, hit.artists, hit.code, hit.length, conn)
+            return whose_song(self.held, self.service, hit.artists, hit.code, hit.length, conn, hit.title)
 
         if self._db is None:
             return ask(None)
@@ -155,15 +169,23 @@ class Ours:
             hit, songs = hit._replace(artists=()), [{**song, "artists": ()} for song in songs]
         return self._says(hit, songs) if songs else UNKNOWN
 
-    def _near(self, hit: Hit, apart: int = LENGTH) -> Optional[bool]:
+    def _near(self, hit: Hit) -> Optional[bool]:
         """as long as the library's song? None when one side doesn't know"""
-        held = getattr(self.held, "length", 0)
-        return abs(held - hit.length) <= apart if held and hit.length else None
+        return same_length(getattr(self.held, "length", 0), hit.length)
+
+    def _another_recording(self, hit: Hit) -> bool:
+        """another cut or take than the file, whatever release it is on: the
+        album may be matched to the edition with the long ones"""
+        return isinstance(self.held, HeldSong) and its_recording(
+            self.held, hit.title, hit.code, hit.length) is False
 
     def refuses(self, record: Any) -> bool:
         """is it somebody else's for certain? its songs have the last word, and
-        a song on its album's own release is the library's whoever sings it"""
+        a song on its album's own release is the library's whoever sings it, but
+        never another recording"""
         hit = read(record)
+        if self._another_recording(hit):
+            return True
         said = self._says(hit)
         if said != SAME and isinstance(self.held, HeldAlbum):
             said = self._with_its_songs(hit)
@@ -177,7 +199,6 @@ class Ours:
         """the closest of ``records`` that is the library's, None when there
         is none. ``fits``: the caller's own check of a title. a song with the
         code of the file needs none"""
-        from core.library2.duplicate_relationship import durations_compatible
         song = isinstance(self.held, HeldSong)
 
         def far(hit: Hit) -> tuple:
@@ -188,8 +209,7 @@ class Ours:
         for hit in sorted(map(read, records or ()), key=far):
             other = _another_version(title, hit.title)
             if hit.code not in self.codes:
-                if not fits(hit.title) or song and (other or not durations_compatible(
-                        self.held.length or None, hit.length or None)):
+                if not fits(hit.title) or song and (other or self._near(hit) is False):
                     continue
             said = self._says(hit)
             if said == SAME and (song or not other):
@@ -199,6 +219,14 @@ class Ours:
         # another version of the album only when the songs on disk are on it
         return next((hit.record for hit, credits in unsure[:ASKED] if self._with_its_songs(hit, credits) == SAME),
                     None)
+
+    def holds_our_songs(self, record: Any) -> bool:
+        """are the songs on disk on this release? whoever it is by"""
+        return self._with_its_songs(read(record), credits=False) == SAME
+
+    def its_place(self) -> Tuple[int, int]:
+        """the song's disc and number"""
+        return self._release()[2]
 
     def _release(self) -> Tuple[Any, List[Any], Tuple[int, int]]:
         """the song's album, the songs of the release that is matched to, and
@@ -241,7 +269,8 @@ class Ours:
                 there and near or not _another_version(title, hit.title) and (same or near is not False))
             return bool(right), hit.code in self.codes, same, there, bool(near), _alike(title, hit.title)
 
-        best = max((song for song in songs if field(song, "id")), key=close, default=None)
+        best = max((song for song in songs if field(song, "id") and not self._another_recording(read(song))),
+                   key=close, default=None)
         if best is None or not close(best)[0]:
             return None
         return best if self._says(read(best)) != OTHER or self._is_our_release() else None

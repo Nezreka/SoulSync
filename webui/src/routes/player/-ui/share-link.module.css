@@ -27,6 +27,57 @@
   color: var(--pl-text);
 }
 
+/* a playlist link's kind: the list of songs, or playing from here */
+.modes {
+  display: grid;
+  gap: calc(var(--u) * 0.6);
+  margin-top: calc(var(--u) * 1);
+}
+
+.mode {
+  display: flex;
+  gap: calc(var(--u) * 0.8);
+  align-items: center;
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.9);
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mode[data-on='true'] {
+  border-color: var(--accent);
+}
+
+.dot {
+  flex: none;
+  width: calc(var(--u) * 1.1);
+  aspect-ratio: 1;
+  border: 2px solid var(--line-a12);
+  border-radius: var(--radius-circle);
+}
+
+.mode[data-on='true'] .dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--elev-a06);
+}
+
+.modeText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  min-width: 0;
+}
+
+.modeText span {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.9);
+}
+
 .rules {
   display: grid;
   gap: calc(var(--u) * 0.4);
@@ -66,8 +117,26 @@
   padding: calc(var(--u) * 0.8) calc(var(--u) * 1);
 }
 
-.link + .link {
+.linkWrap + .linkWrap {
   border-top: 1px solid var(--line-a08);
+}
+
+.actions {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+}
+
+/* a turned link's new address, under its row until it's copied */
+.turned {
+  display: flex;
+  gap: calc(var(--u) * 0.6);
+  align-items: center;
+  padding: 0 calc(var(--u) * 1) calc(var(--u) * 0.9);
+}
+
+.turned .url {
+  flex: 1;
+  margin-top: 0;
 }
 
 .link[data-state='ended'] {
@@ -81,6 +150,17 @@
   object-fit: cover;
   border-radius: var(--radius-md);
   background: var(--elev-a06);
+}
+
+/* two buttons leave a phone no room for the words: they go under them */
+@media (max-width: 720px) {
+  .link:has(.actions > :nth-child(2)) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .link:has(.actions > :nth-child(2)) .actions {
+    grid-column: 2;
+  }
 }
 
 .text {
@@ -102,4 +182,104 @@
   font-weight: 400;
   color: var(--pl-text-2);
   font-size: calc(var(--u) * 0.85);
+}
+
+/* publishing a playlist link to the metasync catalog */
+.catalog {
+  margin-top: calc(var(--u) * 1);
+}
+
+.catalogRow {
+  display: flex;
+  gap: calc(var(--u) * 0.7);
+  align-items: flex-start;
+  cursor: pointer;
+  color: var(--pl-text);
+}
+
+.catalogRow input {
+  flex: none;
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+  margin-top: 0.15em;
+  accent-color: var(--accent);
+}
+
+.catalogRow small {
+  display: block;
+  color: var(--pl-text-2);
+}
+
+.catalogTags {
+  margin-top: calc(var(--u) * 0.9);
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.5);
+}
+
+.catalogTagsLabel {
+  color: var(--pl-text);
+}
+
+.catalogTagsLabel small {
+  display: block;
+  color: var(--pl-text-2);
+}
+
+.catalogTagChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+}
+
+.catalogTag {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.3);
+  background: var(--elev-a10);
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.25) calc(var(--u) * 0.6);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.catalogTag button {
+  border: 0;
+  background: transparent;
+  color: var(--pl-text-2);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+}
+
+.catalogTagAdd {
+  display: flex;
+  gap: calc(var(--u) * 0.5);
+}
+
+.catalogTagInput {
+  font: inherit;
+  color: inherit;
+  background: var(--elev-a05);
+  border: 1px solid var(--line-a12, transparent);
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.7);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.catalogTagBtn {
+  border: 0;
+  background: var(--elev-a10);
+  color: inherit;
+  border-radius: var(--radius-sm);
+  padding: calc(var(--u) * 0.45) calc(var(--u) * 0.9);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.88em;
+}
+
+.catalogTagBtn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

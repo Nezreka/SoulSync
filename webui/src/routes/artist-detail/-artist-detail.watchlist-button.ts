@@ -6,6 +6,8 @@
  * (helper.js:1518).
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** Current status; null when the check fails (the vanilla just warned). */
 export async function checkWatchlistRequest(
   artistId: unknown,
@@ -49,7 +51,11 @@ export async function addToWatchlistRequest(
     }),
   });
   const data = await response.json();
-  if (!data.success) throw new Error(data.error || 'Failed to add to watchlist');
+  if (!data.success)
+    throw new Error(
+      data.error ||
+        i18nT('artist.watchlist.addFailed', { defaultValue: 'Failed to add to watchlist' }),
+    );
   return String(data.message ?? '');
 }
 
@@ -69,7 +75,10 @@ export async function toggleWatchlistRequest(
   });
   const checkData = await checkResponse.json();
   if (!checkData.success) {
-    throw new Error(checkData.error || 'Failed to check watchlist status');
+    throw new Error(
+      checkData.error ||
+        i18nT('artist.watchlist.checkFailed', { defaultValue: 'Failed to check watchlist status' }),
+    );
   }
   const isWatching = Boolean(checkData.is_watching);
 
@@ -81,7 +90,11 @@ export async function toggleWatchlistRequest(
       body: JSON.stringify({ artist_id: artistId, ...(source ? { source } : {}) }),
     });
     const data = await response.json();
-    if (!data.success) throw new Error(data.error || 'Failed to update watchlist');
+    if (!data.success)
+      throw new Error(
+        data.error ||
+          i18nT('artist.watchlist.updateFailed', { defaultValue: 'Failed to update watchlist' }),
+      );
     message = String(data.message ?? '');
   } else {
     message = await addToWatchlistRequest(artistId, artistName, source);

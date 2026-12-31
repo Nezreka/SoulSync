@@ -10,6 +10,9 @@ import { XIcon } from './icons';
 import s from './sheet.module.css';
 import { inPlayer } from './trailer';
 
+/** the ones that are open, the last on top: escape closes that one */
+const openSheets: object[] = [];
+
 export function Sheet({
   title,
   subtitle,
@@ -36,13 +39,15 @@ export function Sheet({
   closeRef.current = onClose;
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
-    // the first field, else the first button
+    // the first field, else the first button (one that puts someone out isn't it)
     const first =
       (calm ? null : panel.current?.querySelector<HTMLElement>('input, textarea, select')) ??
-      panel.current?.querySelector<HTMLElement>('button:not([data-close])');
+      panel.current?.querySelector<HTMLElement>('button:not([data-close], [data-not-first])');
     first?.focus();
+    const me = {};
+    openSheets.push(me);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || openSheets.at(-1) !== me) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       closeRef.current();
@@ -50,6 +55,7 @@ export function Sheet({
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
+      openSheets.splice(openSheets.indexOf(me), 1);
       back?.focus?.();
     };
   }, []);

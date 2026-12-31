@@ -55,6 +55,54 @@ def test_near_the_end_counts_as_finished(db):
     assert progress.save(db, 1, "episode", "e1", 100)["finished"] is False
 
 
+def test_a_player_that_says_not_finished_is_not_believed_at_the_end(db):
+    # a tv switched off in the credits: the last word is a save with finished=false
+    assert progress.save(db, 1, "episode", "e1", 1441, 1489, finished=False)["finished"] is True
+    assert progress.continue_list(db, 1) == []
+    # it still says so earlier than the rule does
+    assert progress.save(db, 1, "movie", "m1", 5600, 6000, finished=True)["finished"] is True
+    assert progress.save(db, 1, "movie", "m1", 3000, 6000, finished=False)["finished"] is False
+
+
+def test_titles_left_open_at_their_end_are_closed_once(tmp_path):
+    from database.player_database import PlayerDatabase
+    path = str(tmp_path / "player.db")
+    old = PlayerDatabase(path)
+    progress.save(old, 1, "movie", "half", 3000, 6000, now=100)
+    progress.save(old, 1, "movie", "end", 3000, 6000, now=100)
+    progress.save(old, 1, "audiobook", "hour-left", 68400, 72000, now=100)
+    progress.save(old, 1, "movie", "no-length", 5000, now=100)
+    with old._get_connection() as conn:
+        conn.execute("UPDATE watch_progress SET position_seconds = 5990 WHERE item_id = 'end'")
+        conn.commit()
+    progress._ready.clear()     # the next start
+    again = PlayerDatabase(path)
+    assert {r["item_id"] for r in progress.continue_list(again, 1)} == {"half", "hour-left", "no-length"}
+    row = progress.get(again, 1, "movie", "end")
+    assert row["finished"] is True and row["updated_at"] == progress.get(again, 1, "movie", "half")["updated_at"]
+
+
+def test_the_credits_mark_a_title_watched_once(client, monkeypatch):
+    marked, places = [], []
+    monkeypatch.setattr(player_api.watched, "mark", lambda t, i: marked.append((t, i)) or True)
+    monkeypatch.setattr(player_api.watched, "sync_progress", lambda t, i, p, d: places.append(p))
+    monkeypatch.setattr(player_api, "_may_see_title", lambda t, i: True)
+    _as(client, 2)
+
+    def at(seconds):
+        body = {"item_type": "episode", "item_id": "7", "position_seconds": seconds,
+                "duration_seconds": 1000, "finished": False}
+        assert client.put("/api/player/progress", json=body).status_code == 200
+
+    for seconds in (900, 960, 970, 980, 990):
+        at(seconds)
+    assert marked == [("episode", "7")] and places == [900]
+    # watched again from the start: that's another time
+    for seconds in (30, 960, 970):
+        at(seconds)
+    assert marked == [("episode", "7")] * 2
+
+
 def test_long_items_are_not_finished_an_hour_early(db):
     twenty_hours = 72000
     assert progress.save(db, 1, "audiobook", "b1", twenty_hours - 3600, twenty_hours)["finished"] is False
@@ -276,7 +324,7 @@ def test_every_player_route_declares_its_access():
     app.register_blueprint(player_api.create_blueprint())
     rules = [r for r in app.url_map.iter_rules() if r.rule.startswith("/api/player/")]
     own = [r for r in rules if "/progress" in r.rule or r.rule.endswith("/continue")
-           or "/favorites" in r.rule or r.rule.endswith("/home-layout")
+           or ("/favorites" in r.rule and "/music/" not in r.rule) or r.rule.endswith("/home-layout")
            or "/page-layout/" in r.rule
            or r.rule.endswith("/watchlist") or "/watchlist/sync" in r.rule or r.rule == "/api/player/watched"
            or r.rule.endswith("/settings") or "/presence" in r.rule
@@ -284,23 +332,35 @@ def test_every_player_route_declares_its_access():
            or "/guide/schedule" in r.rule or r.rule.endswith("/guide/seasons/config")
            or "/guide/reminders" in r.rule or "/parties" in r.rule
            or "/downloads" in r.rule or "/admin/users" in r.rule or r.rule.endswith("/player/setup")
-           or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule]
+           or "/commercials" in r.rule or "/issues" in r.rule or "/notifications" in r.rule
+           or "/eq-curves" in r.rule or r.rule.endswith("/headphones")
+           or "/player/skins" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
-    discover = [r for r in rules if "/discover-playlists" in r.rule]
-    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track")
+    discover = [r for r in rules if "/discover-playlists" in r.rule or "/player/explore" in r.rule]
+    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or "/music/apart/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track") or "/music/favorites" in r.rule
                                                                   or r.rule.endswith("/more"))]
-    library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
+    year = [r for r in rules if "/player/year" in r.rule]
+    library = [r for r in rules if r not in own and r not in year and r not in music and r not in playlists and r not in discover]
     # library includes POST /playable (#2525): which owned titles can play here
     # and the guide's holiday channels, made from the titles this profile sees
     # playlists includes pinning one and putting them in your own order
-    # own includes the watchlist sync's 8 (#2845), and when those channels are on (2)
-    assert len(own) == 83 and len(library) == 17 and len(music) == 2 and len(playlists) == 10
+    # own includes the watchlist sync's 8 (#2845), when those channels are on (2),
+    # the equalizer's curves and headphones (3, #3059), the skins people share (2)
+    # and a listening party's doorbell (#3121)
+    # playlists includes folders (3) and the favorites of the music side (3, #3114),
+    # bringing in what a playlist keeps out of the library (#3121) and an
+    # artist's page asking which ones have their songs
+    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 18
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
-    assert len(discover) == 3
+    assert len(discover) == 5       # and explore's two (#3120)
     for rule in discover:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.discover"), rule.rule
     for rule in music:
         assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.library"), rule.rule
+    # your year, and saving it as a playlist: who may see the stats page
+    assert len(year) == 2
+    for rule in year:
+        assert declared_access(app.view_functions[rule.endpoint]) == ("perm", "music.stats"), rule.rule
     # playlists, an artist's top songs, radio from a song and what's under an
     # album: the music side's own gate
     for rule in playlists:
@@ -311,7 +371,7 @@ def test_every_player_route_declares_its_access():
     # library reads ride the video side's own access rows
     for rule in library:
         assert declared_access(app.view_functions[rule.endpoint]) == (
-            "perm_any", ("movies.access", "tv.access")), rule.rule
+            "perm_any", ("movies.access", "tv.access", "anime.access")), rule.rule
 
 
 # ── favorites ────────────────────────────────────────────────────────────
@@ -498,6 +558,15 @@ def test_dismiss_preserves_progress_and_is_scoped_to_signed_in_profile(client, d
     stamp = progress.dismissed_at(db, 1)[("movie", "9230")]
     progress.save(db, 1, "movie", 9230, 240, 6000, now=stamp + 1)
     assert progress.continue_list(db, 1)[0]["position_seconds"] == 240
+
+
+def test_an_episodes_card_takes_its_show_along(client, db, monkeypatch):
+    _as(client, 1)
+    monkeypatch.setattr(progress, "show_of", lambda _db, eid: "5" if str(eid) == "71" else None)
+    for kind, iid in (("episode", 71), ("episode", 72), ("movie", 71)):
+        assert client.delete(f"/api/player/progress?item_type={kind}&item_id={iid}&dismiss=1").get_json()["dismissed"]
+    assert set(progress.dismissed_at(db, 1)) == {("episode", "71"), ("show", "5"), ("episode", "72"), ("movie", "71")}
+    assert progress.dismissed_at(db, 2) == {}
 
 
 def test_server_only_dismissal_without_a_local_progress_row(client, db):

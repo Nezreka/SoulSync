@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type {
   PreviewResult,
   RenderFx,
@@ -91,6 +93,7 @@ export function WaveformEditor({
   onSavedStashEntry,
   restore,
 }: WaveformEditorProps) {
+  const { t } = useTranslation();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const minimapRef = useRef<HTMLCanvasElement | null>(null);
@@ -309,13 +312,17 @@ export function WaveformEditor({
       });
       setPreview(pv);
     } catch (e) {
-      setPreviewErr(e instanceof Error ? e.message : 'Preview failed');
+      setPreviewErr(
+        e instanceof Error
+          ? e.message
+          : t('sampleStudio.editor.previewFailed', { defaultValue: 'Preview failed' }),
+      );
       // Fall back to the original so transport never goes silent.
       setMode('original');
     } finally {
       setPreviewRendering(false);
     }
-  }, [track.id, track.file_path]);
+  }, [track.id, track.file_path, t]);
 
   // A preview is a render of the old region — moving in/out retires it.
   // Skipped once when a stash restore moves the handles itself.
@@ -394,7 +401,13 @@ export function WaveformEditor({
           }
         }, 60);
       } catch (e) {
-        setPreviewErr(e instanceof Error ? e.message : 'Slice audition failed');
+        setPreviewErr(
+          e instanceof Error
+            ? e.message
+            : t('sampleStudio.editor.sliceAuditionFailed', {
+                defaultValue: 'Slice audition failed',
+              }),
+        );
       }
     })();
   };
@@ -419,7 +432,11 @@ export function WaveformEditor({
         setOutPoint(Math.max(bounds.end_s, bounds.start_s + 0.05));
         // The in/out effect retires the preview and slice.
       } catch (e) {
-        setPreviewErr(e instanceof Error ? e.message : 'Trim failed');
+        setPreviewErr(
+          e instanceof Error
+            ? e.message
+            : t('sampleStudio.editor.trimFailed', { defaultValue: 'Trim failed' }),
+        );
       } finally {
         setTrimming(false);
       }
@@ -834,14 +851,26 @@ export function WaveformEditor({
 
   // Contextual one-liner: a first-time user always knows the next step.
   const guideText = analysisError
-    ? 'Analysis failed, but you can still chop by ear — mark a region and save it.'
+    ? t('sampleStudio.editor.guide.analysisFailed', {
+        defaultValue: 'Analysis failed, but you can still chop by ear — mark a region and save it.',
+      })
     : analysisPending && !peaks
-      ? 'Analyzing your track — the waveform lands first, tempo and chops follow.'
+      ? t('sampleStudio.editor.guide.analyzing', {
+          defaultValue: 'Analyzing your track — the waveform lands first, tempo and chops follow.',
+        })
       : analysisPending
-        ? 'Waveform’s ready — finding the tempo and chop points…'
+        ? t('sampleStudio.editor.guide.waveformReady', {
+            defaultValue: 'Waveform’s ready — finding the tempo and chop points…',
+          })
         : !(outPoint > inPoint)
-          ? 'Mark your chop: drag the amber handles, or press I and O while playing.'
-          : 'Audition a suggested chop below — sweeten it in the FX section — or press Save chop to stash this region.';
+          ? t('sampleStudio.editor.guide.markRegion', {
+              defaultValue:
+                'Mark your chop: drag the amber handles, or press I and O while playing.',
+            })
+          : t('sampleStudio.editor.guide.auditionHint', {
+              defaultValue:
+                'Audition a suggested chop below — sweeten it in the FX section — or press Save chop to stash this region.',
+            });
   const fxActive = Math.abs(pitchSt) > 0.01 || targetBpm != null || mode === 'preview';
   const renderFxActive =
     fx.normalize ||
@@ -853,21 +882,33 @@ export function WaveformEditor({
   return (
     <div className={styles.column}>
       <div className={styles.columnHeader}>
-        <span>Editor</span>
+        <span>{t('sampleStudio.page.editorTitle', { defaultValue: 'Editor' })}</span>
         {keyBpm ? (
           <span className={styles.resultCount}>
             {keyBpm}
-            {bb ? ` · bar ${bb.bar} beat ${bb.beat}` : ''}
+            {bb
+              ? t('sampleStudio.editor.barBeat', {
+                  defaultValue: ' · bar {{bar}} beat {{beat}}',
+                  bar: bb.bar,
+                  beat: bb.beat,
+                })
+              : ''}
           </span>
         ) : analysisPending ? (
-          <span className={styles.listening}>Listening…</span>
+          <span className={styles.listening}>
+            {t('sampleStudio.editor.listening', { defaultValue: 'Listening…' })}
+          </span>
         ) : (
-          <span className={styles.resultCount}>tempo unknown</span>
+          <span className={styles.resultCount}>
+            {t('sampleStudio.editor.tempoUnknown', { defaultValue: 'tempo unknown' })}
+          </span>
         )}
       </div>
       <div className={styles.editorBody} tabIndex={0} onKeyDown={onKeyDown}>
         <div className={styles.trackHeader}>
-          <h2 className={styles.trackHeaderTitle}>{track.title || 'Untitled'}</h2>
+          <h2 className={styles.trackHeaderTitle}>
+            {track.title || t('common.state.untitled', { defaultValue: 'Untitled' })}
+          </h2>
           <p className={styles.trackHeaderSub}>
             <span>{[track.artist_name, track.album_title].filter(Boolean).join(' · ')}</span>
             {duration > 0 && <span>{formatTime(duration)}</span>}
@@ -886,17 +927,19 @@ export function WaveformEditor({
             disabled={!track.file_path}
           >
             {playing ? <PauseIcon size={14} /> : <PlayIcon size={14} />}
-            {playing ? 'Pause' : 'Play'}
+            {playing
+              ? t('sampleStudio.editor.pause', { defaultValue: 'Pause' })
+              : t('sampleStudio.editor.play', { defaultValue: 'Play' })}
           </button>
           <button
             type="button"
             className={styles.transportBtn}
             data-on={loopOn}
             onClick={() => setLoopOn((v) => !v)}
-            title="Loop the in/out region"
+            title={t('sampleStudio.editor.loopTitle', { defaultValue: 'Loop the in/out region' })}
           >
             <LoopIcon size={14} />
-            Loop
+            {t('sampleStudio.editor.loop', { defaultValue: 'Loop' })}
           </button>
           <span className={styles.timeReadout}>
             {formatTime(playhead)} / {formatTime(duration)}
@@ -906,10 +949,12 @@ export function WaveformEditor({
             className={styles.transportBtn}
             onClick={() => setToolsOpen((v) => !v)}
             aria-expanded={toolsOpen}
-            title="Edit tools: click track, bar loops, zoom"
+            title={t('sampleStudio.editor.toolsTitle', {
+              defaultValue: 'Edit tools: click track, bar loops, zoom',
+            })}
           >
             <SlidersIcon size={14} />
-            Tools
+            {t('sampleStudio.editor.tools', { defaultValue: 'Tools' })}
             <ChevronIcon open={toolsOpen} />
           </button>
           <button
@@ -918,10 +963,12 @@ export function WaveformEditor({
             data-on={true}
             onClick={() => setSaveOpen(true)}
             disabled={!track.file_path || !(outPoint > inPoint)}
-            title="Save the in/out region as a stash chop"
+            title={t('sampleStudio.editor.saveChopTitle', {
+              defaultValue: 'Save the in/out region as a stash chop',
+            })}
           >
             <SaveIcon size={14} />
-            Save chop
+            {t('sampleStudio.common.saveChop', { defaultValue: 'Save chop' })}
           </button>
         </div>
 
@@ -933,13 +980,17 @@ export function WaveformEditor({
               data-on={metroOn}
               onClick={() => setMetroOn((v) => !v)}
               disabled={!bpm || mode !== 'original' || slicePreview != null}
-              title="Metronome click (browser only, original audio)"
+              title={t('sampleStudio.editor.metroTitle', {
+                defaultValue: 'Metronome click (browser only, original audio)',
+              })}
             >
               <MetronomeIcon size={14} />
-              Click
+              {t('sampleStudio.editor.metroClick', { defaultValue: 'Click' })}
             </button>
             <span className={styles.loopPresets}>
-              <span className={styles.presetLabel}>Loop:</span>
+              <span className={styles.presetLabel}>
+                {t('sampleStudio.editor.loopPresets', { defaultValue: 'Loop:' })}
+              </span>
               {[1, 2, 4].map((n) => (
                 <button
                   key={n}
@@ -947,9 +998,17 @@ export function WaveformEditor({
                   className={styles.transportBtn}
                   onClick={() => setLoopBars(n)}
                   disabled={!bpm}
-                  title={`Set loop to ${n} bar${n > 1 ? 's' : ''} from the playhead`}
+                  title={t('sampleStudio.editor.loopBarsTitle', {
+                    count: n,
+                    defaultValue_one: 'Set loop to {{count}} bar from the playhead',
+                    defaultValue_other: 'Set loop to {{count}} bars from the playhead',
+                  })}
                 >
-                  {n} bar{n > 1 ? 's' : ''}
+                  {t('sampleStudio.editor.loopBars', {
+                    count: n,
+                    defaultValue_one: '{{count}} bar',
+                    defaultValue_other: '{{count}} bars',
+                  })}
                 </button>
               ))}
             </span>
@@ -957,8 +1016,8 @@ export function WaveformEditor({
               type="button"
               className={styles.transportBtn}
               onClick={() => zoom(0.5)}
-              title="Zoom in (+)"
-              aria-label="Zoom in"
+              title={t('sampleStudio.editor.zoomInTitle', { defaultValue: 'Zoom in (+)' })}
+              aria-label={t('sampleStudio.editor.zoomIn', { defaultValue: 'Zoom in' })}
             >
               <ZoomInIcon size={14} />
             </button>
@@ -966,8 +1025,8 @@ export function WaveformEditor({
               type="button"
               className={styles.transportBtn}
               onClick={() => zoom(2)}
-              title="Zoom out (−)"
-              aria-label="Zoom out"
+              title={t('sampleStudio.editor.zoomOutTitle', { defaultValue: 'Zoom out (−)' })}
+              aria-label={t('sampleStudio.editor.zoomOut', { defaultValue: 'Zoom out' })}
             >
               <ZoomOutIcon size={14} />
             </button>
@@ -976,17 +1035,26 @@ export function WaveformEditor({
               className={styles.transportBtn}
               onClick={trimSelection}
               disabled={trimming || !(outPoint > inPoint) || !track.file_path}
-              title="Tighten the in/out points to the sounding audio (cuts leading/trailing silence)"
+              title={t('sampleStudio.editor.trimTitle', {
+                defaultValue:
+                  'Tighten the in/out points to the sounding audio (cuts leading/trailing silence)',
+              })}
             >
               <ScissorsIcon size={14} />
-              {trimming ? 'Trimming…' : 'Trim silence'}
+              {trimming
+                ? t('sampleStudio.editor.trimming', { defaultValue: 'Trimming…' })
+                : t('sampleStudio.editor.trim', { defaultValue: 'Trim silence' })}
             </button>
             <button
               type="button"
               className={styles.transportBtn}
               onClick={() => setShortcutsOpen(true)}
-              title="Keyboard shortcuts (?)"
-              aria-label="Show keyboard shortcuts"
+              title={t('sampleStudio.editor.shortcutsTitle', {
+                defaultValue: 'Keyboard shortcuts (?)',
+              })}
+              aria-label={t('sampleStudio.editor.shortcutsAria', {
+                defaultValue: 'Show keyboard shortcuts',
+              })}
             >
               ?
             </button>
@@ -995,17 +1063,26 @@ export function WaveformEditor({
 
         {analysisError ? (
           <div className={styles.statusLine} data-tone="error" role="alert">
-            <span>Couldn't analyze this track — {analysisError}. You can still chop by ear.</span>
+            <span>
+              {t('sampleStudio.editor.analyzeFailed', {
+                defaultValue: "Couldn't analyze this track — {{error}}. You can still chop by ear.",
+                error: analysisError,
+              })}
+            </span>
             <button type="button" className={styles.retryButton} onClick={onRetryAnalysis}>
-              Try again
+              {t('sampleStudio.common.tryAgain', { defaultValue: 'Try again' })}
             </button>
           </div>
         ) : (
           analysisPending && (
             <div className={styles.statusLine} data-tone="warn">
               {peaks
-                ? 'Waveform’s up — finding the tempo and chop points…'
-                : 'Analyzing track — the waveform appears first…'}
+                ? t('sampleStudio.editor.analyzePendingPeaks', {
+                    defaultValue: 'Waveform’s up — finding the tempo and chop points…',
+                  })
+                : t('sampleStudio.editor.analyzePending', {
+                    defaultValue: 'Analyzing track — the waveform appears first…',
+                  })}
             </div>
           )
         )}
@@ -1027,7 +1104,10 @@ export function WaveformEditor({
                 onPointerDown={onHandlePointerDown('in')}
                 onPointerMove={onHandlePointerMove}
                 onPointerUp={onHandlePointerUp}
-                title={`In-point ${formatTime(inPoint)} (I)`}
+                title={t('sampleStudio.editor.inPointTitle', {
+                  defaultValue: 'In-point {{time}} (I)',
+                  time: formatTime(inPoint),
+                })}
               />
               <div
                 className={styles.outHandle}
@@ -1035,7 +1115,10 @@ export function WaveformEditor({
                 onPointerDown={onHandlePointerDown('out')}
                 onPointerMove={onHandlePointerMove}
                 onPointerUp={onHandlePointerUp}
-                title={`Out-point ${formatTime(outPoint)} (O)`}
+                title={t('sampleStudio.editor.outPointTitle', {
+                  defaultValue: 'Out-point {{time}} (O)',
+                  time: formatTime(outPoint),
+                })}
               />
             </>
           )}
@@ -1045,22 +1128,31 @@ export function WaveformEditor({
           <div
             className={styles.minimapWrap}
             onClick={onMinimapClick}
-            title="Click to move the zoomed view"
+            title={t('sampleStudio.editor.minimapTitle', {
+              defaultValue: 'Click to move the zoomed view',
+            })}
           >
             <canvas ref={minimapRef} className={styles.minimapCanvas} />
           </div>
         )}
 
         <div className={styles.statusLine}>
-          In {formatTime(inPoint)} · Out {formatTime(outPoint)} · Selection{' '}
-          {formatTime(Math.max(0, outPoint - inPoint))}
-          {' · '}Space play/pause · I/O set in/out · +/− zoom
+          {t('sampleStudio.editor.statusLine', {
+            defaultValue:
+              'In {{inTime}} · Out {{outTime}} · Selection {{selection}} · Space play/pause · I/O set in/out · +/− zoom',
+            inTime: formatTime(inPoint),
+            outTime: formatTime(outPoint),
+            selection: formatTime(Math.max(0, outPoint - inPoint)),
+          })}
         </div>
         {slicePreview != null && (
           <div className={styles.statusLine}>
-            Auditioning slice {formatTime(slicePreview.start)} →{' '}
-            {formatTime(slicePreview.start + slicePreview.duration)} — click the waveform or press
-            play to return to the loop
+            {t('sampleStudio.editor.auditioningSlice', {
+              defaultValue:
+                'Auditioning slice {{from}} → {{to}} — click the waveform or press play to return to the loop',
+              from: formatTime(slicePreview.start),
+              to: formatTime(slicePreview.start + slicePreview.duration),
+            })}
           </div>
         )}
         {previewErr && (
@@ -1076,8 +1168,14 @@ export function WaveformEditor({
             onClick={() => setFxOpen((v) => !v)}
             aria-expanded={fxOpen}
           >
-            <span>Pitch &amp; tempo</span>
-            {fxActive && <span className={styles.fxBadge}>active</span>}
+            <span>
+              {t('sampleStudio.editor.pitchTempoSection', { defaultValue: 'Pitch & tempo' })}
+            </span>
+            {fxActive && (
+              <span className={styles.fxBadge}>
+                {t('sampleStudio.editor.activeBadge', { defaultValue: 'active' })}
+              </span>
+            )}
             <span className={styles.chev}>
               <ChevronIcon open={fxOpen} />
             </span>
@@ -1105,7 +1203,11 @@ export function WaveformEditor({
             aria-expanded={fxPanelOpen}
           >
             <span>FX</span>
-            {renderFxActive && <span className={styles.fxBadge}>active</span>}
+            {renderFxActive && (
+              <span className={styles.fxBadge}>
+                {t('sampleStudio.editor.activeBadge', { defaultValue: 'active' })}
+              </span>
+            )}
             <span className={styles.chev}>
               <ChevronIcon open={fxPanelOpen} />
             </span>
@@ -1155,57 +1257,80 @@ export function WaveformEditor({
           onClick={() => setShortcutsOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Keyboard shortcuts"
+          aria-label={t('sampleStudio.editor.shortcutsHeading', {
+            defaultValue: 'Keyboard shortcuts',
+          })}
         >
           <div className={styles.shortcutCard} onClick={(e) => e.stopPropagation()}>
-            <h3>Keyboard shortcuts</h3>
+            <h3>
+              {t('sampleStudio.editor.shortcutsHeading', { defaultValue: 'Keyboard shortcuts' })}
+            </h3>
             <dl>
               <div>
                 <dt>
-                  <kbd>Space</kbd>
+                  <kbd>{t('sampleStudio.editor.keySpace', { defaultValue: 'Space' })}</kbd>
                 </dt>
-                <dd>Play / pause</dd>
+                <dd>
+                  {t('sampleStudio.editor.shortcutPlayPause', { defaultValue: 'Play / pause' })}
+                </dd>
               </div>
               <div>
                 <dt>
                   <kbd>I</kbd>
                 </dt>
-                <dd>Set in-point at playhead</dd>
+                <dd>
+                  {t('sampleStudio.editor.shortcutSetIn', {
+                    defaultValue: 'Set in-point at playhead',
+                  })}
+                </dd>
               </div>
               <div>
                 <dt>
                   <kbd>O</kbd>
                 </dt>
-                <dd>Set out-point at playhead</dd>
+                <dd>
+                  {t('sampleStudio.editor.shortcutSetOut', {
+                    defaultValue: 'Set out-point at playhead',
+                  })}
+                </dd>
               </div>
               <div>
                 <dt>
                   <kbd>+</kbd>
                 </dt>
-                <dd>Zoom in on the playhead</dd>
+                <dd>
+                  {t('sampleStudio.editor.shortcutZoomIn', {
+                    defaultValue: 'Zoom in on the playhead',
+                  })}
+                </dd>
               </div>
               <div>
                 <dt>
                   <kbd>−</kbd>
                 </dt>
-                <dd>Zoom out</dd>
+                <dd>{t('sampleStudio.editor.zoomOut', { defaultValue: 'Zoom out' })}</dd>
               </div>
               <div>
                 <dt>
                   <kbd>?</kbd>
                 </dt>
-                <dd>This panel</dd>
+                <dd>
+                  {t('sampleStudio.editor.shortcutThisPanel', { defaultValue: 'This panel' })}
+                </dd>
               </div>
             </dl>
             <p className={styles.shortcutHint}>
-              Click the waveform to seek. Drag the amber handles to set the chop region.
+              {t('sampleStudio.editor.shortcutHint', {
+                defaultValue:
+                  'Click the waveform to seek. Drag the amber handles to set the chop region.',
+              })}
             </p>
             <button
               type="button"
               className={styles.shortcutClose}
               onClick={() => setShortcutsOpen(false)}
             >
-              Close
+              {t('common.action.close', { defaultValue: 'Close' })}
             </button>
           </div>
         </div>

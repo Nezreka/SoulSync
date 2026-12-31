@@ -24,7 +24,7 @@ import json
 from typing import Any, Dict, Optional
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles, scoped_file_subjects
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_jobs.short_preview")
@@ -185,9 +185,11 @@ class ShortPreviewTrackJob(RepairJob):
         try:
             from core.library2.maintenance_subjects import active_file_subjects
 
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
+            # read in pieces, only the short ones are kept
+            files = RunFiles(context, active_file_subjects)
+            for subject in files:
+                if context.check_stop():
+                    return result
                 # The FILE's length: lib2_tracks.duration is the catalogue's
                 # expected length, so a 30 s preview of a 238 s track was never
                 # even looked at.
@@ -211,6 +213,8 @@ class ShortPreviewTrackJob(RepairJob):
                     "album_title": subject.get("album_title"),
                     "album_thumb": subject.get("album_image"),
                 })
+            if files.failed is not None:
+                raise files.failed
         except Exception as exc:
             logger.warning("V2 subject enumeration failed: %s", exc)
             result.errors += 1

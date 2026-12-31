@@ -24,7 +24,22 @@ interface Shot {
 
 const ROUTES: Shot[] = [
   { name: 'dashboard', path: '/dashboard' },
-  { name: 'discover', path: '/discover' },
+  {
+    name: 'discover',
+    path: '/discover',
+    // The title and the hero have fractional line heights, so the sticky chip
+    // row under them starts between two pixels. It is a layer of its own, and
+    // its labels landed a pixel up or down from run to run. Give it a whole one
+    // (the labels' own half pixel went with their line-height).
+    act: (page) =>
+      page.locator('.dsc-nav').evaluate((nav: HTMLElement) => {
+        const above = nav.previousElementSibling as HTMLElement;
+        const { top } = nav.getBoundingClientRect();
+        // padding, a margin would collapse into the hero's own
+        const padding = Number.parseFloat(getComputedStyle(above).paddingBottom);
+        above.style.paddingBottom = `${padding + Math.ceil(top) - top}px`;
+      }),
+  },
   {
     name: 'search',
     path: '/search',
@@ -98,7 +113,13 @@ const STATES: Shot[] = [
   },
   { name: 'issues-empty', path: '/issues', handlers: stateHandlers.issuesEmpty },
   // `{}` for every call is the error state: the list never arrives.
-  { name: 'issues-error', path: '/issues', handlers: [] },
+  {
+    name: 'issues-error',
+    path: '/issues',
+    handlers: [],
+    // tries once more first, like stats below
+    act: (page) => page.getByText('Failed to load issues').first().waitFor(),
+  },
   {
     name: 'stats-error',
     path: '/stats',

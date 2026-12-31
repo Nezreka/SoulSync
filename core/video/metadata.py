@@ -73,6 +73,32 @@ def release_lock(db, kind: str, item_id: int, field: str, source=_UNSET) -> dict
     return {"ok": True, "locked": locks, "pushed": bool(push.get("ok"))}
 
 
+def _watchers_server(db, target, source, watcher, member_token):
+    """the server the title is on, signed in as whoever watches: a profile's own
+    account through its token, else the shared one. None: nobody to tell"""
+    if not target or not target.get("server_id"):
+        return None
+    if watcher is not None:
+        if not member_token:
+            return None
+        from core.video.member_watch import member_source
+        src = member_source(member_token, db=db)
+    else:
+        src = _resolve_source(source)
+    return src if src is not None and getattr(src, "server_name", None) == target.get("server_source") else None
+
+
+def push_place(db, kind: str, item_id: int, position_ms: int, duration_ms=None, source=_UNSET,
+               watcher=None, member_token=None) -> bool:
+    """where you are in it, told to the media server, so its own apps go on
+    from there. True once the server took it"""
+    target = db.poster_set_target(kind, item_id)
+    src = _watchers_server(db, target, source, watcher, member_token)
+    if src is None or not hasattr(src, "set_progress"):
+        return False
+    return bool(src.set_progress(target["server_id"], position_ms, duration_ms=duration_ms, kind=kind).get("ok"))
+
+
 def set_watched(db, kind: str, item_id: int, watched: bool, source=_UNSET,
                 push: bool = True, watcher=None, member_token=None) -> dict:
     """Played/unplayed toggle: local state + server markPlayed/markUnplayed.
@@ -86,18 +112,9 @@ def set_watched(db, kind: str, item_id: int, watched: bool, source=_UNSET,
     if not db.set_watch_state(kind, item_id, watched, watcher=watcher):
         return {"ok": False, "error": "item not found"}
     target = db.poster_set_target(kind, item_id) if push else None
-    pushed = False
-    if target and target.get("server_id"):
-        if watcher is not None:
-            src = None
-            if member_token:
-                from core.video.member_watch import member_source
-                src = member_source(member_token, db=db)
-        else:
-            src = _resolve_source(source)
-        if src is not None and getattr(src, "server_name", None) == target.get("server_source") \
-                and hasattr(src, "set_watched"):
-            pushed = bool(src.set_watched(target["server_id"], watched, kind=kind).get("ok"))
+    src = _watchers_server(db, target, source, watcher, member_token)
+    pushed = src is not None and hasattr(src, "set_watched") \
+        and bool(src.set_watched(target["server_id"], watched, kind=kind).get("ok"))
     if push and watcher is None:
         # the same title on the linked second server (core/video/server_links.py)
         try:

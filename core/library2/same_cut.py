@@ -7,7 +7,7 @@ radio edit of another song is two minutes shorter than the song it was cut
 from.
 
 The length tells. The same artist, titles that differ only by words naming the
-cut, and the same length within three seconds: one recording. It is asked when
+cut, and the same length (``recording_length``): one recording. It is asked when
 nothing in the library carries the title itself.
 
 Words that name another take are never left out. A live take or a remix is
@@ -20,12 +20,11 @@ import re
 import unicodedata
 from typing import Any, Iterable, List, Optional, Tuple
 
+from core.matching.recording_length import same_length
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.same_cut")
 
-#: two copies of one recording are never further apart
-TOLERANCE_MS = 3000
 #: over the bar of everybody who asks, under a match that has the title too
 CONFIDENCE = 0.9
 _SAME_ARTIST = 0.9
@@ -74,8 +73,7 @@ def _ms(value: Any) -> int:
 def same_cut(title: Any, duration_ms: Any, other: Any, other_ms: Any) -> bool:
     """the two titles are one but for the name of the cut, and equally long.
     False when a length is missing: the names alone say nothing here."""
-    one_ms, two_ms = _ms(duration_ms), _ms(other_ms)
-    if not one_ms or not two_ms or abs(one_ms - two_ms) > TOLERANCE_MS:
+    if not same_length(duration_ms, other_ms):
         return False
     one, two = without_cut(title), without_cut(other)
     if one == " ".join(str(title or "").split()) and two == " ".join(str(other or "").split()):
@@ -129,4 +127,4 @@ def find_same_cut(db: Any, title: Any, artist: Any, duration_ms: Any, *, server_
         return None, 0.0
 
 
-__all__ = ["CONFIDENCE", "TOLERANCE_MS", "find_same_cut", "same_cut", "without_cut"]
+__all__ = ["CONFIDENCE", "find_same_cut", "same_cut", "without_cut"]

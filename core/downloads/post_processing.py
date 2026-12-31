@@ -189,6 +189,20 @@ def _remove_imported_usenet_job(download_id: str) -> None:
         logger.warning("[Post-Processing] Remove completed failed for %s: %s", download_id, exc)
 
 
+def _forget_settled_usenet_download(download_orchestrator: Any, download_id: Optional[str]) -> None:
+    """Drop a settled Usenet row from ``active_downloads`` once post-processing is done with it."""
+    if not download_id or download_orchestrator is None or not hasattr(download_orchestrator, 'client'):
+        return
+    try:
+        plugin = download_orchestrator.client('usenet')
+        forget = getattr(plugin, 'forget_completed_download', None)
+        if callable(forget):
+            forget(str(download_id))
+    except Exception as exc:  # noqa: BLE001 - memory hygiene never disturbs post-processing
+        logger.debug("[Post-Processing] Usenet active_downloads cleanup skipped for %s: %s",
+                     download_id, exc)
+
+
 @dataclass
 class PostProcessDeps:
     """Bundle of dependencies the post-processing worker needs.
@@ -268,6 +282,8 @@ def _finish_whole_release_pick(task_id, batch_id, task, context_key, context, au
         # Remove Completed only when every file of the release imported and
         # none was left out: otherwise the client's folder is the only copy
         _remove_imported_usenet_job(download_id)
+    if task.get('username') == 'usenet' and download_id:
+        _forget_settled_usenet_download(deps.download_orchestrator, download_id)
     deps.on_download_completed(batch_id, task_id, result_ok)
     return True
 
@@ -504,6 +520,8 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                                 download_tasks[task_id]['error_message'] = (
                                     f"No matching audio file found in {task.get('username')} release"
                                 )
+                        if task.get('username') == 'usenet':
+                            _forget_settled_usenet_download(deps.download_orchestrator, actual_download_id)
                         deps.on_download_completed(batch_id, task_id, False)
                         return
 
@@ -823,6 +841,7 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                     else:
                         logger.info("[Post-Processing] Kept usenet job for %s: not every "
                                     "album track from its release imported", task_id)
+                    _forget_settled_usenet_download(deps.download_orchestrator, usenet_job_download_id)
             else:
                 # No matched context - just mark as completed since file exists
                 #

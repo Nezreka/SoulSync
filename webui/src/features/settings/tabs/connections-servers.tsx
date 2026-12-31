@@ -16,6 +16,8 @@
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import { settingsStore } from '../settings-store';
@@ -117,7 +119,12 @@ export async function testConnection(service: string, store: SettingsStore = set
   try {
     w.landPendingSettingsSave?.();
     if (w._settingsAutosaveOff !== true && store.hasPending()) await store.flush();
-    w.showLoadingOverlay?.(`Testing ${service} connection...`);
+    w.showLoadingOverlay?.(
+      i18nT('settings.connections.servers.testingOverlay', {
+        service,
+        defaultValue: 'Testing {{service}} connection...',
+      }),
+    );
     const result = await json<{
       success?: boolean;
       message?: string;
@@ -130,20 +137,57 @@ export async function testConnection(service: string, store: SettingsStore = set
       const warned = String(result.message || '')
         .trim()
         .startsWith('⚠');
-      toast(result.message || `${name} connection successful`, warned ? 'warning' : 'success');
+      toast(
+        result.message ||
+          i18nT('settings.connections.servers.testSuccess', {
+            name,
+            defaultValue: '{{name}} connection successful',
+          }),
+        warned ? 'warning' : 'success',
+      );
       testResults.set(service, {
         tone: warned ? 'warn' : 'ok',
-        text: String(result.message || 'Connected').replace(/^⚠\s*/, ''),
+        text: String(
+          result.message ||
+            i18nT('settings.connections.servers.connected', { defaultValue: 'Connected' }),
+        ).replace(/^⚠\s*/, ''),
       });
       for (const reload of reloads) reload(service);
     } else {
-      toast(`${name} connection failed: ${result.error}`, 'error', 'gs-connecting');
-      testResults.set(service, { tone: 'bad', text: result.error || 'Connection failed' });
+      toast(
+        i18nT('settings.connections.servers.testFailed', {
+          name,
+          error: result.error,
+          defaultValue: '{{name}} connection failed: {{error}}',
+        }),
+        'error',
+        'gs-connecting',
+      );
+      testResults.set(service, {
+        tone: 'bad',
+        text:
+          result.error ||
+          i18nT('settings.connections.servers.connectionFailed', {
+            defaultValue: 'Connection failed',
+          }),
+      });
     }
   } catch (error) {
     console.error(`Error testing ${service} connection:`, error);
-    testResults.set(service, { tone: 'bad', text: 'Could not reach SoulSync to test it' });
-    toast(`Failed to test ${service} connection`, 'error', 'gs-connecting');
+    testResults.set(service, {
+      tone: 'bad',
+      text: i18nT('settings.connections.servers.unreachable', {
+        defaultValue: 'Could not reach SoulSync to test it',
+      }),
+    });
+    toast(
+      i18nT('settings.connections.servers.testError', {
+        service,
+        defaultValue: 'Failed to test {{service}} connection',
+      }),
+      'error',
+      'gs-connecting',
+    );
   } finally {
     w.hideLoadingOverlay?.();
   }
@@ -160,7 +204,12 @@ export const SERVER_LOOK: Record<Server, { name: string; logo: string }> = {
   jellyfin: { name: 'Jellyfin', logo: '/static/img/brands/jellyfin.png' },
   navidrome: { name: 'Navidrome', logo: '/static/img/brands/navidrome.png' },
   music_assistant: { name: 'Music Assistant', logo: '/static/img/brands/music-assistant.png' },
-  soulsync: { name: 'Standalone', logo: '/static/trans2.png' },
+  soulsync: {
+    get name() {
+      return i18nT('settings.connections.servers.standalone', { defaultValue: 'Standalone' });
+    },
+    logo: '/static/trans2.png',
+  },
 };
 
 export const serverName = (server: string) =>
@@ -174,14 +223,31 @@ export function serverState(
   tested: TestResult | undefined,
 ): { tone: Tone; text: string } {
   // (shown after the name, "Standalone: ...")
-  if (server === 'soulsync') return { tone: 'ok', text: 'no media server' };
+  if (server === 'soulsync')
+    return {
+      tone: 'ok',
+      text: i18nT('settings.connections.servers.noMediaServer', {
+        defaultValue: 'no media server',
+      }),
+    };
   if (tested) return { tone: tested.tone, text: tested.text };
   const polled = frame?.media_server;
   if (polled && polled.type === server)
     return polled.connected
-      ? { tone: 'ok', text: 'Connected' }
-      : { tone: 'bad', text: 'Not connected' };
-  return { tone: 'idle', text: 'Not tested yet' };
+      ? {
+          tone: 'ok',
+          text: i18nT('settings.connections.servers.connected', { defaultValue: 'Connected' }),
+        }
+      : {
+          tone: 'bad',
+          text: i18nT('settings.connections.servers.notConnected', {
+            defaultValue: 'Not connected',
+          }),
+        };
+  return {
+    tone: 'idle',
+    text: i18nT('settings.connections.servers.notTested', { defaultValue: 'Not tested yet' }),
+  };
 }
 
 /** a picker filled from its server: hidden until it has something */
@@ -268,12 +334,25 @@ const loadNavidromeFolders = async (): Promise<Picker> => {
     data,
     (f) => text(f.title),
     (f) => text(f.title),
-    [{ value: '', label: 'All Libraries' }],
+    [
+      {
+        value: '',
+        label: i18nT('settings.connections.servers.allLibraries', {
+          defaultValue: 'All Libraries',
+        }),
+      },
+    ],
   );
 };
 
 /** a picker's choice, sent to its endpoint (settings.js select* functions) */
 async function choose(url: string, body: Record<string, string>, what: string, quietOk = true) {
+  const whatLabel =
+    what === 'music folder'
+      ? i18nT('settings.connections.servers.whatMusicFolder', { defaultValue: 'music folder' })
+      : what === 'user'
+        ? i18nT('settings.connections.servers.whatUser', { defaultValue: 'user' })
+        : i18nT('settings.connections.servers.whatLibrary', { defaultValue: 'library' });
   try {
     const data = await json<{ success?: boolean; error?: string; message?: string }>(
       url,
@@ -285,13 +364,30 @@ async function choose(url: string, body: Record<string, string>, what: string, q
     }
     console.error(`Failed to switch ${what}:`, data.error);
     toast(
-      `Failed to ${what === 'music folder' ? 'set' : 'switch'} ${what}: ${data.error}`,
+      what === 'music folder'
+        ? i18nT('settings.connections.servers.chooseSetFailed', {
+            what: whatLabel,
+            error: data.error,
+            defaultValue: 'Failed to set {{what}}: {{error}}',
+          })
+        : i18nT('settings.connections.servers.chooseSwitchFailed', {
+            what: whatLabel,
+            error: data.error,
+            defaultValue: 'Failed to switch {{what}}: {{error}}',
+          }),
       'error',
       'set-media',
     );
   } catch (error) {
     console.error(`Error selecting ${what}:`, error);
-    toast(`Error selecting ${what}. Please try again.`, 'error', 'set-media');
+    toast(
+      i18nT('settings.connections.servers.chooseError', {
+        what: whatLabel,
+        defaultValue: 'Error selecting {{what}}. Please try again.',
+      }),
+      'error',
+      'set-media',
+    );
   }
   return false;
 }
@@ -311,7 +407,13 @@ function useField(store: SettingsStore, section: string, key: string, trim = fal
 async function detect(server: string, name: string, set: (url: string) => void, overlay = true) {
   const w = shell();
   try {
-    if (overlay) w.showLoadingOverlay?.(`Auto-detecting ${name} server...`);
+    if (overlay)
+      w.showLoadingOverlay?.(
+        i18nT('settings.connections.servers.detecting', {
+          name,
+          defaultValue: 'Auto-detecting {{name}} server...',
+        }),
+      );
     const result = await json<{ success?: boolean; found_url?: string; error?: string }>(
       '/api/detect-media-server',
       post({ server_type: server }),
@@ -320,20 +422,46 @@ async function detect(server: string, name: string, set: (url: string) => void, 
       set(text(result.found_url));
       toast(
         overlay
-          ? `${name} server detected: ${text(result.found_url)}`
-          : `${name} found at ${text(result.found_url)}`,
+          ? i18nT('settings.connections.servers.detected', {
+              name,
+              url: text(result.found_url),
+              defaultValue: '{{name}} server detected: {{url}}',
+            })
+          : i18nT('settings.connections.servers.foundAt', {
+              name,
+              url: text(result.found_url),
+              defaultValue: '{{name}} found at {{url}}',
+            }),
         'success',
       );
     } else {
-      toast(overlay ? text(result.error) : result.error || `No ${name} server found`, 'error');
+      toast(
+        overlay
+          ? text(result.error)
+          : result.error ||
+              i18nT('settings.connections.servers.noServerFound', {
+                name,
+                defaultValue: 'No {{name}} server found',
+              }),
+        'error',
+      );
     }
   } catch (error) {
     if (overlay) {
       console.error(`Error auto-detecting ${name}:`, error);
-      toast(`Failed to auto-detect ${name} server`, 'error');
+      toast(
+        i18nT('settings.connections.servers.detectFailed', {
+          name,
+          defaultValue: 'Failed to auto-detect {{name}} server',
+        }),
+        'error',
+      );
     } else {
       toast(
-        `Auto-detect failed: ${error instanceof Error ? error.message : String(error)}`,
+        i18nT('settings.connections.servers.detectError', {
+          error: error instanceof Error ? error.message : String(error),
+          defaultValue: 'Auto-detect failed: {{error}}',
+        }),
         'error',
       );
     }
@@ -385,6 +513,7 @@ function PlexServer({
   libraries: Picker;
   setLibraries: (p: Picker) => void;
 }) {
+  const { t } = useTranslation();
   const url = useField(store, 'plex', 'base_url');
   const token = useField(store, 'plex', 'token');
   const configured = !!(url.value.trim() || token.value.trim());
@@ -442,7 +571,11 @@ function PlexServer({
         `/api/plex/pin/status?request_id=${encodeURIComponent(id)}`,
       );
       if (!result.success && result.expired) {
-        say('PIN code expired. Generate a new code to continue.');
+        say(
+          i18nT('settings.connections.servers.pinExpired', {
+            defaultValue: 'PIN code expired. Generate a new code to continue.',
+          }),
+        );
         stopPolling();
         return;
       }
@@ -455,29 +588,53 @@ function PlexServer({
         if (relink.current && current) {
           // keep the address that works (a docker host, a reverse proxy Plex
           // cannot discover); save the token only once it reaches that server
-          say('Authorized. Checking the new token against your server...');
+          say(
+            i18nT('settings.connections.servers.pinChecking', {
+              defaultValue: 'Authorized. Checking the new token against your server...',
+            }),
+          );
           const check = await json<{ success?: boolean; error?: string }>(
             '/api/plex/verify-token',
             post({ url: current, token: fresh }),
           ).catch(() => ({ success: false, error: undefined }));
           if (!check.success) {
+            const unreachable =
+              check.error ||
+              i18nT('settings.connections.servers.pinTokenUnreachable', {
+                defaultValue: "The new token couldn't reach your server",
+              });
             say(
-              `${check.error || "The new token couldn't reach your server"}. Nothing was changed.`,
+              i18nT('settings.connections.servers.pinNotReachable', {
+                error: unreachable,
+                defaultValue: '{{error}}. Nothing was changed.',
+              }),
             );
             toast(
-              "Re-link didn't change anything: that Plex account can't reach your server",
+              i18nT('settings.connections.servers.relinkNoChange', {
+                defaultValue:
+                  "Re-link didn't change anything: that Plex account can't reach your server",
+              }),
               'error',
             );
             return;
           }
           store.set('plex', 'token', fresh);
         } else {
-          say('Authorization complete! Saving Plex configuration...');
+          say(
+            i18nT('settings.connections.servers.pinComplete', {
+              defaultValue: 'Authorization complete! Saving Plex configuration...',
+            }),
+          );
           store.patch('plex', { base_url: text(result.found_url), token: fresh });
         }
         relink.current = false;
         await store.flush();
-        toast('Plex successfully linked', 'success');
+        toast(
+          i18nT('settings.connections.servers.plexLinked', {
+            defaultValue: 'Plex successfully linked',
+          }),
+          'success',
+        );
         showConfiguration(true);
         await testConnection('plex', store);
         return;
@@ -486,24 +643,48 @@ function PlexServer({
       else if (result.error) say(text(result.error));
     } catch (error) {
       console.error('Error polling Plex PIN status:', error);
-      say('Unable to contact Plex auth status. Retrying...');
+      say(
+        i18nT('settings.connections.servers.pinContact', {
+          defaultValue: 'Unable to contact Plex auth status. Retrying...',
+        }),
+      );
     }
   }
 
   async function startPin() {
     setView((v) => ({ ...v, buttons: false, pin: true }));
-    setPin({ code: '', status: 'Starting Plex authorization...' });
+    setPin({
+      code: '',
+      status: i18nT('settings.connections.servers.pinStarting', {
+        defaultValue: 'Starting Plex authorization...',
+      }),
+    });
     const w = shell();
     try {
-      w.showLoadingOverlay?.('Starting Plex authorization...');
+      w.showLoadingOverlay?.(
+        i18nT('settings.connections.servers.pinStarting', {
+          defaultValue: 'Starting Plex authorization...',
+        }),
+      );
       const result = await json<Record<string, unknown>>('/api/plex/pin/start', post(undefined));
-      if (!result.success) throw new Error(text(result.error) || 'Failed to start Plex PIN flow');
+      if (!result.success)
+        throw new Error(
+          text(result.error) ||
+            i18nT('settings.connections.servers.pinStartFailed', {
+              defaultValue: 'Failed to start Plex PIN flow',
+            }),
+        );
       request.current = text(result.request_id);
       setPin({
         code: text(result.code),
         status: result.expires_in
-          ? `Enter this code at plex.tv/link. Code expires in ${text(result.expires_in)} seconds.`
-          : 'Enter this code at plex.tv/link. Waiting for authorization...',
+          ? i18nT('settings.connections.servers.pinEnterExpires', {
+              seconds: text(result.expires_in),
+              defaultValue: 'Enter this code at plex.tv/link. Code expires in {{seconds}} seconds.',
+            })
+          : i18nT('settings.connections.servers.pinEnterWaiting', {
+              defaultValue: 'Enter this code at plex.tv/link. Waiting for authorization...',
+            }),
       });
       stopPolling();
       if (request.current) {
@@ -512,7 +693,14 @@ function PlexServer({
       }
     } catch (error) {
       console.error('Plex PIN auth start failed:', error);
-      toast(error instanceof Error ? error.message : 'Failed to start Plex authorization', 'error');
+      toast(
+        error instanceof Error
+          ? error.message
+          : i18nT('settings.connections.servers.pinStartError', {
+              defaultValue: 'Failed to start Plex authorization',
+            }),
+        'error',
+      );
       cancelPin();
     } finally {
       w.hideLoadingOverlay?.();
@@ -538,7 +726,14 @@ function PlexServer({
     setView((v) => ({ ...v, config: false, setup: true, buttons: true, pin: false }));
     setLibraries({
       shown: false,
-      options: [{ value: '', label: 'Select a music library' }],
+      options: [
+        {
+          value: '',
+          label: i18nT('settings.connections.servers.selectMusicLibrary', {
+            defaultValue: 'Select a music library',
+          }),
+        },
+      ],
       value: '',
     });
     try {
@@ -547,17 +742,32 @@ function PlexServer({
       console.warn('Failed to clear Plex library preference:', error);
     }
     void store.flush();
-    toast('Plex configuration cleared', 'success');
+    toast(
+      i18nT('settings.connections.servers.plexCleared', {
+        defaultValue: 'Plex configuration cleared',
+      }),
+      'success',
+    );
   }
 
   return (
     <div className={hidden} id="plex-container" data-ui="">
       <div id="plex-configuration" hidden={!view.config}>
-        <SheetGroup title="Connection" />
+        <SheetGroup
+          title={t('settings.connections.servers.groupConnection', { defaultValue: 'Connection' })}
+        />
         <SheetField
-          label="Plex server URL"
+          label={t('settings.connections.servers.plexServerUrl', {
+            defaultValue: 'Plex server URL',
+          })}
           htmlFor="plex-url"
-          help={view.locked ? 'Linked through plex.tv. Clear it to type another one.' : undefined}
+          help={
+            view.locked
+              ? t('settings.connections.servers.plexUrlLocked', {
+                  defaultValue: 'Linked through plex.tv. Clear it to type another one.',
+                })
+              : undefined
+          }
         >
           <FieldLine>
             <TextField
@@ -581,12 +791,16 @@ function PlexServer({
                   void detect('plex', 'Plex', (found) => store.set('plex', 'base_url', found))
                 }
               >
-                Auto-detect
+                {t('settings.connections.servers.autoDetect', { defaultValue: 'Auto-detect' })}
               </Btn>
             </span>
           </FieldLine>
         </SheetField>
-        <SheetField label="Plex token" htmlFor="plex-token" help={secretNote(token.value)}>
+        <SheetField
+          label={t('settings.connections.servers.plexToken', { defaultValue: 'Plex token' })}
+          htmlFor="plex-token"
+          help={secretNote(token.value)}
+        >
           <SecretField
             id="plex-token"
             placeholder="X-Plex-Token"
@@ -601,10 +815,13 @@ function PlexServer({
         <Row
           id="plex-library-selector-container"
           hidden={!libraries.shown}
-          label="Music library"
+          label={t('settings.connections.servers.musicLibrary', { defaultValue: 'Music library' })}
           htmlFor="plex-music-library"
           field
-          help="Which Plex library SoulSync reads. Saved on its own, not in the settings file."
+          help={t('settings.connections.servers.plexLibraryHelp', {
+            defaultValue:
+              'Which Plex library SoulSync reads. Saved on its own, not in the settings file.',
+          })}
         >
           <Select
             id="plex-music-library"
@@ -616,24 +833,47 @@ function PlexServer({
                 void choose('/api/plex/select-music-library', { library_name: value }, 'library');
             }}
             options={
-              libraries.options.length ? libraries.options : [{ value: '', label: 'Loading...' }]
+              libraries.options.length
+                ? libraries.options
+                : [
+                    {
+                      value: '',
+                      label: t('settings.connections.servers.loading', {
+                        defaultValue: 'Loading...',
+                      }),
+                    },
+                  ]
             }
           />
         </Row>
         <ActionRow
-          label="Sign in again"
-          help="A fresh token through plex.tv/link. Your server URL stays as it is."
+          label={t('settings.connections.servers.signInAgain', { defaultValue: 'Sign in again' })}
+          help={t('settings.connections.servers.relinkHelp', {
+            defaultValue: 'A fresh token through plex.tv/link. Your server URL stays as it is.',
+          })}
         >
           <Btn small id="plex-relink-button" onClick={startRelink}>
-            Re-link with Plex
+            {t('settings.connections.servers.relinkButton', { defaultValue: 'Re-link with Plex' })}
           </Btn>
         </ActionRow>
         <ActionRow
-          label={view.manual ? 'Stop setting it up by hand' : 'Forget this server'}
+          label={
+            view.manual
+              ? t('settings.connections.servers.stopManual', {
+                  defaultValue: 'Stop setting it up by hand',
+                })
+              : t('settings.connections.servers.forgetServer', {
+                  defaultValue: 'Forget this server',
+                })
+          }
           help={
             view.manual
-              ? 'Back to linking through plex.tv.'
-              : 'Forgets this Plex server and its token.'
+              ? t('settings.connections.servers.backToLinking', {
+                  defaultValue: 'Back to linking through plex.tv.',
+                })
+              : t('settings.connections.servers.forgetServerHelp', {
+                  defaultValue: 'Forgets this Plex server and its token.',
+                })
           }
         >
           <Btn
@@ -642,22 +882,33 @@ function PlexServer({
             id="plex-config-action-button"
             title={
               view.manual
-                ? 'Cancel manual Plex configuration'
+                ? t('settings.connections.servers.cancelManualTitle', {
+                    defaultValue: 'Cancel manual Plex configuration',
+                  })
                 : view.titled
-                  ? 'Clear saved Plex configuration'
+                  ? t('settings.connections.servers.clearConfigTitle', {
+                      defaultValue: 'Clear saved Plex configuration',
+                    })
                   : undefined
             }
             onClick={() => (view.manual ? showSetup() : void clear())}
           >
-            {view.manual ? 'Cancel' : 'Clear Configuration'}
+            {view.manual
+              ? t('common.action.cancel', { defaultValue: 'Cancel' })
+              : t('settings.connections.servers.clearConfiguration', {
+                  defaultValue: 'Clear Configuration',
+                })}
           </Btn>
         </ActionRow>
       </div>
       <div id="plex-setup" hidden={!view.setup}>
         <div id="plex-setup-buttons" hidden={!view.buttons}>
           <ActionRow
-            label="Link to Plex"
-            help="Sign in at plex.tv/link with a code. SoulSync finds your server and saves its token."
+            label={t('settings.connections.servers.linkToPlex', { defaultValue: 'Link to Plex' })}
+            help={t('settings.connections.servers.linkToPlexHelp', {
+              defaultValue:
+                'Sign in at plex.tv/link with a code. SoulSync finds your server and saves its token.',
+            })}
             hidden={configured}
           >
             <Btn
@@ -667,12 +918,16 @@ function PlexServer({
               hidden={configured}
               onClick={() => void startPin()}
             >
-              Link to Plex
+              {t('settings.connections.servers.linkToPlex', { defaultValue: 'Link to Plex' })}
             </Btn>
           </ActionRow>
           <ActionRow
-            label="Set it up by hand"
-            help="Type the server URL and a token yourself."
+            label={t('settings.connections.servers.manualSetup', {
+              defaultValue: 'Set it up by hand',
+            })}
+            help={t('settings.connections.servers.manualSetupHelp', {
+              defaultValue: 'Type the server URL and a token yourself.',
+            })}
             hidden={configured}
           >
             <Btn
@@ -681,12 +936,18 @@ function PlexServer({
               hidden={configured}
               onClick={() => showConfiguration(false, true)}
             >
-              Manually Configure Plex
+              {t('settings.connections.servers.manualConfigButton', {
+                defaultValue: 'Manually Configure Plex',
+              })}
             </Btn>
           </ActionRow>
           <ActionRow
-            label="Your Plex server"
-            help="The address and token SoulSync uses."
+            label={t('settings.connections.servers.yourPlexServer', {
+              defaultValue: 'Your Plex server',
+            })}
+            help={t('settings.connections.servers.yourPlexServerHelp', {
+              defaultValue: 'The address and token SoulSync uses.',
+            })}
             hidden={!configured}
           >
             <Btn
@@ -695,17 +956,27 @@ function PlexServer({
               hidden={!configured}
               onClick={() => showConfiguration()}
             >
-              View configuration
+              {t('settings.connections.servers.viewConfiguration', {
+                defaultValue: 'View configuration',
+              })}
             </Btn>
           </ActionRow>
         </div>
         <div id="plex-pin-auth-flow" hidden={!view.pin}>
-          <SheetGroup title="Link to Plex" />
+          <SheetGroup
+            title={t('settings.connections.servers.groupLinkToPlex', {
+              defaultValue: 'Link to Plex',
+            })}
+          />
           <Row
-            label="Plex PIN code"
+            label={t('settings.connections.servers.plexPinCode', { defaultValue: 'Plex PIN code' })}
             help={
               <span id="plex-pin-instructions">
-                Go to <strong>https://plex.tv/link</strong> and enter this code.
+                {t('settings.connections.servers.pinGoTo', { defaultValue: 'Go to' })}{' '}
+                <strong>https://plex.tv/link</strong>{' '}
+                {t('settings.connections.servers.pinEnterCode', {
+                  defaultValue: 'and enter this code.',
+                })}
               </span>
             }
           >
@@ -714,12 +985,19 @@ function PlexServer({
             </b>
           </Row>
           <Say id="plex-pin-status">{pin.status}</Say>
-          <ActionRow label="Not working?" help="A new code, or stop linking.">
+          <ActionRow
+            label={t('settings.connections.servers.notWorking', { defaultValue: 'Not working?' })}
+            help={t('settings.connections.servers.notWorkingHelp', {
+              defaultValue: 'A new code, or stop linking.',
+            })}
+          >
             <Btn small id="plex-pin-refresh-button" onClick={restartPin}>
-              Generate New Code
+              {t('settings.connections.servers.generateNewCode', {
+                defaultValue: 'Generate New Code',
+              })}
             </Btn>
             <Btn small kind="ghost" onClick={cancelPin}>
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </Btn>
           </ActionRow>
         </div>
@@ -730,10 +1008,8 @@ function PlexServer({
 
 // ── Navidrome's playlist account ──
 
-const PLAYLIST_HELP =
-  'Your synced playlists go to this Navidrome user instead of the account above. Leave it empty to use the account above. Other profiles set their own in My Account.';
-
 function PlaylistLogin({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const [saved, setSaved] = useState('');
   const [user, setUser] = useState('');
   const [pass, setPass] = useState('');
@@ -756,7 +1032,12 @@ function PlaylistLogin({ store }: { store: SettingsStore }) {
   async function save() {
     const username = user.trim();
     if (!username || !pass) {
-      toast('Enter the playlist account username and password', 'warning');
+      toast(
+        i18nT('settings.connections.servers.playlistNeedCredentials', {
+          defaultValue: 'Enter the playlist account username and password',
+        }),
+        'warning',
+      );
       return;
     }
     try {
@@ -770,13 +1051,30 @@ function PlaylistLogin({ store }: { store: SettingsStore }) {
         username?: string;
       };
       if (!response.ok || !data.success) {
-        toast(data.error || 'Could not save the playlist account', 'error');
+        toast(
+          data.error ||
+            i18nT('settings.connections.servers.playlistSaveFailed', {
+              defaultValue: 'Could not save the playlist account',
+            }),
+          'error',
+        );
         return;
       }
       paint(data.username || username);
-      toast(`Playlists will sync to ${data.username || username}`, 'success');
+      toast(
+        i18nT('settings.connections.servers.playlistSyncTo', {
+          username: data.username || username,
+          defaultValue: 'Playlists will sync to {{username}}',
+        }),
+        'success',
+      );
     } catch {
-      toast('Could not save the playlist account', 'error');
+      toast(
+        i18nT('settings.connections.servers.playlistSaveFailed', {
+          defaultValue: 'Could not save the playlist account',
+        }),
+        'error',
+      );
     }
   }
 
@@ -785,49 +1083,89 @@ function PlaylistLogin({ store }: { store: SettingsStore }) {
       const response = await fetch('/api/profiles/me/navidrome-login', { method: 'DELETE' });
       const data = (await response.json()) as { success?: boolean; error?: string };
       if (!response.ok || !data.success) {
-        toast(data.error || 'Could not clear the playlist account', 'error');
+        toast(
+          data.error ||
+            i18nT('settings.connections.servers.playlistClearFailed', {
+              defaultValue: 'Could not clear the playlist account',
+            }),
+          'error',
+        );
         return;
       }
       paint('');
-      toast('Playlists will sync to the account above', 'success');
+      toast(
+        i18nT('settings.connections.servers.playlistSyncAbove', {
+          defaultValue: 'Playlists will sync to the account above',
+        }),
+        'success',
+      );
     } catch {
-      toast('Could not clear the playlist account', 'error');
+      toast(
+        i18nT('settings.connections.servers.playlistClearFailed', {
+          defaultValue: 'Could not clear the playlist account',
+        }),
+        'error',
+      );
     }
   }
 
   return (
     <div id="navidrome-playlist-login">
-      <SheetGroup title="Playlist account (optional)" />
+      <SheetGroup
+        title={t('settings.connections.servers.playlistAccountGroup', {
+          defaultValue: 'Playlist account (optional)',
+        })}
+      />
       <SheetField
-        label="Username"
+        label={t('settings.connections.servers.username', { defaultValue: 'Username' })}
         htmlFor="navidrome-playlist-username"
         help={
           <span id="navidrome-playlist-status">
-            {saved ? `Your synced playlists go to ${saved}.` : PLAYLIST_HELP}
+            {saved
+              ? t('settings.connections.servers.playlistsGoTo', {
+                  username: saved,
+                  defaultValue: 'Your synced playlists go to {{username}}.',
+                })
+              : t('settings.connections.servers.playlistHelp', {
+                  defaultValue:
+                    'Your synced playlists go to this Navidrome user instead of the account above. Leave it empty to use the account above. Other profiles set their own in My Account.',
+                })}
           </span>
         }
       >
         <TextField
           full
           id="navidrome-playlist-username"
-          placeholder="Same as above"
+          placeholder={t('settings.connections.servers.sameAsAbove', {
+            defaultValue: 'Same as above',
+          })}
           autoComplete="off"
           value={user}
           onChange={(event) => setUser(event.target.value)}
         />
       </SheetField>
-      <SheetField label="Password" htmlFor="navidrome-playlist-password">
+      <SheetField
+        label={t('settings.connections.servers.password', { defaultValue: 'Password' })}
+        htmlFor="navidrome-playlist-password"
+      >
         <TextField
           full
           type="password"
           id="navidrome-playlist-password"
-          placeholder="Password"
+          placeholder={t('settings.connections.servers.password', { defaultValue: 'Password' })}
           autoComplete="new-password"
           value={pass}
           onChange={(event) => setPass(event.target.value)}
         />
       </SheetField>
-      <ActionRow label="Playlist account" help="Saved for your profile, on its own.">
+      <ActionRow
+        label={t('settings.connections.servers.playlistAccount', {
+          defaultValue: 'Playlist account',
+        })}
+        help={t('settings.connections.servers.playlistAccountHelp', {
+          defaultValue: 'Saved for your profile, on its own.',
+        })}
+      >
         <Btn
           small
           kind="ghost"
@@ -835,10 +1173,14 @@ function PlaylistLogin({ store }: { store: SettingsStore }) {
           hidden={!saved}
           onClick={() => void clear()}
         >
-          Use the account above
+          {t('settings.connections.servers.useAccountAbove', {
+            defaultValue: 'Use the account above',
+          })}
         </Btn>
         <Btn small onClick={() => void save()}>
-          Save playlist account
+          {t('settings.connections.servers.savePlaylistAccount', {
+            defaultValue: 'Save playlist account',
+          })}
         </Btn>
       </ActionRow>
     </div>
@@ -856,19 +1198,34 @@ async function loadMaSources(quiet: boolean): Promise<Picker> {
       sources?: Array<{ key: string; title: string; domain: string }>;
     }>('/api/music-assistant/sources');
     if (!result.success) {
-      if (!quiet) toast(result.error || 'Could not load Music Assistant sources', 'error');
+      if (!quiet)
+        toast(
+          result.error ||
+            i18nT('settings.connections.servers.maLoadFailed', {
+              defaultValue: 'Could not load Music Assistant sources',
+            }),
+          'error',
+        );
       return NO_PICKER;
     }
     const sources = result.sources || [];
     if (!quiet && !sources.length)
-      toast('Music Assistant has no Local files or SMB source', 'warning');
+      toast(
+        i18nT('settings.connections.servers.maNoSource', {
+          defaultValue: 'Music Assistant has no Local files or SMB source',
+        }),
+        'warning',
+      );
     const options = sources.map((s) => ({ value: s.key, label: `${s.title} (${s.domain})` }));
     const hit = sources.find((s) => s.key === result.selected);
     return { shown: sources.length > 0, options, value: hit ? hit.key : options[0]?.value || '' };
   } catch (error) {
     if (!quiet)
       toast(
-        `Could not load Music Assistant sources: ${error instanceof Error ? error.message : String(error)}`,
+        i18nT('settings.connections.servers.maLoadError', {
+          error: error instanceof Error ? error.message : String(error),
+          defaultValue: 'Could not load Music Assistant sources: {{error}}',
+        }),
         'error',
       );
     return NO_PICKER;
@@ -888,6 +1245,7 @@ export function ServerConnections({
   /** View configuration: open the sheet */
   onView?: (server: Server) => void;
 }) {
+  const { t } = useTranslation();
   const frame = useSyncExternalStore(statusFrames.subscribe, statusFrames.get);
   const tests = useTestResults();
   const settings = useSettings(store);
@@ -906,6 +1264,14 @@ export function ServerConnections({
   const jfSaved = text(((settings.jellyfin || {}) as Section_).api_timeout || 120);
   const jfTimeout = useLoadedDraft(store, jfSaved, (raw) =>
     store.set('jellyfin', 'api_timeout', parseInt(raw, 10) || 30),
+  );
+  const gapSaved = text(((settings.media_server || {}) as Section_).min_scan_interval_minutes ?? 0);
+  const scanGap = useLoadedDraft(store, gapSaved, (raw) =>
+    store.set(
+      'media_server',
+      'min_scan_interval_minutes',
+      Math.max(0, Math.min(1440, parseInt(raw, 10) || 0)),
+    ),
   );
   const ndUrl = useField(store, 'navidrome', 'base_url');
   const ndUser = useField(store, 'navidrome', 'username');
@@ -990,11 +1356,22 @@ export function ServerConnections({
       />
       <div className={hidden('navidrome')} id="navidrome-container">
         <Note info>
-          Turn on <strong>Real Path</strong> in Navidrome's player settings so SoulSync can find
-          imported and synced files.
+          {t('settings.connections.servers.navidromeRealPathLead', { defaultValue: 'Turn on' })}{' '}
+          <strong>Real Path</strong>{' '}
+          {t('settings.connections.servers.navidromeRealPathRest', {
+            defaultValue:
+              "in Navidrome's player settings so SoulSync can find imported and synced files.",
+          })}
         </Note>
-        <SheetGroup title="Connection" />
-        <SheetField label="Navidrome server URL" htmlFor="navidrome-url">
+        <SheetGroup
+          title={t('settings.connections.servers.groupConnection', { defaultValue: 'Connection' })}
+        />
+        <SheetField
+          label={t('settings.connections.servers.navidromeUrl', {
+            defaultValue: 'Navidrome server URL',
+          })}
+          htmlFor="navidrome-url"
+        >
           <FieldLine>
             <TextField
               full
@@ -1013,29 +1390,42 @@ export function ServerConnections({
                 )
               }
             >
-              Auto-detect
+              {t('settings.connections.servers.autoDetect', { defaultValue: 'Auto-detect' })}
             </Btn>
           </FieldLine>
         </SheetField>
-        <SheetField label="Username" htmlFor="navidrome-username">
+        <SheetField
+          label={t('settings.connections.servers.username', { defaultValue: 'Username' })}
+          htmlFor="navidrome-username"
+        >
           <TextField
             full
             id="navidrome-username"
-            placeholder="Username"
+            placeholder={t('settings.connections.servers.username', { defaultValue: 'Username' })}
             value={ndUser.value}
             onChange={(event) => ndUser.onChange(event.target.value)}
           />
         </SheetField>
-        <SheetField label="Password" htmlFor="navidrome-password" help={secretNote(ndPass.value)}>
-          <SecretField id="navidrome-password" placeholder="Password" {...ndPass} />
+        <SheetField
+          label={t('settings.connections.servers.password', { defaultValue: 'Password' })}
+          htmlFor="navidrome-password"
+          help={secretNote(ndPass.value)}
+        >
+          <SecretField
+            id="navidrome-password"
+            placeholder={t('settings.connections.servers.password', { defaultValue: 'Password' })}
+            {...ndPass}
+          />
         </SheetField>
         <Row
           id="navidrome-folder-selector-container"
           hidden={!ndFolders.picker.shown}
-          label="Music library"
+          label={t('settings.connections.servers.musicLibrary', { defaultValue: 'Music library' })}
           htmlFor="navidrome-music-folder"
           field
-          help="Which music library to import from."
+          help={t('settings.connections.servers.navidromeLibraryHelp', {
+            defaultValue: 'Which music library to import from.',
+          })}
         >
           <Select
             id="navidrome-music-folder"
@@ -1053,7 +1443,14 @@ export function ServerConnections({
             options={
               ndFolders.picker.options.length
                 ? ndFolders.picker.options
-                : [{ value: '', label: 'All Libraries' }]
+                : [
+                    {
+                      value: '',
+                      label: t('settings.connections.servers.allLibraries', {
+                        defaultValue: 'All Libraries',
+                      }),
+                    },
+                  ]
             }
           />
         </Row>
@@ -1062,12 +1459,20 @@ export function ServerConnections({
 
       <div className={hidden('music_assistant')} id="music_assistant-container">
         <Note info>
-          SoulSync reads one <strong>Local files</strong> (or SMB) music source of your Music
-          Assistant library, so every track has a file path. Make a long-lived token in Music
-          Assistant under Settings, Users.
+          {t('settings.connections.servers.maNoteLead', { defaultValue: 'SoulSync reads one' })}{' '}
+          <strong>Local files</strong>{' '}
+          {t('settings.connections.servers.maNoteRest', {
+            defaultValue:
+              '(or SMB) music source of your Music Assistant library, so every track has a file path. Make a long-lived token in Music Assistant under Settings, Users.',
+          })}
         </Note>
-        <SheetGroup title="Connection" />
-        <SheetField label="Music Assistant URL" htmlFor="music_assistant-url">
+        <SheetGroup
+          title={t('settings.connections.servers.groupConnection', { defaultValue: 'Connection' })}
+        />
+        <SheetField
+          label={t('settings.connections.servers.maUrl', { defaultValue: 'Music Assistant URL' })}
+          htmlFor="music_assistant-url"
+        >
           <FieldLine>
             <TextField
               full
@@ -1089,33 +1494,47 @@ export function ServerConnections({
                 )
               }
             >
-              Auto-detect
+              {t('settings.connections.servers.autoDetect', { defaultValue: 'Auto-detect' })}
             </Btn>
           </FieldLine>
         </SheetField>
         <SheetField
-          label="Long-lived token"
+          label={t('settings.connections.servers.maTokenLabel', {
+            defaultValue: 'Long-lived token',
+          })}
           htmlFor="music_assistant-token"
           help={secretNote(maToken.value)}
         >
-          <SecretField id="music_assistant-token" placeholder="Token" {...maToken} />
+          <SecretField
+            id="music_assistant-token"
+            placeholder={t('settings.connections.servers.token', { defaultValue: 'Token' })}
+            {...maToken}
+          />
         </SheetField>
-        <SheetGroup title="Music source" />
+        <SheetGroup
+          title={t('settings.connections.servers.groupMusicSource', {
+            defaultValue: 'Music source',
+          })}
+        />
         <ActionRow
-          label="Sources"
-          help="Save the URL and token first, then load the sources to pick one."
+          label={t('settings.connections.servers.maSources', { defaultValue: 'Sources' })}
+          help={t('settings.connections.servers.maSourcesHelp', {
+            defaultValue: 'Save the URL and token first, then load the sources to pick one.',
+          })}
         >
           <Btn small onClick={() => void loadMaSources(false).then(setMaSources)}>
-            Load sources
+            {t('settings.connections.servers.maLoadSources', { defaultValue: 'Load sources' })}
           </Btn>
         </ActionRow>
         <Row
           id="music_assistant-source-selector-container"
           hidden={!maSources.shown}
-          label="Music source"
+          label={t('settings.connections.servers.maSource', { defaultValue: 'Music source' })}
           htmlFor="music_assistant-source"
           field
-          help="The Local files source whose tracks SoulSync scans."
+          help={t('settings.connections.servers.maSourceHelp', {
+            defaultValue: 'The Local files source whose tracks SoulSync scans.',
+          })}
         >
           <Select
             id="music_assistant-source"
@@ -1134,14 +1553,23 @@ export function ServerConnections({
                 .then((result) =>
                   toast(
                     result.success
-                      ? `Music source set to ${label}`
-                      : result.error || 'Could not set the source',
+                      ? t('settings.connections.servers.maSourceSet', {
+                          label,
+                          defaultValue: 'Music source set to {{label}}',
+                        })
+                      : result.error ||
+                          t('settings.connections.servers.maSourceSetFailed', {
+                            defaultValue: 'Could not set the source',
+                          }),
                     result.success ? 'success' : 'error',
                   ),
                 )
                 .catch((error: unknown) =>
                   toast(
-                    `Could not set the source: ${error instanceof Error ? error.message : String(error)}`,
+                    t('settings.connections.servers.maSourceSetError', {
+                      error: error instanceof Error ? error.message : String(error),
+                      defaultValue: 'Could not set the source: {{error}}',
+                    }),
                     'error',
                   ),
                 );
@@ -1149,11 +1577,22 @@ export function ServerConnections({
             options={maSources.options}
           />
         </Row>
-        <More label="More options" count={1} names="source folder">
+        <More
+          label={t('settings.connections.servers.moreOptions', { defaultValue: 'More options' })}
+          count={1}
+          names={t('settings.connections.servers.moreNamesSourceFolder', {
+            defaultValue: 'source folder',
+          })}
+        >
           <SheetField
-            label="Source folder"
+            label={t('settings.connections.servers.maSourceFolder', {
+              defaultValue: 'Source folder',
+            })}
             htmlFor="music_assistant-source-folder"
-            help="Only needed when Music Assistant does not share it (2.10.9 does not). The folder your source reads, as Music Assistant sees it."
+            help={t('settings.connections.servers.maSourceFolderHelp', {
+              defaultValue:
+                'Only needed when Music Assistant does not share it (2.10.9 does not). The folder your source reads, as Music Assistant sees it.',
+            })}
           >
             <TextField
               full
@@ -1169,9 +1608,13 @@ export function ServerConnections({
 
       <div className={hidden('soulsync')} id="soulsync-container">
         <Note info>
-          <strong>Standalone.</strong> SoulSync manages your library itself, with no media server.
-          Import your existing music first: move files into the import folder, and keep a separate
-          music library folder for the library SoulSync builds.
+          <strong>
+            {t('settings.connections.servers.standaloneNoteLead', { defaultValue: 'Standalone.' })}
+          </strong>{' '}
+          {t('settings.connections.servers.standaloneNote', {
+            defaultValue:
+              'SoulSync manages your library itself, with no media server. Import your existing music first: move files into the import folder, and keep a separate music library folder for the library SoulSync builds.',
+          })}
         </Note>
       </div>
     </div>
@@ -1180,15 +1623,19 @@ export function ServerConnections({
   return (
     <>
       <Card
-        title="Server connections"
-        hint="Pick one. Picking a server makes it the active one."
+        title={t('settings.page.headings.serverConnections', {
+          defaultValue: 'Server connections',
+        })}
+        hint={t('settings.connections.servers.cardHint', {
+          defaultValue: 'Pick one. Picking a server makes it the active one.',
+        })}
         id="stg-server-card"
         data-svc-side="music"
         actions={
           <>
             <StatusWords tone={state.tone}>{`${serverName(chosen)}: ${state.text}`}</StatusWords>
             <Btn small onClick={() => void testConnection('server', store)}>
-              Test server
+              {t('settings.connections.servers.testServer', { defaultValue: 'Test server' })}
             </Btn>
             <Btn
               small
@@ -1200,12 +1647,20 @@ export function ServerConnections({
                 if (active === 'plex' && plex && plex.style.display !== 'none') plex.click();
               }}
             >
-              View configuration
+              {t('settings.connections.servers.viewConfiguration', {
+                defaultValue: 'View configuration',
+              })}
             </Btn>
           </>
         }
       >
-        <div className={s.servers} role="radiogroup" aria-label="Media server">
+        <div
+          className={s.servers}
+          role="radiogroup"
+          aria-label={t('settings.connections.servers.ariaMediaServer', {
+            defaultValue: 'Media server',
+          })}
+        >
           {SERVERS.map((server) => (
             <button
               key={server}
@@ -1221,6 +1676,27 @@ export function ServerConnections({
             </button>
           ))}
         </div>
+        <Row
+          label={t('settings.connections.servers.scanGapLabel', {
+            defaultValue: 'Least time between scans',
+          })}
+          htmlFor="media-server-scan-gap"
+          field
+          help={t('settings.connections.servers.scanGapHelp', {
+            defaultValue:
+              'With 60, an hour of downloads goes into one scan. 0 scans a minute after downloads finish. A scan you start or schedule never waits.',
+          })}
+        >
+          <NumberField
+            id="media-server-scan-gap"
+            placeholder="0"
+            min="0"
+            max="1440"
+            unit={t('settings.connections.servers.minutes', { defaultValue: 'minutes' })}
+            value={scanGap.value}
+            onChange={(event) => scanGap.onChange(event.target.value)}
+          />
+        </Row>
       </Card>
       {host ? createPortal(panels, host) : <div hidden>{panels}</div>}
     </>
@@ -1246,10 +1722,18 @@ function JellyfinServer({
   users: ReturnType<typeof usePicker>;
   libraries: ReturnType<typeof usePicker>;
 }) {
+  const { t } = useTranslation();
   return (
     <div className={hidden} id="jellyfin-container">
-      <SheetGroup title="Connection" />
-      <SheetField label="Jellyfin server URL" htmlFor="jellyfin-url">
+      <SheetGroup
+        title={t('settings.connections.servers.groupConnection', { defaultValue: 'Connection' })}
+      />
+      <SheetField
+        label={t('settings.connections.servers.jellyfinUrl', {
+          defaultValue: 'Jellyfin server URL',
+        })}
+        htmlFor="jellyfin-url"
+      >
         <FieldLine>
           <TextField
             full
@@ -1268,20 +1752,32 @@ function JellyfinServer({
               )
             }
           >
-            Auto-detect
+            {t('settings.connections.servers.autoDetect', { defaultValue: 'Auto-detect' })}
           </Btn>
         </FieldLine>
       </SheetField>
-      <SheetField label="API key" htmlFor="jellyfin-api-key" help={secretNote(apiKey.value)}>
-        <SecretField id="jellyfin-api-key" placeholder="Jellyfin API Key" {...apiKey} />
+      <SheetField
+        label={t('settings.connections.servers.apiKey', { defaultValue: 'API key' })}
+        htmlFor="jellyfin-api-key"
+        help={secretNote(apiKey.value)}
+      >
+        <SecretField
+          id="jellyfin-api-key"
+          placeholder={t('settings.connections.servers.jellyfinApiKeyPlaceholder', {
+            defaultValue: 'Jellyfin API Key',
+          })}
+          {...apiKey}
+        />
       </SheetField>
       <Row
         id="jellyfin-user-selector-container"
         hidden={!users.picker.shown}
-        label="Jellyfin user"
+        label={t('settings.connections.servers.jellyfinUser', { defaultValue: 'Jellyfin user' })}
         htmlFor="jellyfin-user"
         field
-        help="Whose music library is scanned."
+        help={t('settings.connections.servers.jellyfinUserHelp', {
+          defaultValue: 'Whose music library is scanned.',
+        })}
       >
         <Select
           id="jellyfin-user"
@@ -1298,17 +1794,27 @@ function JellyfinServer({
           options={
             users.picker.options.length
               ? users.picker.options
-              : [{ value: '', label: 'Select User' }]
+              : [
+                  {
+                    value: '',
+                    label: t('settings.connections.servers.selectUser', {
+                      defaultValue: 'Select User',
+                    }),
+                  },
+                ]
           }
         />
       </Row>
       <Row
         id="jellyfin-library-selector-container"
         hidden={!libraries.picker.shown}
-        label="Music library"
+        label={t('settings.connections.servers.musicLibrary', { defaultValue: 'Music library' })}
         htmlFor="jellyfin-music-library"
         field
-        help="Which music library SoulSync reads. Saved on its own, not in the settings file."
+        help={t('settings.connections.servers.jellyfinLibraryHelp', {
+          defaultValue:
+            'Which music library SoulSync reads. Saved on its own, not in the settings file.',
+        })}
       >
         <Select
           id="jellyfin-music-library"
@@ -1322,23 +1828,37 @@ function JellyfinServer({
           options={
             libraries.picker.options.length
               ? libraries.picker.options
-              : [{ value: '', label: 'Select Library' }]
+              : [
+                  {
+                    value: '',
+                    label: t('settings.connections.servers.selectLibrary', {
+                      defaultValue: 'Select Library',
+                    }),
+                  },
+                ]
           }
         />
       </Row>
-      <More label="More options" count={1} names="API timeout">
+      <More
+        label={t('settings.connections.servers.moreOptions', { defaultValue: 'More options' })}
+        count={1}
+        names={t('settings.connections.servers.apiTimeout', { defaultValue: 'API timeout' })}
+      >
         <Row
-          label="API timeout"
+          label={t('settings.connections.servers.apiTimeout', { defaultValue: 'API timeout' })}
           htmlFor="jellyfin-timeout"
           field
-          help="For bulk requests during a database sync (15 to 300). Raise it if your Jellyfin server is slow to answer."
+          help={t('settings.connections.servers.apiTimeoutHelp', {
+            defaultValue:
+              'For bulk requests during a database sync (15 to 300). Raise it if your Jellyfin server is slow to answer.',
+          })}
         >
           <NumberField
             id="jellyfin-timeout"
             placeholder="120"
             min="15"
             max="300"
-            unit="seconds"
+            unit={t('settings.connections.servers.seconds', { defaultValue: 'seconds' })}
             value={loaded ? timeout.value : '120'}
             onChange={(event) => timeout.onChange(event.target.value)}
           />

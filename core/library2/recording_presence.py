@@ -57,7 +57,7 @@ def recording_presence(conn: Any, ids: Dict[str, str], *, duration_ms: Any = Non
     """``{"state", "track_id"}`` for the recording, or None when the library
     says nothing about it. A length that disagrees is another recording with a
     wrong id, and never counts."""
-    from core.library2.duplicate_relationship import durations_compatible
+    from core.matching.recording_length import durations_compatible
     from core.library2.sql_util import owner_clause
     owner = owner_clause(column="f.owner_profile_id")
     rows: List[Any] = []

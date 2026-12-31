@@ -20,7 +20,7 @@ import uuid
 import shutil
 import threading
 from datetime import datetime, timezone
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import List, Optional, Dict, Any, Tuple
 from pathlib import Path
 
@@ -54,6 +54,23 @@ def _parse_time(value) -> Optional[datetime]:
 # the clock the shared Lidarr answers age by, taken once so a wait's own
 # clock (which tests drive) is not read for it
 _share_clock = time.monotonic
+
+# Lidarr's reasons that judge a set of files against a whole album, not the
+# file itself. a playlist's one song or an album that came incomplete never
+# passes them, however sure the match of each file is.
+_WHOLE_ALBUM_REASONS = ('has missing tracks', 'has unmatched tracks', 'has fewer tracks',
+                        'album match is not close enough', 'worst track match',
+                        'album release not requested')
+
+
+def album_folder(folder: str) -> str:
+    """The album's folder for one of its per-disc folders ("Album/Disc 2"),
+    else ``folder`` itself."""
+    from core.imports.paths import looks_like_disc_folder
+    parent, name = os.path.split(os.path.normpath(folder))
+    label = str(config_manager.get('file_organization.disc_label', 'Disc') or 'Disc')
+    return parent if parent and looks_like_disc_folder(name, label) else os.path.normpath(folder)
+
 
 class LidarrDownloadClient(DownloadSourcePlugin):
     """Lidarr download client — uses Lidarr as a download source for Usenet/torrent content.
@@ -771,7 +788,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             return 0.0
         if a == b:
             return 1.0
-        return SequenceMatcher(None, a, b).ratio()
+        return sequence_ratio(a, b)
 
     def _hinted_album_lookup(self) -> List[Dict[str, Any]]:
         """Lookup results for the album of the track being searched (from the
@@ -1150,7 +1167,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         Lidarr fetch the rest of its album).
 
         ``paths`` must be readable by Lidarr at the same path. Returns
-        ``{'imported': n, 'rejected': {path: reason}, 'error': str or None}``.
+        what ``import_files`` returns.
         """
         result: Dict[str, Any] = {'imported': 0, 'rejected': {}, 'error': None}
         wanted = {os.path.normpath(p) for p in paths or [] if p}
@@ -1162,7 +1179,11 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         album = self._find_album(album_name, artist_name, release_group_id, release_year,
                                  release_type=release_type)
         if not album or not album.get('foreignAlbumId'):
-            result['error'] = f"Lidarr has no album '{album_name}' by '{artist_name}'"
+            # a joint credit ("A, B & C") is not the name Lidarr files the
+            # album under. it may still know the files by their tags
+            result = self.import_files(wanted, result=result)
+            if not result['paths']:
+                result['error'] = f"Lidarr has no album '{album_name}' by '{artist_name}'"
             return result
         with self._album_lock(album['foreignAlbumId']):
             record, error = self._ensure_album(album, monitored=monitored)
@@ -1172,6 +1193,9 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         artist_id = record.get('artistId') or (record.get('artist') or {}).get('id')
         return self.import_files(wanted, artist_id=artist_id, result=result)
 
+    # listing a folder makes Lidarr read and match every file in it: a
+    # 49-track album takes longer than the usual 15 s
+    _LISTING_TIMEOUT_SECONDS = 300
     # how long a Manual Import may run before its outcome is read anyway
     _IMPORT_WAIT_SECONDS = 1800
     _COMMAND_DONE = frozenset(('completed', 'failed', 'aborted', 'cancelled', 'orphaned'))
@@ -1181,31 +1205,37 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         """Manual Import ``paths`` as Lidarr identifies them, and read back
         what landed.
 
-        Manual Import lists a folder, so the paths are grouped by folder; the
-        files Lidarr matched without a rejection are sent in one command, and
+        Manual Import lists a folder and judges what is in it as one album,
+        so the paths are grouped by album folder (the discs of an album
+        together). Each file is then looked at on its own (``_settle``):
+        Lidarr may have that track already, or may only miss the rest of the
+        album. The files to import are sent in one command, and
         once it has run every sent file is checked track by track: its tracks
         must have a file Lidarr added during the command (Lidarr can still
         turn one down while importing, and the command reports success all
         the same). Copies; the caller decides what happens to the source.
 
-        Returns ``{'imported': n, 'paths': {source: path in Lidarr},
-        'rejected': {source: reason}, 'error': str or None}``.
+        Returns ``{'imported': n, 'owned': [source], 'paths': {source: path
+        in Lidarr}, 'rejected': {source: reason}, 'error': str or None}``.
+        ``paths`` holds the imported files and the ``owned`` ones, whose track
+        Lidarr already had in the same or a better quality.
         """
         result = result if result is not None else {'imported': 0, 'rejected': {}, 'error': None}
         result.setdefault('paths', {})
         wanted = {os.path.normpath(p) for p in paths or [] if p}
         files, listed, sent = [], set(), {}
-        for folder in sorted({os.path.dirname(p) for p in wanted}):
+        matched: List[Tuple[str, Dict[str, Any], List[str]]] = []
+        for folder in sorted({album_folder(os.path.dirname(p)) for p in wanted}):
             params = {'folder': folder, 'filterExistingFiles': 'false'}
             if artist_id:
                 params['artistId'] = artist_id
-            items = self._api_get('manualimport', params=params)
+            items = self._api_get('manualimport', params=params, timeout=self._LISTING_TIMEOUT_SECONDS)
             if not isinstance(items, list):
                 result['error'] = f'Lidarr could not read {folder}'
                 continue
             for item in items:
                 path = os.path.normpath(item.get('path') or '')
-                if path not in wanted:
+                if path not in wanted or path in listed:
                     continue
                 listed.add(path)
                 reasons = [r.get('reason') for r in item.get('rejections') or [] if r.get('reason')]
@@ -1213,22 +1243,12 @@ class LidarrDownloadClient(DownloadSourcePlugin):
                 track_ids = [t['id'] for t in item.get('tracks') or [] if t.get('id')]
                 if not reasons and not (album_id and track_ids and item.get('albumReleaseId')):
                     reasons = ['Lidarr could not match it to a track']
-                if reasons:
-                    result['rejected'][path] = '; '.join(reasons)
-                    continue
-                sent[path] = (album_id, track_ids)
-                files.append({
-                    'path': item['path'],
-                    'artistId': (item.get('artist') or {}).get('id') or artist_id,
-                    'albumId': album_id,
-                    'albumReleaseId': item['albumReleaseId'],
-                    'trackIds': track_ids,
-                    'quality': item.get('quality'),
-                    'indexerFlags': item.get('indexerFlags') or 0,
-                    'disableReleaseSwitching': False,
-                })
+                matched.append((path, item, reasons))
+        owned = self._settle(matched, artist_id, files, sent, result)
         for path in wanted - listed:
             result['rejected'].setdefault(path, 'Lidarr did not list the file')
+        result['paths'].update(owned)
+        result['owned'] = sorted(owned)
         if not files:
             return result
 
@@ -1251,8 +1271,217 @@ class LidarrDownloadClient(DownloadSourcePlugin):
                 result['paths'][path] = finals[0]
             else:
                 result['rejected'][path] = 'Lidarr did not import it (see History in Lidarr)'
-        result['imported'] = len(result['paths'])
+        result['imported'] = len(result['paths']) - len(owned)
         return result
+
+    @staticmethod
+    def _import_entry(item: Dict[str, Any], artist_id: Optional[int], release_id: int,
+                      track_ids: List[int]) -> Dict[str, Any]:
+        """One file of a ManualImport command."""
+        return {
+            'path': item['path'],
+            'artistId': (item.get('artist') or {}).get('id') or artist_id,
+            'albumId': (item.get('album') or {}).get('id'),
+            'albumReleaseId': release_id,
+            'trackIds': track_ids,
+            'quality': item.get('quality'),
+            'indexerFlags': item.get('indexerFlags') or 0,
+            # True would switch the album's "any release" off for good
+            'disableReleaseSwitching': False,
+        }
+
+    def _settle(self, matched, artist_id: Optional[int], files: List[Dict[str, Any]],
+                sent: Dict[str, Any], result: Dict[str, Any]) -> Dict[str, str]:
+        """Decide on each listed file on its own, track by track.
+
+        Lidarr's rules compare the files with a whole album: it turns down a
+        part of one for good, even when it has those very tracks, and takes a
+        complete one again over the same files. So for a file that is
+        certainly one track of the album's current release:
+
+        - Lidarr has the track in the same or a better quality: nothing is
+          left to import, the file is owned;
+        - Lidarr lacks it, or has it in a lower quality, and only whole-album
+          rules were against it: it is imported as that track. Lidarr applies
+          no rule to a file sent this way, so the quality profile is checked
+          here.
+
+        Any other file goes by Lidarr's answer: added to ``files`` and
+        ``sent``, or to ``result['rejected']`` with the reason. Returns
+        ``{source: path in Lidarr}`` for the owned files.
+        """
+        owned: Dict[str, str] = {}
+        albums: Dict[int, Optional[Dict[str, Any]]] = {}
+        claimed = set()             # tracks a file is already sent for
+        switching = set()           # albums an accepted file moves to another release
+
+        def judge(path, item):
+            album_id = (item.get('album') or {}).get('id')
+            if not album_id:
+                return 'keep', '', None
+            if album_id not in albums:
+                albums[album_id] = self._album_state(album_id)
+            state = albums[album_id]
+            return (*self._judge_track(path, item, state), state) if state else ('keep', '', None)
+
+        for path, item, reasons in matched:
+            if reasons:
+                continue
+            action, detail, state = judge(path, item)
+            same_release = bool(state) and item['albumReleaseId'] == state['release_id']
+            if action == 'owned' and same_release:
+                owned[path] = detail
+                continue
+            album_id = item['album']['id']
+            track_ids = [t['id'] for t in item['tracks'] if t.get('id')]
+            if state and not same_release:
+                switching.add(album_id)
+            claimed.update(track_ids)
+            sent[path] = (album_id, track_ids)
+            files.append(self._import_entry(item, artist_id, item['albumReleaseId'], track_ids))
+
+        for path, item, reasons in matched:
+            if not reasons:
+                continue
+            action, detail, state = judge(path, item)
+            album_id = (item.get('album') or {}).get('id')
+            if album_id in switching:
+                action, detail = 'keep', ''     # its current release is about to change
+            elif action == 'owned':
+                owned[path] = detail
+                continue
+            elif action == 'import':
+                if detail in claimed:
+                    action, detail = 'keep', 'another waiting file is the same track'
+                elif not all(r.lower().startswith(_WHOLE_ALBUM_REASONS) for r in reasons):
+                    action, detail = 'keep', ''
+            if action == 'import':
+                claimed.add(detail)
+                sent[path] = (album_id, [detail])
+                files.append(self._import_entry(item, artist_id, state['release_id'], [detail]))
+                continue
+            result['rejected'][path] = '; '.join(reasons + ([detail] if detail else []))
+        return owned
+
+    def _album_state(self, album_id: int) -> Optional[Dict[str, Any]]:
+        """What Lidarr holds of an album: the tracks of its current release,
+        their files, and how the artist's profile ranks the qualities. None
+        when any of it is missing: nothing is decided then."""
+        album = self._api_get(f'album/{album_id}')
+        tracks = self._api_get('track', params={'albumId': album_id})
+        track_files = self._api_get('trackfile', params={'albumId': album_id})
+        profiles = self._api_get('qualityprofile')
+        if not isinstance(album, dict) or not all(isinstance(x, list) for x in (tracks, track_files, profiles)):
+            return None
+        release_id = next((r.get('id') for r in album.get('releases') or [] if r.get('monitored')), None)
+        profile_id = (album.get('artist') or {}).get('qualityProfileId')
+        profile = next((p for p in profiles if p.get('id') == profile_id), None)
+        if not release_id or not profile:
+            return None
+        # the ones it doesn't allow have a place in the list too: that says
+        # whether a copy is better or worse than the file Lidarr has
+        ranks: Dict[int, int] = {}
+        allowed = set()
+        for rank, entry in enumerate(profile.get('items') or []):
+            for quality in entry.get('items') or [entry]:   # a group shares one rank
+                quality_id = (quality.get('quality') or {}).get('id')
+                ranks[quality_id] = rank
+                if entry.get('allowed'):
+                    allowed.add(quality_id)
+        return {'release_id': release_id, 'tracks': tracks, 'ranks': ranks, 'allowed': allowed,
+                'title': album.get('title') or '',
+                'release_group': str(album.get('foreignAlbumId') or '').lower(),
+                'upgrades': bool(profile.get('upgradeAllowed')),
+                'files': {tf.get('id'): tf for tf in track_files}}
+
+    def _judge_track(self, path: str, item: Dict[str, Any], state: Dict[str, Any]) -> Tuple[str, Any]:
+        """('owned', path in Lidarr), ('import', track id) or ('keep', why)."""
+        from core.library.file_tags import read_embedded_tags
+        from core.matching.recording_length import durations_compatible, same_length
+        read = read_embedded_tags(path)
+        if not read.get('available'):
+            return 'keep', ''
+        length = float(read.get('duration') or 0)
+        track, by_recording = self._track_of(read.get('tags') or {}, item, state)
+        if not track or not length:
+            return 'keep', ''
+        title = track.get('title', '')
+        expected = float(track.get('duration') or 0) / 1000
+        if not durations_compatible(expected * 1000, length * 1000):
+            return 'keep', f"{length:.0f} s long, '{title}' is {expected:.0f} s"
+
+        quality_id = ((item.get('quality') or {}).get('quality') or {}).get('id')
+        rank = state['ranks'].get(quality_id)
+        have = state['files'].get(track.get('trackFileId')) if track.get('trackFileId') else None
+        if have:
+            # the copy may be deleted on this answer, so look at Lidarr's file
+            final = have.get('path') or ''
+            existing = read_embedded_tags(final) if os.path.isfile(final) else {}
+            if not existing.get('available'):
+                return 'keep', f"Lidarr has '{title}', but SoulSync cannot read {final or 'its file'}"
+            if not same_length(float(existing.get('duration') or 0) * 1000, length * 1000):
+                return 'keep', f"Lidarr's file of '{title}' has another length"
+            have_rank = state['ranks'].get(((have.get('quality') or {}).get('quality') or {}).get('id'))
+            if rank is None or have_rank is None:
+                return 'keep', f"cannot compare its quality with Lidarr's '{title}'"
+            if rank < have_rank or (rank == have_rank and not self._finer(path, final)):
+                return 'owned', final
+            # better than what Lidarr has: imported or kept, never given up
+            if quality_id not in state['allowed']:
+                return 'keep', "better than Lidarr's, but the quality is not in the artist's profile"
+            if not state['upgrades']:
+                return 'keep', "better than Lidarr's, but the artist's profile does not upgrade"
+            return 'import', track['id']
+        if track.get('trackFileId'):
+            return 'keep', ''       # a file Lidarr did not describe
+        if quality_id not in state['allowed']:
+            return 'keep', "the quality is not in the artist's profile"
+        if not by_recording and not expected:
+            return 'keep', ''       # a title alone is not enough
+        return 'import', track['id']
+
+    @staticmethod
+    def _finer(path: str, final: str) -> bool:
+        """More bits or a higher sample rate than Lidarr's file. A profile
+        usually holds every lossless quality in one group, so its rank alone
+        took a 24-bit copy for no better than the CD one."""
+        from core.imports.file_ops import probe_audio_quality
+        new = probe_audio_quality(path)
+        if not new or not new.bit_depth:
+            return False
+        old = probe_audio_quality(final)
+        return ((new.bit_depth, new.sample_rate or 0)
+                > ((old and old.bit_depth) or 0, (old and old.sample_rate) or 0))
+
+    def _same_album(self, tags: Dict[str, Any], state: Dict[str, Any]) -> bool:
+        """The file's own tags name this album. Lidarr matches to the nearest
+        album it has, so a live version landed on the studio track of the same
+        name, and one can be as long as the other."""
+        group = str(tags.get('musicbrainz_releasegroupid') or '').strip().lower()
+        if group and state['release_group']:
+            return group == state['release_group']
+        return self._album_title_score(str(tags.get('album') or ''), state['title']) == 1.0
+
+    def _track_of(self, tags: Dict[str, Any], item: Dict[str, Any], state: Dict[str, Any]
+                  ) -> Tuple[Optional[Dict[str, Any]], bool]:
+        """The one track of the current release this file is, and whether its
+        MusicBrainz recording says so. Without a recording id the release
+        knows, the track Lidarr itself matched counts when the file's own
+        title and album are the same."""
+        tracks = state['tracks']
+        recording = str(tags.get('musicbrainz_trackid') or '').strip().lower()
+        if recording:
+            found = [t for t in tracks if str(t.get('foreignRecordingId') or '').lower() == recording]
+            if found:
+                return (found[0], True) if len(found) == 1 else (None, False)
+        matched = item.get('tracks') or []
+        title = self._normalize_for_match(str(tags.get('title') or ''))
+        if len(matched) != 1 or not title or title != self._normalize_for_match(matched[0].get('title') or ''):
+            return None, False
+        if not self._same_album(tags, state):
+            return None, False
+        found = [t for t in tracks if self._normalize_for_match(t.get('title') or '') == title]
+        return (found[0], False) if len(found) == 1 else (None, False)
 
     def _wait_for_command(self, command_id) -> Optional[Dict[str, Any]]:
         deadline = time.monotonic() + self._IMPORT_WAIT_SECONDS
@@ -1433,11 +1662,11 @@ class LidarrDownloadClient(DownloadSourcePlugin):
 
     # ==================== Lidarr API Helpers ====================
 
-    def _api_get(self, endpoint: str, params: dict = None) -> Optional[Any]:
+    def _api_get(self, endpoint: str, params: dict = None, timeout: int = 15) -> Optional[Any]:
         try:
             url = f"{self._url}/api/v1/{endpoint}"
             headers = {'X-Api-Key': self._api_key}
-            resp = http_requests.get(url, headers=headers, params=params, timeout=15)
+            resp = http_requests.get(url, headers=headers, params=params, timeout=timeout)
             resp.raise_for_status()
             return resp.json()
         except Exception as e:

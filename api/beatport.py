@@ -2103,6 +2103,19 @@ def get_beatport_release_metadata():
 # Active enrichment tasks — progress tracked here, polled by frontend
 _enrichment_tasks = {}  # enrichment_id -> {completed, total, current_track, done, tracks, error}
 _enrichment_tasks_lock = threading.Lock()
+_ENRICHMENT_TASK_TTL_SECONDS = 3600
+
+
+def _prune_enrichment_tasks(max_age_seconds=_ENRICHMENT_TASK_TTL_SECONDS):
+    """Drop finished enrichment tasks nobody came back to poll."""
+    cutoff = time.monotonic() - max_age_seconds
+    with _enrichment_tasks_lock:
+        stale = [
+            tid for tid, task in _enrichment_tasks.items()
+            if task.get('done') and (task.get('updated_at') or 0) < cutoff
+        ]
+        for tid in stale:
+            _enrichment_tasks.pop(tid, None)
 
 @bp.route('/api/beatport/enrich-tracks', methods=['POST'])
 @requires("music.playlist_sync")
@@ -2126,12 +2139,13 @@ def enrich_beatport_tracks():
         uncached_tracks = []
         uncached_indices = []
 
+        from core.beatport.fetch import cached_track_by_url
         mcache = get_metadata_cache()
 
         for i, track in enumerate(tracks):
             url = track.get('url') or track.get('track_url') or ''
             if url:
-                cached = mcache.get_entity('beatport', 'track', url)
+                cached = cached_track_by_url(url)
                 if cached:
                     cached_results[i] = cached
                     continue
@@ -2153,6 +2167,7 @@ def enrich_beatport_tracks():
             return jsonify({"success": True, "tracks": merged})
 
         # --- Initialize progress tracker and start background task ---
+        _prune_enrichment_tasks()
         with _enrichment_tasks_lock:
             _enrichment_tasks[enrichment_id] = {
                 'completed': cache_hits,
@@ -2161,6 +2176,7 @@ def enrich_beatport_tracks():
                 'done': False,
                 'tracks': None,
                 'error': None,
+                'updated_at': time.monotonic(),
             }
 
         def _run_enrichment():
@@ -2211,6 +2227,7 @@ def enrich_beatport_tracks():
                         task['done'] = True
                         task['tracks'] = merged
                         task['completed'] = len(tracks)
+                        task['updated_at'] = time.monotonic()
 
             except Exception as e:
                 logger.error(f"Error enriching tracks: {e}")
@@ -2222,6 +2239,7 @@ def enrich_beatport_tracks():
                         task['done'] = True
                         task['error'] = str(e)
                         task['tracks'] = tracks  # Return originals as fallback
+                        task['updated_at'] = time.monotonic()
 
         threading.Thread(target=_run_enrichment, daemon=True).start()
 

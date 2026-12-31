@@ -191,6 +191,12 @@ import core.child_processes  # noqa: E402
 
 core.child_processes._programs = lambda: []
 
+# "last seen" is written behind the answer (utils/behind.py). a test looks at
+# the row right after, and no thread may write to a database that's gone
+import utils.behind  # noqa: E402
+
+utils.behind.RIGHT_AWAY = True
+
 
 @pytest.fixture(autouse=True)
 def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
@@ -1207,6 +1213,19 @@ def _fresh_usenet_shared_jobs():
 
 
 @pytest.fixture(autouse=True)
+def _repair_routes_get_their_worker_back():
+    """a test that hands the repair routes a worker of its own (configure) left
+    it there, and the next file in the process asked that one for its jobs"""
+    mod = sys.modules.get("api.repair")
+    names = ("_worker_getter", "fix_artist_image_url", "get_metadata_cache")
+    # a thread of the last test may still be loading it: it has nothing to keep then
+    was = {n: getattr(mod, n) for n in names if hasattr(mod, n)} if mod else {}
+    yield
+    for name, value in was.items():
+        setattr(mod, name, value)
+
+
+@pytest.fixture(autouse=True)
 def _quality_profile_refresh_inline(monkeypatch):
     """the Quality page's wishlist refresh runs on a thread in the app; in
     tests it runs inline, so nothing touches a test's db after it ends."""
@@ -1271,9 +1290,11 @@ def _fresh_soulseek_session_and_koito_probe():
     from core import listenbrainz_client, soulseek_session
     soulseek_session._reset_for_tests()
     listenbrainz_client._KOITO_SERVERS.clear()
+    listenbrainz_client._KNOWN_TOKENS.clear()
     yield
     soulseek_session._reset_for_tests()
     listenbrainz_client._KOITO_SERVERS.clear()
+    listenbrainz_client._KNOWN_TOKENS.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -1348,6 +1369,12 @@ def _fresh_fold_index():
     # nor does a mix look up who its seeds are like
     from core.personalized import recipe_circle as _recipe_circle
     saved_circle, _recipe_circle.ONLINE = _recipe_circle.ONLINE, False
+    # and nothing downloads the taste map
+    from core.discovery import taste_map as _taste_map
+    saved_map, _taste_map.ONLINE = _taste_map.ONLINE, False
+    # a title's page doesn't read a file on a thread
+    from core.player import wake as _wake
+    saved_wake, _wake.ON = _wake.ON, False
     _artist_facts.clear_cache()
     # the library's name for a download's artist (#2165) is cached for 30s;
     # one test's library must not name the next test's download
@@ -1370,6 +1397,8 @@ def _fresh_fold_index():
     metadata_cache._TOUCH_FLUSH_SECONDS = saved_touch
     _artist_facts.ONLINE_LOOKUP = saved_online
     _recipe_circle.ONLINE = saved_circle
+    _taste_map.ONLINE = saved_map
+    _wake.ON = saved_wake
 
 
 def _open_databases():

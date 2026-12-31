@@ -144,7 +144,7 @@
 
 .resultOn,
 .result:hover {
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .resultLabel {
@@ -391,7 +391,7 @@
 }
 
 .pillOn {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--text-bright);
 }
 
@@ -446,7 +446,9 @@
   padding: 0 16px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  /* the line tokens, not the raised ones: those are white on white in the
+     light themes. the same goes for the switch */
+  background: var(--line-a08);
   color: var(--text-bright);
   font: inherit;
   font-size: 13px;
@@ -460,7 +462,7 @@
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--elev-a12);
+  background: var(--line-a12);
 }
 
 .btn:disabled {
@@ -486,7 +488,7 @@
 }
 
 .btnGhost:hover:not(:disabled) {
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--text-bright);
 }
 
@@ -671,7 +673,8 @@
 
 .rowHelp a,
 .rowMore a,
-.fieldNote a {
+.fieldNote a,
+.noteBody a {
   color: var(--accent-light-ink);
 }
 
@@ -680,7 +683,7 @@
 .fieldNote code {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -840,7 +843,7 @@
   border: 0;
   border-radius: var(--radius-pill);
   appearance: none;
-  background: var(--elev-a14);
+  background: var(--line-a14);
   cursor: pointer;
   transition: background var(--dur-fast);
 }
@@ -906,7 +909,7 @@
 }
 
 .segOn {
-  background: var(--elev-a12);
+  background: var(--line-a12);
   color: var(--text-bright);
   font-weight: 600;
 }
@@ -1068,7 +1071,7 @@
 }
 
 .fieldBtn:hover {
-  background: var(--elev-a08);
+  background: var(--line-a08);
   color: var(--text-bright);
 }
 
@@ -1156,7 +1159,7 @@
   align-items: center;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--fg-a80);
   font-size: 12.5px;
 }
@@ -1247,7 +1250,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .chipX:hover {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--text-bright);
 }
 
@@ -1276,7 +1279,7 @@ button.chip:hover:not(:disabled) {
   height: 22px;
   padding: 0 9px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--fg-a70);
   font-size: 11.5px;
   font-weight: 500;
@@ -1310,7 +1313,7 @@ button.chip:hover:not(:disabled) {
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a30);
+  background: var(--line-a30);
   content: '';
 }
 
@@ -1471,7 +1474,7 @@ button.chip:hover:not(:disabled) {
 .noteBody code {
   padding: 1px 5px;
   border-radius: var(--radius-xs);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -1949,6 +1952,21 @@ button.chip:hover:not(:disabled) {
   list-style: none;
 }
 
+/* a sheet field straight in a card (the inline Prowlarr and Jackett panels):
+   the card's own side padding, like the rows beside it */
+.card > .sfield {
+  padding: 9px 20px;
+}
+
+.card > .sfield:last-child {
+  padding-bottom: 16px;
+}
+
+/* the save button under a panel's cards */
+.saveRow {
+  margin-top: 12px;
+}
+
 /* ── Quality > Music: the profiles as cards ── */
 
 .qpCards {
@@ -2048,7 +2066,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .qpNewBtn:hover {
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--text-bright);
 }
 
@@ -2172,7 +2190,7 @@ button.chip:hover:not(:disabled) {
 
 .themeOpt:hover {
   border-color: var(--line-a18);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--text-1);
 }
 
@@ -2474,7 +2492,7 @@ button.chip:hover:not(:disabled) {
 }
 
 .grip[aria-pressed='true'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
   color: var(--accent-light-ink);
 }
 
@@ -2519,7 +2537,7 @@ button.chip:hover:not(:disabled) {
   width: 2px;
   height: 50px;
   margin-left: -1px;
-  background: var(--elev-a10);
+  background: var(--line-a10);
   content: '';
 }
 
@@ -2706,7 +2724,7 @@ button.chip:hover:not(:disabled) {
 .menuItem:hover:not(:disabled),
 .menuItem:focus-visible {
   outline: none;
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .menuItem:disabled {
@@ -2796,22 +2814,6 @@ button.chip:hover:not(:disabled) {
 
   .tabs {
     padding: 0 12px;
-  }
-
-  /* more tabs this way */
-  .tabsWrap::after {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 1px;
-    width: 36px;
-    background: linear-gradient(90deg, transparent, var(--bg-primary));
-    content: '';
-    pointer-events: none;
-  }
-
-  .tabsWrap[data-end]::after {
-    display: none;
   }
 
   .tab {
@@ -3223,7 +3225,7 @@ button.chip:hover:not(:disabled) {
     height: 4px;
     margin: 4px auto 10px;
     border-radius: var(--radius-xs);
-    background: var(--elev-a20);
+    background: var(--line-a20);
   }
 
   .menuWho {
@@ -3368,7 +3370,7 @@ button.chip:hover:not(:disabled) {
 .varsNote code {
   padding: 1px 6px;
   border-radius: var(--radius-sm);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--accent-light-ink);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -3645,7 +3647,7 @@ button.chip:hover:not(:disabled) {
   margin-top: 8px;
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .progress[hidden] {
@@ -3990,7 +3992,7 @@ button.chip:hover:not(:disabled) {
 .dlBadgeInherit {
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a06);
+  background: var(--line-a06);
   color: var(--fg-a60);
   font-size: 11px;
   font-weight: 500;

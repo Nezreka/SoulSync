@@ -14,6 +14,7 @@ import {
   clearAllQuarantine,
   deleteAllUnverified,
   deleteQuarantineKind,
+  LIBRARY_CHECK_SIZE,
   quarantineApproveEntry,
   quarantineAudit,
   quarantineCompare,
@@ -35,17 +36,30 @@ vi.mock('@/routes/library/-ui/interactive-search-host', () => ({ openWrongSongSe
 let toasts: { message: string; type?: string }[] = [];
 let confirmCalls: Record<string, unknown>[] = [];
 let confirmAnswer = true;
+let said: string[] = [];
+let stillOpen = () => true;
 
 beforeEach(() => {
   toasts = [];
   confirmCalls = [];
   confirmAnswer = true;
+  said = [];
+  stillOpen = () => true;
   window.showToast = vi.fn((message: string, type?: string) => {
     toasts.push({ message, type });
   });
   window.showConfirmDialog = vi.fn((options?: Record<string, unknown>) => {
     confirmCalls.push(options ?? {});
     return Promise.resolve(confirmAnswer);
+  });
+  // core.js: opens at once, and the answer only counts when the check found something
+  window.showConfirmAfterCheck = vi.fn(async (options, check) => {
+    const found = await check({
+      say: (message: string) => said.push(message),
+      open: () => stillOpen(),
+    });
+    confirmCalls.push({ ...options, ...found, asked: Boolean(found) });
+    return Boolean(found) && confirmAnswer;
   });
   window.setTrackInfo = vi.fn();
   window.showLoadingAnimation = vi.fn();
@@ -59,6 +73,7 @@ afterEach(() => {
   for (const key of [
     'showToast',
     'showConfirmDialog',
+    'showConfirmAfterCheck',
     'setTrackInfo',
     'showLoadingAnimation',
     'hideLoadingAnimation',
@@ -174,7 +189,8 @@ describe('nothing destructive happens without a confirmation', () => {
     confirmAnswer = false;
     await approveAllUnverified(['1'], vi.fn());
     await cleanOrphans(vi.fn());
-    await approveAllQuarantine([entry()], vi.fn());
+    ok('/api/quarantine/ids', { success: true, ids: ['q1'] }, 'get');
+    await approveAllQuarantine(vi.fn());
     expect(confirmCalls.map((c) => c.destructive)).toEqual([undefined, undefined, undefined]);
   });
 
@@ -303,6 +319,49 @@ describe('single quarantine actions', () => {
     expect(toasts[0].message).toContain('2 duplicate candidates removed');
   });
 
+  // #3040: the song has a file by now, so the approve asks what becomes of it
+  it.each([
+    ['confirm' as const, 'replace'],
+    ['alt' as const, 'keep_both'],
+  ])('asks about the copy in the library: %s sends %s', async (picked, sent) => {
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        bodies.push(body);
+        return HttpResponse.json(
+          body.ask
+            ? {
+                success: false,
+                needs_choice: true,
+                library_copy: { quality: 'AAC 128kbps', duration_ms: 256000, size: 4206589 },
+                this_copy: { quality: 'FLAC 16-bit/44kHz', duration_ms: 252467 },
+              }
+            : { success: true },
+        );
+      }),
+    );
+    window.showChoiceDialog = vi.fn().mockResolvedValue(picked);
+    const onDone = vi.fn();
+    await quarantineApproveEntry(entry(), onDone);
+    const message = vi.mocked(window.showChoiceDialog).mock.calls[0]![0].message;
+    expect(message).toContain('In your library: AAC 128kbps, 4:16, 4.0 MB');
+    expect(message).toContain('This copy: FLAC 16-bit/44kHz, 4:12');
+    expect(bodies).toEqual([
+      { remove_siblings: true, ask: true },
+      { remove_siblings: true, library_copy: sent },
+    ]);
+    expect(onDone).toHaveBeenCalled();
+
+    window.showChoiceDialog = vi.fn().mockResolvedValue(null);
+    toasts = [];
+    onDone.mockClear();
+    await quarantineApproveEntry(entry(), onDone);
+    expect(bodies).toHaveLength(3);
+    expect(toasts).toHaveLength(0);
+    expect(onDone).not.toHaveBeenCalled();
+  });
+
   it('singularises that count', async () => {
     ok('/api/quarantine/:id/approve', { success: true, removed_siblings: ['a'] });
     await quarantineApproveEntry(entry(), vi.fn());
@@ -319,6 +378,39 @@ describe('single quarantine actions', () => {
     ok('/api/quarantine/:id/recover');
     await quarantineRecoverEntry(entry({ has_full_context: false }), vi.fn());
     expect(toasts[0].message).toContain('Import page');
+  });
+
+  // #3182: "Request timed out" for an approve that went through a second later
+  it.each([
+    [[], 'success'],
+    [['q1', 'q2'], 'error'],
+  ])('a timeout only fails while the file is still held: %j', async (held, type) => {
+    vi.useFakeTimers();
+    try {
+      const never = (request: Request) =>
+        new Promise<Response>((_resolve, reject) => {
+          request.signal.addEventListener('abort', () => reject(request.signal.reason as Error));
+        });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((request: Request) =>
+          request.url.includes('/approve')
+            ? never(request)
+            : Promise.resolve(HttpResponse.json({ success: true, ids: held })),
+        ),
+      );
+      const onDone = vi.fn();
+      const approve = quarantineApproveEntry(entry({ id: 'q1' }), onDone);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(toasts).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(31_000);
+      await approve;
+      expect(toasts.map((said) => said.type)).toEqual([type]);
+      expect(onDone).toHaveBeenCalledTimes(type === 'success' ? 1 : 0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 
   it('surfaces the server error message when approve returns HTTP 4xx/5xx', async () => {
@@ -374,11 +466,31 @@ describe('bulk actions', () => {
 
   it('skips legacy quarantine sidecars and explains why', async () => {
     const calls = ok('/api/quarantine/:id/approve');
-    await approveAllQuarantine([entry({ has_full_context: false })], vi.fn());
+    // the server leaves them out of what one click can approve
+    ok('/api/quarantine/ids', { success: true, ids: [] }, 'get');
+    await approveAllQuarantine(vi.fn());
     expect(calls).toHaveLength(0);
     expect(toasts[0].message).toContain('legacy sidecars need Recover');
     // Never even asked — there was nothing it could do.
-    expect(confirmCalls).toHaveLength(0);
+    expect(confirmCalls[0].asked).toBe(false);
+  });
+
+  it('asks nobody in bulk, and says which ones stay behind (#3040)', async () => {
+    let n = 0;
+    server.use(
+      http.post('/api/quarantine/:id/approve', async ({ request }) => {
+        expect(await request.json()).toEqual({ remove_siblings: true });
+        n += 1;
+        return HttpResponse.json(
+          n === 1 ? { success: false, kept_library_copy: true } : { success: true },
+        );
+      }),
+    );
+    ok('/api/quarantine/ids', { success: true, ids: ['q1', 'q2'] }, 'get');
+    await approveAllQuarantine(vi.fn(), async () => {});
+    expect(toasts[0].message).toContain('Approved 1/2');
+    expect(toasts[0].message).toContain("1 stays here, your library's copy is as good");
+    expect(toasts[0].type).toBe('success');
   });
 
   it('staggers bulk quarantine approvals', async () => {
@@ -386,14 +498,29 @@ describe('bulk actions', () => {
     // is a stampede.
     ok('/api/quarantine/:id/approve');
     const sleeps: number[] = [];
-    await approveAllQuarantine(
-      [entry(), entry({ id: 'q2' }), entry({ id: 'q3' })],
-      vi.fn(),
-      async (ms) => {
-        sleeps.push(ms);
-      },
-    );
+    ok('/api/quarantine/ids', { success: true, ids: ['q1', 'q2', 'q3'] }, 'get');
+    await approveAllQuarantine(vi.fn(), async (ms) => {
+      sleeps.push(ms);
+    });
     expect(sleeps).toEqual([500, 500, 500]);
+  });
+
+  // #3030: the entry's own file was replaced, and the new one is never deleted
+  it('says so when the file was gone already, and which file is named first', async () => {
+    ok('/api/verification/:id/delete', {
+      success: true,
+      file_deleted: false,
+      other_file: '/m/Song.flac',
+    });
+    await unverifiedDelete('42', vi.fn(), '/data/music/A/01 - Song.m4a');
+    expect(JSON.stringify(confirmCalls.at(-1))).toContain('01 - Song.m4a');
+    expect(JSON.stringify(toasts.at(-1))).toContain('The song has another file now, and it stays.');
+  });
+
+  it('counts only the files it really deleted', async () => {
+    ok('/api/verification/:id/delete', { success: true, file_deleted: false });
+    await deleteAllUnverified(['1', '2'], vi.fn());
+    expect(JSON.stringify(toasts.at(-1))).toContain('Deleted 0/2 files (2 were gone already)');
   });
 
   it('pluralises the clean-orphans result correctly', async () => {
@@ -467,42 +594,90 @@ describe('bulk actions', () => {
 describe('delete all of one kind', () => {
   const notConfirmed = QUARANTINE_KINDS.find((kind) => kind.key === 'acoustid_unverified')!;
   const inLibrary = QUARANTINE_KINDS.find((kind) => kind.key === 'in_library')!;
-  const list = [
-    entry({ id: 'a', trigger: 'acoustid_unverified' }),
-    entry({ id: 'b', trigger: 'integrity', library_status: 'present' }),
-    entry({ id: 'c', trigger: 'acoustid_unverified', library_status: 'present' }),
-  ];
+  /** the server's side: what each question to it answers, and what was asked */
+  const held = (ids: string[], present: string[] = []) => {
+    const asked: string[] = [];
+    const batches: string[][] = [];
+    server.use(
+      http.get('/api/quarantine/ids', ({ request }) => {
+        asked.push(new URL(request.url).search);
+        return HttpResponse.json({ success: true, ids });
+      }),
+      http.post('/api/quarantine/in-library', async ({ request }) => {
+        const batch = ((await request.json()) as { ids: string[] }).ids;
+        batches.push(batch);
+        return HttpResponse.json({ success: true, ids: batch.filter((i) => present.includes(i)) });
+      }),
+    );
+    return { asked, batches };
+  };
+  const sent = (calls: unknown[]) => calls.map((body) => JSON.parse(String(body)));
 
   it('confirms the count, then sends exactly the ids of that kind', async () => {
+    const { asked, batches } = held(['a', 'c']);
     const calls = ok('/api/quarantine/delete', { success: true, deleted: 2, missing: 0 });
     const onDone = vi.fn();
-    await deleteQuarantineKind(notConfirmed, list, onDone);
+    await deleteQuarantineKind(notConfirmed, onDone);
+    expect(asked).toEqual(['?trigger=acoustid_unverified']);
+    // only "in your library" needs the library
+    expect(batches).toEqual([]);
     expect(String(confirmCalls[0].message)).toContain('the 2 quarantined files tagged');
-    expect(calls.map((body) => JSON.parse(String(body)))).toEqual([{ ids: ['a', 'c'] }]);
+    expect(confirmCalls[0].confirmText).toBe('Delete 2');
+    expect(sent(calls)).toEqual([{ ids: ['a', 'c'] }]);
     expect(toasts.at(-1)?.message).toBe('Deleted 2 quarantined files');
     expect(onDone).toHaveBeenCalled();
   });
 
-  it('takes the copies already in the library, whatever stopped them', async () => {
+  it('counts along while it asks the library a few at a time (#3104)', async () => {
+    const all = Array.from({ length: LIBRARY_CHECK_SIZE + 3 }, (_, i) => `q${i}`);
+    const { batches } = held(all, ['q1', `q${LIBRARY_CHECK_SIZE}`]);
     const calls = ok('/api/quarantine/delete', { success: true, deleted: 2, missing: 0 });
-    await deleteQuarantineKind(inLibrary, list, vi.fn());
-    expect(calls.map((body) => JSON.parse(String(body)))).toEqual([{ ids: ['b', 'c'] }]);
+    await deleteQuarantineKind(inLibrary, vi.fn());
+    expect(batches.map((batch) => batch.length)).toEqual([LIBRARY_CHECK_SIZE, 3]);
+    expect(said).toEqual([
+      'Checking your library: 0 of 103 files…',
+      'Checking your library: 100 of 103 files…',
+    ]);
+    expect(sent(calls)).toEqual([{ ids: ['q1', 'q100'] }]);
+  });
+
+  it('stops asking the library, and says nothing, once it was cancelled', async () => {
+    const all = Array.from({ length: LIBRARY_CHECK_SIZE * 4 }, (_, i) => `q${i}`);
+    const { batches } = held(all, all);
+    const calls = ok('/api/quarantine/delete');
+    stillOpen = () => batches.length < 2;
+    await deleteQuarantineKind(inLibrary, vi.fn());
+    expect(batches).toHaveLength(2);
+    expect(calls).toHaveLength(0);
+    expect(toasts).toEqual([]);
   });
 
   it('deletes nothing when the confirm is declined', async () => {
     confirmAnswer = false;
+    held(['a']);
     const calls = ok('/api/quarantine/delete');
-    await deleteQuarantineKind(notConfirmed, list, vi.fn());
+    await deleteQuarantineKind(notConfirmed, vi.fn());
     expect(confirmCalls).toHaveLength(1);
     expect(calls).toHaveLength(0);
   });
 
+  it('deletes nothing when the server cannot say what is held', async () => {
+    server.use(http.get('/api/quarantine/ids', () => new HttpResponse(null, { status: 500 })));
+    const calls = ok('/api/quarantine/delete');
+    await deleteQuarantineKind(notConfirmed, vi.fn());
+    expect(confirmCalls[0].asked).toBe(false);
+    expect(calls).toHaveLength(0);
+    expect(toasts[0].message).toContain('nothing was deleted');
+  });
+
   it('asks nothing when none of that kind is left', async () => {
+    held([]);
     const calls = ok('/api/quarantine/delete');
     const onDone = vi.fn();
-    await deleteQuarantineKind(notConfirmed, [entry({ trigger: 'integrity' })], onDone);
-    expect(confirmCalls).toHaveLength(0);
+    await deleteQuarantineKind(notConfirmed, onDone);
+    expect(confirmCalls[0].asked).toBe(false);
     expect(calls).toHaveLength(0);
+    expect(toasts[0].message).toContain('is left');
     expect(onDone).toHaveBeenCalled();
   });
 });
@@ -533,6 +708,21 @@ describe('wrong song', () => {
     await unverifiedWrongSong('42', 'it', vi.fn());
     expect(calls).toHaveLength(0);
     expect(openWrongSongSearch).not.toHaveBeenCalled();
+  });
+
+  it('does not claim a file was deleted when the recorded one was already gone', async () => {
+    const track = { id: 'sp-1', name: 'Dead or Alive' };
+    ok('/api/verification/:id/wrong-song', {
+      success: true,
+      file_deleted: false,
+      wishlist_track: track,
+    });
+
+    await unverifiedWrongSong('42', 'it', vi.fn());
+
+    expect(toasts.at(-1)?.message).toBe(
+      'The recorded file was already gone, so no file was deleted. Pick the right one, or close and the wishlist keeps looking.',
+    );
   });
 
   it('says why when the server refuses, and opens no search', async () => {

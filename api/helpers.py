@@ -2,8 +2,13 @@
 Shared response helpers for the SoulSync public API.
 """
 
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Set
 from flask import jsonify
+
+_AGO = re.compile(r"^(\d{1,4})\s*([mhdw])$")
+_AGO_UNITS = {"m": "minutes", "h": "hours", "d": "days", "w": "weeks"}
 
 
 def api_success(data, pagination=None, status=200):
@@ -52,6 +57,25 @@ def parse_pagination(request, default_limit=50, max_limit=200):
     return page, limit
 
 
+def parse_when(raw, *, end=False) -> Optional[datetime]:
+    """A time somebody names, in utc: an ISO date or time (utc when it names no
+    zone), or how long ago (30m, 24h, 7d, 2w). With ``end`` a date means the end
+    of that day. None for nothing, ValueError for anything else."""
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    ago = _AGO.match(raw.lower())
+    if ago:
+        return datetime.now(timezone.utc) - timedelta(**{_AGO_UNITS[ago[2]]: int(ago[1])})
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if end and len(raw) == 10:
+            when += timedelta(days=1)
+        return when.astimezone(timezone.utc) if when.tzinfo else when.replace(tzinfo=timezone.utc)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{raw!r} is no time: send a date, an ISO time, or how long ago like 24h or 7d.") from None
+
+
 def parse_fields(request) -> Optional[Set[str]]:
     """Parse ?fields=id,name,thumb_url into a set. Returns None if not specified."""
     raw = request.args.get("fields", "").strip()
@@ -60,8 +84,30 @@ def parse_fields(request) -> Optional[Set[str]]:
     return {f.strip() for f in raw.split(",") if f.strip()}
 
 
+def own_key_profile() -> Optional[int]:
+    """the profile whose own api key this request carries, or None"""
+    from flask import g, has_request_context
+    key = getattr(g, "profile_key", None) if has_request_context() else None
+    return int(key["profile_id"]) if key else None
+
+
+def member_key_request() -> bool:
+    """a profile's own api key that isn't an admin's: held to what the same
+    person may do on the web"""
+    from flask import g
+    return own_key_profile() is not None and not getattr(g, "is_admin", False)
+
+
 def parse_profile_id(request, default: int = 1) -> int:
-    """Extract profile_id from X-Profile-Id header or ?profile_id query param."""
+    """Extract profile_id from X-Profile-Id header or ?profile_id query param.
+
+    a profile's own api key (spk_) is that profile: a member's whatever the
+    request names, an admin's until it names someone."""
+    own = own_key_profile()
+    if own is not None:
+        if member_key_request():
+            return own
+        default = own
     try:
         header = request.headers.get("X-Profile-Id")
         if header:

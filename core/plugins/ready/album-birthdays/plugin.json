@@ -1,0 +1,18 @@
+{
+  "id": "album-birthdays",
+  "name": "Album birthdays",
+  "version": "1.0.0",
+  "author": "SoulSync",
+  "description": "Albums of your library that turn 10, 20, 25, 30, 40, 50 or 60 this year. A few new ones every day, the artists you play first.",
+  "can": [
+    "sections",
+    "page"
+  ],
+  "asks": [
+    "library",
+    "plays"
+  ],
+  "places": [
+    "home"
+  ]
+}

@@ -11,20 +11,33 @@
  * is deliberately left EMPTY here, so React never reconciles away nodes it did
  * not create.
  */
+import { useTranslation } from '@/i18n';
+
 export function SimilarArtistsSection() {
+  const { t } = useTranslation();
   return (
     <div className="similar-artists-section" id="ad-similar-artists-section">
       <div className="similar-artists-header">
-        <h3 className="similar-artists-title">Similar Artists</h3>
-        <p className="similar-artists-subtitle">Discover artists with a similar sound</p>
+        <h3 className="similar-artists-title">
+          {t('artist.similarArtists.title', { defaultValue: 'Similar Artists' })}
+        </h3>
+        <p className="similar-artists-subtitle">
+          {t('artist.similarArtists.subtitle', {
+            defaultValue: 'Discover artists with a similar sound',
+          })}
+        </p>
       </div>
       <div className="similar-artists-loading hidden" id="ad-similar-artists-loading">
         <div className="loading-spinner-small" />
-        <span>Finding similar artists...</span>
+        <span>
+          {t('artist.similarArtists.loading', { defaultValue: 'Finding similar artists...' })}
+        </span>
       </div>
       <div className="similar-artists-error hidden" id="ad-similar-artists-error">
         <span className="error-icon">⚠️</span>
-        <span className="error-text">Unable to load similar artists</span>
+        <span className="error-text">
+          {t('artist.similarArtists.error', { defaultValue: 'Unable to load similar artists' })}
+        </span>
       </div>
       <div
         className="similar-artists-bubbles-container"

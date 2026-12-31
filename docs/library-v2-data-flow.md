@@ -5,6 +5,14 @@ to follow. It exists because the same bugs kept coming back: a tool that asked
 a provider on its own got a different answer than the catalogue held, the
 user's own values lost to it, and each report got its own patch.
 
+It binds everybody who changes the library's code, a person or an agent.
+Two sections come first: "The rule", and "Is this really it?" for anything
+that matches, writes or takes off an id. The code points back here where these
+rules are kept, and tests hold it to them. A change that needs another rule
+changes it here, in its kernel and in that kernel's tests, all in the same
+commit. Code that goes around a rule is a bug, also when it works for the case
+at hand.
+
 ## The rule
 
 **The catalogue is the truth.** The `lib2_*` tables hold what the library
@@ -211,6 +219,19 @@ search for the kernel. The ones that exist:
 | who leads a release credited to this string (its folder, its album artist tag, whose album it is)? | `core/matching/artist_credit.release_lead` (the import calls it `collab_artist.collab_primary`) |
 | whose release is this album? | `core/library2/release_credit` (`credited_to`, `owner_named`; Re-tag: `vouched`). A person's word, then the provider of the release id the row carries, then the files' tags. A file's album artist never outvotes the first two |
 | is this album or song a provider found by its title the library's? | `core/library2/whose` (`whose_album`, `whose_song`), asked through `core/library2/ours`: `pick` for a list of answers, `on_its_album` for a song, `refuses` for a stored id. The artist by name or id, or the songs on disk by title and length; a song also by the isrc of its file and its length. What can't be told is no match, and a stored one stays. A match somebody made by hand is never doubted (`hand_back.chosen_by_hand`). A stranger's goes with everything it brought (`hand_back`), and matches made before that rule are checked once at a start (`match_repair`) |
+| is this as long as that recording? | `core/matching/recording_length` (`same_length`, `durations_compatible`): three seconds at most, one value for every source, AcoustID, playlists, the wishlist and the duplicate checks. A length nobody knows says nothing. How far a download may be off before it is refused is another question and stays with the import checks. `tests/matching/test_recording_length.py` lists who may have a value of their own, and why |
+| is a source's song the recording on disk? | `core/library2/whose.its_recording`. The right artist is not enough: their own remix, live take or instrumental has all the right names. A title that names a version neither the file nor its album speaks of is another recording, and so is another length once a second source has the file's. A file that none of its sources has may be the odd one itself, so that is no answer. `whose_song` asks it for every match, new or stored, and the refresh before it writes. The place on the album's release is no excuse: that may be the edition with the long cuts. The MusicBrainz search asks for the file's isrc before the name, and holds every answer, one from its cache too, to the file's length |
+| which MusicBrainz recording is a library song? | `core/musicbrainz_worker.match_song`, with what `library_song` knows of it: the singer before the album's artist, the artist's id, the isrc, the length of the file. The worker and the Metadata Gap Filler both ask it, so a proposal is what the worker would match. The first hit of a search is none |
+| which page of a source is this artist's? | `core/library2/whose_artist` (`which_page`), asked through `core/library2/artist_page_search.settle` by every worker and the Enrich button. The page the most of their releases speak for: the ones our matched songs name, and the ones on the page that the library has or another proven source lists. As much for one as for another is none. An empty second page of the same name is a leftover of the source. A page another artist holds goes to the one more speaks for. What was on a page once looked at is remembered (`lib2_artist_pages`), so nothing is asked twice |
+| what does the library know about an artist it holds, for each source he is matched to? | `core/library2/whose_artist.held_artists`: his songs, releases and listed albums are read once for all sources. `held_artist` is the same for one source |
+| was an artist's page at a source ever read, and is it time to ask again? | `core/library2/artist_page_reads` (`unread`). An id that can't be read just then is a match all the same, the albums wait for the artist. Metadata Check sends the artist back to the source after a day, a week and then a month at a time (`integrity.ask_for_artists`), an artist from before that was kept track of once, and one whose picture a source higher in the person's order may replace |
+| does one title make another version of the other, whichever way round? | `core/library2/version_words.names_another_version`. "Ultra Slowed" is another one than "Slowed", and "Song 2" another song than "Song" (`core/text/title_match`: `another_version`, `another_number`) |
+| does a store's or an upload's title name the wanted song? | `core/matching_engine.title_is_the_song`, asked for every streaming candidate. The right artist and the right length never make up for another title |
+| AcoustID hears another title than the one we wanted: is the file the song? | `core/matching/audio_verification.evaluate`. A title that isn't the wanted one is only confirmed by the length. Another length: the wrong file. As long, but another song's name, or a length nobody knows: not confirmed. For a file in the library the length is the nearest one its matches give (`whose.length_at_sources`), and that only ever speaks against the file |
+| may a source's title replace the row's? | `core/library2/version_words.renames`. A source spells a title, it never gives the row another name, adds to it or takes from it, unless somebody picked its release. Metadata Check gives a song or an album its name back from the history (`integrity`), except where the files on disk go by the new one |
+| may this provider's date replace the album's? | `core/library2/album_facts.takes_date`. A later year never does once the album is out |
+| what does the library say that contradicts the disk or its own history? | `core/library2/integrity` (`look_at_song`, `look_at_album`, `mass_changes`) |
+| who wrote this value, when, and what was there before? | `core/library2/field_history` |
 | which row is a provider's release already filed under, whoever leads the song at hand? | `core/library2/release_credit.album_of_release` |
 | whose album does a download belong to, before it is in the library? | `core/downloads/album_context.download_contexts`, for a transfer and for a file from the staging folder. The request's own album artists, then the source its id belongs to, then the row that already holds the release (`release_credit.known_release`: by its id, else the one album of that title with this song on its list. What the row doesn't say yet, date and artists, comes from the download that filed it, `filed_release`), then the artist it was picked on, then the singer |
 | is this song already in the library, asked for from another of its artists? | `core/library2/release_credit.album_with_song`: the provider's release id and track id both agree; no name or title is asked, the row with the file wins |
@@ -221,15 +242,18 @@ search for the kernel. The ones that exist:
 | is this MusicBrainz artist the library's artist? | `core/library2/musicbrainz_identity.how_it_answers`: the name of the record, or one it lists. A near miss ("Lucky White", Barry White) only when an album in the library is in that artist's catalogue. Matches made before that rule are checked once at a start (`core/library2/artist_identity_repair`), which also puts an act an old split cut back together. An id taken off stays off, whatever the files still say (`identity_history.was_taken_off`), and so does a link a person removed (`artist_merges.kept_apart`) |
 | every name a credit could hold (for comparing) | `core/matching/artist_credit.split_names` |
 | what credits does the library hold for a track? | `core/matching/artist_credit.stored_track_credits` |
-| are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`) |
+| how alike are two strings? | `core/acceleration.ratio` (difflib's number, from Rust where the wheel is installed); against a limit, for many pairs, `core/text/title_match.bounded_ratio`. A bare `SequenceMatcher(None, a, b).ratio()` is refused by `tests/test_native_acceleration.py` |
+| are these the same artist name? | `core/text/normalize.artist_name_key` (the stored `lib2_artists.name_key`). `native/src/names.rs` gives the same key for names that are ASCII once quotes and hyphens are folded: a change to the folding goes into both |
 | which library artists go by this name? | `core/library2/artist_lookup.artist_ids_named` |
 | the same credit, spelling aside (accents, a leading "The")? | `core/text/normalize.credit_name_key` |
 | is this a Various Artists credit? | `core/imports/compilation.is_various_artists_name` |
 | where does this file belong? | `core/imports/paths.build_final_path_for_track` |
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
-| which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
+| which provider id does this entity have? | `core/library2/worker_support.stored_provider_id`, and `stored_provider_ids` for several services of one entity |
+| what do a file's tags say? | `core/tag_writer.read_file_tags`. An ordinary FLAC is read by `native/src/tags.rs`, which steps over the pictures; every other file, and every write, is Mutagen's |
+| the files or albums a whole-library check walks | `core/library2/maintenance_subjects` (`active_file_subject_chunks`, `active_album_subject_chunks`): 500 at a time, so a check never holds the whole library. What the songs of one batch share is read once for it (`core/library2/retag.track_contexts`) |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
-| is a song from elsewhere one the library has under another name of its cut ("Sandstorm" and "Sandstorm (Radio Edit)")? | `core/library2/same_cut` (`same_cut` for two titles with their lengths, `find_same_cut` for the library). Asked last, when no name fits: both lengths are known and at most three seconds apart. A live version, a remix or an extended mix never is |
+| is a song from elsewhere one the library has under another name of its cut ("Sandstorm" and "Sandstorm (Radio Edit)")? | `core/library2/same_cut` (`same_cut` for two titles with their lengths, `find_same_cut` for the library). Asked last, when no name fits: both lengths are known and agree. A live version, a remix or an extended mix never is |
 | is one title the other plus a version qualifier ("Song (Instrumental)" and "Song")? re-tag, Make it perfect, a Full Retag and the media server sync never drop it, and the scan gives a library title back its file's qualifier (#2549) | `core/library2/version_words.drops_version_qualifier` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
 | does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
@@ -242,6 +266,55 @@ search for the kernel. The ones that exist:
 A kernel takes what the caller knows as arguments (evidence, names the context
 vouches for, lookups) and returns a decision with the step that made it. Each
 caller passes its knowledge in; it does not re-implement the rules.
+
+## Is this really it?
+
+A title, a year, a cover or a discography is only as right as the id it was
+fetched with. A wrong id looks like a good one, and every refresh writes more of
+the stranger over what was right. So this is decided in one place per kind, and
+it is decided before anything is written:
+
+| What | Decided by | Asked through |
+|---|---|---|
+| a song | `whose_song`, `its_recording` | `Ours.song`, `honor_stored_match(ours=...)`; `_own_song` (`core/metadata/source.py`) for a download's tags |
+| an album | `whose_album` | `Ours.album`, `honor_stored_match(ours=...)` |
+| an artist | `whose_artist.which_page` | `worker_support.match_artist`, `artist_page_search.settle` |
+| how long the same recording may be off | `recording_length.same_length` | the same function everywhere |
+
+The rules these keep:
+
+1. **The file on disk decides, not the name.** The isrc in the file, then title,
+   version and length. For an artist: the songs and releases the library has.
+   The right name with another length or another version is another recording.
+2. **Three seconds.** Two lengths are one recording's when they are at most
+   that far apart (`SAME_RECORDING_MS`). No source, job or check has a value of
+   its own.
+3. **Proof goes before names.** An isrc, or a match the songs on disk prove,
+   beats every name. A name alone is only enough when there is one of that
+   name and nothing speaks against it.
+4. **Sources are compared.** Whether an artist's page at one source is theirs is
+   told by the releases on it: the library's own, and those another source
+   lists on a page that is theirs beyond doubt. An unproven page proves
+   nothing about another one, two wrong ones would confirm each other.
+5. **Never the last one that answered.** One matched song doesn't change an
+   artist's id. It is a vote, the votes are counted, and a tie is no answer.
+6. **Not sure is no match.** An empty id is asked for again, a wrong one spreads.
+   An id that is there stays until something speaks against it.
+7. **A wrong match goes with all it brought.** Through `hand_back`, never by
+   emptying the id: its cover, date, genres, tracklist and discography are the
+   stranger's too. Then the right one is looked for.
+8. **What a person chose is never doubted** (`hand_back.chosen_by_hand`).
+9. **Whoever finds a doubt asks, whoever owns the question decides.** Metadata
+   Check reads and sends an artist back to the source's worker
+   (`integrity.ask_for_artists`); it picks no id itself.
+
+A new source or worker: its songs and albums through `Ours`, its artists through
+`match_artist`, what it writes into a file through `_own_song`, and `ours.said(...)` stored with a song's match, so that anybody
+can tell later which recording it was. A source that can list an artist's
+releases gets a reader in `artist_page_search._LISTS`.
+
+`tests/library2/test_one_way_to_an_id.py` and
+`tests/matching/test_recording_length.py` fail when somebody goes around this.
 
 ## Evidence before names
 
@@ -405,16 +478,56 @@ ones nobody has yet.
 - With its provenance: which provider, which id, when.
 - Never over a user's value or a lock.
 
+### Which field a provider may replace
+
+Anybody may fill an empty field. Replacing a value has one owner, the refresh
+(`native_enrich.refresh_native_entity_metadata`), and one rule per field:
+
+| Field | Rule |
+|---|---|
+| any field of a song on disk | only from a match that is the recording on disk. One that is not writes nothing and is handed back; where that can't be told, empty fields only |
+| title | another spelling, never another version |
+| length | only an empty one. The song on disk is as long as it is |
+| year, release date | the owner by the source order, never a later year once the album is out. An album pinned by hand has that release's |
+| cover, genres | the cover order, the genre order |
+| anything else | the first provider in the metadata order that knows it, once per refresh |
+| a value somebody took back | not written again, by a source or from the file (`field_history.refused`) |
+
+`tests/library2/test_catalogue_writers_ratchet.py` lists the modules that
+replace a title, name, length, year, date or kind, each with its reason.
+
+### The history of a field
+
+Triggers on `lib2_artists`, `lib2_albums` and `lib2_tracks` write every change
+of a descriptive field into `lib2_field_history`: old value, new value, when.
+No writer has to remember it and none can go around it. The connection pool
+puts the name on it before the commit: the job and its run, or the code that
+wrote (`field_history.written_by`), the provider (`note_source`), the profile.
+
+- `field_history.revert` takes back a run, single changes or a row, with a dry
+  run. It leaves what has changed since. The rollback is a change like any
+  other, so it can be taken back too.
+- Ids and who-is-on-what are traced but not put back by it: a wrong match goes
+  with `hand_back`, a merge or a move with its own undo.
+- `field_history.adopt_backup` reads a database backup into it, for the time
+  before the history.
+- A thread pool that writes the catalogue starts its work through
+  `field_history.carry`, or the changes lose their name.
+
 ## Checklist for a change (people and agents)
 
 - [ ] Does the code read lib2, or does it call a provider? A catalogue reader that calls
       a provider directly must delegate to the fetching layer.
 - [ ] Is there a kernel for this question? Use it; extend it if a case is
       missing, with a test.
+- [ ] Does it store an id, or take one off? "Is this really it?" says who
+      decides that. No name comparison, tolerance or "first hit" of its own.
 - [ ] Is a missing piece of data fetched by a scoped writer, stored, and read
       again?
 - [ ] Is a negative answer stored, so the next run doesn't ask again?
 - [ ] Does the user's value (override, lock) still win?
+- [ ] Does it fill an empty field, or replace a value? A replacement belongs in
+      the refresh, under the field's rule.
 - [ ] Does a healer commit catalogue changes before delegating file work?
 - [ ] Does anything but Re-tag write a library file's tags, or anything but
       Reorganize move one? A job hands its files on (`follow.follow_approved`

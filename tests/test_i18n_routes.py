@@ -8,7 +8,9 @@ test here, against a config directory of the test's own.
 
 from __future__ import annotations
 
+import gzip
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -56,6 +58,35 @@ def _as(client, profile_id: int):
         session.clear()
         session["profile_id"] = profile_id
     return client
+
+
+def _word_in(monkeypatch, database: Path, said_by_the_browser: str) -> str:
+    """the language an answer's words come in, as a route asks for it"""
+    monkeypatch.setenv("DATABASE_PATH", str(database))
+    monkeypatch.setattr(web_server, "get_current_profile_id", lambda: 1)
+    with web_server.app.test_request_context(
+            "/", headers={"Cookie": f"soulsync_lang={said_by_the_browser}"}):
+        return i18n.request_language()
+
+
+def test_a_word_is_no_reason_to_open_the_database(tmp_path, monkeypatch):
+    """a refused restore looked up its language, which opened the database it
+    had just promised not to touch, and upgraded it"""
+    database = tmp_path / "music_library.db"
+    assert _word_in(monkeypatch, database, "ru") == "ru"
+    assert not database.exists()
+
+
+def test_an_open_database_says_the_profiles_language(tmp_path, monkeypatch):
+    from database.music_database import close_database, get_database
+    database = tmp_path / "music_library.db"
+    monkeypatch.setenv("DATABASE_PATH", str(database))
+    try:
+        with get_database()._get_connection() as conn:
+            conn.execute("UPDATE profiles SET language = 'ru' WHERE id = 1")
+        assert _word_in(monkeypatch, database, "en") == "ru"
+    finally:
+        close_database()
 
 
 def _ru_pack(**pages) -> dict:
@@ -201,16 +232,81 @@ def test_removing_an_unknown_tag_removes_nothing(config, client):
     assert (folder / "nav.json").is_file()
 
 
-def test_the_page_bundle_cannot_close_its_script_tag(config, monkeypatch):
-    """The bundle is inlined unescaped for size; </script> in a pack must not end it."""
+def _pack(config: Path, title: str) -> None:
     folder = config / "i18n" / "ru"
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     (folder / "nav.json").write_text(
-        json.dumps({"nav": {"library": {"title": "</script><b>x</b>&"}}}), encoding="utf-8"
+        json.dumps({"nav": {"library": {"title": title}}}, ensure_ascii=False), encoding="utf-8"
     )
+    i18n.invalidate()
+
+
+@pytest.fixture
+def russian(config, monkeypatch):
     monkeypatch.setattr(web_server, "_i18n_config_dir", lambda: config)
     monkeypatch.setattr(web_server, "_shell_language", lambda: "ru")
-    with web_server.app.test_request_context("/"):
-        bundle = web_server._inject_shell_i18n()["i18n_bundle_json"]
-    assert "</script>" not in bundle and "<b>" not in bundle
-    assert json.loads(bundle)["resources"]["nav"]["library"]["title"] == "</script><b>x</b>&"
+    return config
+
+
+def _words_script(page: str) -> str:
+    return re.search(r'<script src="(/static/i18n/[^"]+)"></script>', page).group(1)
+
+
+def _words(body: bytes) -> dict:
+    text = body.decode("utf-8")
+    assert text.startswith("window.__I18N__ = ") and text.endswith(";\n")
+    return json.loads(text[len("window.__I18N__ = "):-2])
+
+
+def test_a_page_names_its_words_instead_of_carrying_them(russian, client):
+    _pack(russian, "Моя особенная библиотека")
+    page = client.get("/").get_data(as_text=True)
+    assert "window.__I18N__ =" not in page
+    address = _words_script(page)
+    # everything after it reads the words, so it's a plain script before the others
+    assert page.index(address) < page.index("i18n.js?v=")
+
+    said = client.get(address)
+    assert said.status_code == 200 and said.mimetype == "application/javascript"
+    assert said.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    words = _words(said.data)
+    assert words["language"] == "ru"
+    assert words["resources"]["nav"]["library"]["title"] == "Моя особенная библиотека"
+    # the next page asks for the same one, so the browser asks for nothing
+    assert _words_script(client.get("/").get_data(as_text=True)) == address
+
+
+def test_the_words_are_there_before_anybody_signed_in(russian):
+    from flask.testing import FlaskClient
+
+    stranger = FlaskClient(web_server.app, web_server.app.response_class)
+    name = i18n.page_script("ru", russian).name
+    assert stranger.get(f"/static/i18n/{name}").status_code == 200
+
+
+def test_a_changed_pack_is_a_new_name_and_the_old_one_still_works(russian, client):
+    _pack(russian, "Раньше")
+    before = _words_script(client.get("/").get_data(as_text=True))
+    _pack(russian, "Теперь")
+    after = _words_script(client.get("/").get_data(as_text=True))
+    assert after != before
+    # a page that was open or on its way gets words, and doesn't keep them under
+    # a name that says something else
+    late = client.get(before)
+    assert late.headers["Cache-Control"] == "no-store"
+    assert _words(late.data)["resources"]["nav"]["library"]["title"] == "Теперь"
+
+
+@pytest.mark.parametrize("encoding,unpack", [("gzip", gzip.decompress), ("identity", bytes)])
+def test_the_words_come_packed_once(russian, client, encoding, unpack):
+    script = i18n.page_script("ru", russian)
+    said = client.get(f"/static/i18n/{script.name}", headers={"Accept-Encoding": encoding})
+    assert said.headers.get("Content-Encoding", "identity") == encoding
+    assert "Accept-Encoding" in said.headers["Vary"]
+    assert unpack(said.data) == script.body
+    assert script.packed("gzip") is script.packed("gzip")
+
+
+@pytest.mark.parametrize("name", ["ru.js", "ru-xyz.js", "..%2Fru-0123456789abcdef.js", "ru-0123456789abcdef.json"])
+def test_anything_else_there_is_no_words_file(russian, client, name):
+    assert client.get(f"/static/i18n/{name}").status_code == 404

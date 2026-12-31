@@ -4,6 +4,8 @@
  * every rule here is a plain unit test.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { AdlBatch, AdlDownload } from './-adl.types';
 import type { DlLive } from './-ui/dl-header';
 import type { VdlDownload } from './-vdl.types';
@@ -81,7 +83,8 @@ export function musicLive(
     failed: fromBatches
       ? sum((b) => b.failed)
       : live.filter((dl) => statusClass(dl.status) === 'failed').length,
-    nowTitle: lead.title || 'Unknown Track',
+    nowTitle:
+      lead.title || i18nT('downloads.header.unknownTrack', { defaultValue: 'Unknown Track' }),
     nowSub: lead.artist || '',
     nowMore: Math.max(0, moving.length - 1),
     etaText,
@@ -111,6 +114,7 @@ export function videoLive(rows: VdlDownload[], speedBps: number): DlLive | null 
   const downloading = rows.filter((d) => d.status === 'downloading');
   const lead = downloading[0] ?? moving[0];
   const eta = Math.max(0, ...downloading.map((d) => Number(d.eta_seconds) || 0));
+  const etaRaw = eta ? vdlFmtEta(eta) : '';
   return {
     speedText: vdlFmtSpeed(speedBps),
     speedBps,
@@ -123,7 +127,12 @@ export function videoLive(rows: VdlDownload[], speedBps: number): DlLive | null 
     nowSub: lead.username || '',
     nowMore: Math.max(0, moving.length - 1),
     // the slowest one decides when the whole lot is done
-    etaText: eta ? vdlFmtEta(eta).replace(/^~/, 'about ') : '',
+    etaText: etaRaw
+      ? i18nT('downloads.header.etaAbout', {
+          defaultValue: 'about {{eta}}',
+          eta: etaRaw.replace(/^~/, ''),
+        })
+      : '',
   };
 }
 

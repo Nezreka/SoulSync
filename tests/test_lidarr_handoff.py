@@ -227,3 +227,74 @@ def test_the_sweep_names_the_album_from_the_tags_and_never_monitors_it(tmp_path)
     assert taken == 1 and client.swept == []
     assert client.calls == [([a], 'XXXXX', 'Arca',
                              {'release_group_id': 'rg-xxxxx', 'monitored': False})]
+
+
+def test_the_sweep_offers_the_discs_of_an_album_together(tmp_path):
+    root = tmp_path / 'imports'
+    a = _file(root, 'A/X/Disc 1/01.flac', age=7 * 3600)
+    b = _file(root, 'A/X/Disc 2/01.flac', age=7 * 3600)
+    top = _file(root, 'CD 1/01.flac', age=7 * 3600)     # never the whole transfer folder
+    client = FakeClient()
+    assert sweep_lidarr_imports(client=client, enabled=lambda: True, transfer_root=str(root),
+                                repoint=lambda o, n: 1) == 3
+    assert client.swept == [[a, b], [top]]
+
+
+# ── files Lidarr had already ─────────────────────────────────────────────────
+
+def _library(tmp_path, *files):
+    """a real catalogue: (file id, track id, path) each"""
+    from core.library2.schema import ensure_library_v2_schema
+    from tests.lib2_seed import row_conn
+    conn = row_conn(str(tmp_path / 'm.db'))
+    ensure_library_v2_schema(conn)
+    conn.execute("INSERT INTO lib2_artists (id, name, sort_name) VALUES (1, 'A', 'A')")
+    conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (1, 'X', 1)")
+    for track in {t for _f, t, _p in files}:
+        conn.execute("INSERT INTO lib2_tracks (id, album_id, title) VALUES (?, 1, ?)", (track, f'T{track}'))
+    for file_id, track, path in files:
+        conn.execute("INSERT INTO lib2_track_files (id, track_id, path, format, is_primary) VALUES (?,?,?,'flac',0)",
+                     (file_id, track, path))
+    conn.commit()
+
+    class DB:
+        def _get_connection(self):
+            return row_conn(str(tmp_path / 'm.db'))
+    return DB(), lambda: {r[0]: (r[1], r[2]) for r in conn.execute(
+        "SELECT id, path, COALESCE(file_state,'active') FROM lib2_track_files")}
+
+
+def _finish(db, *args, **kwargs):
+    with patch('database.music_database.get_database', return_value=db), \
+            patch('core.library2.validation.refresh_imported_metadata') as again:
+        return finish_imported(*args, **kwargs), again
+
+
+def test_a_song_soulsync_knows_at_lidarrs_path_keeps_one_row(tmp_path):
+    """both rows on one path read as two copies, and deleting the spare one deletes the only file."""
+    root = tmp_path / 'imports'
+    had, new, apart = (_file(root, f'A/X/0{i}.flac') for i in (1, 2, 3))
+    db, rows = _library(tmp_path, (10, 1, had), (11, 1, '/music/01.m4a'), (20, 2, new), (21, 2, '/music/02.flac'),
+                        (30, 3, apart), (40, 4, '/music/03.flac'))
+    removed, again = _finish(db, {had: '/music/01.m4a', new: '/music/02.flac', apart: '/music/03.flac'},
+                             str(root), owned=[had])
+    assert removed == 3 and not (root / 'A').exists()
+    assert rows() == {10: (had, 'deleted'), 11: ('/music/01.m4a', 'active'),            # Lidarr's own row
+                      20: ('/music/02.flac', 'active'), 21: ('/music/02.flac', 'deleted'),  # imported over it
+                      30: ('/music/03.flac', 'active'), 40: ('/music/03.flac', 'active')}   # two songs: the fold's job
+    # the row still said what the copy was: format and size of a file that is gone
+    assert again.call_args.args == (db, ['/music/01.m4a'])
+
+
+def test_the_file_lidarr_has_is_never_deleted_as_its_own_copy(tmp_path):
+    root = tmp_path / 'imports'
+    itself, linked = _file(root, 'A/X/01.flac'), _file(root, 'A/X/02.flac')
+    outside = tmp_path / 'music'
+    outside.mkdir()
+    os.link(linked, outside / '02.flac')
+    moved = []
+    assert finish_imported({itself: itself, linked: str(outside / '02.flac')}, str(root),
+                           repoint=lambda o, n: moved.append(o)) == 1
+    assert Path(itself).exists() and moved == [linked]
+    # a hard link is Lidarr's own name for it
+    assert not Path(linked).exists() and (outside / '02.flac').exists()

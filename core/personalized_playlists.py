@@ -11,6 +11,8 @@ from collections import Counter
 import random
 import json
 import threading
+from core import id_lists
+from core.library2.provider_ids import external_id_sql
 from utils.logging_config import get_logger
 
 logger = get_logger("personalized_playlists")
@@ -39,7 +41,7 @@ _OWNED_PROVIDER_IDS_SQL = """
                       AND (t.spotify_id IS NOT NULL OR t.external_ids NOT IN ('', '{}'))"""
 
 # the provider ids of every track you own, which every discover shelf leaves
-# out. building them walks the whole catalogue (~4s on a big library).
+# out. building them walked the whole catalogue (~4s on a big library).
 #
 # they used to be kept in temp tables "per pooled connection", refilled after
 # five minutes. the pool drops a connection's temp tables when it is handed
@@ -58,6 +60,10 @@ _OWNED_IDS_MIN_AGE = 60.0
 # cost, up to two hours; a quick build keeps the limits above.
 _OWNED_IDS_COST_FACTOR = 60.0
 _OWNED_IDS_MAX_KEEP = 7200.0
+# a build slower than this isn't paid by somebody opening a page: they get the
+# answer there is while a new one is made behind them, and it's kept on disk,
+# so the first page after a restart has one too (#2816: 48s for hidden gems)
+_OWNED_IDS_SLOW_S = 1.0
 
 # the three id lists, as the old per-connection filter read them. a pool row
 # is owned when any of its three ids is in the matching list.
@@ -104,8 +110,46 @@ def _owned_pool_stamp(conn) -> tuple:
             conn.execute("SELECT MAX(id) FROM discovery_pool").fetchone()[0])
 
 
+# a pool row's id, the index that finds the library track carrying it, and what
+# that index is built on
+_OWNED_LOOKUPS = (
+    ('spotify_track_id', 'idx_lib2_tracks_spotify', 't.spotify_id'),
+    ('itunes_track_id', 'idx_lib2_tracks_ext_itunes', external_id_sql('t.external_ids', 'itunes')),
+    ('deezer_track_id', 'idx_lib2_tracks_ext_deezer', external_id_sql('t.external_ids', 'deezer')),
+)
+
+
 def _build_owned_pool_ids(conn) -> Tuple[int, ...]:
-    """The ids of the discovery pool rows whose track is already owned."""
+    """The ids of the discovery pool rows whose track is already owned.
+
+    asked from the pool's side: each pool id is looked up in the index the
+    library keeps for it. unpacking the ids of all 310k owned tracks first took
+    6s of cpu, 17s from a cold disk, for the same answer this has in 1s"""
+    import sqlite3
+    owned: set = set()
+    try:
+        for column, index, expression in _OWNED_LOOKUPS:
+            # TRIM: a bare text column would turn the expression index off.
+            # INDEXED BY: without its index this reads the library once per
+            # pool row, so that has to fail here instead. one json row, not a
+            # row a track (#2816)
+            packed = conn.execute(f"""
+                SELECT json_group_array(p.id) FROM discovery_pool p
+                 WHERE p.{column} IS NOT NULL
+                   AND EXISTS (SELECT 1 FROM lib2_tracks t INDEXED BY {index}
+                                WHERE {expression} = TRIM(p.{column})
+                                  AND EXISTS (SELECT 1 FROM lib2_track_files f
+                                               WHERE f.track_id = t.id AND f.file_state = 'active'
+                                                 AND TRIM(f.path) <> ''))""").fetchone()[0]
+            owned.update(json.loads(packed))
+    except sqlite3.OperationalError as e:
+        logger.debug("owned pool ids: an id index is missing, reading every track: %s", e)
+        return _build_owned_pool_ids_by_reading_all(conn)
+    return tuple(sorted(owned))
+
+
+def _build_owned_pool_ids_by_reading_all(conn) -> Tuple[int, ...]:
+    """the same for a library whose id indexes aren't there (yet)"""
     names = ('owned_spotify', 'owned_itunes', 'owned_deezer')
     try:
         conn.execute("DROP TABLE IF EXISTS temp.owned_all")
@@ -118,12 +162,59 @@ def _build_owned_pool_ids(conn) -> Tuple[int, ...]:
             conn.execute(f"INSERT OR IGNORE INTO temp.{name} "
                          f"SELECT DISTINCT {column} FROM temp.owned_all "
                          f"WHERE {column} IS NOT NULL ORDER BY {column}")
-        return tuple(int(row[0]) for row in conn.execute(
-            f"SELECT discovery_pool.id FROM discovery_pool WHERE {_OWNED_BY_PROVIDER_ID} "
-            f"ORDER BY discovery_pool.id"))
+        return tuple(sorted(id_lists.read(
+            conn, f"SELECT discovery_pool.id FROM discovery_pool WHERE {_OWNED_BY_PROVIDER_ID}")))
     finally:
         for name in ('owned_all',) + names:
             conn.execute(f"DROP TABLE IF EXISTS temp.{name}")
+
+
+def _next_to(db_file: str):
+    from types import SimpleNamespace
+    return SimpleNamespace(database_path=db_file)
+
+
+def _owned_ids_from_disk(db_file: str):
+    """the answer from before a restart. used at once, and built again"""
+    import time as _time
+    from core.discovery import shelf_store
+    kept = shelf_store.load(_next_to(db_file), "owned_pool", db_file)
+    if not isinstance(kept, list) or len(kept) != 2:
+        return None
+    hit = (None, _time.monotonic() - _OWNED_IDS_MAX_KEEP - 1, tuple(int(i) for i in kept[1]))
+    with _owned_pool_guard:
+        _owned_pool_cost.setdefault(db_file, float(kept[0]))
+        return _owned_pool_cache.setdefault(db_file, hit)
+
+
+def _build_and_keep(conn, db_file: str, stamp: Any) -> Tuple[Any, float, Tuple[int, ...]]:
+    import time as _time
+    started = _time.monotonic()
+    ids = _build_owned_pool_ids(conn)
+    cost = _owned_pool_cost[db_file] = _time.monotonic() - started
+    hit = _owned_pool_cache[db_file] = (stamp, _time.monotonic(), ids)
+    if cost > _OWNED_IDS_SLOW_S:
+        from core.discovery import shelf_store
+        shelf_store.save(_next_to(db_file), "owned_pool", db_file, [cost, list(ids)])
+    return hit
+
+
+def _build_behind(db_file: str, building: threading.Lock) -> None:
+    """a new answer on a connection of its own. one at a time"""
+    def run() -> None:
+        import sqlite3
+        from contextlib import closing
+        if not building.acquire(blocking=False):
+            return
+        try:
+            with closing(sqlite3.connect(db_file, timeout=30)) as conn:
+                _build_and_keep(conn, db_file, _owned_pool_stamp(conn))
+        except Exception as e:  # noqa: BLE001 - the old answer stays, the next page asks again
+            logger.debug("owned pool ids weren't rebuilt: %s", e)
+        finally:
+            building.release()
+    if not building.locked():
+        threading.Thread(target=run, name="owned-pool-ids", daemon=True).start()
 
 
 def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
@@ -141,11 +232,15 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
         return (age < max(_OWNED_IDS_TTL, earned)
                 and (hit[0] == stamp or age < max(_OWNED_IDS_MIN_AGE, earned)))
 
-    hit = _owned_pool_cache.get(db_file)
+    hit = _owned_pool_cache.get(db_file) or _owned_ids_from_disk(db_file)
     if hit is not None and fresh(hit):
         return hit[1], hit[2]
     with _owned_pool_guard:
         building = _owned_pool_builds.setdefault(db_file, threading.Lock())
+    from core.discovery.warm_refresh import refreshing
+    if hit is not None and _owned_pool_cost.get(db_file, 0.0) > _OWNED_IDS_SLOW_S and not refreshing():
+        _build_behind(db_file, building)
+        return hit[1], hit[2]
     # one build at a time. while it runs, a shelf that has an older answer
     # uses it; only the very first ask has to wait
     if not building.acquire(blocking=hit is None):
@@ -154,11 +249,7 @@ def _owned_pool_ids(conn) -> Tuple[Any, Tuple[int, ...]]:
         hit = _owned_pool_cache.get(db_file)
         if hit is not None and fresh(hit):
             return hit[1], hit[2]
-        started = _time.monotonic()
-        ids = _build_owned_pool_ids(conn)
-        _owned_pool_cost[db_file] = _time.monotonic() - started
-        hit = (stamp, _time.monotonic(), ids)
-        _owned_pool_cache[db_file] = hit
+        hit = _build_and_keep(conn, db_file, stamp)
         return hit[1], hit[2]
     finally:
         building.release()
@@ -174,7 +265,7 @@ def _ensure_owned_ids(conn) -> None:
     if current is not None and current[0] == token:
         return  # a connection that was not handed back in between
     conn.execute("DELETE FROM temp.owned_pool")
-    conn.executemany("INSERT OR IGNORE INTO temp.owned_pool VALUES (?)", ((i,) for i in ids))
+    id_lists.fill(conn, "temp.owned_pool", ids)
     conn.execute("DELETE FROM temp.owned_pool_version")
     if isinstance(token, float):
         conn.execute("INSERT INTO temp.owned_pool_version VALUES (?)", (token,))
@@ -431,9 +522,23 @@ class PersonalizedPlaylistsService:
         return draw(tracks, weight, self.rng)
 
     def _get_active_source(self) -> str:
-        """Determine which music source is active — delegates to centralized metadata_service."""
+        """the music source the pool is read for: the one in use, or, when this
+        profile's pool has nothing from that one, the one it was filled from.
+
+        signed out of spotify you're on deezer until you sign in again, and a
+        pool full of spotify songs showed nothing at all (#3061)."""
         from core.metadata_service import get_primary_source
-        return get_primary_source()
+        active = get_primary_source()
+        try:
+            with self.database._get_connection() as conn:
+                row = conn.execute(
+                    """SELECT source FROM discovery_pool WHERE profile_id = ?
+                       GROUP BY source ORDER BY source = ? DESC, COUNT(*) DESC LIMIT 1""",
+                    (_blocklist_profile(), active)).fetchone()
+            return row[0] if row else active
+        except Exception as e:  # noqa: BLE001 - the pool reads say what's wrong
+            logger.debug(f"pool source check failed: {e}")
+            return active
 
     def _get_popularity_thresholds(self, source: str) -> Tuple[Optional[int], Optional[int]]:
         """Return (popular_min, hidden_max) thresholds for the given source.
@@ -771,43 +876,64 @@ class PersonalizedPlaylistsService:
         # the decade as you'd hear it, not a random tenth of it
         all_tracks = self._taste_ordered(all_tracks)
 
-        max_per_album, max_per_artist = self._compute_adaptive_diversity_limits(all_tracks)
-        unique_artists = len(set(t['artist_name'] for t in all_tracks))
-        logger.info(
-            f"{decade}s has {unique_artists} unique artists - using limits: "
-            f"{max_per_album} per album, {max_per_artist} per artist"
-        )
-
-        diverse_tracks = self._apply_diversity_filter(
-            all_tracks,
-            max_per_album=max_per_album,
-            max_per_artist=max_per_artist,
-            limit=limit,
-        )
+        diverse_tracks = self._decade_cut(all_tracks, limit)
 
         logger.info(f"Found {len(diverse_tracks)} tracks from {decade}s in discovery pool (adaptive diversity)")
         return diverse_tracks
 
+    def _decade_cut(self, tracks: List[Dict], limit: int) -> List[Dict]:
+        """what of a decade's songs goes in its mix"""
+        max_per_album, max_per_artist = self._compute_adaptive_diversity_limits(tracks)
+        return self._apply_diversity_filter(
+            tracks, max_per_album=max_per_album, max_per_artist=max_per_artist, limit=limit)
+
+    # idx_discovery_pool_decades covers this: without it every pool row is read
+    # in full to get at its release date (6.9s live)
+    DECADE_COUNTS_SQL = f"""
+        SELECT (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 AS decade, COUNT(*) AS n
+        FROM discovery_pool
+        {_POOL_WHERE}
+        {_OWNED_CLAUSE}
+          AND release_date IS NOT NULL
+          AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN 1950 AND 2029
+        GROUP BY decade
+        HAVING n >= ?
+        ORDER BY decade"""
+
+    def decade_counts(self, min_tracks: int = 10, source: str = None) -> List[Tuple[int, int]]:
+        """(decade, songs), 1950 to 2020, for the decades with at least
+        min_tracks. the songs a mix draws from and no others: the shelf used to
+        count every source and what you own, and its card opened empty (#3061)."""
+        source = source or self._get_active_source()
+        profile = _blocklist_profile()
+        with self.database._get_connection() as conn:
+            _ensure_owned_ids(conn)
+            return [(int(r[0]), int(r[1])) for r in conn.execute(
+                self.DECADE_COUNTS_SQL, (source, profile, profile, min_tracks)).fetchall()]
+
+    def decade_cards(self, limit: int = 50) -> List[Dict]:
+        """the decades with how many songs their mix opens with"""
+        source = self._get_active_source()
+        cards = []
+        for decade, songs in self.decade_counts(source=source):
+            size = min(songs, limit)
+            if songs < limit * 6:
+                # few enough that one artist or album can be most of them, and
+                # a mix only takes so many of each
+                size = len(self._decade_cut(self._select_discovery_tracks(
+                    source=source,
+                    extra_where=("AND release_date IS NOT NULL "
+                                 "AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN ? AND ?"),
+                    extra_params=(decade, decade + 9), fetch_limit=songs), limit))
+            if size:
+                cards.append({'year': decade, 'track_count': size})
+        return cards
+
     def available_decades(self, min_tracks: int = 10, source: str = None) -> List[int]:
-        """decades (1950..2020) this profile's pool has at least min_tracks
-        tracks for, oldest first. a decade with nothing built an empty
-        time machine. fail-soft -> []."""
+        """the decades there is a mix for, oldest first. a decade with nothing
+        built an empty time machine. fail-soft -> []."""
         try:
-            with self.database._get_connection() as conn:
-                rows = conn.execute(
-                    """
-                    SELECT (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 AS decade,
-                           COUNT(*) AS n
-                    FROM discovery_pool
-                    WHERE profile_id = ? AND source = ? AND release_date IS NOT NULL
-                      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) BETWEEN 1950 AND 2029
-                    GROUP BY decade
-                    HAVING n >= ?
-                    ORDER BY decade
-                    """,
-                    (_blocklist_profile(), source or self._get_active_source(), min_tracks),
-                ).fetchall()
-            return [int(r[0]) for r in rows]
+            return [decade for decade, _n in self.decade_counts(min_tracks, source)]
         except Exception as e:  # noqa: BLE001 - the picker falls back
             logger.debug(f"available decades failed: {e}")
             return []

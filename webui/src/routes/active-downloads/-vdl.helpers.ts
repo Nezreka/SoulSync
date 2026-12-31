@@ -4,6 +4,10 @@
  * rewrite behaves identically and every branch is unit-testable.
  */
 
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 import type {
   VdlBlockEntry,
   VdlDownload,
@@ -60,8 +64,25 @@ export const VDL_STATUS: Record<string, { label: string; cls: string }> = {
   cancelled: { label: 'Cancelled', cls: 'cancelled' },
 };
 
-export function vdlStatusOf(status: string | null | undefined): { label: string; cls: string } {
-  return VDL_STATUS[status || ''] || VDL_STATUS.downloading;
+const VDL_STATUS_KEY: Record<string, string> = {
+  downloading: 'downloads.vdlHelpers.statusDownloading',
+  queued: 'downloads.vdlHelpers.statusQueued',
+  searching: 'downloads.vdlHelpers.statusSearching',
+  importing: 'downloads.vdlHelpers.statusImporting',
+  completed: 'downloads.vdlHelpers.statusCompleted',
+  failed: 'downloads.vdlHelpers.statusFailed',
+  import_failed: 'downloads.vdlHelpers.statusImportFailed',
+  cancelled: 'downloads.vdlHelpers.statusCancelled',
+};
+
+export function vdlStatusOf(
+  status: string | null | undefined,
+  t: TFunction = i18nT,
+): { label: string; cls: string } {
+  const key = status || '';
+  const entry = VDL_STATUS[key] || VDL_STATUS.downloading;
+  const id = VDL_STATUS_KEY[key] || VDL_STATUS_KEY.downloading;
+  return { label: t(id, { defaultValue: entry.label }), cls: entry.cls };
 }
 
 export function vdlIsActive(status: string | null | undefined): boolean {
@@ -234,8 +255,14 @@ export function vdlGroupWorthy(members: VdlDownload[]): boolean {
 /* ── formatting ────────────────────────────────────────────────────────── */
 
 /** where a download comes from: a friend's name says it all */
-export function vdlFrom(d: { username?: string | null; source?: string | null }): string {
-  if (d.source === 'friend') return d.username || "A friend's server";
+export function vdlFrom(
+  d: { username?: string | null; source?: string | null },
+  t: TFunction = i18nT,
+): string {
+  if (d.source === 'friend')
+    return (
+      d.username || t('downloads.vdlHelpers.friendServer', { defaultValue: "A friend's server" })
+    );
   return [d.username, d.source].filter(Boolean).join(' · ');
 }
 
@@ -275,12 +302,21 @@ export function vdlFmtSpeed(bps: number | null | undefined): string {
 }
 
 /** Remaining-time estimate from the monitor (slskd averageSpeed / client eta). */
-export function vdlFmtEta(secs: number | null | undefined): string {
+export function vdlFmtEta(secs: number | null | undefined, t: TFunction = i18nT): string {
   const s = parseInt(String(secs), 10);
   if (!s || s <= 0 || Number.isNaN(s)) return '';
-  if (s < 60) return `~${s}s left`;
-  if (s < 3600) return `~${Math.round(s / 60)}m left`;
-  return `~${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m left`;
+  if (s < 60)
+    return t('downloads.vdlHelpers.etaSeconds', { defaultValue: '~{{secs}}s left', secs: s });
+  if (s < 3600)
+    return t('downloads.vdlHelpers.etaMinutes', {
+      defaultValue: '~{{mins}}m left',
+      mins: Math.round(s / 60),
+    });
+  return t('downloads.vdlHelpers.etaHours', {
+    defaultValue: '~{{hours}}h {{mins}}m left',
+    hours: Math.floor(s / 3600),
+    mins: Math.round((s % 3600) / 60),
+  });
 }
 
 export function vdlPad2(n: number | null | undefined): string {
@@ -289,12 +325,26 @@ export function vdlPad2(n: number | null | undefined): string {
 }
 
 /** Human age for the recycle bin ("age_seconds" → "3h ago"). */
-export function vdlFmtAge(sec: number | null | undefined): string {
-  if (sec == null) return 'age unknown';
+export function vdlFmtAge(sec: number | null | undefined, t: TFunction = i18nT): string {
+  if (sec == null) return t('downloads.vdlHelpers.ageUnknown', { defaultValue: 'age unknown' });
   const s = Number(sec);
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m ago`;
-  if (s < 86400) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86400)}d ago`;
+  if (s < 3600)
+    return t('downloads.vdlHelpers.ageMinutes', {
+      count: Math.max(1, Math.round(s / 60)),
+      defaultValue_one: '{{count}}m ago',
+      defaultValue_other: '{{count}}m ago',
+    });
+  if (s < 86400)
+    return t('downloads.vdlHelpers.ageHours', {
+      count: Math.round(s / 3600),
+      defaultValue_one: '{{count}}h ago',
+      defaultValue_other: '{{count}}h ago',
+    });
+  return t('downloads.vdlHelpers.ageDays', {
+    count: Math.round(s / 86400),
+    defaultValue_one: '{{count}}d ago',
+    defaultValue_other: '{{count}}d ago',
+  });
 }
 
 /** Byte size with units, for the recycle bin ("—" when unknown). */
@@ -313,12 +363,28 @@ export function vdlFmtBytes(bytes: number | null | undefined): string {
 
 /** The bin's count line: "3 files", or "1 folder · 2 files" once a whole
  *  title folder (Delete Show / Delete Movie) is in it. */
-export function vdlBinCountLabel(items: { is_folder?: boolean | null }[]): string {
+export function vdlBinCountLabel(
+  items: { is_folder?: boolean | null }[],
+  t: TFunction = i18nT,
+): string {
   const folders = items.filter((e) => e.is_folder).length;
   const files = items.length - folders;
-  const part = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
-  if (!folders) return part(files, 'file');
-  return files ? `${part(folders, 'folder')} · ${part(files, 'file')}` : part(folders, 'folder');
+  const part = (n: number, key: string, one: string, other: string) =>
+    t(key, { count: n, defaultValue_one: one, defaultValue_other: other });
+  const filePart = part(
+    files,
+    'downloads.vdlHelpers.binFiles',
+    '{{count}} file',
+    '{{count}} files',
+  );
+  if (!folders) return filePart;
+  const folderPart = part(
+    folders,
+    'downloads.vdlHelpers.binFolders',
+    '{{count}} folder',
+    '{{count}} folders',
+  );
+  return files ? `${folderPart} · ${filePart}` : folderPart;
 }
 
 /* ── meta URLs ─────────────────────────────────────────────────────────── */
@@ -394,36 +460,55 @@ export function vdlDayKey(iso: string | null | undefined): string {
 }
 
 /** "2026-10-11 14:30:00" → "Oct 11, 2026" (the day header). */
-export function vdlDayLabel(iso: string | null | undefined): string {
+export function vdlDayLabel(iso: string | null | undefined, t: TFunction = i18nT): string {
   const p = String(iso || '')
     .replace('T', ' ')
     .split(/[- :]/);
-  if (p.length < 3) return 'Earlier';
+  if (p.length < 3) return t('downloads.vdlHelpers.dayEarlier', { defaultValue: 'Earlier' });
   return `${VDL_MONTHS[(+p[1] || 1) - 1]} ${+p[2]}, ${p[0]}`;
 }
 
 /** History outcome → [label, css class]. */
-export function vdlHistoryOutcome(outcome: string | null | undefined): [string, string] {
+export function vdlHistoryOutcome(
+  outcome: string | null | undefined,
+  t: TFunction = i18nT,
+): [string, string] {
   switch (outcome) {
     case 'import_failed':
-      return ['Needs import', 'vdh-oc--warn'];
+      return [
+        t('downloads.vdlHelpers.outcomeNeedsImport', { defaultValue: 'Needs import' }),
+        'vdh-oc--warn',
+      ];
     case 'failed':
-      return ['Failed', 'vdh-oc--fail'];
+      return [t('downloads.vdlHelpers.outcomeFailed', { defaultValue: 'Failed' }), 'vdh-oc--fail'];
     case 'cancelled':
-      return ['Cancelled', 'vdh-oc--muted'];
+      return [
+        t('downloads.vdlHelpers.outcomeCancelled', { defaultValue: 'Cancelled' }),
+        'vdh-oc--muted',
+      ];
     default:
-      return ['Imported', 'vdh-oc--ok'];
+      return [
+        t('downloads.vdlHelpers.outcomeImported', { defaultValue: 'Imported' }),
+        'vdh-oc--ok',
+      ];
   }
 }
 
 /* ── row text ──────────────────────────────────────────────────────────── */
 
 /** The collapsed card's title — episodes disambiguate with SxxExx. */
-export function vdlCardTitle(d: VdlDownload): string {
+export function vdlCardTitle(d: VdlDownload, t: TFunction = i18nT): string {
   const ctx = vdlParseCtx(d);
-  const base = d.title || d.release_title || 'Download';
+  const base =
+    d.title ||
+    d.release_title ||
+    t('downloads.vdlHelpers.cardDownload', { defaultValue: 'Download' });
   if (ctx.season != null && ctx.episode != null) {
-    return `${d.title || d.release_title || 'Episode'} · S${vdlPad2(ctx.season)}E${vdlPad2(ctx.episode)}`;
+    const episode =
+      d.title ||
+      d.release_title ||
+      t('downloads.vdlHelpers.cardEpisode', { defaultValue: 'Episode' });
+    return `${episode} · S${vdlPad2(ctx.season)}E${vdlPad2(ctx.episode)}`;
   }
   return base + (d.year ? `  (${d.year})` : '');
 }
@@ -449,8 +534,13 @@ export function vdlBinDisplayName(name: string): string {
 }
 
 /** Blocklist row's "what" line: release title, filename, uploader, or unknown. */
-export function vdlBlockWhat(b: VdlBlockEntry): string {
-  return b.release_title || b.filename || b.username || 'Unknown release';
+export function vdlBlockWhat(b: VdlBlockEntry, t: TFunction = i18nT): string {
+  return (
+    b.release_title ||
+    b.filename ||
+    b.username ||
+    t('downloads.vdlHelpers.unknownRelease', { defaultValue: 'Unknown release' })
+  );
 }
 
 /** Blocklist row's "S01E02"-style suffix. */

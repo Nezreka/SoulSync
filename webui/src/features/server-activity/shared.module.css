@@ -175,7 +175,7 @@
   margin-top: 7px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .meter i {
@@ -330,7 +330,7 @@
 }
 
 .segButton[data-on]:not([data-thumb]) {
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .segCount {

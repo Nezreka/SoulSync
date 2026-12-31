@@ -48,16 +48,47 @@ def test_quota_is_per_provider(db):
 
 # ── retryable queue ─────────────────────────────────────────────────────────
 
+def _age_attempt(db, video_id, hours):
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE subtitle_wanted SET last_attempt_at=datetime('now', ?) "
+                     "WHERE video_id=?", (f"-{int(hours)} hours", video_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_retryable_returns_wanted_and_failed(db):
     db.subtitle_want("download", 1, "en")
     db.subtitle_want("download", 2, "en")
     db.subtitle_mark("download", 2, "en", "failed")
+    _age_attempt(db, 2, 3)  # attempts=1 -> 2h backoff, expired
     db.subtitle_want("download", 3, "en")
     db.subtitle_mark("download", 3, "en", "have")
     kinds = {(r["video_id"], r["status"]) for r in db.subtitle_get_retryable()}
     assert (1, "wanted") in kinds
     assert (2, "failed") in kinds
     assert not any(v == 3 for v, _ in kinds)
+
+
+def test_retryable_skips_failed_rows_still_in_backoff(db):
+    db.subtitle_want("download", 1, "en")
+    db.subtitle_mark("download", 1, "en", "failed")  # attempts=1, just now
+    assert db.subtitle_get_retryable() == []
+    _age_attempt(db, 1, 1)
+    assert db.subtitle_get_retryable() == []          # 1h < 2h
+    _age_attempt(db, 1, 2)
+    assert [r["video_id"] for r in db.subtitle_get_retryable()] == [1]
+
+
+def test_retryable_old_backoff_rows_do_not_starve_new_wants(db):
+    # the worker reads a small oldest-first window; rows in backoff must not fill it
+    for i in range(5):
+        db.subtitle_want("download", i, "en")
+        db.subtitle_mark("download", i, "en", "failed")
+    db.subtitle_want("download", 99, "en")
+    rows = db.subtitle_get_retryable(limit=3)
+    assert [r["video_id"] for r in rows] == [99]
 
 
 def test_retryable_oldest_first_and_limited(db):

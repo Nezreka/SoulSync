@@ -12,6 +12,7 @@ key that lapses keeps what it already knew; the free sources cache theirs too
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import provider_cache
@@ -74,10 +75,10 @@ def _deezer_get(endpoint: str, params: Optional[Dict[str, Any]] = None) -> Optio
         return None
 
 
-def _deezer_artist_id(artist_name: str) -> Optional[str]:
+def _deezer_artist(artist_name: str) -> Dict[str, Any]:
     name = _fold(artist_name)
     if not name:
-        return None
+        return {}
 
     def fetch():
         data = _deezer_get('search/artist', {'q': artist_name, 'limit': 5})
@@ -86,11 +87,26 @@ def _deezer_artist_id(artist_name: str) -> Optional[str]:
         hits = [h for h in (data.get('data') or []) if isinstance(h, dict) and h.get('id')]
         exact = [h for h in hits if _fold(h.get('name')) == name]
         pick = (exact or hits or [None])[0]
-        return {'id': str(pick['id'])} if pick else {'id': ''}
+        # a picture only when it's really them. one with nobody on it has an empty name in its address
+        face = str(pick.get('picture_medium') or '') if exact else ''
+        return ({'id': str(pick['id']), 'picture': '' if '/artist//' in face else face} if pick
+                else {'id': '', 'picture': ''})
 
-    found, _how = provider_cache.cached('deezer', 'artist-id-by-name', {'name': artist_name},
-                                        CATALOGUE_TTL, fetch)
-    return (found or {}).get('id') or None
+    found, _how = provider_cache.cached('deezer', 'artist-by-name', {'name': artist_name}, CATALOGUE_TTL, fetch)
+    return found or {}
+
+
+def _deezer_artist_id(artist_name: str) -> Optional[str]:
+    return _deezer_artist(artist_name).get('id') or None
+
+
+def deezer_artist_picture(artist_name: str, *, remembered_only: bool = False) -> Optional[str]:
+    """an artist's picture, no key needed. ``remembered_only`` never asks:
+    None then means nobody looked yet, '' that there is none"""
+    if remembered_only:
+        had = provider_cache.lookup('deezer', 'artist-by-name', {'name': artist_name})
+        return (had.payload or {}).get('picture') if had else None
+    return _deezer_artist(artist_name).get('picture') or None
 
 
 def _deezer_top_tracks(artist_name: str, limit: int) -> Rows:
@@ -123,23 +139,39 @@ def deezer_top_songs(artist_name: str, limit: int = 20) -> Rows:
         data = _deezer_get(f'artist/{artist_id}/top', {'limit': 50})
         if not isinstance(data, dict):
             return None
-        rows = []
-        for t in data.get('data') or []:
-            if not isinstance(t, dict) or not t.get('title') or not t.get('id'):
-                continue
-            album = t.get('album') if isinstance(t.get('album'), dict) else {}
-            cover = album.get('cover_xl') or album.get('cover_big') or album.get('cover_medium')
-            rows.append({'id': str(t['id']), 'source': 'deezer', 'name': t['title'],
-                         'artists': [{'name': (t.get('artist') or {}).get('name') or ''}],
-                         'album': {'id': str(album.get('id') or ''), 'name': album.get('title') or '',
-                                   'images': [{'url': cover}] if cover else []},
-                         'duration_ms': int(t.get('duration') or 0) * 1000,
-                         'popularity': min(100, int(t.get('rank') or 0) // 10000)})
-        return rows
+        return [_song_row(t) for t in data.get('data') or []
+                if isinstance(t, dict) and t.get('title') and t.get('id')]
 
     rows, _how = provider_cache.cached('deezer', 'artist-top-songs', {'id': artist_id}, CATALOGUE_TTL, fetch)
     wanted = _fold(artist_name)
     return [r for r in rows or [] if _fold(r['artists'][0]['name']) == wanted][:limit]
+
+
+def deezer_songs_titled(words: str, limit: int = 5) -> Rows:
+    """the best known songs with these words in their title, shaped like
+    deezer_top_songs. their own words: "Reading" isn't in "Spreading\""""
+    def fetch():
+        data = _deezer_get('search/track', {'q': f'track:"{words}"', 'order': 'RANKING', 'limit': 25})
+        if not isinstance(data, dict):
+            return None
+        return [_song_row(t) for t in data.get('data') or []
+                if isinstance(t, dict) and t.get('title') and t.get('id')]
+
+    rows, _how = provider_cache.cached('deezer', 'songs-titled', {'words': words}, CATALOGUE_TTL, fetch)
+    whole = re.compile(rf'(?<!\w){re.escape(words)}(?!\w)', re.IGNORECASE)
+    hits = [r for r in rows or [] if whole.search(r['name']) and r['artists'][0]['name']]
+    return sorted(hits, key=lambda r: -r['popularity'])[:limit]
+
+
+def _song_row(t: Dict[str, Any]) -> Dict[str, Any]:
+    album = t.get('album') if isinstance(t.get('album'), dict) else {}
+    cover = album.get('cover_xl') or album.get('cover_big') or album.get('cover_medium')
+    return {'id': str(t['id']), 'source': 'deezer', 'name': t['title'],
+            'artists': [{'name': (t.get('artist') or {}).get('name') or ''}],
+            'album': {'id': str(album.get('id') or ''), 'name': album.get('title') or '',
+                      'images': [{'url': cover}] if cover else []},
+            'duration_ms': int(t.get('duration') or 0) * 1000, 'explicit': bool(t.get('explicit_lyrics')),
+            'popularity': min(100, int(t.get('rank') or 0) // 10000)}
 
 
 def _deezer_radio(artist_name: str, track_title: str, limit: int) -> Rows:

@@ -178,9 +178,14 @@ def _episode_rows(conn, where: str, args: list) -> list:
 
 def _episodes_from(rows: list, cap=None, *, checked: bool = True,
                    files: Optional[Dict[int, Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    anime = set()
+    if checked:
+        # an anime show's episodes are held to the anime rows (one query)
+        from api.video.kids import anime_refs
+        anime = anime_refs(_video_db(), cap, show_ids=sorted({r[1] for r in rows}))["ids"]
     out = []
     for r in rows:
-        if checked and not _allowed(cap, "show", r[7]):
+        if checked and not _allowed(cap, "anime" if r[1] in anime else "show", r[7]):
             continue
         f = (files or {}).get(r[0])
         season_label = "Specials" if r[2] == 0 else f"Season {r[2]}"
@@ -227,7 +232,12 @@ def _show_header(show_id: int, season: Optional[int] = None) -> Dict[str, Any]:
         conn.close()
     if not r:
         raise Refused(404, "not_found", "That show isn't in your library.")
-    if not _allowed(_cap(), "show", r[2]):
+    from api.video.kids import kind_visible, title_cap_kind
+    cap = _cap()
+    held = title_cap_kind(db, cap, "show", library_id=show_id)    # an anime show: anime's rows
+    if not kind_visible(cap, held):
+        raise Refused(403, "not_allowed", "That isn't part of your profile.")
+    if not _allowed(cap, held, r[2]):
         raise Refused(403, "restricted", "That isn't available on this profile.")
     art = (f"/api/video/poster/season/{sr[0]}?w=342" if sr
            else f"/api/video/poster/show/{show_id}?w=342")

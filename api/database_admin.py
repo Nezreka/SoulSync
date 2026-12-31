@@ -26,6 +26,15 @@ from datetime import datetime
 from flask import Blueprint, jsonify, request, send_file
 
 from core.audio_files import MUSIC_EXTENSIONS
+from core.database_i18n import (
+    companion_about,
+    companion_label,
+    db_text as _t,
+    localize_backup_error,
+    localize_backup_job,
+    localize_companion_error,
+    localize_repair_detail,
+)
 from core.database_update_worker import DatabaseUpdateWorker
 from core.permissions import requires
 from core.profile_context import admin_only, is_admin_request
@@ -478,7 +487,7 @@ def _scan_other_music_folders(db, main_folder, *, known=None, new_only=False):
                     out["unreachable"].append(folder)
                     continue
                 known = known if known is not None else _known_library_files(db)
-                fresh = sorted(p for p in folder_rescan._audio_under(folder, True, excluded)
+                fresh = sorted(p for p, _ in folder_rescan._audio_under(folder, True, excluded)
                                if _file_key(p) not in known)
                 out["added"] += len(folder_rescan._adopt(db, fresh)) if fresh else 0
             else:
@@ -1361,7 +1370,8 @@ def stop_database_update():
         else:
             return jsonify({"success": False, "error": "No update is currently running."}), 404
 
-_BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}$')
+# a plain backup, or one compressed (database.backups_compress)
+_BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}(\.gz)?$')
 
 @bp.route('/api/database/backups/keep', methods=['GET', 'POST'])
 @admin_only
@@ -1375,11 +1385,31 @@ def backups_keep_endpoint():
         try:
             keep = int((request.get_json(silent=True) or {}).get('keep'))
         except (TypeError, ValueError):
-            return jsonify({"success": False, "error": "Say how many backups to keep."}), 400
+            return jsonify({"success": False, "error": _t('backups.sayHowMany', "Say how many backups to keep.")}), 400
         if not low <= keep <= high:
-            return jsonify({"success": False, "error": f"Keep between {low} and {high}."}), 400
+            return jsonify({"success": False, "error": _t('backups.keepBetween', "Keep between {{low}} and {{high}}.", low=low, high=high)}), 400
         config_manager.set(BACKUPS_KEEP_KEY, keep)
     return jsonify({"success": True, "keep": backups_to_keep(), "min": low, "max": high})
+
+
+@bp.route('/api/database/backups/compress', methods=['GET', 'POST'])
+@admin_only
+def backups_compress_endpoint():
+    """compress the older backups: read, or set {"compress": true|false}.
+    on: every music backup but the newest is packed once it has passed its
+    check, starting now. off: new backups stay plain; packed ones stay
+    packed and can still be restored"""
+    from core.db_integrity import (BACKUPS_COMPRESS_KEY, backups_compressed,
+                                   compress_older_backups_soon)
+    from core.settings import config_manager
+    if request.method == 'POST':
+        want = (request.get_json(silent=True) or {}).get('compress')
+        if not isinstance(want, bool):
+            return jsonify({"success": False, "error": _t('backups.sayTrueFalse', "Say true or false.")}), 400
+        config_manager.set(BACKUPS_COMPRESS_KEY, want)
+        if want:
+            compress_older_backups_soon(os.environ.get('DATABASE_PATH', 'database/music_library.db'))
+    return jsonify({"success": True, "compress": backups_compressed()})
 
 
 @bp.route('/api/database/backups/folder', methods=['GET', 'POST'])
@@ -1395,7 +1425,7 @@ def backups_folder_endpoint():
         folder = str((request.get_json(silent=True) or {}).get('folder') or '').strip()
         problem = check_backup_folder(folder)
         if problem:
-            return jsonify({"success": False, "error": problem}), 400
+            return jsonify({"success": False, "error": localize_backup_error(problem)}), 400
         config_manager.set(BACKUP_FOLDER_KEY, folder)
     db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
     return jsonify({"success": True, "folder": backup_folder() or "",
@@ -1407,11 +1437,11 @@ def backups_folder_endpoint():
 def backup_database_endpoint():
     """Create a rolling backup of the database (keeps backups_to_keep())."""
     try:
-        from core.db_integrity import (DBIntegrityError, backup_lock, room_for, rotate_backups,
-                                       safe_backup)
+        from core import backup_jobs
+        from core.db_integrity import backup_lock, room_for
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         if not os.path.exists(db_path):
-            return jsonify({"success": False, "error": "Database file not found"}), 404
+            return jsonify({"success": False, "error": _t('errors.databaseFileNotFound', "Database file not found")}), 404
         from core.db_integrity import backups_to_keep
         max_backups = backups_to_keep()
         # the backup folder the admin picked, else beside the database (#2588);
@@ -1420,40 +1450,56 @@ def backup_database_endpoint():
         try:
             where = new_backup_path(db_path, "00000000_000000")
         except OSError as e:
-            return jsonify({"success": False, "error": str(e)}), 400
+            return jsonify({"success": False, "error": localize_backup_error(str(e))}), 400
         # a backup is a second copy of the database: say so before filling the drive
         short = room_for(where, os.path.getsize(db_path))
         if short:
-            return jsonify({"success": False, "error": short, "no_space": True}), 507
+            return jsonify({"success": False, "error": localize_backup_error(short), "no_space": True}), 507
+        if request.headers.get("Prefer") == "respond-async":
+            payload, status = backup_jobs.start("music", lambda progress: _backup_music_now(db_path, max_backups, progress)[0])
+            return localize_backup_job(payload), status
         if not backup_lock.acquire(blocking=False):
             return jsonify({"success": False, "busy": True,
-                            "error": "Another backup or restore is running. Try again when it finishes."}), 409
+                            "error": _t('errors.backupBusy', "Another backup or restore is running. Try again when it finishes.")}), 409
         try:
-            return _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups)
+            return _backup_music_now(db_path, max_backups)
         finally:
             backup_lock.release()
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups):
+@bp.route('/api/database/backup/status/<job_id>', methods=['GET'])
+@admin_only
+def music_backup_status(job_id):
+    from core.backup_jobs import status
+    job = status("music", job_id)
+    if job:
+        return jsonify(localize_backup_job(job))
+    return jsonify({"success": False, "error": _t('errors.backupJobUnavailable', "Backup job unavailable.")}), 404
+
+
+def _backup_music_now(db_path, max_backups, progress=None):
     """the backup itself, with the lock held"""
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    from core.db_integrity import new_backup_path
+    from core.backup_jobs import snapshot
+    from core.db_integrity import DBIntegrityError, new_backup_path, rotate_backups
     backup_path = new_backup_path(db_path, timestamp)
     # safe_backup verifies the SOURCE is healthy before copying and the
     # RESULT after — so a corrupt DB can never silently produce a backup
     # (the incident where every rolling backup copied the corruption).
     try:
-        safe_backup(db_path, backup_path)
+        snapshot(db_path, backup_path, gentle=progress is not None, progress=progress)
     except DBIntegrityError as integ:
         logger.error("Backup refused — database integrity check failed: %s", integ)
-        return jsonify({
+        return {
             "success": False,
-            "error": "Database failed its integrity check — backup refused to avoid "
-                     "saving a corrupt copy. Your existing backups are untouched. " + str(integ),
+            "error": _t('errors.integrityCheckFailedBackup',
+                        "Database failed its integrity check — backup refused to avoid "
+                        "saving a corrupt copy. Your existing backups are untouched. {{detail}}",
+                        detail=str(integ)),
             "integrity_failed": True,
-        }), 409
+        }, 409
     size_mb = round(os.path.getsize(backup_path) / (1024 * 1024), 1)
     # Write version metadata sidecar
     meta_path = backup_path + '.meta.json'
@@ -1464,12 +1510,19 @@ def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotat
         logger.debug("backup meta sidecar write: %s", e)
     # Rolling cleanup, counted in backups (not in the files beside them), and
     # never dropping the most-recent verified-healthy one.
+    if progress:
+        progress("rotate")
     rotate_backups(db_path, max_backups, verified=backup_path)
     # the player's and the audiobooks' databases ride along (core/backup_companions.py)
     from core.backup_companions import backup_companions
+    if progress:
+        progress("companions")
     also = backup_companions(timestamp, max_backups)
-    return jsonify({"success": True, "backup_path": backup_path, "size_mb": size_mb,
-                    "version": SOULSYNC_VERSION, "also": also})
+    # older backups compressed when asked, once this request lets go of the lock
+    from core.db_integrity import compress_older_backups_soon
+    compress_older_backups_soon(db_path)
+    return {"success": True, "backup_path": backup_path, "size_mb": size_mb,
+            "version": SOULSYNC_VERSION, "also": also}, 200
 
 @bp.route('/api/database/backups', methods=['GET'])
 @admin_only
@@ -1490,6 +1543,11 @@ def list_backups_endpoint():
                 'size_mb': round(stat.st_size / (1024 * 1024), 2),
                 'created': datetime.utcfromtimestamp(stat.st_mtime).isoformat()
             }
+            from core.db_integrity import is_compressed, unpacked_size
+            if is_compressed(fp):
+                # restoring it unpacks it beside the database first
+                entry['compressed'] = True
+                entry['unpacked_mb'] = round(unpacked_size(fp) / (1024 * 1024), 2)
             # Read version from sidecar metadata if available
             meta_path = fp + '.meta.json'
             if os.path.exists(meta_path):
@@ -1516,13 +1574,13 @@ def delete_backup_endpoint(filename):
     """Delete a specific database backup."""
     try:
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
-            return jsonify({"success": False, "error": "Invalid backup filename"}), 400
+            return jsonify({"success": False, "error": _t('errors.invalidBackupFilename', "Invalid backup filename")}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         # in the picked backup folder or beside the database (#2588)
         from core.db_integrity import find_backup
         backup_path = find_backup(db_path, filename)
         if not backup_path:
-            return jsonify({"success": False, "error": "Backup not found"}), 404
+            return jsonify({"success": False, "error": _t('errors.backupNotFound', "Backup not found")}), 404
         from core.db_integrity import remove_backup
         remove_backup(backup_path)      # the backup and everything beside it
         return jsonify({"success": True, "deleted": filename})
@@ -1538,9 +1596,11 @@ def _restore_schema_problem(db_path, backup_path, dbi):
     theirs, ours = dbi.schema_version(backup_path), dbi.schema_version(db_path)
     if theirs is None or ours is None or theirs <= ours:
         return None
-    return (f"That backup is from a newer SoulSync (database version {theirs}; this one runs "
-            f"{ours}). Restoring it here would leave tables this version can't read. "
-            "Update SoulSync first, then restore it. Nothing was changed.")
+    return _t('backups.newerSchema',
+              "That backup is from a newer SoulSync (database version {{theirs}}; this one runs "
+              "{{ours}}). Restoring it here would leave tables this version can't read. "
+              "Update SoulSync first, then restore it. Nothing was changed.",
+              theirs=theirs, ours=ours)
 
 
 def _prune_pre_restore_copies(db_dir):
@@ -1595,14 +1655,14 @@ def restore_backup_endpoint(filename):
     try:
         import sqlite3
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
-            return jsonify({"success": False, "error": "Invalid backup filename"}), 400
+            return jsonify({"success": False, "error": _t('errors.invalidBackupFilename', "Invalid backup filename")}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         db_dir = os.path.dirname(db_path)
         # in the picked backup folder or beside the database (#2588)
         from core.db_integrity import find_backup
         backup_path = find_backup(db_path, filename)
         if not backup_path:
-            return jsonify({"success": False, "error": "Backup not found"}), 404
+            return jsonify({"success": False, "error": _t('errors.backupNotFound', "Backup not found")}), 404
 
         # Check version compatibility
         backup_version = None
@@ -1628,9 +1688,13 @@ def restore_backup_endpoint(filename):
                     "version_mismatch": True,
                     "backup_version": backup_version,
                     "current_version": SOULSYNC_VERSION,
-                    "error": f"This backup was created on SoulSync v{backup_version}, but you're running v{SOULSYNC_VERSION}. Restoring may cause issues. Send force=true to proceed."
+                    "error": _t('backups.versionMismatch',
+                                "This backup was created on SoulSync v{{backup_version}}, but you're running v{{current_version}}. Restoring may cause issues. Send force=true to proceed.",
+                                backup_version=backup_version, current_version=SOULSYNC_VERSION)
                 }), 409
-            version_warning = f"Restored from v{backup_version} backup (current: v{SOULSYNC_VERSION})"
+            version_warning = _t('backups.versionWarning',
+                                 "Restored from v{{backup_version}} backup (current: v{{current_version}})",
+                                 backup_version=backup_version, current_version=SOULSYNC_VERSION)
 
         from core import db_integrity as dbi
 
@@ -1643,8 +1707,9 @@ def restore_backup_endpoint(filename):
             #    live database.
             if not dbi.is_healthy(readable):
                 return jsonify({"success": False, "backup_corrupt": True,
-                                "error": "That backup failed its integrity check, so it was not restored. "
-                                         "Your database is untouched."}), 409
+                                "error": _t('backups.backupCorrupt',
+                                            "That backup failed its integrity check, so it was not restored. "
+                                            "Your database is untouched.")}), 409
             # 2. a database from a NEWER SoulSync: this version doesn't know its
             #    tables, and nothing would migrate it back
             problem = _restore_schema_problem(db_path, readable, dbi)
@@ -1654,10 +1719,12 @@ def restore_backup_endpoint(filename):
             short = dbi.room_for(db_path, os.path.getsize(db_path) if os.path.exists(db_path) else 0)
             if short:
                 return jsonify({"success": False, "no_space": True,
-                                "error": short + " Nothing was changed."}), 507
+                                "error": _t('errors.noSpaceNothingChanged',
+                                            "{{reason}} Nothing was changed.",
+                                            reason=localize_backup_error(short))}), 507
             if not dbi.backup_lock.acquire(blocking=False):
                 return jsonify({"success": False, "busy": True,
-                                "error": "Another backup or restore is running. Try again when it finishes."}), 409
+                                "error": _t('errors.backupBusy', "Another backup or restore is running. Try again when it finishes.")}), 409
             try:
                 # 4. keep what is there now, as a verified copy OUTSIDE the rolling
                 #    backups: it used to be one of them, so the next backup could
@@ -1670,8 +1737,9 @@ def restore_backup_endpoint(filename):
                 except Exception as e:  # noqa: BLE001 - no way back, no restore
                     logger.error("restore stopped: the safety copy could not be made: %s", e)
                     return jsonify({"success": False,
-                                    "error": "Could not keep a copy of the current database first, so "
-                                             f"nothing was restored. ({e})"}), 500
+                                    "error": _t('errors.safetyCopyFailed',
+                                                "Could not keep a copy of the current database first, so "
+                                                "nothing was restored. ({{error}})", error=e)}), 500
                 _prune_pre_restore_copies(db_dir)
 
                 # Restore using SQLite backup API (handles concurrent access safely)
@@ -1792,17 +1860,18 @@ def repair_database():
     health = db_repair.check(db_path)
     if health["healthy"]:
         return jsonify({"success": True, "healthy": True,
-                        "message": "Your database passed its check. There is nothing to repair."})
+                        "message": _t('repair.nothingToRepair', "Your database passed its check. There is nothing to repair.")})
     if not dbi.backup_lock.acquire(blocking=False):
         return jsonify({"success": False, "busy": True,
-                        "error": "A backup or restore is running. Try again when it finishes."}), 409
+                        "error": _t('errors.backupBusyPlain', "A backup or restore is running. Try again when it finishes.")}), 409
     try:
         try:
             kept = db_repair.keep_damaged(db_path)
         except OSError as e:
             return jsonify({"success": False,
-                            "error": f"Couldn't keep a copy of the damaged files first, so nothing was "
-                                     f"changed. {e}"}), 507
+                            "error": _t('repair.keepDamagedFailed',
+                                        "Couldn't keep a copy of the damaged files first, so nothing was "
+                                        "changed. {{error}}", error=e)}), 507
         stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         repaired = os.path.join(db_dir, f"music_library.db.repaired_{stamp}")
         result = db_repair.rebuild(db_path, repaired)
@@ -1810,7 +1879,7 @@ def repair_database():
             backup = db_repair.newest_healthy_backup(db_path)
             logger.warning("database repair failed: %s", result["detail"])
             return jsonify({"success": False, "repaired": False, "kept": os.path.basename(kept),
-                            "error": result["detail"], "missing_tables": result["missing_tables"],
+                            "error": localize_repair_detail(result["detail"]), "missing_tables": result["missing_tables"],
                             "backup": backup}), 422
         # swapped in the way a restore is: every connection closed, the file
         # replaced, the old -wal and -shm (part of the damage) gone, the
@@ -1831,7 +1900,7 @@ def repair_database():
     after = db_repair.check(db_path)
     logger.info("database repaired (%s); damaged files kept in %s", result["method"], kept)
     return jsonify({"success": True, "repaired": True, "method": result["method"],
-                    "message": result["detail"], "kept": os.path.basename(kept),
+                    "message": localize_repair_detail(result["detail"]), "kept": os.path.basename(kept),
                     "healthy": after["healthy"]})
 
 
@@ -1842,7 +1911,14 @@ def list_companion_backups_endpoint():
     each with its backups, and whether the encryption key file is there."""
     try:
         from core.backup_companions import companions_overview, key_file_path
-        return jsonify({"success": True, "companions": companions_overview(),
+        companions = []
+        for companion in companions_overview():
+            companions.append({
+                **companion,
+                "label": companion_label(companion.get("name"), companion.get("label") or ""),
+                "about": companion_about(companion.get("name"), companion.get("about") or ""),
+            })
+        return jsonify({"success": True, "companions": companions,
                         "key_file": os.path.isfile(key_file_path())})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -1858,7 +1934,7 @@ def restore_companion_endpoint(name):
     try:
         result = restore_companion(name, body.get('filename'))
     except CompanionRestoreError as e:
-        return jsonify({"success": False, "error": str(e)}), e.status
+        return jsonify({"success": False, "error": localize_companion_error(str(e))}), e.status
     except Exception as e:
         logger.exception("companion restore failed")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -1888,7 +1964,7 @@ def download_encryption_key_endpoint():
     from core.backup_companions import key_file_path
     path = key_file_path()
     if not os.path.isfile(path):
-        return jsonify({"success": False, "error": "There is no key file yet."}), 404
+        return jsonify({"success": False, "error": _t('backups.noKeyFile', "There is no key file yet.")}), 404
     response = send_file(os.path.abspath(path), as_attachment=True, download_name="soulsync.encryption_key")
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -1901,13 +1977,13 @@ def download_backup_endpoint(filename):
     """Download a specific database backup file."""
     try:
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
-            return jsonify({"success": False, "error": "Invalid backup filename"}), 400
+            return jsonify({"success": False, "error": _t('errors.invalidBackupFilename', "Invalid backup filename")}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         # in the picked backup folder or beside the database (#2588)
         from core.db_integrity import find_backup
         backup_path = find_backup(db_path, filename)
         if not backup_path:
-            return jsonify({"success": False, "error": "Backup not found"}), 404
+            return jsonify({"success": False, "error": _t('errors.backupNotFound', "Backup not found")}), 404
         # Override the default static-cache max-age — this is a sensitive
         # DB backup, browsers should never cache it.
         response = send_file(backup_path, as_attachment=True, download_name=filename)
@@ -1933,11 +2009,17 @@ def database_maintenance_info():
         c.execute('PRAGMA freelist_count'); free_pages = c.fetchone()[0]
         c.execute('PRAGMA page_size'); page_size = c.fetchone()[0]
         c.execute('PRAGMA auto_vacuum'); auto_vacuum = c.fetchone()[0]
+        from core.maintenance.compact import room_needed
+        needs = room_needed(conn)
         conn.close()
 
         total_bytes = total_pages * page_size
         free_bytes = free_pages * page_size
-        auto_vacuum_labels = {0: 'None', 1: 'Full', 2: 'Incremental'}
+        auto_vacuum_labels = {
+            0: _t('maintenance.autoVacuum.none', 'None'),
+            1: _t('maintenance.autoVacuum.full', 'Full'),
+            2: _t('maintenance.autoVacuum.incremental', 'Incremental'),
+        }
 
         from core import db_housekeeping
         from database.music_database import DB_CACHE_MB, DB_JOURNAL_SIZE_LIMIT_MB, DB_MMAP_MB
@@ -1952,9 +2034,9 @@ def database_maintenance_info():
             'wal_size': wal_bytes,
             'wal_size_display': f'{wal_bytes / 1024 / 1024:.1f} MB',
             'free_disk': free_disk,
-            # VACUUM writes a whole new copy before it swaps it in
-            'vacuum_needs': total_bytes,
-            'vacuum_has_room': free_disk is None or free_disk > total_bytes * 1.1,
+            # VACUUM writes a whole new copy, twice, before the old one goes
+            'vacuum_needs': needs,
+            'vacuum_has_room': free_disk is None or free_disk > needs * 1.05,
             'tuning': {'cache_mb': DB_CACHE_MB, 'wal_limit_mb': DB_JOURNAL_SIZE_LIMIT_MB,
                        'mmap_mb': DB_MMAP_MB,
                        'checkpoint_minutes': db_housekeeping.CHECKPOINT_MINUTES},
@@ -1965,7 +2047,8 @@ def database_maintenance_info():
             'free_size_display': f'{free_bytes / 1024 / 1024:.1f} MB',
             'bloat_percent': round(free_pages / total_pages * 100, 1) if total_pages > 0 else 0,
             'auto_vacuum': auto_vacuum,
-            'auto_vacuum_label': auto_vacuum_labels.get(auto_vacuum, 'Unknown'),
+            'auto_vacuum_label': auto_vacuum_labels.get(
+                auto_vacuum, _t('maintenance.autoVacuum.unknown', 'Unknown')),
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1984,40 +2067,53 @@ def _rebuild_fts_after_vacuum(conn):
         logger.warning(f"albums_fts rebuild after VACUUM failed: {e}")
 
 
+def _no_room_to_compact(db_path):
+    """a 409 when the disk can't hold what VACUUM writes: it would fail part
+    way after a long wait. None when there's room, or nobody can say."""
+    import sqlite3
+    from core.maintenance.compact import room_needed
+    conn = sqlite3.connect(db_path, timeout=30)
+    try:
+        needs = room_needed(conn)
+    finally:
+        conn.close()
+    try:
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(db_path))).free
+    except OSError:
+        return None
+    if free >= needs * 1.05:
+        return None
+    return jsonify({
+        'success': False,
+        'error': _t('maintenance.noRoom',
+                    'not enough free disk space to compact: it needs about {{needs}} GB '
+                    'free next to the database, there is {{free}} GB',
+                    needs=f'{needs / 1024 ** 3:.1f}', free=f'{free / 1024 ** 3:.1f}'),
+    }), 409
+
+
 @bp.route('/api/database/maintenance/vacuum', methods=['POST'])
 @admin_only
 def database_vacuum():
     """Run VACUUM to compact the database. Locks DB during operation."""
     try:
         import sqlite3, time
+        from core.maintenance.compact import compact
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
 
-        # Get size before
-        size_before = os.path.getsize(db_path)
-
-        # VACUUM builds a full copy of the database before it replaces the
-        # original: without room for it, it fails part way after a long wait
         body = request.get_json(silent=True) or {}
-        try:
-            free_disk = shutil.disk_usage(os.path.dirname(os.path.abspath(db_path))).free
-        except OSError:
-            free_disk = None
-        if free_disk is not None and free_disk < size_before * 1.1 and not body.get('force'):
-            return jsonify({
-                'success': False,
-                'error': (f'not enough free disk space to compact: VACUUM needs about '
-                          f'{size_before / 1024 / 1024 / 1024:.1f} GB free next to the database, '
-                          f'there is {free_disk / 1024 / 1024 / 1024:.1f} GB'),
-            }), 409
+        refused = _no_room_to_compact(db_path)
+        if refused and not body.get('force'):
+            return refused
 
-        conn = sqlite3.connect(db_path)
         start = time.time()
-        conn.execute('VACUUM')
+        sizes = compact(db_path)
         elapsed = time.time() - start
+        conn = sqlite3.connect(db_path, timeout=30)
         _rebuild_fts_after_vacuum(conn)
         conn.close()
 
-        size_after = os.path.getsize(db_path)
+        size_before, size_after = sizes['size_before'], sizes['size_after']
         saved = size_before - size_after
 
         logger.info(f"Database VACUUM completed in {elapsed:.1f}s — saved {saved / 1024 / 1024:.1f} MB")
@@ -2049,25 +2145,28 @@ def enable_incremental_vacuum():
 
         if current == 2:
             conn.close()
-            return jsonify({'success': True, 'message': 'Incremental vacuum is already enabled', 'already_enabled': True})
+            return jsonify({'success': True, 'message': _t('maintenance.alreadyEnabled', 'Incremental vacuum is already enabled'), 'already_enabled': True})
 
-        size_before = os.path.getsize(db_path)
+        conn.close()
 
-        # Set incremental mode and VACUUM to activate it
-        c.execute('PRAGMA auto_vacuum = INCREMENTAL')
+        # the mode only takes hold with a full VACUUM, which needs the room too
+        refused = _no_room_to_compact(db_path)
+        if refused and not (request.get_json(silent=True) or {}).get('force'):
+            return refused
+        from core.maintenance.compact import compact
         start = time.time()
-        conn.execute('VACUUM')
+        sizes = compact(db_path, incremental=True)
         elapsed = time.time() - start
+        conn = sqlite3.connect(db_path, timeout=30)
         _rebuild_fts_after_vacuum(conn)
         conn.close()
 
-        size_after = os.path.getsize(db_path)
-        saved = size_before - size_after
+        saved = sizes['size_before'] - sizes['size_after']
 
         logger.info(f"Incremental auto_vacuum enabled in {elapsed:.1f}s — saved {saved / 1024 / 1024:.1f} MB")
         return jsonify({
             'success': True,
-            'message': 'Incremental vacuum enabled',
+            'message': _t('maintenance.enabled', 'Incremental vacuum enabled'),
             'elapsed_seconds': round(elapsed, 1),
             'saved_display': f'{saved / 1024 / 1024:.1f} MB',
         })

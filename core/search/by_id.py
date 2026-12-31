@@ -338,6 +338,15 @@ def _hit_result(raw: str, source: str, key: str, card: dict) -> dict:
     return result
 
 
+def _configured_clients(deps: Any) -> Callable[[str], Any]:
+    from core.search.orchestrator import resolve_client
+
+    def client_for(source: str) -> Any:
+        return resolve_client(source, deps)[0]
+
+    return client_for
+
+
 def resolve_identifier(
     raw: str,
     deps: Any,
@@ -354,12 +363,7 @@ def resolve_identifier(
     ``client_resolver`` maps a source name to a client (or None). It defaults
     to the orchestrator's ``resolve_client``; tests inject fakes.
     """
-    if client_resolver is None:
-        from core.search.orchestrator import resolve_client
-
-        def client_resolver(source: str) -> Any:  # noqa: E306
-            return resolve_client(source, deps)[0]
-
+    client_resolver = client_resolver or _configured_clients(deps)
     targets = parse_metadata_identifier(raw)
     if not targets:
         # a song.link / album.link page: the same release on the services
@@ -384,6 +388,8 @@ def resolve_identifier(
                 deps=deps,
                 client_resolver=client_resolver,
             )
+            if lr.get('from_link'):
+                return _empty_result(raw, source=parsed_any.service, message=lr['message'])
             if lr.get('available'):
                 return _project_link_result(raw, lr)
             message = lr.get('error') or _MSG_NOT_FOUND

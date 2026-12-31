@@ -9,6 +9,8 @@
  * and is always fresh.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { getServiceUrl } from './-artist-detail.enhanced-album';
 import { ARTIST_MATCH_SERVICES } from './-artist-detail.meta';
 
@@ -74,6 +76,23 @@ const STATE_LABELS: Record<MatchState, string> = {
   never: 'Not tried yet',
 };
 
+/** A match state as a word, in the interface language. */
+function stateLabel(state: MatchState): string {
+  switch (state) {
+    case 'matched':
+      return i18nT('artist.matches.stateMatched', { defaultValue: 'Matched' });
+    case 'not_found':
+      return i18nT('artist.matches.stateNotFound', { defaultValue: 'Not found' });
+    case 'error':
+      return i18nT('artist.matches.stateError', { defaultValue: 'Lookup failed' });
+    case 'pending':
+      return i18nT('artist.matches.statePending', { defaultValue: 'Queued' });
+    case 'never':
+      return i18nT('artist.matches.stateNever', { defaultValue: 'Not tried yet' });
+  }
+  return STATE_LABELS[state];
+}
+
 /**
  * The stored id wins over the status column. The id is what every lookup
  * actually uses, so a row with an id and a stale "not_found" is matched for
@@ -112,7 +131,7 @@ export function buildMatchRows(record: Record<string, unknown>): MatchRow[] {
       value,
       url,
       state,
-      stateLabel: STATE_LABELS[state],
+      stateLabel: stateLabel(state),
       attempted: attempted ? String(attempted) : null,
       canAutoLookup: state !== 'matched' && AUTO_LOOKUP_SERVICES.has(service.svc),
     };
@@ -141,16 +160,41 @@ export function relativeTime(value: string | null, now: number = Date.now()): st
   const date = parseAttempted(value);
   if (!date) return '';
   const seconds = Math.max(0, Math.round((now - date.getTime()) / 1000));
-  if (seconds < 60) return 'just now';
+  if (seconds < 60) return i18nT('artist.matches.justNow', { defaultValue: 'just now' });
   const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 60)
+    return i18nT('artist.matches.minutesAgo', {
+      count: minutes,
+      defaultValue_one: '{{count}}m ago',
+      defaultValue_other: '{{count}}m ago',
+    });
   const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours}h ago`;
+  if (hours < 48)
+    return i18nT('artist.matches.hoursAgo', {
+      count: hours,
+      defaultValue_one: '{{count}}h ago',
+      defaultValue_other: '{{count}}h ago',
+    });
   const days = Math.round(hours / 24);
-  if (days < 60) return `${days}d ago`;
+  if (days < 60)
+    return i18nT('artist.matches.daysAgo', {
+      count: days,
+      defaultValue_one: '{{count}}d ago',
+      defaultValue_other: '{{count}}d ago',
+    });
   const months = Math.round(days / 30);
-  if (months < 24) return `${months}mo ago`;
-  return `${Math.round(months / 12)}y ago`;
+  if (months < 24)
+    return i18nT('artist.matches.monthsAgo', {
+      count: months,
+      defaultValue_one: '{{count}}mo ago',
+      defaultValue_other: '{{count}}mo ago',
+    });
+  const years = Math.round(months / 12);
+  return i18nT('artist.matches.yearsAgo', {
+    count: years,
+    defaultValue_one: '{{count}}y ago',
+    defaultValue_other: '{{count}}y ago',
+  });
 }
 
 /** Only an admin on a library artist gets the button, same gate as the enhanced view. */

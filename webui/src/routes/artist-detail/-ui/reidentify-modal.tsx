@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ReidentifyResult, ReidentifySource } from '../-artist-detail.reidentify';
 
 import {
@@ -41,6 +43,7 @@ export function ReidentifyModal({
   onApplied?: (message: string) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [sources, setSources] = useState<ReidentifySource[] | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const defaultQuery = `${trackTitle || ''} ${artistName || ''}`.trim();
@@ -69,13 +72,20 @@ export function ReidentifyModal({
       if (rows.length === 0) {
         setState({
           kind: 'empty',
-          message: 'No releases found. Try refining the search or another source tab.',
+          message: t('artist.reidentifyModal.noReleases', {
+            defaultValue: 'No releases found. Try refining the search or another source tab.',
+          }),
         });
       } else {
         setState({ kind: 'results', rows: rankReidentifyResults(rows) });
       }
     } catch {
-      setState({ kind: 'empty', message: 'Search failed. Try another source.' });
+      setState({
+        kind: 'empty',
+        message: t('artist.reidentifyModal.searchFailed', {
+          defaultValue: 'Search failed. Try another source.',
+        }),
+      });
     }
   };
 
@@ -89,7 +99,12 @@ export function ReidentifyModal({
         setSource(active.source);
         void search(active.source, query);
       } else {
-        setState({ kind: 'empty', message: 'No configured metadata source to search.' });
+        setState({
+          kind: 'empty',
+          message: t('artist.reidentifyModal.noSources', {
+            defaultValue: 'No configured metadata source to search.',
+          }),
+        });
       }
     });
     return () => {
@@ -114,7 +129,11 @@ export function ReidentifyModal({
       onApplied?.(message);
       onClose();
     } catch (error) {
-      window.showToast?.((error as Error).message || 'Re-identify failed', 'error');
+      window.showToast?.(
+        (error as Error).message ||
+          t('artist.reidentifyModal.reidentifyFailed', { defaultValue: 'Re-identify failed' }),
+        'error',
+      );
       setStaging(false);
     }
   };
@@ -148,12 +167,21 @@ export function ReidentifyModal({
                 style={imageUrl ? { backgroundImage: `url('${imageUrl}')` } : undefined}
               />
               <div className="reid-hero-meta">
-                <div className="reid-hero-eyebrow">Re-identify track</div>
+                <div className="reid-hero-eyebrow">
+                  {t('artist.reidentifyModal.eyebrow', { defaultValue: 'Re-identify track' })}
+                </div>
                 <div className="reid-hero-title" id="reid-hero-title">
-                  {trackTitle || 'Track'}
+                  {trackTitle ||
+                    t('artist.reidentifyModal.trackFallback', { defaultValue: 'Track' })}
                 </div>
                 <div className="reid-hero-sub" id="reid-hero-sub">
-                  {(artistName || '') + (albumTitle ? ` · currently in “${albumTitle}”` : '')}
+                  {(artistName || '') +
+                    (albumTitle
+                      ? t('artist.reidentifyModal.currentlyIn', {
+                          defaultValue: ' · currently in “{{album}}”',
+                          album: albumTitle,
+                        })
+                      : '')}
                 </div>
               </div>
             </div>
@@ -161,7 +189,11 @@ export function ReidentifyModal({
 
           <div className="reid-tabs" id="reid-tabs">
             {sources && sources.length === 0 ? (
-              <span className="reid-tab active">No metadata sources available</span>
+              <span className="reid-tab active">
+                {t('artist.reidentifyModal.noMetadataSources', {
+                  defaultValue: 'No metadata sources available',
+                })}
+              </span>
             ) : (
               (sources ?? []).map((s) => (
                 <div
@@ -186,7 +218,9 @@ export function ReidentifyModal({
               type="text"
               id="reid-search-input"
               className="reid-search-input"
-              placeholder="Search for the track…"
+              placeholder={t('artist.reidentifyModal.searchPlaceholder', {
+                defaultValue: 'Search for the track…',
+              })}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -199,7 +233,7 @@ export function ReidentifyModal({
               type="button"
               onClick={() => void search(source, query)}
             >
-              Search
+              {t('artist.reidentifyModal.search', { defaultValue: 'Search' })}
             </button>
           </div>
 
@@ -208,15 +242,17 @@ export function ReidentifyModal({
               <div className="reid-state">
                 <div className="reid-state-icon">💿</div>
                 <p>
-                  Pick the release this track should be filed under — the same song may appear on a
-                  single, an EP, and an album.
+                  {t('artist.reidentifyModal.idleHint', {
+                    defaultValue:
+                      'Pick the release this track should be filed under — the same song may appear on a single, an EP, and an album.',
+                  })}
                 </p>
               </div>
             ) : state.kind === 'loading' ? (
               <>
                 <div className="reid-state">
                   <div className="reid-spinner" />
-                  <p>Searching…</p>
+                  <p>{t('artist.reidentifyModal.searching', { defaultValue: 'Searching…' })}</p>
                 </div>
                 <div className="reid-skel" />
                 <div className="reid-skel" />
@@ -230,6 +266,14 @@ export function ReidentifyModal({
             ) : (
               state.rows.map((r, n) => {
                 const badge = (r.album_type || 'album').toLowerCase();
+                const badgeLabel =
+                  badge === 'album'
+                    ? t('artist.reidentifyModal.typeAlbum', { defaultValue: 'album' })
+                    : badge === 'ep'
+                      ? t('artist.reidentifyModal.typeEp', { defaultValue: 'ep' })
+                      : badge === 'single'
+                        ? t('artist.reidentifyModal.typeSingle', { defaultValue: 'single' })
+                        : badge;
                 const bits = reidentifyResultBits(r);
                 return (
                   <div
@@ -251,12 +295,15 @@ export function ReidentifyModal({
                     <div className="reid-result-info">
                       <div className="reid-result-title">{r.track_title || ''}</div>
                       <div className="reid-result-release">
-                        {r.album_name || 'Unknown release'}
+                        {r.album_name ||
+                          t('artist.reidentifyModal.unknownRelease', {
+                            defaultValue: 'Unknown release',
+                          })}
                         {r.artist_name ? ` · ${r.artist_name}` : ''}
                       </div>
                     </div>
                     <div className="reid-result-meta">
-                      <span className={`reid-badge ${badge}`}>{badge}</span>
+                      <span className={`reid-badge ${badge}`}>{badgeLabel}</span>
                       {bits ? <span className="reid-result-detail">{bits}</span> : null}
                       <span className="reid-result-check" />
                     </div>
@@ -269,7 +316,10 @@ export function ReidentifyModal({
           <div className="reid-footer">
             <label
               className="reid-replace"
-              title="On: the file moves to the new release. Off: the old album keeps its copy and the new release gets another. Remembered for next time."
+              title={t('artist.reidentifyModal.replaceTitle', {
+                defaultValue:
+                  'On: the file moves to the new release. Off: the old album keeps its copy and the new release gets another. Remembered for next time.',
+              })}
             >
               <input
                 type="checkbox"
@@ -282,12 +332,17 @@ export function ReidentifyModal({
               />
               <span className="reid-replace-box" />
               <span className="reid-replace-text">
-                Move the file, don't keep a copy in the old album <em>(recommended)</em>
+                {t('artist.reidentifyModal.replaceMove', {
+                  defaultValue: "Move the file, don't keep a copy in the old album",
+                })}{' '}
+                <em>
+                  {t('artist.reidentifyModal.recommended', { defaultValue: '(recommended)' })}
+                </em>
               </span>
             </label>
             <div className="reid-footer-actions">
               <button className="btn btn--secondary" type="button" onClick={onClose}>
-                Cancel
+                {t('artist.reidentifyModal.cancel', { defaultValue: 'Cancel' })}
               </button>
               <button
                 className="btn btn--primary"
@@ -296,7 +351,9 @@ export function ReidentifyModal({
                 disabled={!selected || staging}
                 onClick={() => void confirm()}
               >
-                {staging ? 'Staging…' : 'Re-identify'}
+                {staging
+                  ? t('artist.reidentifyModal.staging', { defaultValue: 'Staging…' })
+                  : t('artist.reidentifyModal.reidentify', { defaultValue: 'Re-identify' })}
               </button>
             </div>
           </div>

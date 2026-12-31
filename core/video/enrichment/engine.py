@@ -329,13 +329,16 @@ class VideoEnrichmentEngine:
             self.db.refresh_volatile("show", show_id, result.get("metadata"))
         nums = []
         try:
-            nums = [s["season_number"] for s in (result.get("metadata") or {}).get("seasons") or []]
+            all_seasons = (result.get("metadata") or {}).get("seasons") or []
+            nums = [s["season_number"] for s in all_seasons]
             if recent_seasons_only:
                 nums = _latest_seasons(nums)    # current season(s) + specials gain new episodes
             # mark_synced only when we pulled the FULL season list — a scoped refresh must
             # not claim the show is fully synced (the background pass finishes the rest).
             w._cascade_episodes(show_id, result["id"], nums,
-                                mark_synced=not recent_seasons_only)
+                                mark_synced=not recent_seasons_only,
+                                tmdb_seasons=[s["season_number"] for s in all_seasons
+                                              if s.get("episode_count") != 0])
         except Exception:
             logger.exception("refresh_show_art: episode cascade failed for show %s", show_id)
         # TVDB episode GAP-FILL — TMDB is often slow on just-aired / reality-TV episode
@@ -359,6 +362,12 @@ class VideoEnrichmentEngine:
                 continue
             if eps:
                 try:
+                    # TVDB may cut the show at other places: its S2E1 is then
+                    # not the S2E1 here (#3036)
+                    from core.video.numbering import gap_fill
+                    eps = gap_fill(sn, eps, self.db.episode_days(show_id))
+                    if not eps:
+                        continue
                     self.db.backfill_episodes(show_id, sn, eps)
                 except Exception:   # noqa: BLE001
                     logger.debug("tvdb episode backfill failed (show %s S%s)", show_id, sn, exc_info=True)
@@ -573,21 +582,22 @@ class VideoEnrichmentEngine:
         # (deleting a title puts it there): it says so instead of vanishing (#2645)
         return self._stamp_owned(results, drop_ignored=False)
 
-    def trending(self, window="week", kind=None) -> list:
+    def trending(self, window="week", kind=None, page=1) -> list:
         """Trending titles, annotated owned/not. ``window='day'`` is the real-time
         daily chart (the iconic 'Top 10 today' rows); 'week' is the steadier hero/idle
         feed. ``kind`` None = mixed; 'movie'/'show' = the dedicated single-type charts
-        (split 'Top 10 Movies / TV Shows Today'). Order is preserved for rank numbers."""
+        (split 'Top 10 Movies / TV Shows Today'). Order is preserved for rank numbers.
+        20 to a page; a collection of the top 100 asks for five."""
         w = self.workers.get("tmdb")
         if not w or not w.enabled:
             return []
         window = "day" if window == "day" else "week"
         kind = kind if kind in ("movie", "show") else None
-        ck = ("trending", window, kind)
+        ck = ("trending", window, kind, page)
         cached = self._cache_get(ck)
         if cached is None:
             try:
-                cached = w.client.trending(window=window, kind=kind) or []
+                cached = w.client.trending(window=window, kind=kind, page=page) or []
                 self._cache_put(ck, cached, ttl=3600)
             except Exception:
                 logger.exception("video trending failed")
@@ -625,6 +635,7 @@ class VideoEnrichmentEngine:
                     r["library_id"] = maps.get(r["kind"], {}).get(int(r["tmdb_id"]))
                 except (TypeError, ValueError):
                     r["library_id"] = None
+        self._stamp_anime(items)
         # Drop titles the user marked 'Not interested' — one tiny indexed query, always
         # fresh, so every discover surface (rails, recs, collection gaps) hides them uniformly.
         try:
@@ -639,6 +650,101 @@ class VideoEnrichmentEngine:
                 if f"{r.get('kind')}:{r.get('tmdb_id')}" in ignored:
                     r["not_interested"] = True
         return items
+
+    def _stamp_anime(self, items):
+        """While an anime library is usable, mark each show row ``anime``: an
+        owned show by its library row (the Library page's rule), one in no
+        library here by its rows elsewhere or its stored type, and one
+        SoulSync knows nothing about by TMDB's own row (Animation + Japanese).
+        With no anime library the key is left off. Never raises."""
+        shows = [r for r in items or [] if r.get("kind") == "show" and r.get("tmdb_id")]
+        if not shows:
+            return
+        try:
+            on = self.db.anime_side_on()
+            if on:
+                owned = [r["library_id"] for r in shows if r.get("library_id") is not None]
+                loose = [r["tmdb_id"] for r in shows if r.get("library_id") is None]
+                refs = self.db.anime_side_refs(show_ids=owned, tmdb_ids=loose)
+                known = self.db.show_types_known(loose)
+        except Exception:   # noqa: BLE001 - a label, never a failure
+            logger.debug("anime stamp failed", exc_info=True)
+            on = False
+        for r in shows:
+            if not on:
+                r.pop("anime", None)
+                continue
+            try:
+                if r.get("library_id") is not None:
+                    r["anime"] = int(r["library_id"]) in refs["ids"]
+                else:
+                    t = int(r["tmdb_id"])
+                    r["anime"] = t in refs["tmdb_ids"] or (t not in known and bool(r.get("tmdb_anime")))
+            except (TypeError, ValueError):
+                r["anime"] = False
+
+    ANIME_TRENDING_PAGES = 5   # TMDB's trending TV today, 20 a page
+
+    def anime_trending_today(self) -> list:
+        """Discover's Top 10 today Anime row: the anime among TMDB's trending TV
+        today (its first pages, in trending order), filled from popular anime
+        when fewer than ten are trending. Empty while no anime library is
+        usable, so the row isn't drawn."""
+        try:
+            if not self.db.anime_side_on():
+                return []
+        except Exception:   # noqa: BLE001
+            return []
+        w = self.workers.get("tmdb")
+        if not w or not w.enabled:
+            return []
+        out, seen = [], set()
+        for p in range(1, self.ANIME_TRENDING_PAGES + 1):
+            ck = ("trending", "day", "show", p)   # trending()'s own key
+            rows = self._cache_get(ck)
+            if rows is None:
+                try:
+                    rows = w.client.trending(window="day", kind="show", page=p) or []
+                    self._cache_put(ck, rows, ttl=3600)
+                except Exception:
+                    logger.exception("video trending anime failed")
+                    break
+            for r in self._stamp_owned(rows):
+                if r.get("anime") and r.get("tmdb_id") not in seen:
+                    seen.add(r.get("tmdb_id"))
+                    out.append(r)
+            if len(out) >= 10:
+                break
+        if len(out) < 10:
+            for r in self._anime_popular():
+                if r.get("tmdb_id") not in seen:
+                    seen.add(r.get("tmdb_id"))
+                    out.append(r)
+                if len(out) >= 10:
+                    break
+        return out
+
+    def _anime_popular(self) -> list:
+        """Popular anime, the trending row's fill: TMDB's shows with its 'anime'
+        keyword together with its Animation shows in Japanese, by popularity,
+        kept to the ones the anime rule says are anime."""
+        rows = list(self.discover_filter("show", genre="16", language="ja", sort_by="popularity.desc", page=1))
+        kw = self.keyword_id("anime")
+        if kw:
+            tagged = list(self.discover_filter("show", keywords=str(kw), sort_by="popularity.desc", page=1))
+            # these rows ARE tagged anime by TMDB (a list row carries no keywords,
+            # so the stamp couldn't see it): TMDB's word is the keyword here
+            for r in tagged:
+                r["tmdb_anime"] = True
+            self._stamp_anime(tagged)
+            rows += tagged
+        seen, out = set(), []
+        for r in sorted(rows, key=lambda r: -(r.get("popularity") or 0)):
+            if r.get("tmdb_id") in seen or not r.get("anime"):
+                continue
+            seen.add(r.get("tmdb_id"))
+            out.append(r)
+        return out
 
     def discover_curated(self, key, page=1) -> list:
         """A canned TMDB list (popular / top-rated / now-playing / upcoming /

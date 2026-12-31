@@ -7,13 +7,14 @@ import { ReviewError } from './errors';
 import { extend } from './place';
 import { Review } from './review';
 
-const yaml: Record<string, string> = {
+const YAML: Record<string, string> = {
   'config.yml':
     'libraries: {Movies: {collection_files: [{file: films}, {default: genre}, {url: "https://example.com/more.yml"}, {url: "https://example.com/x?key=1"}], operations: {a: 1}}}',
   'films.yml':
     'external_templates: [{file: base.yml}]\ncollections: {Action: {tmdb_list: 1}, Rules: {plex_all: true}}',
   'base.yml': 'templates: {T: {}}',
 };
+let yaml = YAML;
 // the worker's own work, without a worker: jsdom has none
 class FakeWorker {
   onmessage?: (e: unknown) => void;
@@ -30,9 +31,19 @@ class FakeWorker {
   }
 }
 const fetcher = vi.fn();
+/** what was moved before is asked of SoulSync itself, whenever it's shown */
+const own = vi.fn();
+const nothing = { running: false, phase: 'idle', items: [], results: [], next: 0 };
 beforeEach(() => {
+  yaml = { ...YAML };
   fetcher.mockReset();
-  vi.stubGlobal('fetch', fetcher);
+  own.mockReset();
+  own.mockReturnValue(nothing);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url.startsWith('/api/video/collections/convert')
+      ? Promise.resolve({ ok: true, json: async () => ({ ok: true, ...own(url, init) }) })
+      : fetcher(url, init),
+  );
   vi.stubGlobal('Worker', FakeWorker);
 });
 afterEach(() => {
@@ -98,6 +109,79 @@ it('reads a folder on the server, and passes its answer on when it cannot', asyn
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ path: '/kometa' });
 });
 
+it('moves what is in Plex, once each match is confirmed, and says what to do in Kometa', async () => {
+  yaml['films.yml'] =
+    'templates: {P: {tmdb_list: 1}}\ncollections: {Action: {template: {name: P}}, War: {imdb_list: ls12}, Gone: {tmdb_list: 2}}';
+  let moved = false;
+  const c = (name: string, server_id: string, more = {}) => ({
+    ...{ section: 'Movies', name, server_id, count: 3, media_type: 'movie', ...more },
+  });
+  fetcher.mockImplementation(async () => ({
+    ok: true,
+    json: () => ({
+      ok: true,
+      server: 'plex',
+      collections: [
+        c('Action', '1', { follows: moved }),
+        c('War', '2', { follows: moved }),
+        c('Horror', '3', { smart: true, kometa: true }),
+      ],
+    }),
+  }));
+  render(<Review close={() => {}} />);
+  give('config.yml', 'films.yml');
+  // straight to the fourth step: it says what comes first
+  fireEvent.click(await screen.findByRole('button', { name: /^4 Choose and move/ }));
+  expect(screen.getByText('Can change Plex')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Match with Plex' }));
+  expect(screen.getByText('Only reads')).toBeTruthy();
+  const next = () => screen.getByRole<HTMLButtonElement>('button', { name: /^Next: / });
+  expect(next().disabled).toBe(true);
+  fireEvent.click(await screen.findByRole('button', { name: 'Compare with Plex' }));
+  // one title came from a template: not without a yes
+  const yes = await screen.findByRole('button', { name: 'Yes, that’s it' });
+  fireEvent.click(next());
+  expect(await screen.findByRole('button', { name: 'Check 1 collection' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+  expect(yes.isConnected).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Yes, that’s it' }));
+  expect(screen.getByRole('button', { name: '3 Match with Plex, done' })).toBeTruthy();
+  fireEvent.click(next());
+
+  const run = (what: string, results: object[]) => (url: string) =>
+    url.includes('status')
+      ? { ...nothing, phase: 'done', what, done: 2, total: 2, results, next: results.length }
+      : { ...nothing, total: 2 };
+  const same = { ok: true, section: 'Movies', kind: 'list', held: 3, add: 1, extra: 0 };
+  own.mockImplementation(
+    run('plan', [
+      { ...same, server_id: '1', name: 'Action', definition: { source: 'tmdb_list', list_id: 1 } },
+      { ...same, server_id: '2', name: 'War', definition: { source: 'imdb_list', url: 'x' } },
+    ]),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Check 2 collections' }));
+  const go = await screen.findByRole('button', { name: 'Move 2 collections to SoulSync' });
+  own.mockImplementation(
+    run('convert', [
+      { ok: true, server_id: '1', name: 'Action', conversion_id: 1, added: 1 },
+      { ok: true, server_id: '2', name: 'War', conversion_id: 2, added: 1 },
+    ]),
+  );
+  moved = true;
+  fireEvent.click(go);
+  expect(await screen.findByText('2 collections moved to SoulSync')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Next: what’s left' }));
+  expect(await screen.findByText('Everything that can move is with SoulSync')).toBeTruthy();
+  expect(screen.getByText('2 collections with SoulSync')).toBeTruthy();
+  expect(screen.getByText('1 collection Plex fills by itself')).toBeTruthy();
+  const line = screen.getByText(/Delete from/);
+  expect(line.textContent).toBe('Delete from films.yml: Action, War');
+  const sent = own.mock.calls.find(([url, init]) => url.endsWith('/convert') && init)!;
+  expect(JSON.parse(sent[1].body).items[1]).toMatchObject({ server_id: '2', full: false });
+  // Plex is read again: what's shown there has changed
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+});
+
 it('only contacts Plex on request and preserves the report after a failed refresh', async () => {
   fetcher
     .mockResolvedValueOnce({
@@ -111,12 +195,13 @@ it('only contacts Plex on request and preserves the report after a failed refres
     .mockRejectedValueOnce(new Error());
   render(<Review close={() => {}} />);
   give('config.yml', 'films.yml');
-  fireEvent.click(await screen.findByText('Continue review'));
+  fireEvent.click(await screen.findByText('Next: what’s in it'));
   expect(await screen.findByText('Action')).toBeTruthy();
   // one list SoulSync can hold, one rule only Kometa can run
   const moves = screen.getByRole('group', { name: 'What SoulSync could take over' });
   expect(within(moves).getByRole('button', { name: /^1\s*Ready/ })).toBeTruthy();
   expect(within(moves).getByRole('button', { name: /^1\s*Kometa only/ })).toBeTruthy();
+  fireEvent.click(screen.getByText('Next: match with Plex'));
   expect(fetcher).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('Compare with Plex'));
   const select = await screen.findByLabelText('Plex section for Movies');
@@ -124,9 +209,10 @@ it('only contacts Plex on request and preserves the report after a failed refres
   expect(Object.keys(fetcher.mock.calls[0][1])).toEqual(['signal']);
   fireEvent.change(select, { target: { value: 'Films' } });
   expect(screen.getByText(/Exact match.*#42/)).toBeTruthy();
-  fireEvent.click(screen.getByText('Refresh Plex comparison'));
+  fireEvent.click(screen.getByText('Read Plex again'));
   expect(await screen.findByText(/Could not read Plex/)).toBeTruthy();
   await waitFor(() => expect(screen.queryByText(/Exact match.*#42/)).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(screen.getByText('Action')).toBeTruthy();
 });
 
@@ -144,7 +230,7 @@ it('says what was compared, and lets a possible match be confirmed or chosen (#2
   });
   render(<Review close={() => {}} />);
   give('config.yml', 'films.yml');
-  fireEvent.click(await screen.findByText('Continue review'));
+  fireEvent.click(await screen.findByRole('button', { name: /^3 Match with Plex/ }));
   fireEvent.click(await screen.findByText('Compare with Plex'));
   const found = within(await screen.findByRole('group', { name: 'Compared with Plex' }));
   const totals = () => found.getAllByRole('button').map((b) => b.textContent);

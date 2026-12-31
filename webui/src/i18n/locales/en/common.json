@@ -9,11 +9,21 @@
       "retry": "Retry",
       "save": "Save",
       "search": "Search",
+      "undo": "Undo",
       "upload": "Upload"
     },
     "app": {
       "name": "SoulSync",
       "tagline": "Music Sync & Manager"
+    },
+    "audiobookRoute": {
+      "fileTitle": "File downloads by this artist in your audiobook library instead of the music library.",
+      "filedTitle": "Downloads by this artist are filed in your audiobook library. Click to file them as music again.",
+      "label": "Audiobook",
+      "saving": "Saving...",
+      "setFolderFirst": "Set the audiobook folder first (Settings > Library > Folders).",
+      "title": "Downloads by this artist are filed in your audiobook library",
+      "treat": "Treat as audiobook"
     },
     "automations": {
       "unknown": "Unknown"
@@ -42,12 +52,23 @@
       "uploadHint": "The file replaces this language's pack. A language the list does not have is added by the upload.",
       "uploaded": "Translation loaded"
     },
+    "playback": {
+      "cleanProfile": "Only songs in your library and clean clips play on this profile",
+      "failed": "Failed to play track",
+      "notFound": "Track not found in library or any source",
+      "searchingFor": "Searching for {{title}}...",
+      "streamUnavailable": "Streaming not available"
+    },
     "player": {
       "audioPlayer": "Audio player",
       "close": "Close player",
       "forward": "Forward 30 seconds",
+      "next": "Next",
+      "nowPlaying": "Now playing",
+      "openPlayer": "Back to the player",
       "pause": "Pause",
       "play": "Play",
+      "previous": "Previous",
       "rewind": "Rewind 15 seconds",
       "seek": "Seek",
       "speed": "Change playback speed",
@@ -215,12 +236,49 @@
       "willDownloadFirst_other": "{{count}} songs will download first",
       "yourPlaylists": "Your playlists"
     },
+    "releaseStatuses": {
+      "bootleg": {
+        "hint": "Unofficial releases",
+        "label": "Bootleg"
+      },
+      "cancelled": {
+        "hint": "Announced but never released",
+        "label": "Cancelled"
+      },
+      "every": "every status",
+      "expunged": {
+        "hint": "Withdrawn and disowned by the artist",
+        "label": "Expunged"
+      },
+      "official": {
+        "hint": "Released by the artist or their label",
+        "label": "Official"
+      },
+      "promotion": {
+        "hint": "Promos and giveaways",
+        "label": "Promotion"
+      },
+      "pseudoRelease": {
+        "hint": "Translated or transliterated track listings",
+        "label": "Pseudo-Release"
+      },
+      "withdrawn": {
+        "hint": "Released, then pulled",
+        "label": "Withdrawn"
+      }
+    },
     "sourceProblem": {
       "againDetail": "Your songs stay. SoulSync looks for it again now and then.",
       "cookiesAgain": "Add your YouTube cookies again",
       "deleted": "Deleted on {{name}}",
       "deletedOrPrivate": "Deleted or private on {{name}}",
       "itsService": "its service",
+      "linkEnded": "This link has ended",
+      "linkEndedDetail": "Its owner ended it, or deleted the playlist. Your songs stay. Ask for a new link to keep it up to date.",
+      "linkTaken": "Another server follows this link now",
+      "linkTakenDetail": "Only one server can follow it once it's claimed. Its owner can clear that, or give you a new link. Your songs stay.",
+      "pluginOff": "The plugin that reads it is off",
+      "pluginOffDetail": "Switch it on again, or add it again, and it's kept up to date. Your songs stay.",
       "private": "Private on {{name}} now",
       "privateDetail": "Make it public there to keep it up to date. Your songs stay.",
       "refresh": "Refresh",
@@ -237,6 +295,30 @@
       "saving": "Saving…",
       "unknownArtist": "Unknown artist",
       "untitled": "Untitled"
+    },
+    "undo": {
+      "couldNotRemove": "Could not remove: {{error}}"
+    },
+    "backupJob": {
+      "stage": {
+        "check": "Checking the database",
+        "copy": "Copying the database",
+        "verify": "Checking the copy",
+        "transfer": "Moving the copy to the backup folder",
+        "confirm": "Checking the transferred copy",
+        "rotate": "Applying retention settings",
+        "companions": "Backing up companion databases"
+      },
+      "starting": "Starting backup",
+      "percentSuffix": " ({{percent}}%)",
+      "statusUnavailable": "Backup status unavailable",
+      "unconfirmed": "Could not confirm completion. Check the backup list before retrying."
+    },
+    "onDemand": {
+      "failed": "That didn't load. Check the connection to your server and try again."
+    },
+    "matchSearch": {
+      "openSettings": "Open its settings"
     }
   }
 }

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { BatchTagPreview, BatchTagTrack } from '../-artist-detail.tags-rg';
 
 import {
@@ -29,6 +31,7 @@ export function BatchTagPreviewModal({
   albumTitle: string | null;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [preview, setPreview] = useState<BatchTagPreview | null>(null);
   const [embedCover, setEmbedCover] = useState(true);
   const [syncToServer, setSyncToServer] = useState(false);
@@ -72,15 +75,22 @@ export function BatchTagPreviewModal({
       <div className="enhanced-bulk-modal batch-tag-preview-modal tagw-modal">
         <div className="enhanced-bulk-modal-header tagw-header">
           <div className="tagw-title-wrap">
-            <div className="tagw-kicker">Write tags to files</div>
+            <div className="tagw-kicker">
+              {t('artist.batchTagPreview.kicker', { defaultValue: 'Write tags to files' })}
+            </div>
             <h3 id="batch-tag-preview-title">
-              {albumTitle ?? `${trackIds.length} track${trackIds.length !== 1 ? 's' : ''}`}
+              {albumTitle ??
+                t('artist.batchTagPreview.trackCount', {
+                  count: trackIds.length,
+                  defaultValue_one: '{{count}} track',
+                  defaultValue_other: '{{count}} tracks',
+                })}
             </h3>
           </div>
           <button
             className="enhanced-bulk-modal-close"
             type="button"
-            title="Close"
+            title={t('artist.batchTagPreview.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             ×
@@ -91,16 +101,36 @@ export function BatchTagPreviewModal({
           {preview && !preview.error ? (
             <div className="batch-tag-summary tagw-summary">
               {withChanges.length > 0 ? (
-                <span className="batch-tag-stat changed">{withChanges.length} with changes</span>
+                <span className="batch-tag-stat changed">
+                  {t('artist.batchTagPreview.withChanges', {
+                    count: withChanges.length,
+                    defaultValue_one: '{{count}} with changes',
+                    defaultValue_other: '{{count}} with changes',
+                  })}
+                </span>
               ) : null}
               {unchanged.length > 0 ? (
-                <span className="batch-tag-stat unchanged">{unchanged.length} unchanged</span>
+                <span className="batch-tag-stat unchanged">
+                  {t('artist.batchTagPreview.unchangedCount', {
+                    count: unchanged.length,
+                    defaultValue_one: '{{count}} unchanged',
+                    defaultValue_other: '{{count}} unchanged',
+                  })}
+                </span>
               ) : null}
               {errored.length > 0 ? (
-                <span className="batch-tag-stat errored">{errored.length} unavailable</span>
+                <span className="batch-tag-stat errored">
+                  {t('artist.batchTagPreview.unavailableCount', {
+                    count: errored.length,
+                    defaultValue_one: '{{count}} unavailable',
+                    defaultValue_other: '{{count}} unavailable',
+                  })}
+                </span>
               ) : null}
               <span className="tagw-hint">
-                only changed fields are written · file value → new value
+                {t('artist.batchTagPreview.hint', {
+                  defaultValue: 'only changed fields are written · file value → new value',
+                })}
               </span>
             </div>
           ) : null}
@@ -110,7 +140,9 @@ export function BatchTagPreviewModal({
             the viewport with the buttons underneath it (#1254) */}
         <div id="batch-tag-preview-body" className="batch-tag-preview-body">
           {!preview ? (
-            <div className="tag-preview-loading">Loading tag previews...</div>
+            <div className="tag-preview-loading">
+              {t('artist.batchTagPreview.loading', { defaultValue: 'Loading tag previews...' })}
+            </div>
           ) : preview.error ? (
             <div className="tag-preview-error">{preview.error}</div>
           ) : (
@@ -130,7 +162,9 @@ export function BatchTagPreviewModal({
               {unchanged.length > 0 ? <UnchangedGroup tracks={unchanged} /> : null}
               {withChanges.length === 0 && errored.length === 0 ? (
                 <div className="tag-preview-no-changes">
-                  All file tags already match DB metadata
+                  {t('artist.batchTagPreview.noChanges', {
+                    defaultValue: 'All file tags already match DB metadata',
+                  })}
                 </div>
               ) : null}
             </>
@@ -146,7 +180,7 @@ export function BatchTagPreviewModal({
                 checked={embedCover}
                 onChange={(e) => setEmbedCover(e.target.checked)}
               />
-              Embed cover art
+              {t('artist.batchTagPreview.embedCover', { defaultValue: 'Embed cover art' })}
             </label>
             {preview && offersServerSync(preview.serverType) ? (
               <label className="tag-preview-option" id="batch-tag-preview-sync-label">
@@ -162,7 +196,7 @@ export function BatchTagPreviewModal({
           </div>
           <div className="tagw-actions">
             <button className="btn btn--sm btn--secondary" type="button" onClick={onClose}>
-              Cancel
+              {t('artist.batchTagPreview.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className="btn btn--sm btn--primary"
@@ -172,8 +206,12 @@ export function BatchTagPreviewModal({
               onClick={write}
             >
               {withChanges.length > 0
-                ? `Write ${withChanges.length} track${withChanges.length !== 1 ? 's' : ''}`
-                : 'Nothing to write'}
+                ? t('artist.batchTagPreview.writeTracks', {
+                    count: withChanges.length,
+                    defaultValue_one: 'Write {{count}} track',
+                    defaultValue_other: 'Write {{count}} tracks',
+                  })
+                : t('artist.batchTagPreview.nothingToWrite', { defaultValue: 'Nothing to write' })}
             </button>
           </div>
         </div>
@@ -184,6 +222,7 @@ export function BatchTagPreviewModal({
 
 /** A changed track: expanded by default, only its CHANGED fields shown (5574). */
 function BatchTrackDiff({ track }: { track: BatchTagTrack }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(true);
   return (
     <div className={`batch-tag-track${expanded ? ' expanded' : ''}`}>
@@ -191,7 +230,11 @@ function BatchTrackDiff({ track }: { track: BatchTagTrack }) {
         <span className="batch-tag-track-number">{track.track_number || '—'}</span>
         <span className="batch-tag-track-title">{track.title}</span>
         <span className="batch-tag-track-status changed">
-          {track.changed_count} field{track.changed_count !== 1 ? 's' : ''} changed
+          {t('artist.batchTagPreview.fieldsChanged', {
+            count: track.changed_count,
+            defaultValue_one: '{{count}} field changed',
+            defaultValue_other: '{{count}} fields changed',
+          })}
         </span>
         <span className="batch-tag-chevron">▾</span>
       </div>
@@ -205,12 +248,17 @@ function BatchTrackDiff({ track }: { track: BatchTagTrack }) {
 }
 
 function UnchangedGroup({ tracks }: { tracks: BatchTagTrack[] }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   return (
     <div className={`batch-tag-unchanged-group${expanded ? ' expanded' : ''}`}>
       <div className="batch-tag-unchanged-header" onClick={() => setExpanded((open) => !open)}>
         <span>
-          {tracks.length} track{tracks.length !== 1 ? 's' : ''} already up to date
+          {t('artist.batchTagPreview.unchangedGroup', {
+            count: tracks.length,
+            defaultValue_one: '{{count}} track already up to date',
+            defaultValue_other: '{{count}} tracks already up to date',
+          })}
         </span>
         <span className="batch-tag-chevron">▾</span>
       </div>
@@ -220,7 +268,9 @@ function UnchangedGroup({ tracks }: { tracks: BatchTagTrack[] }) {
             <div className="batch-tag-track-row unchanged" key={index}>
               <span className="batch-tag-track-number">{track.track_number || '—'}</span>
               <span className="batch-tag-track-title">{track.title}</span>
-              <span className="batch-tag-track-status ok">✓ Tags match</span>
+              <span className="batch-tag-track-status ok">
+                {t('artist.batchTagPreview.tagsMatch', { defaultValue: '✓ Tags match' })}
+              </span>
             </div>
           ))}
         </div>

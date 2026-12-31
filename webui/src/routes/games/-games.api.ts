@@ -1506,6 +1506,7 @@ export interface GameHostStats {
   emu_fps: number | null;
   sent_fps: number | null;
   target_fps: number | null;
+  audio_work_ms?: number | null;
   frame_ms: number | null;
   readback_ms: number | null;
   scale_ms?: number | null;

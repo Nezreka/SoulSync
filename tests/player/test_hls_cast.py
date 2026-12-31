@@ -7,6 +7,8 @@ test_hls_real_ffmpeg.py."""
 from __future__ import annotations
 
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -95,11 +97,24 @@ def test_copy_ok_takes_a_steady_keyframe_rhythm(monkeypatch):
     assert H.copy_ok("ffprobe", "x", 0) == (0.0, 0.0)
 
 
-def _sess(tmp_path, start=0, copy=False, first=0.0, proc=None):
-    out = tmp_path / f"s{start}{copy}"
+def test_a_start_reads_the_film_once_and_no_further_than_it_looks(monkeypatch):
+    reads = []
+
+    def fake_run(cmd, **kw):
+        lo, hi = (float(x) for x in cmd[cmd.index("-read_intervals") + 1].split("%"))
+        reads.append((lo, hi))
+        return type("R", (), {"stdout": "".join(f"{k * 2:.3f},K__\n" for k in range(400) if lo <= k * 2 <= hi)})()
+
+    monkeypatch.setattr(H.subprocess, "run", fake_run)
+    assert H.copy_ok("ffprobe", "/m/show.mkv", 30) == (180.3, 180.0)
+    assert reads == [(179.0, 246.0)]
+
+
+def _sess(tmp_path, start=0, copy=False, first=0.0, proc=None, t0=0.0):
+    out = tmp_path / f"s{start}{copy}{t0}"
     out.mkdir(exist_ok=True)
     return H._HlsSession(key="k", start_seg=start, out_dir=str(out), proc=proc or Proc(None),
-                         err_path=out / "ffmpeg.log", copy=copy, first=first)
+                         err_path=out / "ffmpeg.log", copy=copy, first=first, t0=t0)
 
 
 class Proc:
@@ -126,18 +141,21 @@ def test_a_segment_is_ready_once_ffmpeg_moved_on(tmp_path):
     assert s.seg_path(10).name == "seg_0.ts" and not s.ready(10)
     (d / "seg_1.ts").write_bytes(b"b")
     assert s.ready(10) and not s.ready(11)
-    (d / "list.csv").write_text("seg_0.ts,0.000000,5.100000\nseg_1.ts,5.100000,11.100000\n")
-    assert s.listed() == {10: 0.0, 11: 5.1}
+    # what ffmpeg writes: its first piece "starts at 0", the others where they are in the film
+    (d / "list.csv").write_text("seg_0.ts,0.000000,66.300000\nseg_1.ts,66.300000,72.300000\n")
+    assert s.listed() == {10: 0.0, 11: 66.3}
     assert s.ready(11)
-    # 61.2 + 5.1 = 66.3: inside segment 11's 66..72
+    # 66.3 is inside segment 11's 66..72
     assert s.in_step(10) and s.in_step(11)
-    (d / "list.csv").write_text("seg_0.ts,0.000000,5.100000\nseg_1.ts,5.100000,15.100000\n"
-                                "seg_2.ts,15.100000,20.0\n")
-    # segment 12 starts at 76.3: past 72..78? no, inside; 76.3 < 78
+    (d / "list.csv").write_text("seg_0.ts,0.0,66.3\nseg_1.ts,66.3,76.3\nseg_2.ts,76.3,81.0\n")
     assert s.in_step(12)
-    (d / "list.csv").write_text("seg_0.ts,0.0,5.1\nseg_1.ts,5.1,15.1\nseg_2.ts,17.9,25.0\n")
-    # 61.2 + 17.9 = 79.1: segment 12 should start before 78
+    (d / "list.csv").write_text("seg_0.ts,0.0,66.3\nseg_1.ts,66.3,79.1\nseg_2.ts,79.1,86.0\n")
+    # segment 12 should start before 78
     assert not s.in_step(12)
+    # a file whose own clock starts at 1.4: ffmpeg counts from its start
+    late = _sess(tmp_path, start=10, copy=True, first=62.6, t0=1.4)
+    Path(late.out_dir, "list.csv").write_text("seg_0.ts,0.0,66.3\nseg_1.ts,71.9,78.0\n")
+    assert late.in_step(10) and late.in_step(11)
     # a converted session is cut on forced keyframes: never off step
     assert _sess(tmp_path, start=3).in_step(5)
 
@@ -151,6 +169,8 @@ def fake_ffmpeg(monkeypatch, tmp_path):
     monkeypatch.setattr(H, "_cpu_decode", set())
     monkeypatch.setattr(H, "_ensure_reaper_locked", lambda: None)
     monkeypatch.setattr(H, "WAIT_SEGMENT_TIMEOUT_SEC", 2.0)
+    # asking it for its version would be one of the runs below
+    monkeypatch.setattr(H, "_build_ids", {"ffmpeg": "ffmpeg version 8.0.1"})
     monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(_next_dir(tmp_path)))
     runs = []
 
@@ -284,6 +304,97 @@ def test_a_refused_gpu_decode_keeps_the_gpu_encoding_at_4k_hevc(fake_ffmpeg, mon
     assert marked == [("nvenc", ("av1", 8))]
     assert "cast:3" in H._cpu_decode and "cast:3" not in H._cpu_only
     H.close_all()
+
+
+def _ask(got, seg, plan, enc=None):
+    t = threading.Thread(target=lambda: got.__setitem__(
+        seg, H.get_segment_bytes("cast:8", seg, "ffmpeg", "in.mkv", plan, enc=enc)))
+    t.start()
+    return t
+
+
+def _until(true):
+    end = time.monotonic() + 5
+    while not true():
+        assert time.monotonic() < end
+        time.sleep(0.01)
+
+
+def test_pieces_asked_for_out_of_order_are_not_the_gpu_failing(fake_ffmpeg, monkeypatch):
+    """a roku asks for a few at once. 13 came after 14 and got a session of its own, 14 was
+    left with a stopped ffmpeg, and the rest of the episode was made on the CPU"""
+    monkeypatch.setattr(hwaccel, "mark_failed", lambda *a, **k: pytest.fail("the GPU did nothing wrong"))
+    runs = fake_ffmpeg["runs"]
+
+    def run(cmd, out_dir):
+        if len(runs) == 1:
+            (out_dir / "seg_0.ts").write_bytes(b"half of 14")
+            return Proc(None)
+        for i in range(2):
+            (out_dir / f"seg_{i}.ts").write_bytes(b"%d" % (13 + i))
+        return Proc(0)
+
+    fake_ffmpeg["fn"] = run
+    got, nvenc = {}, hwaccel.make("nvenc")
+    first = _ask(got, 14, converted(), nvenc)
+    _until(lambda: H._sessions.get("cast:8"))
+    _ask(got, 13, converted(), nvenc).join(5)
+    first.join(5)
+    assert got == {13: b"13", 14: b"14"}
+    assert len(runs) == 2 and all("h264_nvenc" in r for r in runs)
+    assert not H._cpu_only and not H._cpu_decode
+    H.close_all()
+
+
+def test_everyone_who_waits_gets_the_converted_picture_after_a_long_gap(fake_ffmpeg, monkeypatch):
+    monkeypatch.setattr(H, "copy_ok", lambda ff, src, seg, t0=0.0: (seg * 6.0, seg * 6.0))
+    runs = fake_ffmpeg["runs"]
+
+    def run(cmd, out_dir):
+        if "copy" not in cmd:
+            for i in range(2):
+                (out_dir / f"seg_{i}.ts").write_bytes(b"made%d" % i)
+            return Proc(0)
+        (out_dir / "seg_0.ts").write_bytes(b"copied")
+        return Proc(None)
+
+    fake_ffmpeg["fn"] = run
+    got = {}
+    waits = [_ask(got, 5, copied(), hwaccel.CPU)]
+    _until(lambda: H._sessions.get("cast:8"))
+    waits.append(_ask(got, 6, copied(), hwaccel.CPU))
+    time.sleep(0.2)
+    # 5 turns out to start at 37 s, a gap from 29 s on
+    folder = Path(H._sessions["cast:8"].out_dir)
+    H._sessions["cast:8"].first = 37.0
+    (folder / "list.csv").write_text("seg_0.ts,0.0,41.0\n")
+    for t in waits:
+        t.join(5)
+    # 6 may wake first and start at its own piece, then 5 needs a start too
+    assert got[5] == b"made0" and got[6] in (b"made0", b"made1") and "copy" in runs[0]
+    assert len(runs) == (2 if got[6] == b"made1" else 3)
+    H.close_all()
+
+
+def test_a_stopped_session_never_hands_out_its_last_piece(tmp_path):
+    s = _sess(tmp_path, start=3)
+    s.seg_path(3).write_bytes(b"half")
+    s.proc = Proc(-9)
+    assert s.ready(3)
+    s.closed = True
+    assert not s.ready(3)
+
+
+@pytest.mark.parametrize("version,cuts", [
+    ("8.0.1-full_build", "4.800,10.800"), ("n7.1", "4.800,10.800"), ("N-118-gabc", "4.800,10.800"),
+    ("4.4.2-0ubuntu0.22.04.1", "66.000,72.000"), ("5.1.6-0+deb12u1", "66.000,72.000")])
+def test_an_ffmpeg_before_6_is_told_the_cuts_in_the_films_time(monkeypatch, version, cuts):
+    monkeypatch.setattr(H, "_build_ids", {"ffmpeg": f"ffmpeg version {version} Copyright (c) 2000-2025"})
+    cmd = H.hls_command("ffmpeg", "in.mkv", copied(), 10, "/tmp/s", seek=(61.5, 61.2), end_seg=11)
+    assert cmd[cmd.index("-segment_times") + 1] == cuts
+    # from the start they're the same
+    cmd = H.hls_command("ffmpeg", "in.mkv", copied(), 0, "/tmp/s", seek=(0.0, 0.0), end_seg=1)
+    assert cmd[cmd.index("-segment_times") + 1] == "6.000,12.000"
 
 
 def test_a_cpu_decoded_retry_that_fails_too_goes_to_the_cpu(fake_ffmpeg, monkeypatch):

@@ -29,8 +29,9 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from utils.logging_config import get_logger
 
@@ -53,6 +54,13 @@ _SEARCH_CACHE_MAX = 256
 _NO_NAMES = ("Unknown Artist", "Unknown")
 
 _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-catalogue")
+# an app's artist page asks for every album of the artist at once. in a pool of
+# their own, a hundred tracklists don't hold up a search (#3129)
+_tracks_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-tracklists")
+# and which album a searched song is on (#3136): a page of them all at once
+_links_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-album-links")
+_MOST_WAITING = 60
+_track_jobs: Dict[Tuple[str, int], Future] = {}
 _search_cache: Dict[Tuple[str, str, int], Tuple[float, Any]] = {}
 _inflight: Dict[Tuple[str, str, int], Future] = {}
 _cache_lock = threading.Lock()
@@ -111,17 +119,48 @@ def _timeout(budget: Optional[Budget]) -> float:
     return TIMEOUT_S if budget is None else min(TIMEOUT_S, budget.left())
 
 
-def _call(fn: Callable[[], Any], default: Any, budget: Optional[Budget] = None) -> Any:
-    """one provider call, bounded. a slow or failing one answers ``default``"""
-    try:
-        return _pool.submit(_checked(fn)).result(timeout=_timeout(budget))
-    except FutureTimeout:
-        logger.debug("catalogue call timed out")
-    except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
-        logger.debug("catalogue call failed: %s", e)
-    if budget is not None:
-        budget.failed = True
-    return default
+# answers that went out without deezer's part, by what was asked: nothing at the
+# usual log level said so, and finding #3136 took a profiler on the running
+# server (#3161). one line a minute, however many there were
+_TELL_AFTER_S = 60.0
+_WHAT = {"artists": "artist search", "artist-by-name": "artist search", "albums": "album search",
+         "album-by-name": "album search", "album-title": "album search", "releases": "artist albums",
+         "album-raw": "album details", "song": "song details", "top": "top songs", "radio": "artist radio"}
+_without: Counter = Counter()
+_last_error = ""
+_without_lock = threading.Lock()
+
+
+def _went_without(what: str, error: Any = None) -> None:
+    """an app got its answer without this lookup: too slow, or it failed"""
+    global _last_error
+    with _without_lock:
+        first = not _without
+        _without[("failed" if error is not None else "timed out", _WHAT.get(what, what))] += 1
+        if error is not None:
+            _last_error = " ".join(str(error).split())[:160]
+    if first:
+        later = threading.Timer(_TELL_AFTER_S, _tell_without)
+        later.daemon = True
+        later.start()
+
+
+def _tell_without() -> None:
+    global _last_error
+    with _without_lock:
+        counted, error = Counter(_without), _last_error
+        _without.clear()
+        _last_error = ""
+    said = []
+    for how in ("timed out", "failed"):
+        by = Counter({what: n for (h, what), n in counted.items() if h == how})
+        if by:
+            said.append("%d Deezer lookup%s %s (%s)" % (
+                by.total(), "" if by.total() == 1 else "s", how,
+                ", ".join(f"{what} {n}" for what, n in by.most_common())))
+    if said:
+        logger.info("music apps: %s in the last minute%s", " and ".join(said),
+                    f". the last one that failed: {error}" if error else "")
 
 
 def _settle(key: Tuple[str, str, int], fut: Future) -> None:
@@ -136,6 +175,19 @@ def _settle(key: Tuple[str, str, int], fut: Future) -> None:
         if len(_search_cache) >= _SEARCH_CACHE_MAX:
             _search_cache.pop(next(iter(_search_cache)))
         _search_cache[key] = (time.time(), fut.result())
+
+
+def _ask_ahead(key: Tuple[str, str, int], fn: Callable[[], Any]) -> None:
+    """start a call that's about to be needed, without waiting for it. somebody
+    typing a search leaves the last word's behind: with enough of them waiting,
+    no new ones"""
+    with _cache_lock:
+        hit = _search_cache.get(key)
+        if (hit and time.time() - hit[0] < (SEARCH_TTL_S if hit[1] else EMPTY_TTL_S)
+                or key in _inflight or len(_inflight) >= _MOST_WAITING):
+            return
+        fut = _inflight[key] = _links_pool.submit(_checked(fn))
+    fut.add_done_callback(lambda f: _settle(key, f))
 
 
 def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any,
@@ -163,9 +215,9 @@ def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any,
     try:
         return fut.result(timeout=timeout)
     except FutureTimeout:
-        logger.debug("catalogue call timed out")
+        _went_without(key[0])
     except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
-        logger.debug("catalogue call failed: %s", e)
+        _went_without(key[0], e)
     if budget is not None:
         budget.failed = True
     return default
@@ -191,11 +243,16 @@ def ensure_table(conn) -> None:
             fetched_at REAL,
             created_at REAL NOT NULL,
             album_count INTEGER,                -- an artist's releases, when known (#2754)
+            genre_id INTEGER,                   -- an album's main genre, deezer's number (#3162)
+            genres TEXT,                        -- all of them by name, from its own page
             UNIQUE(kind, provider, provider_id)
         )""")
     cols = {r[1] for r in conn.execute("PRAGMA table_info(subsonic_catalogue)").fetchall()}
     if "album_count" not in cols:
         conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN album_count INTEGER")
+    if "genres" not in cols:
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN genre_id INTEGER")
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN genres TEXT")
     # which catalogue artist a library artist is, found by something other
     # than a deezer id it has (#2754). catalogue_id NULL: looked for, not
     # there. checked_at: when, so a weaker link or a miss is looked at again
@@ -234,8 +291,8 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
         conn.execute(
             "INSERT INTO subsonic_catalogue (kind, provider, provider_id, name, artist_name, "
             " artist_provider_id, image_url, release_date, release_type, track_count, album_count, "
-            " created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
+            " genre_id, genres, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
             # a stand-in name never replaces a real one: opening an album
             # whose artist deezer didn't name renamed the artist (#2754)
             f" name=CASE WHEN excluded.name IN ({_NO_NAMES_SQL}) THEN subsonic_catalogue.name "
@@ -243,16 +300,21 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
             f" artist_name=COALESCE(CASE WHEN excluded.artist_name IN ({_NO_NAMES_SQL}) THEN NULL "
             "  ELSE excluded.artist_name END, subsonic_catalogue.artist_name), "
             " artist_provider_id=COALESCE(excluded.artist_provider_id, subsonic_catalogue.artist_provider_id), "
-            " image_url=COALESCE(excluded.image_url, subsonic_catalogue.image_url), "
-            " release_date=COALESCE(excluded.release_date, subsonic_catalogue.release_date), "
-            " release_type=COALESCE(excluded.release_type, subsonic_catalogue.release_type), "
+            # a search says "" where it doesn't know: that never wipes what
+            # the artist's page stored (#3122)
+            " image_url=COALESCE(NULLIF(excluded.image_url, ''), subsonic_catalogue.image_url), "
+            " release_date=COALESCE(NULLIF(excluded.release_date, ''), subsonic_catalogue.release_date), "
+            " release_type=COALESCE(NULLIF(excluded.release_type, ''), subsonic_catalogue.release_type), "
             " track_count=COALESCE(excluded.track_count, subsonic_catalogue.track_count), "
             # a search's count stands in until the artist's page counts them
-            " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count)",
+            " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count), "
+            " genre_id=COALESCE(excluded.genre_id, subsonic_catalogue.genre_id), "
+            " genres=COALESCE(excluded.genres, subsonic_catalogue.genres)",
             (kind, PROVIDER, pid, facts.get("name") or "Unknown", facts.get("artist_name"),
              str(facts["artist_provider_id"]) if facts.get("artist_provider_id") else None,
              facts.get("image_url"), facts.get("release_date"), facts.get("release_type"),
-             facts.get("track_count"), facts.get("album_count"), time.time()))
+             facts.get("track_count"), facts.get("album_count"), facts.get("genre_id"),
+             json.dumps(facts["genres"]) if facts.get("genres") else None, time.time()))
         conn.commit()
         row = conn.execute("SELECT * FROM subsonic_catalogue WHERE kind=? AND provider=? AND provider_id=?",
                            (kind, PROVIDER, pid)).fetchone()
@@ -336,13 +398,42 @@ def _album_facts(al: Any, artist: Optional[Dict[str, Any]] = None) -> Optional[D
             "artist_provider_id": a_id or (artist or {}).get("provider_id"),
             "image_url": image, "release_date": get_("release_date"),
             "release_type": get_("album_type") or get_("record_type"),
-            "track_count": get_("total_tracks") or get_("nb_tracks")}
+            "track_count": get_("total_tracks") or get_("nb_tracks"),
+            "genre_id": get_("genre_id") if (get_("genre_id") or 0) > 0 else None,     # -1: it has none
+            "genres": _genre_names(get_("genres"))}
+
+
+def _genre_names(raw: Any) -> List[str]:
+    """the names in an album page's genres ({"data": [{"name"}]})"""
+    listed = raw.get("data") if isinstance(raw, dict) else raw
+    return list(dict.fromkeys(str(g.get("name") or "").strip() for g in listed or []
+                              if isinstance(g, dict) and str(g.get("name") or "").strip()))
+
+
+def _people(raw: Any) -> List[Dict[str, str]]:
+    """a deezer answer's contributors as [{name, deezer_id}], each once: one
+    artist can be there as Main and again as Featured"""
+    out: Dict[str, Dict[str, str]] = {}
+    for c in (raw or {}).get("contributors") or [] if isinstance(raw, dict) else []:
+        if isinstance(c, dict) and c.get("id") and _real_name(c.get("name")):
+            out.setdefault(str(c["id"]), {"name": str(c["name"]).strip(), "deezer_id": str(c["id"])})
+    return list(out.values())
 
 
 # ── what apps see ───────────────────────────────────────────────────────
 
 _RELEASE_TYPES = {"album": "Album", "single": "Single", "ep": "EP", "compile": "Compilation",
                   "compilation": "Compilation"}
+
+
+def _genres_of(row: Dict[str, Any]) -> List[str]:
+    """an album's genres by name: its page's list, else the one its artist's
+    page and a search give the number of (#3162)"""
+    if row.get("genres"):
+        return json.loads(row["genres"])
+    from core.metadata.cache import MetadataCache
+    name = MetadataCache._DEEZER_GENRE_MAP.get(row.get("genre_id"))
+    return [name] if name else []
 
 
 def artist_id3(row: Dict[str, Any], album_count: Optional[int] = None) -> Dict[str, Any]:
@@ -379,6 +470,9 @@ def album_id3(row: Dict[str, Any], artist_id: Optional[str] = None,
     kind = _RELEASE_TYPES.get(_norm(row.get("release_type")))
     if kind:
         out["releaseTypes"] = [kind]
+    genres = _genres_of(row)
+    if genres:
+        out["genre"], out["genres"] = genres[0], [{"name": g} for g in genres]
     if songs is not None:
         out["songCount"] = len(songs)
         out["duration"] = sum(int(s.get("duration") or 0) for s in songs)
@@ -507,18 +601,89 @@ def _set(db, row_id: int, **values) -> None:
 
 def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
     """the album's tracks: [{title, artist, track, disc, duration_ms, provider_id}],
-    stored on the row once read"""
+    and ``artists`` [{name, deezer_id}] when every one is known. stored on the row
+    once read"""
     if album_row.get("data_json") and time.time() - float(album_row.get("fetched_at") or 0) < ENTITY_TTL_S:
         try:
             return json.loads(album_row["data_json"])
         except (TypeError, ValueError):
             pass
-    raw = _call(lambda: _client().get_album_tracks_raw(album_row["provider_id"]), None)
-    if raw is None:
+    try:
+        return _tracks_job(db, album_row).result(timeout=TIMEOUT_S)
+    except FutureTimeout:
+        _went_without("album tracks")           # still on its way, for the next one who asks
+    except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
+        _went_without("album tracks", e)
+    try:
+        return json.loads(album_row.get("data_json") or "[]")
+    except (TypeError, ValueError):
+        return []
+
+
+def _tracks_job(db, album_row: Dict[str, Any]) -> Future:
+    """deezer asked for one album's songs, once for everybody who wants them.
+    the job keeps the answer itself: one that came after the app stopped
+    waiting was thrown away, and asked for again on the next visit (#3129)"""
+    key = (str(getattr(db, "database_path", id(db))), int(album_row["id"]))
+    def songs() -> Any:
         try:
-            return json.loads(album_row.get("data_json") or "[]")
-        except (TypeError, ValueError):
-            return []
+            found = _single(db, album_row)
+        except Exception as e:  # noqa: BLE001 - its page is a bonus, the tracklist is what's wanted
+            logger.debug("a single's own page wasn't usable: %s", e)
+            found = None
+        return found or _client().get_album_tracks_raw(album_row["provider_id"])
+    ask = _checked(songs)
+
+    def done(f: Future) -> None:
+        with _cache_lock:
+            if _track_jobs.get(key) is f:
+                _track_jobs.pop(key, None)
+
+    with _cache_lock:
+        fut = _track_jobs.get(key)
+        fresh = fut is None
+        if fresh:
+            fut = _track_jobs[key] = _tracks_pool.submit(lambda: _keep_tracks(db, album_row, ask()))
+    if fresh:
+        fut.add_done_callback(done)
+    return fut
+
+
+def _single(db, album_row: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+    """a single's songs from its own page, one call like its tracklist, and it
+    names the genres and the guests too (#3162). None: ask for the tracklist.
+    only for a single: the page doesn't say which disc a song is on"""
+    if _norm(album_row.get("release_type")) != "single":
+        return None
+    from core.deezer_client import failures_noted
+    with failures_noted():                  # not answered: its tracklist may be
+        raw = _client().get_album_raw(album_row["provider_id"])
+    songs = ((raw or {}).get("tracks") or {}).get("data") if isinstance(raw, dict) else None
+    if not songs or len(songs) != raw.get("nb_tracks"):
+        return None
+    facts = _album_facts(raw)
+    if facts and str(facts["provider_id"]) == str(album_row["provider_id"]):
+        _remember(db, "album", facts["provider_id"], **facts)
+    songs = [{**t, "track_position": n} for n, t in enumerate(songs, 1) if isinstance(t, dict)]
+    if len(songs) == 1:
+        # the album's artists are its one song's, when it names more than one.
+        # with one, a guest may only be in the title: five of nine were. then
+        # the song's own page knows
+        from core.musicbrainz_service import strip_featuring_credit
+        title = str(songs[0].get("title") or "")
+        page: Any = raw
+        if len(_people(raw)) < 2:
+            page = None
+            if strip_featuring_credit(title) != title:
+                with failures_noted():
+                    page = _client().get_track_raw(songs[0].get("id"))
+        songs[0]["contributors"] = (page or {}).get("contributors")
+    return songs
+
+
+def _keep_tracks(db, album_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
+    if raw is None:
+        raise ProviderFailed("no answer")
     tracks = []
     for t in raw or []:
         if not isinstance(t, dict):
@@ -530,7 +695,8 @@ def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
                        "disc": t.get("disk_number") or t.get("disc_number") or 1,
                        "duration_ms": int(t.get("duration") or 0) * 1000
                        if int(t.get("duration") or 0) < 10000 else int(t.get("duration") or 0),
-                       "provider_id": str(t.get("id") or "")})
+                       "provider_id": str(t.get("id") or ""),
+                       **({"artists": _people(t)} if _people(t) else {})})
     tracks = [t for t in tracks if t["title"]]
     conn = _conn(db)
     try:
@@ -564,6 +730,18 @@ def top_tracks(artist_row: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
     too (#2754). a raw deezer dict (artist{}, cover_*, duration) still reads"""
     raw = _cached(("top", str(artist_row["provider_id"]), limit),
                   lambda: _client().get_artist_top_tracks(str(artist_row["provider_id"]), limit=limit), [])
+    return _songs(artist_row, raw)
+
+
+def radio_tracks(artist_row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """deezer's radio for an artist, theirs and songs by artists like them, in
+    top_tracks' shape (#3125)"""
+    pid = str(artist_row["provider_id"])
+    raw = _cached(("radio", pid, 0), lambda: _client().get_artist_radio(pid), [])
+    return _songs(artist_row, raw)
+
+
+def _songs(artist_row: Dict[str, Any], raw: Any) -> List[Dict[str, Any]]:
     out = []
     for t in raw or []:
         if not isinstance(t, dict):
@@ -594,6 +772,29 @@ def top_tracks(artist_row: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
                     "duration_ms": duration_ms,
                     "provider_id": str(t.get("id") or "")})
     return [t for t in out if t["title"]]
+
+
+def song_artists(provider_id: Any, budget: Optional[Budget] = None) -> List[Dict[str, str]]:
+    """everybody on one song, [{name, deezer_id}]: only the song's own page names its
+    guests, an album's lists the album's (#3162)"""
+    pid = str(provider_id)
+    return _people(_cached(("song", pid, 0), lambda: _client().get_track_raw(pid), None, budget))
+
+
+_background = threading.BoundedSemaphore(_MOST_WAITING)
+
+
+def in_background(job: Callable[[], Any]) -> None:
+    """something worth knowing next time, that nobody waits for now"""
+    def run():
+        try:
+            job()
+        except Exception:  # noqa: BLE001
+            logger.debug("catalogue: a background lookup failed", exc_info=True)
+        finally:
+            _background.release()
+    if _background.acquire(blocking=False):
+        _links_pool.submit(run)
 
 
 def find_artist(db, name: str, budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:
@@ -638,7 +839,27 @@ def only_artist_for(name: str) -> Optional[str]:
     return ids.pop() if len(ids) == 1 else ""
 
 
-def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
+def _album_ask(artist: str, album: str, artists: Optional[List[str]] = None):
+    """(key, call) of the search for one release by its name, None without one"""
+    from core.musicbrainz_service import strip_featuring_credit
+    first = next((x for x in (str(a or "").strip() for a in artists or []) if x), artist)
+    a, t = _norm(first), _norm(album)
+    if not a or not t:
+        return None
+    bare = strip_featuring_credit(album) or album
+    return ("album-by-name", a + "\x00" + t, 1), lambda: _client().search_albums(f"{first} {bare}", limit=5)
+
+
+def look_ahead_for_albums(wanted: Iterable[Tuple[str, str, Optional[List[str]]]]) -> None:
+    """a page of (artist, album, artists) for ``find_album``, started together"""
+    for artist, album, artists in wanted:
+        ask = _album_ask(artist, album, artists)
+        if ask:
+            _ask_ahead(*ask)
+
+
+def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None,
+               budget: Optional[Budget] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and
     the artist both have to match, so a near miss links nothing.
@@ -648,19 +869,17 @@ def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None)
     artist "BABYMETAL" (#2754): search by the first, accept any of them"""
     from core.musicbrainz_service import strip_featuring_credit
     credited = [str(x).strip() for x in (artists or []) if str(x or "").strip()] or [artist]
-    first = credited[0]
-    a, t = _norm(first), _norm(album)
-    if not a or not t:
+    ask = _album_ask(artist, album, artists)
+    if not ask:
         return None
     # either title can carry the song's credit where the other has none
     # ("from me to u (feat. Poppy)" / "from me to u", "DEMON'S SHOT" /
     # "DEMON'S SHOT (feat. DEMONDICE)"): compared without it too (#2883).
     # the artist still has to match, so another artist's same title doesn't
     bare = strip_featuring_credit(album) or album
-    titles = {t, _norm(bare)} - {""}
+    titles = {_norm(album), _norm(bare)} - {""}
     names = {_norm(x) for x in credited} | {_norm(artist)}
-    hits = _cached(("album-by-name", a + "\x00" + t, 1),
-                   lambda: _client().search_albums(f"{first} {bare}", limit=5), [])
+    hits = _cached(*ask, [], budget)
     for al in hits or []:
         facts = _album_facts(al)
         if not facts or _norm(facts.get("artist_name")) not in names:
@@ -754,17 +973,30 @@ def artist_by_album_id(db, album_provider_id: Any, budget: Optional[Budget] = No
     return _remember(db, "artist", facts["provider_id"], **facts) if facts else None
 
 
+def with_date(db, row: Dict[str, Any], budget: Optional[Budget] = None) -> Dict[str, Any]:
+    """an album row with its release date: one a search found has none, the
+    album's own page does (#3122). asked once, then the row has it"""
+    if row.get("release_date"):
+        return row
+    pid = str(row["provider_id"])
+    raw = _cached(("album-raw", pid, 0), lambda: _client().get_album_raw(pid), None, budget)
+    facts = _album_facts(raw) if isinstance(raw, dict) else None
+    if not facts or not facts.get("release_date") or str(facts["provider_id"]) != pid:
+        return row
+    return _remember(db, "album", pid, **facts)
+
+
 def _names_close(a: str, b: str) -> bool:
     """two artist names that are near enough the same ("The Beatles" /
     "Beatles", "Sigur Ros" / "Sigur Rós"): folded, one inside the other as
     whole words, or nine tenths alike"""
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     x, y = _norm(a), _norm(b)
     if not x or not y:
         return False
     if x == y or f" {x} " in f" {y} " or f" {y} " in f" {x} ":
         return True
-    return SequenceMatcher(None, x, y).ratio() >= 0.9
+    return sequence_ratio(x, y) >= 0.9
 
 
 def artist_by_albums(db, albums: List[Tuple[str, int]], names: List[str],

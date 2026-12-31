@@ -9,6 +9,8 @@ install (fresh, or just restarted) least able to explain why.
 
 from __future__ import annotations
 
+import json
+
 from utils.logging_config import get_logger
 
 logger = get_logger("stats_enrich")
@@ -124,7 +126,7 @@ def enrich_stats_items(db, cache):
                     cursor.execute(
                         f"""
                         SELECT al.title, al.image_url, al.id,
-                               COALESCE(ar.canonical_artist_id, ar.id)
+                               COALESCE(ar.canonical_artist_id, ar.id), ar.name_key
                         FROM lib2_albums al
                         JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                         WHERE LOWER(al.title) IN ({placeholders})
@@ -133,6 +135,8 @@ def enrich_stats_items(db, cache):
                     )
                     for row in cursor.fetchall():
                         album_rows.setdefault(_fold(row[0]), row)
+                        # two albums called "Greatest Hits": the artist's own
+                        album_rows.setdefault((_fold(row[0]), row[4]), row)
             missing_album_artists = sorted({
                 _name_key(a.get('artist') or a.get('artist_name'))
                 for a in top_albums
@@ -156,7 +160,9 @@ def enrich_stats_items(db, cache):
                     album_rows.setdefault(_fold(row[0]), row)
 
             for album in top_albums:
-                r = album_rows.get(_fold(album.get('name')))
+                title = _fold(album.get('name'))
+                by = _name_key(album.get('artist') or album.get('artist_name'))
+                r = album_rows.get((title, by)) or album_rows.get(title)
                 if r:
                     album['image_url'] = _fix_image(r[1]) or None
                     album['id'] = r[2]
@@ -182,7 +188,7 @@ def enrich_stats_items(db, cache):
                         f"""
                         SELECT t.title, ar.name_key,
                                al.image_url, t.id,
-                               COALESCE(ar.canonical_artist_id, ar.id)
+                               COALESCE(ar.canonical_artist_id, ar.id), al.id
                         FROM lib2_tracks t
                         JOIN lib2_albums al ON al.id = t.album_id
                         JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -205,7 +211,7 @@ def enrich_stats_items(db, cache):
                     f"""
                     SELECT t.title, ar.name_key,
                            al.image_url, t.id,
-                           COALESCE(ar.canonical_artist_id, ar.id)
+                           COALESCE(ar.canonical_artist_id, ar.id), al.id
                     FROM lib2_tracks t
                     JOIN lib2_albums al ON al.id = t.album_id
                     JOIN lib2_artists ar ON ar.id = al.primary_artist_id
@@ -216,13 +222,45 @@ def enrich_stats_items(db, cache):
                 for row in cursor.fetchall():
                     track_rows.setdefault((_fold(row[0]), row[1]), row)
 
+            # a song by several names ("Ada, Bo") or on a sampler: the artist
+            # of the album isn't who the play names, the song's own line is
+            others = sorted({
+                _sqlite_fold(t.get('name')) for t in top_tracks
+                if t.get('name') and t.get('artist')
+                and (_fold(t.get('name')), _name_key(t.get('artist'))) not in track_rows
+            })
+            by_credit = {}
+            for i in range(0, len(others), 500):
+                sub = others[i:i + 500]
+                cursor.execute(
+                    f"""
+                    SELECT t.title, t.track_artist,
+                           al.image_url, t.id,
+                           COALESCE(ar.canonical_artist_id, ar.id), al.id,
+                           (SELECT json_group_array(credit.name_key) FROM lib2_track_artists ta
+                              JOIN lib2_artists credit ON credit.id = ta.artist_id
+                             WHERE ta.track_id = t.id)
+                    FROM lib2_tracks t
+                    JOIN lib2_albums al ON al.id = t.album_id
+                    JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+                    WHERE LOWER(t.title) IN ({','.join(['?'] * len(sub))})
+                    ORDER BY t.id
+                    """,
+                    sub,
+                )
+                for row in cursor.fetchall():
+                    for who in (_name_key(row[1]), *json.loads(row[6] or '[]')):
+                        if who:
+                            by_credit.setdefault((_fold(row[0]), who), row)
+
             for track in top_tracks:
                 key = (_fold(track.get('name')), _name_key(track.get('artist')))
-                r = track_rows.get(key)
+                r = track_rows.get(key) or by_credit.get(key)
                 if r:
                     track['image_url'] = _fix_image(r[2]) or None
                     track['id'] = r[3]
                     track['artist_id'] = r[4]
+                    track['album_id'] = r[5]
     except Exception as e:
         logger.error(f"Error enriching stats items: {e}")
     finally:

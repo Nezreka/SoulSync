@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type { PlayerState } from '../../-engine/engine';
 
 import { viaName } from '../../-engine/describe';
+import { effectsLine } from '../../-engine/effects';
 import { effectivePreampDb, getActiveEqProfile, getEqState } from '../../-engine/eq';
 import { clock } from '../../-engine/timeline';
 import { audioLabel, subtitleLabel } from '../../-engine/tracks';
@@ -124,12 +125,14 @@ export function StatsOverlay({
           : null,
     ],
     ['Audio bitrate', audioInfo?.bitrate_kbps ? `${audioInfo.bitrate_kbps} kbps` : null],
+    ['Sent as', state.source?.smaller ? `AAC, ${state.source.smaller.kbps} kbps` : null],
     [
       'Equalizer',
       eqProf.enabled
         ? `${eqState.device} · ${eqProf.presetId} (preamp ${effectivePreampDb(eqProf)} dB)`
         : 'Off',
     ],
+    ['Effects', effectsLine(eqProf.effects)],
     ['Codecs', [verdict?.video, verdict?.audio].filter(Boolean).join(' / ').toUpperCase() || null],
     ['Resolution', file?.height ? `${file.height}p` : null],
     ['HDR', file?.dynamic_range ?? (file ? 'SDR' : null)],

@@ -1008,6 +1008,12 @@ function togglePlayback() {
         return;
     }
 
+    // stopped while it was still loading: there's nothing in it to go on with
+    if (audioPlayer.paused && !audioPlayer.getAttribute('src') && npQueue[npQueueIndex]) {
+        void playQueueItem(npQueueIndex);
+        return;
+    }
+
     if (audioPlayer.paused) {
         audioPlayer.play()
             .then(() => {
@@ -1532,6 +1538,22 @@ window.cancelPendingPlayback = function () {
     npPlaybackAbort.abort();
     npPlaybackAbort = new AbortController();
     npLoadingQueueItem = false;
+};
+// something starts in the player app (/player lies over this page): this one
+// stops where it is, and a song still on its way doesn't start after all
+window.pauseLibraryPlayback = function () {
+    const waiting = npLoadingQueueItem;
+    window.cancelPendingPlayback();
+    npCancelCrossfade();
+    if (waiting) hideLoadingAnimation();
+    if (audioPlayer) audioPlayer.pause();
+    if (isPlaying) setPlayingState(false);
+};
+// ...and this one plays again after the player app had the media keys
+window.claimLibraryKeys = function () {
+    initMediaSession();
+    updateMediaSessionMetadata();
+    updateMediaSessionPlaybackState();
 };
 let npRadioMode = false;
 let npRadioFrom = null;       // the song this radio started from, '' for none
@@ -3669,7 +3691,24 @@ function npReorderQueue(from, to) {
 
 // Up-next peek: show the track that plays after the current one, whatever
 // shuffle and repeat make that.
+// the desktop app's mini player: what comes next, and one of them now. in a
+// shuffle only the very next song is known
+window.npQueueNext = function (most) {
+    const to = npNextUp();
+    const after = npShuffleOn
+        ? (to && to.index !== npQueueIndex ? [to.index] : [])
+        : npQueue.map((_, i) => i).slice(npQueueIndex + 1, npQueueIndex + 1 + most);
+    return after.filter((i) => npQueue[i]).map((i) => ({
+        title: npQueue[i].title || 'Unknown Track',
+        artist: npQueue[i].artist || 'Unknown Artist',
+        art: npQueue[i].image_url || '',
+        index: i,
+    }));
+};
+window.npQueueJump = (index) => { if (npQueue[index]) void playQueueItem(index); };
+
 function npUpdateUpNext() {
+    window.dispatchEvent(new Event('soulsync-dock-queue'));
     const box = document.getElementById('np-upnext');
     if (!box) return;
     const to = npNextUp();
@@ -3788,6 +3827,8 @@ function handlePlayerKeyboardShortcuts(event) {
     if (event.key === 'Tab') npClickedControl = null;
     // ctrl+p, cmd+left and the like belong to the browser
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // the player app lies over this page: its keys aren't for the song down here
+    if (document.body.dataset.playerOpen !== undefined && !npModalOpen) return;
     const focused = document.activeElement;
     // a popover over the player (add to playlist) owns its own keys
     if (focused?.closest?.('[data-popover-layer]')) return;
@@ -3934,6 +3975,7 @@ function npVizFrameDue(which) {
 // The sidebar visualizer is hidden on a phone (mobile.css), and asked to be
 // off by reduced motion: its loop has nothing to draw into.
 function sidebarVizAllowed() {
+    if (window.managerCovered?.()) return false; // under the player
     const mq = (q) => !!(window.matchMedia && window.matchMedia(q).matches);
     return !mq('(max-width: 768px)') && !mq('(prefers-reduced-motion: reduce)');
 }
@@ -4347,6 +4389,7 @@ if (window.matchMedia) {
         else if (typeof isPlaying !== 'undefined' && isPlaying) { npInitVisualizer(); startSidebarVisualizer(); }
     };
     if (_vizWidth.addEventListener) _vizWidth.addEventListener('change', _onVizWidth);
+    window.addEventListener('ss:manager-covered', _onVizWidth);
 }
 
 // Listen for visualizer type changes in settings — use isPlaying (not wasRunning)

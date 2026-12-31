@@ -7,7 +7,8 @@ machine is actually doing and lets each job run as long as the streams have
 room:
 
 - the server's cpu, minus what our own background jobs use (their ffmpeg
-  runs are registered here), is what the streams and everything else need
+  runs are registered here), is what the streams and everything else need.
+  in a container with a cpu limit, the cpu it may use (container_cpu)
 - a conversion on the cpu is the fragile case: heavy work steps aside for it.
   one on the gpu leaves the cpu free
 - a player that reports buffering pauses heavy work at once, for a while
@@ -47,6 +48,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from core.background_work.container_cpu import ContainerCpu
 from utils.logging_config import get_logger
 
 logger = get_logger("background_work.governor")
@@ -104,6 +106,9 @@ class Pressure:
                 "holders": list(self.holders)}
 
 
+_CONTAINER = ContainerCpu()
+
+
 def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
     p = Pressure(at=time.time(), stalled_at=stalled_at)
     try:
@@ -125,6 +130,14 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
             except Exception:  # noqa: BLE001 - it ended between looks
                 registered.discard(pid)
         p.background_cpu = min(p.cpu, used / cores)
+        limited = _CONTAINER.look()
+        if limited:
+            allowed, busy = limited
+            ours = min(busy, used / allowed)
+            # the fuller of the two: a busy machine around a small container
+            # hurts a stream as well
+            if busy - ours > p.foreground_cpu:
+                p.cpu, p.background_cpu = busy, ours
     except Exception as exc:  # noqa: BLE001 - no psutil: streams and holds still count
         logger.debug("machine sample failed: %s", exc)
     try:
@@ -302,6 +315,14 @@ class Governor:
         with self._lock:
             return self._reason_for(cost)
 
+    def pressed(self, cost: str) -> Optional[str]:
+        """why the machine has no room for this right now, or None. the night and
+        idle settings are for work that can wait: they don't count here"""
+        with self._lock:
+            if self.pressure.holders:
+                return "a scan or a sync is running"
+            return None if self.mode() == "always" else self._paused.get(cost)
+
     def _reason_for(self, cost: str) -> Optional[str]:
         p = self.pressure
         mode = self.mode()
@@ -465,6 +486,48 @@ def _config_get(key: str, default: Any) -> Any:
 
 _governor: Optional[Governor] = None
 _glock = threading.Lock()
+
+
+def yield_scan_batch() -> None:
+    """A scan is itself a background hold. Use playback signals directly so
+    it cannot wait on its own hold or stall indefinitely on a long stream."""
+    if playback_under_pressure():
+        time.sleep(0.05)
+
+
+def playback_under_pressure() -> bool:
+    """A fresh playback signal, independent of the background job's own holds."""
+    monitor = current_governor()
+    if monitor is None:
+        return False
+    p = monitor.pressure
+    if not 0 <= time.time() - p.at <= 2 * SAMPLE_SECONDS:
+        return False
+    if (p.games or p.cpu_transcodes or (p.stalled_at and p.at - p.stalled_at < STALL_HOLD)
+            or (p.playing and p.foreground_cpu >= PAUSE_AT[HEAVY])):
+        return monitor.mode() != "always"
+    return False
+
+
+def playback_struggling() -> bool:
+    """somebody's player ran dry a moment ago. a film another machine reads off
+    these disks waits a little then"""
+    monitor = current_governor()
+    if monitor is None or monitor.mode() == "always":
+        return False
+    at = max(monitor.pressure.stalled_at or 0, monitor._stalled_at or 0)
+    return bool(at) and 0 <= time.time() - at < STALL_HOLD
+
+
+def somebody_plays() -> bool:
+    monitor = current_governor()
+    return monitor is not None and bool(monitor.pressure.playing or monitor.pressure.games)
+
+
+def current_governor() -> Optional[Governor]:
+    """The running governor, without starting a sampler for a directory check."""
+    with _glock:
+        return _governor
 
 
 def get_governor() -> Governor:

@@ -5,21 +5,29 @@ on:
     # Weekly on Sunday at 6 AM UTC
     - cron: '0 6 * * 0'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only list what would go'
+        type: boolean
+        default: true
 
 jobs:
   cleanup:
     if: github.repository == 'Nezreka/SoulSync'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
+      contents: read
       packages: write
 
     steps:
-      - name: Delete old dev image tags
-        uses: actions/delete-package-versions@v5
-        with:
-          package-name: soulsync
-          package-type: container
-          min-versions-to-keep: 10
-          delete-only-pre-release-versions: false
-          # Only prune tags matching the dev nightly pattern (keep rolling + version tags)
-          ignore-versions: '^(dev|nightly|latest|\\d+\\.\\d+)$'
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # only builds called dev-<date>-<commit>, never a release: see the script
+      - name: Delete dev builds older than a month
+        env:
+          OWNER: ${{ github.repository_owner }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: python3 .github/scripts/clean_dev_images.py

@@ -23,8 +23,21 @@ import {
 } from '../../-engine/crossfade';
 import { QUALITIES, type Quality } from '../../-engine/engine';
 import { levelPrefsFrom, type LevelMode } from '../../-engine/loudness';
+import {
+  ORIGINAL,
+  perHour,
+  setSongKbps,
+  tellsMobileData,
+  useSongKbps,
+} from '../../-engine/song-size';
+import { languageLabel } from '../../-engine/tracks';
 import { forgetAllMissing } from '../../-lib/missing-songs';
-import { playerSettingsQuery, type PlayerAccentColor, type SkipMode } from '../../-player.api';
+import {
+  playerSettingsQuery,
+  type PlayerAccentColor,
+  type PlayerSettings,
+  type SkipMode,
+} from '../../-player.api';
 import { ChevronIcon, HomeIcon } from '../icons';
 import { styles as k } from '../kit';
 import { QUALITY_LABELS } from '../playback/controls';
@@ -137,7 +150,7 @@ export function PlaybackSection() {
       </Row>
       <Row
         label="Play songs you don't have"
-        help="Songs in a playlist or mix that aren't in your library are found online and played. Some are only a 30 second clip."
+        help="Songs of an album, playlist or mix that aren't in your library are found online and played, and an artist's page lists the releases you don't have. Some songs are only a 30 second clip."
       >
         <Switch
           label="Play songs you don't have"
@@ -204,6 +217,107 @@ export function PlaybackSection() {
           on={mine?.share_activity ?? true}
           busy={busy}
           onChange={(v) => save.mutate({ share_activity: v })}
+        />
+      </Row>
+      <SaveError show={save.isError} />
+    </Card>
+  );
+}
+
+const SUBTITLES_WHEN: {
+  value: NonNullable<PlayerSettings['subtitles']>;
+  label: string;
+  help: string;
+}[] = [
+  {
+    value: 'auto',
+    label: 'Automatically',
+    help: "On when it's spoken in another language than yours. In your own language only the lines somebody says in a foreign one.",
+  },
+  { value: 'always', label: 'Always', help: 'On for everything that has them in your language.' },
+  { value: 'off', label: 'Off', help: 'Never on by themselves. You can still turn them on.' },
+];
+
+/** a language out of the server's list. one it doesn't list is still shown */
+function LanguageSelect({
+  label,
+  value,
+  languages,
+  file,
+  busy,
+  onPick,
+}: {
+  label: string;
+  value: string | undefined;
+  languages: { code: string; name: string }[];
+  /** the first choice: no language at all */
+  file?: string;
+  busy: boolean;
+  onPick: (code: string) => void;
+}) {
+  const listed = !value || value === 'file' || languages.some((l) => l.code === value);
+  return (
+    <select
+      className={p.field}
+      aria-label={label}
+      value={value ?? ''}
+      disabled={busy}
+      onChange={(e) => onPick(e.target.value)}
+      data-nav
+    >
+      {value ? null : <option value="" />}
+      {file ? <option value="file">{file}</option> : null}
+      {listed ? null : <option value={value}>{languageLabel(value)}</option>}
+      {languages.map((l) => (
+        <option key={l.code} value={l.code}>
+          {l.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function LanguagesSection() {
+  const data = useQuery(playerSettingsQuery()).data;
+  const mine = data?.settings;
+  const save = useSavePlayerSettings();
+  const busy = !mine || save.isPending;
+  const when = mine?.subtitles ?? 'auto';
+  return (
+    <Card>
+      <Row
+        label="Audio language"
+        help="Films and shows start in it when the file has it. Pick another track while you watch, and that film or show keeps yours."
+      >
+        <LanguageSelect
+          label="Audio language"
+          value={mine?.audio_language}
+          languages={data?.languages ?? []}
+          file="As the file has it"
+          busy={busy}
+          onPick={(v) => save.mutate({ audio_language: v })}
+        />
+      </Row>
+      <Row
+        stacked
+        label="Subtitles"
+        help={SUBTITLES_WHEN.find((x) => x.value === when)?.help ?? ''}
+      >
+        <Choices
+          label="Subtitles"
+          options={SUBTITLES_WHEN}
+          value={when}
+          disabled={busy}
+          onPick={(v) => save.mutate({ subtitles: v })}
+        />
+      </Row>
+      <Row label="Subtitle language" help="The language you read them in.">
+        <LanguageSelect
+          label="Subtitle language"
+          value={mine?.subtitle_language}
+          languages={data?.languages ?? []}
+          busy={busy}
+          onPick={(v) => save.mutate({ subtitle_language: v })}
         />
       </Row>
       <SaveError show={save.isError} />
@@ -479,6 +593,46 @@ export function LevellingSection() {
   );
 }
 
+/** the size songs are sent in, on this browser. a server that can't make smaller ones: no row */
+export function SongSizeRows() {
+  const sizes = useQuery(playerSettingsQuery()).data?.song_kbps ?? [];
+  const usual = useSongKbps();
+  const mobile = useSongKbps(true);
+  const local = useLocal();
+  if (!sizes.length) return null;
+  const options = [ORIGINAL, ...sizes].map((kbps) => ({
+    value: kbps,
+    label: kbps === ORIGINAL ? 'Original' : `${kbps} kbps`,
+  }));
+  const both = tellsMobileData();
+  return (
+    <>
+      <Row
+        stacked
+        label={both ? 'Music quality on Wi-Fi' : 'Music quality'}
+        help={`In this browser. ${usual === ORIGINAL ? 'The file as it is in your library' : 'A smaller copy your server makes, from the next song on'}. An hour is ${perHour(usual)}.`}
+      >
+        <Choices
+          label={both ? 'Music quality on Wi-Fi' : 'Music quality'}
+          options={options}
+          value={usual}
+          onPick={(v) => local(() => setSongKbps(v))}
+        />
+      </Row>
+      {both ? (
+        <Row stacked label="Music quality on mobile data" help={`An hour is ${perHour(mobile)}.`}>
+          <Choices
+            label="Music quality on mobile data"
+            options={options}
+            value={mobile}
+            onPick={(v) => local(() => setSongKbps(v, true))}
+          />
+        </Row>
+      ) : null}
+    </>
+  );
+}
+
 export function MusicSection() {
   const visual = useVisual();
   const crossfadeSec = useCrossfadeSeconds();
@@ -490,10 +644,11 @@ export function MusicSection() {
       <LevellingSection />
       <h3 className={p.subhead}>Playback</h3>
       <Card>
+        <SongSizeRows />
         <Row
           stacked
           label="Crossfade"
-          help="An equal-power blend between songs on playlists, shuffles and Artist Mixes."
+          help="An equal-power blend between songs on playlists, shuffles and Artist Mixes. DJ mode sets its own length, by the beat."
         >
           <Choices
             label="Crossfade"

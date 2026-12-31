@@ -11,6 +11,8 @@
  * this file is the rendering of it.
  */
 
+import { useTranslation } from '@/i18n';
+
 import type { FindingGroup, FindingTypeInfo } from '../-tools.groups';
 import type { RepairJobRun } from '../-tools.types';
 
@@ -66,6 +68,7 @@ export function HealthHero({
   fixAllBusy,
   onPickType,
 }: HealthHeroProps) {
+  const { t } = useTranslation();
   const video = useToolsMedia() === 'video';
   const health = libraryHealth(groups, trackCount);
   // #2789: a download or file type someone set to fix automatically is in
@@ -81,18 +84,74 @@ export function HealthHero({
 
   const meta: string[] = [];
   if (sizeLabel) meta.push(sizeLabel);
-  else if (trackCount) meta.push(`${trackCount.toLocaleString()} tracks`);
+  else if (trackCount) {
+    meta.push(
+      t('tools.health.tracks', {
+        count: trackCount,
+        formatted: trackCount.toLocaleString(),
+        defaultValue: '{{formatted}} tracks',
+      }),
+    );
+  }
   meta.push(
     loading
-      ? 'looking at your findings…'
+      ? t('tools.health.lookingAtFindings', { defaultValue: 'looking at your findings…' })
       : health.pending > 0
-        ? `${health.pending.toLocaleString()} open findings`
-        : 'nothing outstanding',
+        ? t('tools.health.openFindings', {
+            count: health.pending,
+            formatted: health.pending.toLocaleString(),
+            defaultValue: '{{formatted}} open findings',
+          })
+        : t('tools.health.nothingOutstanding', { defaultValue: 'nothing outstanding' }),
   );
-  if (runningJobs > 0) meta.push(`${runningJobs} job${runningJobs === 1 ? '' : 's'} running`);
+  if (runningJobs > 0) {
+    meta.push(
+      t('tools.health.jobsRunning', {
+        count: runningJobs,
+        defaultValue_one: '{{count}} job running',
+        defaultValue_other: '{{count}} jobs running',
+      }),
+    );
+  }
 
   const legend = segments.slice(0, LEGEND_MAX);
-  const band = loading ? 'checking' : healthBandLabel(health.band);
+  const band = loading
+    ? t('tools.health.checking', { defaultValue: 'checking' })
+    : healthBandLabel(health.band);
+  const fixTitle =
+    safeCount === 0
+      ? t('tools.health.fixTitleNothingSafe', { defaultValue: 'Nothing safe to fix right now' })
+      : video
+        ? t('tools.health.fixTitleVideo', {
+            defaultValue:
+              "Fixes every finding that only changes SoulSync's data: no file is touched, nothing downloads",
+          })
+        : chosen
+          ? t('tools.health.fixTitleChosen', {
+              defaultValue:
+                'Fixes every finding set to Fix automatically, the downloads and file moves you switched on included. Never deletes a file',
+            })
+          : t('tools.health.fixTitleSafe', {
+              defaultValue:
+                'Fixes every finding that only writes tags or library data. Never moves or deletes a file, never downloads',
+            });
+  const fixLabel = fixAllBusy
+    ? t('tools.health.fixing', { defaultValue: 'Fixing…' })
+    : chosen
+      ? safeCount > 0
+        ? t('tools.health.fixAllChosenCount', {
+            count: safeCount,
+            formatted: safeCount.toLocaleString(),
+            defaultValue: 'Fix all chosen ({{formatted}})',
+          })
+        : t('tools.health.fixAllChosen', { defaultValue: 'Fix all chosen' })
+      : safeCount > 0
+        ? t('tools.health.fixAllSafeCount', {
+            count: safeCount,
+            formatted: safeCount.toLocaleString(),
+            defaultValue: 'Fix all safe ({{formatted}})',
+          })
+        : t('tools.health.fixAllSafe', { defaultValue: 'Fix all safe' });
 
   return (
     <div className="repair-health" id="repair-section-health">
@@ -115,7 +174,12 @@ export function HealthHero({
         </div>
 
         {trend.length > 1 ? (
-          <div className="repair-health-trend" title="Findings created per run, last 20 runs">
+          <div
+            className="repair-health-trend"
+            title={t('tools.health.trendTitle', {
+              defaultValue: 'Findings created per run, last 20 runs',
+            })}
+          >
             <svg
               width={SPARK_WIDTH}
               height={SPARK_HEIGHT}
@@ -132,7 +196,9 @@ export function HealthHero({
                 strokeLinecap="round"
               />
             </svg>
-            <span className="repair-health-trend-label">findings / run</span>
+            <span className="repair-health-trend-label">
+              {t('tools.health.trendLabel', { defaultValue: 'findings / run' })}
+            </span>
           </div>
         ) : null}
 
@@ -142,28 +208,22 @@ export function HealthHero({
             className="repair-health-fix-safe"
             disabled={safeCount === 0 || fixAllBusy}
             onClick={onFixAllSafe}
-            title={
-              safeCount === 0
-                ? 'Nothing safe to fix right now'
-                : video
-                  ? "Fixes every finding that only changes SoulSync's data: no file is touched, nothing downloads"
-                  : chosen
-                    ? 'Fixes every finding set to Fix automatically, the downloads and file moves you switched on included. Never deletes a file'
-                    : 'Fixes every finding that only writes tags or library data. Never moves or deletes a file, never downloads'
-            }
+            title={fixTitle}
           >
-            {fixAllBusy
-              ? 'Fixing…'
-              : `${chosen ? 'Fix all chosen' : 'Fix all safe'}${
-                  safeCount > 0 ? ` (${safeCount.toLocaleString()})` : ''
-                }`}
+            {fixLabel}
           </button>
           <span className="repair-health-actions-note">
             {video
-              ? 'Safe fixes never touch a file or start a download.'
+              ? t('tools.health.noteVideo', {
+                  defaultValue: 'Safe fixes never touch a file or start a download.',
+                })
               : chosen
-                ? 'Includes the downloads and moves you set to fix automatically.'
-                : 'Safe fixes never move, delete or download anything.'}
+                ? t('tools.health.noteChosen', {
+                    defaultValue: 'Includes the downloads and moves you set to fix automatically.',
+                  })
+                : t('tools.health.noteSafe', {
+                    defaultValue: 'Safe fixes never move, delete or download anything.',
+                  })}
           </span>
         </div>
       </div>
@@ -173,7 +233,9 @@ export function HealthHero({
           <div
             className="repair-health-bar"
             role="group"
-            aria-label="What is affecting library health"
+            aria-label={t('tools.health.barAria', {
+              defaultValue: 'What is affecting library health',
+            })}
           >
             {segments.map((segment) => (
               <button
@@ -181,8 +243,18 @@ export function HealthHero({
                 key={segment.findingType}
                 className={`repair-health-seg ${segment.severity}`}
                 style={{ flexGrow: segment.percent }}
-                title={`${segment.label} — ${segment.pending.toLocaleString()} open`}
-                aria-label={`${segment.label}, ${segment.pending} open findings`}
+                title={t('tools.health.segmentTitle', {
+                  label: segment.label,
+                  count: segment.pending,
+                  formatted: segment.pending.toLocaleString(),
+                  defaultValue: '{{label}} — {{formatted}} open',
+                })}
+                aria-label={t('tools.health.segmentAria', {
+                  label: segment.label,
+                  count: segment.pending,
+                  open: segment.pending,
+                  defaultValue: '{{label}}, {{open}} open findings',
+                })}
                 onClick={() => onPickType(segment.findingType)}
               />
             ))}
@@ -209,13 +281,18 @@ export function HealthHero({
             ))}
             {segments.length > legend.length ? (
               <span className="repair-health-legend-more">
-                +{segments.length - legend.length} more
+                {t('tools.health.legendMore', {
+                  count: segments.length - legend.length,
+                  defaultValue: '+{{count}} more',
+                })}
               </span>
             ) : null}
           </div>
         </div>
       ) : loading ? null : (
-        <div className="repair-health-bar-empty">Nothing is dragging your library down.</div>
+        <div className="repair-health-bar-empty">
+          {t('tools.health.empty', { defaultValue: 'Nothing is dragging your library down.' })}
+        </div>
       )}
     </div>
   );

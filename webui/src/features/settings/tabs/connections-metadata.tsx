@@ -21,6 +21,8 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsPayload, SettingsStore } from '../settings-store';
 
 import {
@@ -119,6 +121,7 @@ export function syncMetadataSourceSelection(store: SettingsStore, source: string
 // ── the metadata source picker ──
 
 function MetadataPicker({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const status = useStatus();
   const hydrabase = useHydrabase();
@@ -169,10 +172,15 @@ function MetadataPicker({ store }: { store: SettingsStore }) {
   return (
     <Row
       field
-      label="Primary metadata source"
+      label={t('settings.connections.metadata.sourceLabel', {
+        defaultValue: 'Primary metadata source',
+      })}
       htmlFor="metadata-fallback-source"
-      help="Spotify and Discogs need their account connected below before they can be picked."
-      more={HELP_BODY}
+      help={t('settings.connections.metadata.sourceHelp', {
+        defaultValue:
+          'Spotify and Discogs need their account connected below before they can be picked.',
+      })}
+      more={HELP_BODY()}
     >
       <Select
         id="metadata-fallback-source"
@@ -190,43 +198,73 @@ function MetadataPicker({ store }: { store: SettingsStore }) {
   );
 }
 
-const HELP_BODY = (
+const HELP_BODY = () => (
   <>
-    Where artist, album and track metadata comes from:
+    {i18nT('settings.connections.metadata.helpIntro', {
+      defaultValue: 'Where artist, album and track metadata comes from:',
+    })}
     <ul>
       <li>
-        <strong>Spotify</strong>: official Spotify; connect your account with the Spotify tile under
-        Services.
+        <strong>Spotify</strong>
+        {i18nT('settings.connections.metadata.helpSpotify', {
+          defaultValue:
+            ': official Spotify; connect your account with the Spotify tile under Services.',
+        })}
       </li>
       <li>
-        <strong>Spotify (no auth)</strong>: the same Spotify catalog with no account needed. It is
-        unofficial and best-effort (it may break if Spotify changes its site) and cannot read your
-        own library or playlists.
+        <strong>
+          Spotify
+          {i18nT('settings.connections.metadata.noAuthShort', { defaultValue: ' (no auth)' })}
+        </strong>
+        {i18nT('settings.connections.metadata.helpSpotifyNoAuth', {
+          defaultValue:
+            ': the same Spotify catalog with no account needed. It is unofficial and best-effort (it may break if Spotify changes its site) and cannot read your own library or playlists.',
+        })}
       </li>
       <li>
-        <strong>Deezer</strong> and <strong>iTunes</strong>: free, no account.
+        <strong>Deezer</strong>
+        {i18nT('settings.connections.metadata.helpAnd', { defaultValue: ' and ' })}
+        <strong>iTunes</strong>
+        {i18nT('settings.connections.metadata.helpFreeNoAccount', {
+          defaultValue: ': free, no account.',
+        })}
       </li>
       <li>
-        <strong>MusicBrainz</strong>: free; the public server allows 1 request a second. Set up a
-        self-hosted server in the MusicBrainz tile under Services.
+        <strong>MusicBrainz</strong>
+        {i18nT('settings.connections.metadata.helpMusicbrainz', {
+          defaultValue:
+            ': free; the public server allows 1 request a second. Set up a self-hosted server in the MusicBrainz tile under Services.',
+        })}
       </li>
       <li>
-        <strong>Discogs</strong>: needs a personal access token.
+        <strong>Discogs</strong>
+        {i18nT('settings.connections.metadata.helpDiscogs', {
+          defaultValue: ': needs a personal access token.',
+        })}
       </li>
       <li>
-        <strong>JioSaavn</strong>: opt in under System, Experimental. Strong for Indian and
-        Bollywood catalogs.
+        <strong>JioSaavn</strong>
+        {i18nT('settings.connections.metadata.helpJiosaavn', {
+          defaultValue:
+            ': opt in under System, Experimental. Strong for Indian and Bollywood catalogs.',
+        })}
       </li>
     </ul>
-    Tip: pick <strong>Spotify (no auth)</strong> and connect a real Spotify account later, and the
-    official account is used normally; no-auth is only used while Spotify is rate-limited, then it
-    switches back by itself.
+    {i18nT('settings.connections.metadata.helpTipPrefix', { defaultValue: 'Tip: pick ' })}
+    <strong>
+      Spotify{i18nT('settings.connections.metadata.noAuthShort', { defaultValue: ' (no auth)' })}
+    </strong>
+    {i18nT('settings.connections.metadata.helpTipRest', {
+      defaultValue:
+        ' and connect a real Spotify account later, and the official account is used normally; no-auth is only used while Spotify is rate-limited, then it switches back by itself.',
+    })}
   </>
 );
 
 /** the Library discography source, which library-discography-source.ts
  *  used to slip in under the picker. it saves at once, on its own */
 function DiscographyPicker({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const value = normalizeLibraryDiscographySource(
     sec(settings, 'metadata').library_discography_source,
@@ -244,13 +282,28 @@ function DiscographyPicker({ store }: { store: SettingsStore }) {
       });
       const result = (await response.json()) as { success?: boolean; error?: string };
       if (!response.ok || result.success !== true)
-        throw new Error(result.error || `Settings save failed with HTTP ${response.status}`);
+        throw new Error(
+          result.error ||
+            t('settings.connections.metadata.saveFailedHttp', {
+              defaultValue: 'Settings save failed with HTTP {{status}}',
+              status: response.status,
+            }),
+        );
       store.assume('metadata', { library_discography_source: source });
-      toast('Library discography source saved', 'success');
+      toast(
+        t('settings.connections.metadata.discographySaved', {
+          defaultValue: 'Library discography source saved',
+        }),
+        'success',
+      );
     } catch (error) {
       console.error('Failed to save Library discography source:', error);
       toast(
-        error instanceof Error ? error.message : 'Failed to save Library discography source',
+        error instanceof Error
+          ? error.message
+          : t('settings.connections.metadata.discographySaveFailed', {
+              defaultValue: 'Failed to save Library discography source',
+            }),
         'error',
       );
     } finally {
@@ -262,9 +315,14 @@ function DiscographyPicker({ store }: { store: SettingsStore }) {
     <Row
       field
       id="library-discography-source-group"
-      label="Library discography source"
+      label={t('settings.connections.metadata.discographyLabel', {
+        defaultValue: 'Library discography source',
+      })}
       htmlFor="library-discography-source"
-      help="Controls album, EP and single catalogues shown in Library artist views. Automatic tries iTunes, then Deezer."
+      help={t('settings.connections.metadata.discographyHelp', {
+        defaultValue:
+          'Controls album, EP and single catalogues shown in Library artist views. Automatic tries iTunes, then Deezer.',
+      })}
     >
       <Select
         id="library-discography-source"
@@ -281,11 +339,14 @@ function DiscographyPicker({ store }: { store: SettingsStore }) {
 }
 
 export function MetadataSourceGroup({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   return (
     <div data-ui="" data-music-only="">
       <SectionLabel
-        title="Metadata source"
-        hint="Where artist, album and track details come from"
+        title={t('settings.connections.metadata.sectionTitle', { defaultValue: 'Metadata source' })}
+        hint={t('settings.connections.metadata.sectionHint', {
+          defaultValue: 'Where artist, album and track details come from',
+        })}
       />
       <Card id="stg-metadata-source">
         <MetadataPicker store={store} />
@@ -300,12 +361,20 @@ export function MetadataSourceGroup({ store }: { store: SettingsStore }) {
  *  unavailable (a rate-limit ban, a lost sign-in). '' keeps the first free
  *  source, Deezer, as before */
 export const SPOTIFY_STAND_IN_OPTIONS = [
-  { value: '', label: 'Deezer (as before)' },
+  {
+    value: '',
+    get label() {
+      return i18nT('settings.connections.metadata.standInDeezer', {
+        defaultValue: 'Deezer (as before)',
+      });
+    },
+  },
   { value: 'itunes', label: 'iTunes' },
   { value: 'musicbrainz', label: 'MusicBrainz' },
 ] as const;
 
 function SpotifyStandIn({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const meta = (settings.metadata || {}) as Record<string, unknown>;
   if (savedSource(settings) !== 'spotify') return null;
@@ -315,9 +384,14 @@ function SpotifyStandIn({ store }: { store: SettingsStore }) {
     <Row
       sub
       field
-      label="While Spotify is unavailable"
+      label={t('settings.connections.metadata.standInLabel', {
+        defaultValue: 'While Spotify is unavailable',
+      })}
       htmlFor="metadata-spotify-stand-in"
-      help="During a Spotify rate limit or after its sign-in lapses, metadata comes from this source until Spotify is back. The switch is noted in the log."
+      help={t('settings.connections.metadata.standInHelp', {
+        defaultValue:
+          'During a Spotify rate limit or after its sign-in lapses, metadata comes from this source until Spotify is back. The switch is noted in the log.',
+      })}
     >
       <Select
         id="metadata-spotify-stand-in"
@@ -438,15 +512,33 @@ function useRedirect({
 async function authenticate(name: string, path: string, errorContext?: string) {
   const w = shell();
   try {
-    w.showLoadingOverlay?.(`Saving credentials and starting ${name} authentication...`);
+    w.showLoadingOverlay?.(
+      i18nT('settings.connections.metadata.authSaving', {
+        defaultValue: 'Saving credentials and starting {{name}} authentication...',
+        name,
+      }),
+    );
     await w.saveSettings?.();
-    toast(`${name} authentication started`, 'success');
+    toast(
+      i18nT('settings.connections.metadata.authStarted', {
+        defaultValue: '{{name}} authentication started',
+        name,
+      }),
+      'success',
+    );
     const opened = window.open(path, '_blank');
     if (name === 'Spotify')
       (window as Window & { _spotifyAuthWindow?: unknown })._spotifyAuthWindow = opened;
   } catch (error) {
     console.error(`Error authenticating ${name}:`, error);
-    toast(`Failed to start ${name} authentication`, 'error', errorContext);
+    toast(
+      i18nT('settings.connections.metadata.authStartFailed', {
+        defaultValue: 'Failed to start {{name}} authentication',
+        name,
+      }),
+      'error',
+      errorContext,
+    );
   } finally {
     w.hideLoadingOverlay?.();
   }
@@ -462,6 +554,7 @@ function Out({ href, children }: { href: string; children: ReactNode }) {
 }
 
 function SpotifyCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const status = useStatus();
@@ -476,13 +569,22 @@ function SpotifyCard({ store }: { store: SettingsStore }) {
     const w = shell();
     if (
       !(await w.showConfirmDialog?.({
-        title: 'Disconnect Spotify',
-        message: 'Disconnect Spotify? Spotify-specific actions will stop until you reauthenticate.',
+        title: t('settings.connections.metadata.spotifyDisconnectTitle', {
+          defaultValue: 'Disconnect Spotify',
+        }),
+        message: t('settings.connections.metadata.spotifyDisconnectMessage', {
+          defaultValue:
+            'Disconnect Spotify? Spotify-specific actions will stop until you reauthenticate.',
+        }),
       }))
     )
       return;
     try {
-      w.showLoadingOverlay?.('Disconnecting Spotify...');
+      w.showLoadingOverlay?.(
+        t('settings.connections.metadata.spotifyDisconnecting', {
+          defaultValue: 'Disconnecting Spotify...',
+        }),
+      );
       const response = await fetch('/api/spotify/disconnect', { method: 'POST' });
       const data = (await response.json()) as {
         success?: boolean;
@@ -491,15 +593,32 @@ function SpotifyCard({ store }: { store: SettingsStore }) {
         source?: string;
       };
       if (data.success) {
-        toast(data.message || 'Spotify disconnected.', 'success');
+        toast(
+          data.message ||
+            t('settings.connections.metadata.spotifyDisconnected', {
+              defaultValue: 'Spotify disconnected.',
+            }),
+          'success',
+        );
         syncMetadataSourceSelection(store, data.source || 'deezer');
         await Promise.resolve(w.fetchAndUpdateServiceStatus?.());
       } else {
-        toast(`Failed to disconnect: ${data.error}`, 'error');
+        toast(
+          t('settings.connections.metadata.disconnectFailed', {
+            defaultValue: 'Failed to disconnect: {{error}}',
+            error: data.error,
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error disconnecting Spotify:', error);
-      toast('Failed to disconnect Spotify', 'error');
+      toast(
+        t('settings.connections.metadata.spotifyDisconnectFailed', {
+          defaultValue: 'Failed to disconnect Spotify',
+        }),
+        'error',
+      );
     } finally {
       w.hideLoadingOverlay?.();
     }
@@ -509,64 +628,99 @@ function SpotifyCard({ store }: { store: SettingsStore }) {
     <ServiceCard
       service="spotify"
       colour="#1DB954"
-      title="Spotify (Metadata, playlists and your followed artists)"
+      title={t('settings.connections.metadata.spotifyTitle', {
+        defaultValue: 'Spotify (Metadata, playlists and your followed artists)',
+      })}
       test={() => testService(store, 'spotify')}
       primary={{
-        label: signedIn ? 'Sign in again' : 'Authenticate',
+        label: signedIn
+          ? t('settings.connections.metadata.signInAgain', { defaultValue: 'Sign in again' })
+          : t('settings.connections.metadata.authenticate', { defaultValue: 'Authenticate' }),
         id: 'spotify-auth-btn',
         onClick: () => authenticate('Spotify', '/auth/spotify', 'gs-connecting'),
       }}
     >
-      <SheetGroup title="Your Spotify app" />
-      <SheetField label="Client ID" htmlFor="spotify-client-id">
-        <TextField
-          full
+      <SheetGroup
+        title={t('settings.connections.metadata.spotifyAppGroup', {
+          defaultValue: 'Your Spotify app',
+        })}
+      />
+      <SheetField
+        label={t('settings.connections.metadata.clientId', { defaultValue: 'Client ID' })}
+        htmlFor="spotify-client-id"
+        help={secretNote(id.value)}
+      >
+        <SecretField
           id="spotify-client-id"
-          placeholder="Spotify Client ID"
+          placeholder={t('settings.connections.metadata.spotifyClientIdPlaceholder', {
+            defaultValue: 'Spotify Client ID',
+          })}
           value={id.value}
-          onChange={(event) => id.onChange(event.target.value)}
+          onChange={id.onChange}
         />
       </SheetField>
       <SheetField
-        label="Client secret"
+        label={t('settings.connections.metadata.clientSecret', { defaultValue: 'Client secret' })}
         htmlFor="spotify-client-secret"
         help={secretNote(secret.value)}
       >
         <SecretField
           id="spotify-client-secret"
-          placeholder="Spotify Client Secret"
+          placeholder={t('settings.connections.metadata.spotifyClientSecretPlaceholder', {
+            defaultValue: 'Spotify Client Secret',
+          })}
           value={secret.value}
           onChange={secret.onChange}
         />
       </SheetField>
       <SheetField
-        label="Redirect URI"
+        label={t('settings.connections.metadata.redirectUri', { defaultValue: 'Redirect URI' })}
         htmlFor="spotify-redirect-uri"
-        help="Add this address to your Spotify app's Redirect URIs in the Spotify Developer Dashboard. Leave it as it is unless SoulSync runs on another machine."
+        help={t('settings.connections.metadata.spotifyRedirectHelp', {
+          defaultValue:
+            "Add this address to your Spotify app's Redirect URIs in the Spotify Developer Dashboard. Leave it as it is unless SoulSync runs on another machine.",
+        })}
       >
         {redirect.input}
       </SheetField>
-      <More label="On a NAS or remote server?" names="Spotify needs HTTPS there">
+      <More
+        label={t('settings.connections.metadata.nasMoreLabel', {
+          defaultValue: 'On a NAS or remote server?',
+        })}
+        names={t('settings.connections.metadata.nasMoreNames', {
+          defaultValue: 'Spotify needs HTTPS there',
+        })}
+      >
         <FieldNote>
-          Spotify needs HTTPS for any address that is not this machine. On a NAS or remote server,
-          put an HTTPS proxy address in Redirect URI above instead (Help and Docs, Getting started).
+          {t('settings.connections.metadata.spotifyHttpsNote', {
+            defaultValue:
+              'Spotify needs HTTPS for any address that is not this machine. On a NAS or remote server, put an HTTPS proxy address in Redirect URI above instead (Help and Docs, Getting started).',
+          })}
         </FieldNote>
       </More>
       <ActionRow
-        label="Signed in"
-        help="Disconnecting stops Spotify-specific actions until you sign in again."
+        label={t('settings.connections.metadata.signedIn', { defaultValue: 'Signed in' })}
+        help={t('settings.connections.metadata.spotifySignedInHelp', {
+          defaultValue: 'Disconnecting stops Spotify-specific actions until you sign in again.',
+        })}
         hidden={!signedIn}
       >
         <Btn small id="spotify-disconnect-btn" hidden={!signedIn} onClick={() => void disconnect()}>
-          Disconnect
+          {t('settings.connections.metadata.disconnect', { defaultValue: 'Disconnect' })}
         </Btn>
       </ActionRow>
-      <SheetGroup title="Options" />
+      <SheetGroup
+        title={t('settings.connections.metadata.optionsGroup', { defaultValue: 'Options' })}
+      />
       <Row
-        label="Use Spotify (no auth) for background enrichment"
+        label={t('settings.connections.metadata.enrichLabel', {
+          defaultValue: 'Use Spotify (no auth) for background enrichment',
+        })}
         htmlFor="metadata-spotify-free-enrichment"
-        help="Keeps bulk enrichment off your connected account."
-        more={ENRICH_HELP}
+        help={t('settings.connections.metadata.enrichHelp', {
+          defaultValue: 'Keeps bulk enrichment off your connected account.',
+        })}
+        more={ENRICH_HELP()}
       >
         <Switch
           id="metadata-spotify-free-enrichment"
@@ -580,36 +734,157 @@ function SpotifyCard({ store }: { store: SettingsStore }) {
   );
 }
 
-const ENRICH_HELP = (
+const ENRICH_HELP = () => (
   <>
-    Runs the background metadata enrichment on the no-auth Spotify source instead of this connected
-    account. That keeps bulk enrichment off your official API quota (and away from rate-limit bans),
-    so your account is kept for searches and playlist sync. <strong>On by default.</strong> Turn it
-    off to enrich through your connected account instead. Works with no account connected too. The
-    no-auth source cannot supply artist genres.
+    {i18nT('settings.connections.metadata.enrichMore', {
+      defaultValue:
+        'Runs the background metadata enrichment on the no-auth Spotify source instead of this connected account. That keeps bulk enrichment off your official API quota (and away from rate-limit bans), so your account is kept for searches and playlist sync. ',
+    })}
+    <strong>
+      {i18nT('settings.connections.metadata.enrichMoreDefault', {
+        defaultValue: 'On by default.',
+      })}
+    </strong>
+    {i18nT('settings.connections.metadata.enrichMoreAfter', {
+      defaultValue:
+        ' Turn it off to enrich through your connected account instead. Works with no account connected too. The no-auth source cannot supply artist genres.',
+    })}
   </>
 );
 
-const ITUNES_COUNTRIES: Array<[string, string]> = [
-  ['US', 'United States (US)'],
-  ['GB', 'United Kingdom (GB)'],
-  ['CA', 'Canada (CA)'],
-  ['AU', 'Australia (AU)'],
-  ['DE', 'Germany (DE)'],
-  ['FR', 'France (FR)'],
-  ['JP', 'Japan (JP)'],
-  ['KR', 'South Korea (KR)'],
-  ['BR', 'Brazil (BR)'],
-  ['SE', 'Sweden (SE)'],
-  ['NL', 'Netherlands (NL)'],
-  ['IT', 'Italy (IT)'],
-  ['ES', 'Spain (ES)'],
-  ['MX', 'Mexico (MX)'],
-  ['IN', 'India (IN)'],
-  ['RU', 'Russia (RU)'],
+const ITUNES_COUNTRIES: Array<{ value: string; label: string }> = [
+  {
+    value: 'US',
+    get label() {
+      return i18nT('settings.connections.metadata.countryUS', {
+        defaultValue: 'United States (US)',
+      });
+    },
+  },
+  {
+    value: 'GB',
+    get label() {
+      return i18nT('settings.connections.metadata.countryGB', {
+        defaultValue: 'United Kingdom (GB)',
+      });
+    },
+  },
+  {
+    value: 'CA',
+    get label() {
+      return i18nT('settings.connections.metadata.countryCA', {
+        defaultValue: 'Canada (CA)',
+      });
+    },
+  },
+  {
+    value: 'AU',
+    get label() {
+      return i18nT('settings.connections.metadata.countryAU', {
+        defaultValue: 'Australia (AU)',
+      });
+    },
+  },
+  {
+    value: 'DE',
+    get label() {
+      return i18nT('settings.connections.metadata.countryDE', {
+        defaultValue: 'Germany (DE)',
+      });
+    },
+  },
+  {
+    value: 'FR',
+    get label() {
+      return i18nT('settings.connections.metadata.countryFR', {
+        defaultValue: 'France (FR)',
+      });
+    },
+  },
+  {
+    value: 'JP',
+    get label() {
+      return i18nT('settings.connections.metadata.countryJP', {
+        defaultValue: 'Japan (JP)',
+      });
+    },
+  },
+  {
+    value: 'KR',
+    get label() {
+      return i18nT('settings.connections.metadata.countryKR', {
+        defaultValue: 'South Korea (KR)',
+      });
+    },
+  },
+  {
+    value: 'BR',
+    get label() {
+      return i18nT('settings.connections.metadata.countryBR', {
+        defaultValue: 'Brazil (BR)',
+      });
+    },
+  },
+  {
+    value: 'SE',
+    get label() {
+      return i18nT('settings.connections.metadata.countrySE', {
+        defaultValue: 'Sweden (SE)',
+      });
+    },
+  },
+  {
+    value: 'NL',
+    get label() {
+      return i18nT('settings.connections.metadata.countryNL', {
+        defaultValue: 'Netherlands (NL)',
+      });
+    },
+  },
+  {
+    value: 'IT',
+    get label() {
+      return i18nT('settings.connections.metadata.countryIT', {
+        defaultValue: 'Italy (IT)',
+      });
+    },
+  },
+  {
+    value: 'ES',
+    get label() {
+      return i18nT('settings.connections.metadata.countryES', {
+        defaultValue: 'Spain (ES)',
+      });
+    },
+  },
+  {
+    value: 'MX',
+    get label() {
+      return i18nT('settings.connections.metadata.countryMX', {
+        defaultValue: 'Mexico (MX)',
+      });
+    },
+  },
+  {
+    value: 'IN',
+    get label() {
+      return i18nT('settings.connections.metadata.countryIN', {
+        defaultValue: 'India (IN)',
+      });
+    },
+  },
+  {
+    value: 'RU',
+    get label() {
+      return i18nT('settings.connections.metadata.countryRU', {
+        defaultValue: 'Russia (RU)',
+      });
+    },
+  },
 ];
 
 function ItunesCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const country = text(sec(settings, 'itunes').country || 'US');
   return (
@@ -619,18 +894,27 @@ function ItunesCard({ store }: { store: SettingsStore }) {
       title="iTunes / Apple Music"
       test={() => testService(store, 'itunes')}
     >
-      <Note info>No key needed. iTunes answers searches as it is.</Note>
+      <Note info>
+        {t('settings.connections.metadata.itunesNote', {
+          defaultValue: 'No key needed. iTunes answers searches as it is.',
+        })}
+      </Note>
       <Row
-        label="Storefront country"
+        label={t('settings.connections.metadata.itunesCountryLabel', {
+          defaultValue: 'Storefront country',
+        })}
         htmlFor="itunes-country"
         field
-        help="The Apple Music storefront searched first. Albums only sold in another region are looked for in the other storefronts too."
+        help={t('settings.connections.metadata.itunesCountryHelp', {
+          defaultValue:
+            'The Apple Music storefront searched first. Albums only sold in another region are looked for in the other storefronts too.',
+        })}
       >
         <Select
           id="itunes-country"
           value={country}
           onChange={(event) => store.set('itunes', 'country', event.target.value || 'US')}
-          options={ITUNES_COUNTRIES.map(([value, label]) => ({ value, label }))}
+          options={ITUNES_COUNTRIES.map((o) => ({ value: o.value, label: o.label }))}
         />
       </Row>
     </ServiceCard>
@@ -638,6 +922,7 @@ function ItunesCard({ store }: { store: SettingsStore }) {
 }
 
 function DeezerCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const appId = useText(store, 'deezer', 'app_id');
   const appSecret = useText(store, 'deezer', 'app_secret');
@@ -654,7 +939,11 @@ function DeezerCard({ store }: { store: SettingsStore }) {
     const w = shell();
     try {
       await flushFirst(store);
-      w.showLoadingOverlay?.('Testing Deezer connection...');
+      w.showLoadingOverlay?.(
+        t('settings.connections.metadata.deezerTesting', {
+          defaultValue: 'Testing Deezer connection...',
+        }),
+      );
       const post = (url: string, body: unknown) =>
         fetch(url, {
           method: 'POST',
@@ -662,17 +951,46 @@ function DeezerCard({ store }: { store: SettingsStore }) {
           body: JSON.stringify(body),
         })
           .then((r) => r.json() as Promise<Section_>)
-          .catch(() => ({ success: false, error: 'request failed' }) as Section_);
+          .catch(
+            () =>
+              ({
+                success: false,
+                error: t('settings.connections.metadata.requestFailed', {
+                  defaultValue: 'request failed',
+                }),
+              }) as Section_,
+          );
       const [api, arlRes] = await Promise.all([
         post('/api/test-connection', { service: 'deezer' }),
         post('/api/deezer-download/test', { arl: sent }),
       ]);
       const apiMsg = api.success
-        ? text(api.message) || 'Deezer reachable'
-        : `Deezer failed: ${text(api.error)}`;
+        ? text(api.message) ||
+          t('settings.connections.metadata.deezerReachable', {
+            defaultValue: 'Deezer reachable',
+          })
+        : t('settings.connections.metadata.deezerFailed', {
+            defaultValue: 'Deezer failed: {{error}}',
+            error: text(api.error),
+          });
+      const arlUser =
+        text(arlRes.user) ||
+        t('settings.connections.metadata.unknown', { defaultValue: 'Unknown' });
+      const arlTier =
+        text(arlRes.tier) || t('settings.connections.metadata.freeTier', { defaultValue: 'Free' });
+      const arlError =
+        text(arlRes.error) ||
+        t('settings.connections.metadata.arlRejected', { defaultValue: 'rejected' });
       const arlMsg = arlRes.success
-        ? `ARL: ${text(arlRes.user) || 'Unknown'} (${text(arlRes.tier) || 'Free'})`
-        : `ARL failed: ${text(arlRes.error) || 'rejected'}`;
+        ? t('settings.connections.metadata.arlStatus', {
+            defaultValue: 'ARL: {{user}} ({{tier}})',
+            user: arlUser,
+            tier: arlTier,
+          })
+        : t('settings.connections.metadata.arlFailed', {
+            defaultValue: 'ARL failed: {{error}}',
+            error: arlError,
+          });
       const ok = !!api.success && !!arlRes.success;
       const warned = text(api.message).trim().startsWith('⚠');
       toast(
@@ -689,59 +1007,99 @@ function DeezerCard({ store }: { store: SettingsStore }) {
     <ServiceCard
       service="deezer"
       colour="#A238FF"
-      title="Deezer (Favorites & Playlists)"
+      title={t('settings.connections.metadata.deezerTitle', {
+        defaultValue: 'Deezer (Favorites & Playlists)',
+      })}
       test={test}
       primary={{
-        label: 'Authenticate',
+        label: t('settings.connections.metadata.authenticate', { defaultValue: 'Authenticate' }),
         id: 'deezer-auth-btn',
         onClick: () => authenticate('Deezer', '/auth/deezer'),
       }}
     >
       <Note info>
-        Searches work with no key. Sign in with your own Deezer app for favorites and playlists, or
-        use an ARL token below for playlists and downloads.
+        {t('settings.connections.metadata.deezerNote', {
+          defaultValue:
+            'Searches work with no key. Sign in with your own Deezer app for favorites and playlists, or use an ARL token below for playlists and downloads.',
+        })}
       </Note>
-      <SheetGroup title="Your Deezer app" />
-      <SheetField label="App ID" htmlFor="deezer-app-id">
-        <TextField
-          full
+      <SheetGroup
+        title={t('settings.connections.metadata.deezerAppGroup', {
+          defaultValue: 'Your Deezer app',
+        })}
+      />
+      <SheetField
+        label={t('settings.connections.metadata.appId', { defaultValue: 'App ID' })}
+        htmlFor="deezer-app-id"
+        help={secretNote(appId.value)}
+      >
+        <SecretField
           id="deezer-app-id"
-          placeholder="Deezer App ID"
+          placeholder={t('settings.connections.metadata.deezerAppIdPlaceholder', {
+            defaultValue: 'Deezer App ID',
+          })}
           value={appId.value}
-          onChange={(event) => appId.onChange(event.target.value)}
+          onChange={appId.onChange}
         />
       </SheetField>
-      <SheetField label="App secret" htmlFor="deezer-app-secret" help={secretNote(appSecret.value)}>
+      <SheetField
+        label={t('settings.connections.metadata.appSecret', { defaultValue: 'App secret' })}
+        htmlFor="deezer-app-secret"
+        help={secretNote(appSecret.value)}
+      >
         <SecretField
           id="deezer-app-secret"
-          placeholder="Deezer App Secret"
+          placeholder={t('settings.connections.metadata.deezerAppSecretPlaceholder', {
+            defaultValue: 'Deezer App Secret',
+          })}
           value={appSecret.value}
           onChange={appSecret.onChange}
         />
       </SheetField>
       <SheetField
-        label="Redirect URI"
+        label={t('settings.connections.metadata.redirectUri', { defaultValue: 'Redirect URI' })}
         htmlFor="deezer-redirect-uri"
-        help="Add this address to your Deezer app at developers.deezer.com."
+        help={t('settings.connections.metadata.deezerRedirectHelp', {
+          defaultValue: 'Add this address to your Deezer app at developers.deezer.com.',
+        })}
       >
         {redirect.input}
       </SheetField>
-      <SheetGroup title="Or an ARL token" />
+      <SheetGroup
+        title={t('settings.connections.metadata.deezerArlGroup', {
+          defaultValue: 'Or an ARL token',
+        })}
+      />
       <SheetField
-        label="ARL token"
+        label={t('settings.connections.metadata.arlLabel', { defaultValue: 'ARL token' })}
         htmlFor="deezer-connection-arl"
-        help={secretNote(arl, 'Playlist access and downloads, with no Deezer app needed.')}
+        help={secretNote(
+          arl,
+          t('settings.connections.metadata.arlHelp', {
+            defaultValue: 'Playlist access and downloads, with no Deezer app needed.',
+          }),
+        )}
         more={
           <>
-            Sign in at <Out href="https://www.deezer.com">deezer.com</Out>, open DevTools (F12),
-            then Application, Cookies, and copy the <code>arl</code> value. It is the same token as
-            the Deezer download source.
+            {t('settings.connections.metadata.deezerArlMorePrefix', {
+              defaultValue: 'Sign in at ',
+            })}
+            <Out href="https://www.deezer.com">deezer.com</Out>
+            {t('settings.connections.metadata.deezerArlMoreMid', {
+              defaultValue: ', open DevTools (F12), then Application, Cookies, and copy the ',
+            })}
+            <code>arl</code>
+            {t('settings.connections.metadata.deezerArlMoreAfter', {
+              defaultValue: ' value. It is the same token as the Deezer download source.',
+            })}
           </>
         }
       >
         <SecretField
           id="deezer-connection-arl"
-          placeholder="Paste your ARL cookie token here"
+          placeholder={t('settings.connections.metadata.deezerArlPlaceholder', {
+            defaultValue: 'Paste your ARL cookie token here',
+          })}
           value={arl}
           onChange={(value) => store.set('deezer_download', 'arl', value)}
         />
@@ -751,6 +1109,7 @@ function DeezerCard({ store }: { store: SettingsStore }) {
 }
 
 function DiscogsCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const token = useText(store, 'discogs', 'token');
   return (
     <ServiceCard
@@ -760,24 +1119,36 @@ function DiscogsCard({ store }: { store: SettingsStore }) {
       test={() => testService(store, 'discogs')}
     >
       <SheetField
-        label="Personal access token"
+        label={t('settings.connections.metadata.discogsTokenLabel', {
+          defaultValue: 'Personal access token',
+        })}
         htmlFor="discogs-token"
         help={secretNote(
           token.value,
-          'Free, no app needed: Generate new token in Discogs Developer Settings.',
+          t('settings.connections.metadata.discogsTokenHelp', {
+            defaultValue: 'Free, no app needed: Generate new token in Discogs Developer Settings.',
+          }),
         )}
         more={
           <>
-            Get it from{' '}
-            <Out href="https://www.discogs.com/settings/developers">Discogs Developer Settings</Out>{' '}
-            with Generate new token. No app registration needed. It gives 60 requests a minute and
-            cover art in search results.
+            {t('settings.connections.metadata.discogsMorePrefix', { defaultValue: 'Get it from' })}{' '}
+            <Out href="https://www.discogs.com/settings/developers">
+              {t('settings.connections.metadata.discogsDevSettings', {
+                defaultValue: 'Discogs Developer Settings',
+              })}
+            </Out>{' '}
+            {t('settings.connections.metadata.discogsMoreRest', {
+              defaultValue:
+                'with Generate new token. No app registration needed. It gives 60 requests a minute and cover art in search results.',
+            })}
           </>
         }
       >
         <SecretField
           id="discogs-token"
-          placeholder="Discogs Personal Access Token"
+          placeholder={t('settings.connections.metadata.discogsTokenPlaceholder', {
+            defaultValue: 'Discogs Personal Access Token',
+          })}
           value={token.value}
           onChange={token.onChange}
         />
@@ -787,6 +1158,7 @@ function DiscogsCard({ store }: { store: SettingsStore }) {
 }
 
 function TidalCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const id = useText(store, 'tidal', 'client_id');
   const secret = useText(store, 'tidal', 'client_secret');
   const redirect = useRedirect({ store, section: 'tidal', id: 'tidal' });
@@ -797,27 +1169,52 @@ function TidalCard({ store }: { store: SettingsStore }) {
     const w = shell();
     if (
       !(await w.showConfirmDialog?.({
-        title: 'Disconnect Tidal',
-        message:
-          "Disconnect Tidal? The saved token is cleared and you'll need to authenticate again.",
+        title: t('settings.connections.metadata.tidalDisconnectTitle', {
+          defaultValue: 'Disconnect Tidal',
+        }),
+        message: t('settings.connections.metadata.tidalDisconnectMessage', {
+          defaultValue:
+            "Disconnect Tidal? The saved token is cleared and you'll need to authenticate again.",
+        }),
       }))
     )
       return;
     try {
-      w.showLoadingOverlay?.('Disconnecting Tidal...');
+      w.showLoadingOverlay?.(
+        t('settings.connections.metadata.tidalDisconnecting', {
+          defaultValue: 'Disconnecting Tidal...',
+        }),
+      );
       const resp = await fetch('/api/tidal/disconnect', { method: 'POST' });
       const data = (await resp.json()) as { success?: boolean; error?: string };
       if (resp.ok && data.success) {
         toast(
-          'Tidal disconnected. Click Authenticate to reconnect with current scopes.',
+          t('settings.connections.metadata.tidalDisconnected', {
+            defaultValue:
+              'Tidal disconnected. Click Authenticate to reconnect with current scopes.',
+          }),
           'success',
         );
       } else {
-        toast(`Disconnect failed: ${data.error || 'unknown error'}`, 'error');
+        const detail =
+          data.error ||
+          t('settings.connections.metadata.unknownError', { defaultValue: 'unknown error' });
+        toast(
+          t('settings.connections.metadata.tidalDisconnectFailed', {
+            defaultValue: 'Disconnect failed: {{error}}',
+            error: detail,
+          }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error disconnecting Tidal:', error);
-      toast('Failed to disconnect Tidal', 'error');
+      toast(
+        t('settings.connections.metadata.tidalDisconnectCatch', {
+          defaultValue: 'Failed to disconnect Tidal',
+        }),
+        'error',
+      );
     } finally {
       w.hideLoadingOverlay?.();
     }
@@ -827,49 +1224,67 @@ function TidalCard({ store }: { store: SettingsStore }) {
     <ServiceCard
       service="tidal"
       colour="#ff6600"
-      title="Tidal (Playlists & Metadata)"
+      title={t('settings.connections.metadata.tidalTitle', {
+        defaultValue: 'Tidal (Playlists & Metadata)',
+      })}
       test={() => testService(store, 'tidal')}
       primary={{
-        label: 'Authenticate',
+        label: t('settings.connections.metadata.authenticate', { defaultValue: 'Authenticate' }),
         id: 'tidal-auth-btn',
         onClick: () => authenticate('Tidal', '/auth/tidal'),
       }}
     >
-      <SheetGroup title="Your Tidal app" />
-      <SheetField label="Client ID" htmlFor="tidal-client-id">
-        <TextField
-          full
+      <SheetGroup
+        title={t('settings.connections.metadata.tidalAppGroup', { defaultValue: 'Your Tidal app' })}
+      />
+      <SheetField
+        label={t('settings.connections.metadata.clientId', { defaultValue: 'Client ID' })}
+        htmlFor="tidal-client-id"
+        help={secretNote(id.value)}
+      >
+        <SecretField
           id="tidal-client-id"
-          placeholder="Tidal Client ID"
+          placeholder={t('settings.connections.metadata.tidalClientIdPlaceholder', {
+            defaultValue: 'Tidal Client ID',
+          })}
           value={id.value}
-          onChange={(event) => id.onChange(event.target.value)}
+          onChange={id.onChange}
         />
       </SheetField>
       <SheetField
-        label="Client secret"
+        label={t('settings.connections.metadata.clientSecret', { defaultValue: 'Client secret' })}
         htmlFor="tidal-client-secret"
         help={secretNote(secret.value)}
       >
         <SecretField
           id="tidal-client-secret"
-          placeholder="Tidal Client Secret"
+          placeholder={t('settings.connections.metadata.tidalClientSecretPlaceholder', {
+            defaultValue: 'Tidal Client Secret',
+          })}
           value={secret.value}
           onChange={secret.onChange}
         />
       </SheetField>
       <SheetField
-        label="Redirect URI"
+        label={t('settings.connections.metadata.redirectUri', { defaultValue: 'Redirect URI' })}
         htmlFor="tidal-redirect-uri"
-        help="Add this address to your Tidal app's configuration."
+        help={t('settings.connections.metadata.tidalRedirectHelp', {
+          defaultValue: "Add this address to your Tidal app's configuration.",
+        })}
       >
         {redirect.input}
       </SheetField>
       <ActionRow
-        label="Start over"
-        help="Clears the saved token, for when signing in again does not pick up new permissions. Authenticate afterwards."
+        label={t('settings.connections.metadata.tidalStartOverLabel', {
+          defaultValue: 'Start over',
+        })}
+        help={t('settings.connections.metadata.tidalStartOverHelp', {
+          defaultValue:
+            'Clears the saved token, for when signing in again does not pick up new permissions. Authenticate afterwards.',
+        })}
       >
         <Btn small id="tidal-disconnect-btn" onClick={() => void disconnect()}>
-          Disconnect
+          {t('settings.connections.metadata.disconnect', { defaultValue: 'Disconnect' })}
         </Btn>
       </ActionRow>
     </ServiceCard>
@@ -883,6 +1298,7 @@ type QobuzAuth = QobuzAuthState;
 type Said = { text: string; tone?: Tone };
 
 function QobuzCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const [auth, setAuth] = useState<QobuzAuth | null>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -901,7 +1317,12 @@ function QobuzCard({ store }: { store: SettingsStore }) {
   async function connect() {
     const address = email.trim();
     if (!address || !password) {
-      toast('Please enter your Qobuz email and password', 'warning');
+      toast(
+        t('settings.connections.metadata.qobuzNeedEmailPassword', {
+          defaultValue: 'Please enter your Qobuz email and password',
+        }),
+        'warning',
+      );
       return;
     }
     setLogin({ busy: true, said: { text: '' } });
@@ -914,17 +1335,43 @@ function QobuzCard({ store }: { store: SettingsStore }) {
       });
       const data = (await resp.json()) as { success?: boolean; error?: string };
       if (data.success) {
-        toast('Qobuz connected successfully!', 'success');
+        toast(
+          t('settings.connections.metadata.qobuzConnected', {
+            defaultValue: 'Qobuz connected successfully!',
+          }),
+          'success',
+        );
         setPassword('');
         void checkQobuzAuthStatus();
       } else {
-        said = { text: data.error || 'Login failed', tone: 'bad' };
-        toast(data.error || 'Qobuz login failed', 'error');
+        said = {
+          text:
+            data.error ||
+            t('settings.connections.metadata.loginFailed', { defaultValue: 'Login failed' }),
+          tone: 'bad',
+        };
+        toast(
+          data.error ||
+            t('settings.connections.metadata.qobuzLoginFailed', {
+              defaultValue: 'Qobuz login failed',
+            }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Qobuz login error:', error);
-      said = { text: 'Connection error', tone: 'bad' };
-      toast('Failed to connect to Qobuz', 'error');
+      said = {
+        text: t('settings.connections.metadata.connectionError', {
+          defaultValue: 'Connection error',
+        }),
+        tone: 'bad',
+      };
+      toast(
+        t('settings.connections.metadata.qobuzConnectFailed', {
+          defaultValue: 'Failed to connect to Qobuz',
+        }),
+        'error',
+      );
     } finally {
       setLogin({ busy: false, said });
     }
@@ -933,7 +1380,12 @@ function QobuzCard({ store }: { store: SettingsStore }) {
   async function connectToken() {
     const value = token.trim();
     if (!value) {
-      toast('Please paste your Qobuz auth token', 'warning');
+      toast(
+        t('settings.connections.metadata.qobuzNeedToken', {
+          defaultValue: 'Please paste your Qobuz auth token',
+        }),
+        'warning',
+      );
       return;
     }
     setByToken({ busy: true, said: { text: '' } });
@@ -946,17 +1398,45 @@ function QobuzCard({ store }: { store: SettingsStore }) {
       });
       const data = (await resp.json()) as { success?: boolean; error?: string };
       if (data.success) {
-        toast('Qobuz connected via token!', 'success');
+        toast(
+          t('settings.connections.metadata.qobuzTokenConnected', {
+            defaultValue: 'Qobuz connected via token!',
+          }),
+          'success',
+        );
         setToken('');
         void checkQobuzAuthStatus();
       } else {
-        said = { text: data.error || 'Token login failed', tone: 'bad' };
-        toast(data.error || 'Qobuz token login failed', 'error');
+        said = {
+          text:
+            data.error ||
+            t('settings.connections.metadata.tokenLoginFailed', {
+              defaultValue: 'Token login failed',
+            }),
+          tone: 'bad',
+        };
+        toast(
+          data.error ||
+            t('settings.connections.metadata.qobuzTokenLoginFailed', {
+              defaultValue: 'Qobuz token login failed',
+            }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Qobuz token login error:', error);
-      said = { text: 'Connection error', tone: 'bad' };
-      toast('Failed to connect to Qobuz', 'error');
+      said = {
+        text: t('settings.connections.metadata.connectionError', {
+          defaultValue: 'Connection error',
+        }),
+        tone: 'bad',
+      };
+      toast(
+        t('settings.connections.metadata.qobuzConnectFailed', {
+          defaultValue: 'Failed to connect to Qobuz',
+        }),
+        'error',
+      );
     } finally {
       setByToken({ busy: false, said });
     }
@@ -965,7 +1445,12 @@ function QobuzCard({ store }: { store: SettingsStore }) {
   async function logout() {
     try {
       await fetch('/api/qobuz/auth/logout', { method: 'POST' });
-      toast('Qobuz disconnected', 'success');
+      toast(
+        t('settings.connections.metadata.qobuzDisconnected', {
+          defaultValue: 'Qobuz disconnected',
+        }),
+        'success',
+      );
       void checkQobuzAuthStatus();
     } catch (error) {
       console.error('Qobuz logout error:', error);
@@ -974,58 +1459,85 @@ function QobuzCard({ store }: { store: SettingsStore }) {
 
   const user = auth?.user || {};
   const loggedIn = !!auth?.authenticated;
+  const displayName =
+    user.display_name ||
+    t('settings.connections.metadata.qobuzUser', { defaultValue: 'Qobuz User' });
+  const subscription =
+    user.subscription || t('settings.connections.metadata.qobuzActive', { defaultValue: 'Active' });
+  const connectedAs = t('settings.connections.metadata.qobuzConnectedAs', {
+    defaultValue: 'Connected: {{name}} ({{subscription}})',
+    name: displayName,
+    subscription,
+  });
   return (
     <ServiceCard
       service="qobuz"
       colour="#4285f4"
-      title="Qobuz (Metadata & Enrichment)"
+      title={t('settings.connections.metadata.qobuzTitle', {
+        defaultValue: 'Qobuz (Metadata & Enrichment)',
+      })}
       test={() => testService(store, 'qobuz')}
     >
       <Note info>
-        Metadata enrichment (ISRC, labels, copyright). Also used for downloads when Qobuz is one of
-        your download sources.
+        {t('settings.connections.metadata.qobuzNote', {
+          defaultValue:
+            'Metadata enrichment (ISRC, labels, copyright). Also used for downloads when Qobuz is one of your download sources.',
+        })}
       </Note>
       <ActionRow
         id="qobuz-connection-logged-in"
-        label="Signed in"
-        help={
-          <span id="qobuz-connection-user-info">
-            {loggedIn
-              ? `Connected: ${user.display_name || 'Qobuz User'} (${user.subscription || 'Active'})`
-              : ''}
-          </span>
-        }
+        label={t('settings.connections.metadata.signedIn', { defaultValue: 'Signed in' })}
+        help={<span id="qobuz-connection-user-info">{loggedIn ? connectedAs : ''}</span>}
         hidden={!loggedIn}
       >
         <Btn small onClick={() => void logout()}>
-          Disconnect
+          {t('settings.connections.metadata.disconnect', { defaultValue: 'Disconnect' })}
         </Btn>
       </ActionRow>
       <div id="qobuz-connection-form" hidden={!!auth && loggedIn}>
-        <SheetGroup title="Sign in" />
-        <SheetField label="Email" htmlFor="qobuz-connection-email">
+        <SheetGroup
+          title={t('settings.connections.metadata.signInGroup', { defaultValue: 'Sign in' })}
+        />
+        <SheetField
+          label={t('settings.connections.metadata.emailLabel', { defaultValue: 'Email' })}
+          htmlFor="qobuz-connection-email"
+        >
           <TextField
             full
             type="email"
             id="qobuz-connection-email"
-            placeholder="Qobuz email"
+            placeholder={t('settings.connections.metadata.qobuzEmailPlaceholder', {
+              defaultValue: 'Qobuz email',
+            })}
             autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
           />
         </SheetField>
-        <SheetField label="Password" htmlFor="qobuz-connection-password">
+        <SheetField
+          label={t('settings.connections.metadata.passwordLabel', { defaultValue: 'Password' })}
+          htmlFor="qobuz-connection-password"
+        >
           <TextField
             full
             type="password"
             id="qobuz-connection-password"
-            placeholder="Qobuz password"
+            placeholder={t('settings.connections.metadata.qobuzPasswordPlaceholder', {
+              defaultValue: 'Qobuz password',
+            })}
             autoComplete="current-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
         </SheetField>
-        <ActionRow label="Sign in with these" help="Your password is sent to Qobuz once, not kept.">
+        <ActionRow
+          label={t('settings.connections.metadata.qobuzSignInWithThese', {
+            defaultValue: 'Sign in with these',
+          })}
+          help={t('settings.connections.metadata.qobuzPasswordHelp', {
+            defaultValue: 'Your password is sent to Qobuz once, not kept.',
+          })}
+        >
           <StatusWords id="qobuz-connection-status" tone={login.said.tone} live>
             {login.said.text}
           </StatusWords>
@@ -1036,20 +1548,47 @@ function QobuzCard({ store }: { store: SettingsStore }) {
             busy={login.busy}
             onClick={() => void connect()}
           >
-            {login.busy ? 'Connecting...' : 'Connect Qobuz'}
+            {login.busy
+              ? t('settings.connections.metadata.connecting', { defaultValue: 'Connecting...' })
+              : t('settings.connections.metadata.qobuzConnectButton', {
+                  defaultValue: 'Connect Qobuz',
+                })}
           </Btn>
         </ActionRow>
       </div>
-      <More label="Sign in with a token instead" names="when the email sign-in asks for a CAPTCHA">
+      <More
+        label={t('settings.connections.metadata.qobuzTokenMoreLabel', {
+          defaultValue: 'Sign in with a token instead',
+        })}
+        names={t('settings.connections.metadata.qobuzTokenMoreNames', {
+          defaultValue: 'when the email sign-in asks for a CAPTCHA',
+        })}
+      >
         <SheetField
-          label="Auth token"
+          label={t('settings.connections.metadata.qobuzAuthTokenLabel', {
+            defaultValue: 'Auth token',
+          })}
           htmlFor="qobuz-connection-token"
-          help="If the email sign-in fails on a CAPTCHA, paste your token here."
+          help={t('settings.connections.metadata.qobuzAuthTokenHelp', {
+            defaultValue: 'If the email sign-in fails on a CAPTCHA, paste your token here.',
+          })}
           more={
             <>
-              Sign in at <Out href="https://play.qobuz.com">play.qobuz.com</Out>, open DevTools
-              (F12), the Network tab, find a request to <code>www.qobuz.com/api.json</code>, and
-              copy the <code>X-User-Auth-Token</code> request header.
+              {t('settings.connections.metadata.qobuzTokenMorePrefix', {
+                defaultValue: 'Sign in at ',
+              })}
+              <Out href="https://play.qobuz.com">play.qobuz.com</Out>
+              {t('settings.connections.metadata.qobuzTokenMoreMid', {
+                defaultValue: ', open DevTools (F12), the Network tab, find a request to ',
+              })}
+              <code>www.qobuz.com/api.json</code>
+              {t('settings.connections.metadata.qobuzTokenMoreAnd', {
+                defaultValue: ', and copy the ',
+              })}
+              <code>X-User-Auth-Token</code>
+              {t('settings.connections.metadata.qobuzTokenMoreAfter', {
+                defaultValue: ' request header.',
+              })}
             </>
           }
         >
@@ -1057,12 +1596,18 @@ function QobuzCard({ store }: { store: SettingsStore }) {
             full
             type="password"
             id="qobuz-connection-token"
-            placeholder="Paste your Qobuz auth token here"
+            placeholder={t('settings.connections.metadata.qobuzTokenPlaceholder', {
+              defaultValue: 'Paste your Qobuz auth token here',
+            })}
             value={token}
             onChange={(event) => setToken(event.target.value)}
           />
         </SheetField>
-        <ActionRow label="Sign in with the token">
+        <ActionRow
+          label={t('settings.connections.metadata.qobuzSignInWithToken', {
+            defaultValue: 'Sign in with the token',
+          })}
+        >
           <StatusWords id="qobuz-token-status" tone={byToken.said.tone} live>
             {byToken.said.text}
           </StatusWords>
@@ -1072,7 +1617,11 @@ function QobuzCard({ store }: { store: SettingsStore }) {
             busy={byToken.busy}
             onClick={() => void connectToken()}
           >
-            {byToken.busy ? 'Connecting...' : 'Connect with Token'}
+            {byToken.busy
+              ? t('settings.connections.metadata.connecting', { defaultValue: 'Connecting...' })
+              : t('settings.connections.metadata.qobuzConnectTokenButton', {
+                  defaultValue: 'Connect with Token',
+                })}
           </Btn>
         </ActionRow>
       </More>
@@ -1101,6 +1650,7 @@ let mbError: string | null = null;
 export const musicbrainzError = () => mbError;
 
 export function MusicbrainzCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const saved = sec(settings, 'musicbrainz');
@@ -1140,16 +1690,26 @@ export function MusicbrainzCard({ store }: { store: SettingsStore }) {
       id="musicbrainz-server-settings"
       test={() => testService(store, 'musicbrainz')}
     >
-      <Note info>No key needed. Public MusicBrainz works as it is.</Note>
+      <Note info>
+        {t('settings.connections.metadata.musicbrainzNote', {
+          defaultValue: 'No key needed. Public MusicBrainz works as it is.',
+        })}
+      </Note>
       <SheetField
-        label="MusicBrainz server URL"
+        label={t('settings.connections.metadata.musicbrainzUrlLabel', {
+          defaultValue: 'MusicBrainz server URL',
+        })}
         htmlFor="musicbrainz-base-url"
-        help="Only for your own MusicBrainz server. Leave it empty for public MusicBrainz."
+        help={t('settings.connections.metadata.musicbrainzUrlHelp', {
+          defaultValue:
+            'Only for your own MusicBrainz server. Leave it empty for public MusicBrainz.',
+        })}
         more={
           <span id="musicbrainz-server-help">
-            Optional: your self-hosted server's address. Leave it empty to use public MusicBrainz.
-            It applies to search, matching and enrichment as soon as settings are saved. Your server
-            needs its search indexes; use its final URL.
+            {t('settings.connections.metadata.musicbrainzUrlMore', {
+              defaultValue:
+                "Optional: your self-hosted server's address. Leave it empty to use public MusicBrainz. It applies to search, matching and enrichment as soon as settings are saved. Your server needs its search indexes; use its final URL.",
+            })}
           </span>
         }
       >
@@ -1166,17 +1726,21 @@ export function MusicbrainzCard({ store }: { store: SettingsStore }) {
         />
       </SheetField>
       <Row
-        label="Request rate"
+        label={t('settings.connections.metadata.musicbrainzRateLabel', {
+          defaultValue: 'Request rate',
+        })}
         htmlFor="musicbrainz-rate-mode"
         field
         error={error}
-        help="How fast SoulSync may ask. Public MusicBrainz always keeps its limit."
+        help={t('settings.connections.metadata.musicbrainzRateHelp', {
+          defaultValue: 'How fast SoulSync may ask. Public MusicBrainz always keeps its limit.',
+        })}
         more={
           <span id="musicbrainz-rate-help">
-            For a fixed limit, enter requests a second (for example, 10). With No limit (adaptive),
-            SoulSync finds the most requests a second your server can take. Only use it when you
-            host the MusicBrainz server yourself and nothing else uses it. Public MusicBrainz always
-            keeps its rate limit. Environment overrides take precedence over these fields.
+            {t('settings.connections.metadata.musicbrainzRateMore', {
+              defaultValue:
+                'For a fixed limit, enter requests a second (for example, 10). With No limit (adaptive), SoulSync finds the most requests a second your server can take. Only use it when you host the MusicBrainz server yourself and nothing else uses it. Public MusicBrainz always keeps its rate limit. Environment overrides take precedence over these fields.',
+            })}
           </span>
         }
       >
@@ -1186,24 +1750,42 @@ export function MusicbrainzCard({ store }: { store: SettingsStore }) {
           value={shown.mode}
           onChange={(event) => change({ ...shown, mode: event.target.value })}
           options={[
-            { value: 'fixed', label: 'Fixed limit' },
-            { value: 'adaptive', label: 'No limit (adaptive)' },
+            {
+              value: 'fixed',
+              label: t('settings.connections.metadata.rateModeFixed', {
+                defaultValue: 'Fixed limit',
+              }),
+            },
+            {
+              value: 'adaptive',
+              label: t('settings.connections.metadata.rateModeAdaptive', {
+                defaultValue: 'No limit (adaptive)',
+              }),
+            },
           ]}
         />
       </Row>
       <Row
-        label="Maximum requests"
+        label={t('settings.connections.metadata.musicbrainzMaxRequestsLabel', {
+          defaultValue: 'Maximum requests',
+        })}
         htmlFor="musicbrainz-request-rate"
         sub
         field
         off={shown.mode === 'adaptive'}
-        help={shown.mode === 'adaptive' ? 'Not used with No limit.' : undefined}
+        help={
+          shown.mode === 'adaptive'
+            ? t('settings.connections.metadata.musicbrainzMaxRequestsHelp', {
+                defaultValue: 'Not used with No limit.',
+              })
+            : undefined
+        }
       >
         <NumberField
           id="musicbrainz-request-rate"
           min="0.001"
           step="any"
-          unit="a second"
+          unit={t('settings.connections.metadata.unitPerSecond', { defaultValue: 'a second' })}
           aria-describedby="musicbrainz-rate-help"
           disabled={shown.mode === 'adaptive'}
           value={shown.rate}
@@ -1217,6 +1799,7 @@ export function MusicbrainzCard({ store }: { store: SettingsStore }) {
 // ── Hydrabase ──
 
 export function HydrabaseCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const hb = sec(settings, 'hydrabase');
@@ -1233,16 +1816,24 @@ export function HydrabaseCard({ store }: { store: SettingsStore }) {
       .then((s) => {
         if (!s.connected) return;
         hydrabaseLink.set(true);
-        setSaid({ text: 'Connected', tone: 'ok' });
+        setSaid({
+          text: t('settings.connections.metadata.statusConnected', { defaultValue: 'Connected' }),
+          tone: 'ok',
+        });
       })
       .catch(() => {});
-  }, [loads]);
+  }, [loads, t]);
 
   async function toggle() {
     const u = url.trim();
     const key = apiKey.trim();
     if (!u || !key) {
-      setSaid((s) => ({ ...s, text: 'URL and API Key required' }));
+      setSaid((s) => ({
+        ...s,
+        text: t('settings.connections.metadata.hydrabaseNeedFields', {
+          defaultValue: 'URL and API Key required',
+        }),
+      }));
       return;
     }
     // save first
@@ -1253,11 +1844,21 @@ export function HydrabaseCard({ store }: { store: SettingsStore }) {
       if (statusData.connected) {
         await fetch('/api/hydrabase/disconnect', { method: 'POST' });
         hydrabaseLink.set(false);
-        setSaid({ text: 'Disconnected', tone: 'idle' });
+        setSaid({
+          text: t('settings.connections.metadata.statusDisconnected', {
+            defaultValue: 'Disconnected',
+          }),
+          tone: 'idle',
+        });
         // the picker leaves it for iTunes if it was on it
         if (savedSource(store.getState().settings) === 'hydrabase')
           store.patch('metadata', sourceKeys('itunes'));
-        toast('Hydrabase disconnected', 'info');
+        toast(
+          t('settings.connections.metadata.hydrabaseDisconnected', {
+            defaultValue: 'Hydrabase disconnected',
+          }),
+          'info',
+        );
       } else {
         const res = await fetch('/api/hydrabase/connect', {
           method: 'POST',
@@ -1267,16 +1868,44 @@ export function HydrabaseCard({ store }: { store: SettingsStore }) {
         const data = (await res.json()) as { success?: boolean; error?: string };
         if (data.success) {
           hydrabaseLink.set(true);
-          setSaid({ text: 'Connected', tone: 'ok' });
-          toast('Hydrabase connected', 'success');
+          setSaid({
+            text: t('settings.connections.metadata.statusConnected', { defaultValue: 'Connected' }),
+            tone: 'ok',
+          });
+          toast(
+            t('settings.connections.metadata.hydrabaseConnected', {
+              defaultValue: 'Hydrabase connected',
+            }),
+            'success',
+          );
         } else {
-          setSaid((s) => ({ ...s, text: data.error || 'Connection failed' }));
-          toast('Hydrabase connection failed', 'error');
+          setSaid((s) => ({
+            ...s,
+            text:
+              data.error ||
+              t('settings.connections.metadata.connectionFailed', {
+                defaultValue: 'Connection failed',
+              }),
+          }));
+          toast(
+            t('settings.connections.metadata.hydrabaseConnectFailed', {
+              defaultValue: 'Hydrabase connection failed',
+            }),
+            'error',
+          );
         }
       }
     } catch {
-      setSaid((s) => ({ ...s, text: 'Error' }));
-      toast('Hydrabase connection error', 'error');
+      setSaid((s) => ({
+        ...s,
+        text: t('settings.connections.metadata.errorStatus', { defaultValue: 'Error' }),
+      }));
+      toast(
+        t('settings.connections.metadata.hydrabaseConnectionError', {
+          defaultValue: 'Hydrabase connection error',
+        }),
+        'error',
+      );
     }
   }
 
@@ -1289,11 +1918,22 @@ export function HydrabaseCard({ store }: { store: SettingsStore }) {
     >
       <input type="hidden" id="hydrabase-enabled" value="false" />
       <Note info>
-        A peer-to-peer metadata network. Connected, it takes over from Spotify and iTunes as the
-        primary source for searches.
+        {t('settings.connections.metadata.hydrabaseNote', {
+          defaultValue:
+            'A peer-to-peer metadata network. Connected, it takes over from Spotify and iTunes as the primary source for searches.',
+        })}
       </Note>
-      <SheetGroup title="Connection" />
-      <SheetField label="WebSocket URL" htmlFor="hydrabase-url">
+      <SheetGroup
+        title={t('settings.connections.metadata.hydrabaseConnectionGroup', {
+          defaultValue: 'Connection',
+        })}
+      />
+      <SheetField
+        label={t('settings.connections.metadata.hydrabaseUrlLabel', {
+          defaultValue: 'WebSocket URL',
+        })}
+        htmlFor="hydrabase-url"
+      >
         <TextField
           full
           mono
@@ -1303,24 +1943,44 @@ export function HydrabaseCard({ store }: { store: SettingsStore }) {
           onChange={(event) => store.set('hydrabase', 'url', event.target.value)}
         />
       </SheetField>
-      <SheetField label="API key" htmlFor="hydrabase-api-key" help={secretNote(apiKey)}>
+      <SheetField
+        label={t('settings.connections.metadata.apiKeyLabel', { defaultValue: 'API key' })}
+        htmlFor="hydrabase-api-key"
+        help={secretNote(apiKey)}
+      >
         <SecretField
           id="hydrabase-api-key"
-          placeholder="Hydrabase API Key"
+          placeholder={t('settings.connections.metadata.hydrabaseApiKeyPlaceholder', {
+            defaultValue: 'Hydrabase API Key',
+          })}
           value={apiKey}
           onChange={(value) => store.set('hydrabase', 'api_key', value)}
         />
       </SheetField>
-      <ActionRow label="Link" help="Saves first, then opens or closes the link.">
+      <ActionRow
+        label={t('settings.connections.metadata.hydrabaseLinkLabel', { defaultValue: 'Link' })}
+        help={t('settings.connections.metadata.hydrabaseLinkHelp', {
+          defaultValue: 'Saves first, then opens or closes the link.',
+        })}
+      >
         <StatusWords id="hydrabase-settings-status" tone={said.tone} live>
           {said.text}
         </StatusWords>
         <Btn small id="hydrabase-connect-btn" onClick={() => void toggle()}>
-          {connected ? 'Disconnect' : 'Connect'}
+          {connected
+            ? t('settings.connections.metadata.disconnect', { defaultValue: 'Disconnect' })
+            : t('settings.connections.metadata.connect', { defaultValue: 'Connect' })}
         </Btn>
       </ActionRow>
-      <SheetGroup title="Options" />
-      <Row label="Connect when SoulSync starts" htmlFor="hydrabase-auto-connect">
+      <SheetGroup
+        title={t('settings.connections.metadata.optionsGroup', { defaultValue: 'Options' })}
+      />
+      <Row
+        label={t('settings.connections.metadata.hydrabaseAutoConnectLabel', {
+          defaultValue: 'Connect when SoulSync starts',
+        })}
+        htmlFor="hydrabase-auto-connect"
+      >
         <Switch
           id="hydrabase-auto-connect"
           checked={!!hb.auto_connect}
@@ -1344,6 +2004,7 @@ function jiosaavnBubble(enabled: boolean) {
 type Asking = { title: string; message: string; resolve: (ok: boolean) => void } | null;
 
 function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) => void }) {
+  const { t } = useTranslation();
   const [ack, setAck] = useState(false);
   useEffect(() => setAck(false), [asking]);
   return createPortal(
@@ -1354,7 +2015,10 @@ function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) 
       <div className="confirm-modal experimental-enable-modal">
         <div className="confirm-modal-header">
           <h2 id="experimental-enable-modal-title">
-            {asking?.title || 'Enable experimental feature'}
+            {asking?.title ||
+              t('settings.connections.metadata.enableExperimentalTitle', {
+                defaultValue: 'Enable experimental feature',
+              })}
           </h2>
           <button className="confirm-modal-close" type="button" onClick={() => close(false)}>
             ✕
@@ -1369,7 +2033,12 @@ function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) 
               checked={ack}
               onChange={(event) => setAck(event.target.checked)}
             />{' '}
-            <span>I understand the implications of enabling this experimental feature.</span>
+            <span>
+              {t('settings.connections.metadata.enableAck', {
+                defaultValue:
+                  'I understand the implications of enabling this experimental feature.',
+              })}
+            </span>
           </label>
         </div>
         <div className="confirm-modal-actions">
@@ -1378,7 +2047,7 @@ function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) 
             type="button"
             onClick={() => close(false)}
           >
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>{' '}
           <button
             className="modal-button modal-button--primary"
@@ -1387,7 +2056,7 @@ function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) 
             disabled={!ack}
             onClick={() => close(ack)}
           >
-            Enable
+            {t('settings.connections.metadata.enableButton', { defaultValue: 'Enable' })}
           </button>
         </div>
       </div>
@@ -1397,17 +2066,34 @@ function EnableDialog({ asking, close }: { asking: Asking; close: (ok: boolean) 
 }
 
 const JIOSAAVN_ASK = {
-  title: 'Enable JioSaavn',
-  message:
-    'JioSaavn uses a third-party public API proxy. Coverage and availability may change without notice. Once enabled, JioSaavn will appear as a metadata source on the Connections tab and in search.',
+  get title() {
+    return i18nT('settings.connections.metadata.askJiosaavnTitle', {
+      defaultValue: 'Enable JioSaavn',
+    });
+  },
+  get message() {
+    return i18nT('settings.connections.metadata.askJiosaavnMessage', {
+      defaultValue:
+        'JioSaavn uses a third-party public API proxy. Coverage and availability may change without notice. Once enabled, JioSaavn will appear as a metadata source on the Connections tab and in search.',
+    });
+  },
 };
 const BANDCAMP_ASK = {
-  title: 'Enable Bandcamp',
-  message:
-    "Bandcamp has no official public search/metadata API — this uses Bandcamp's own public search and release-page endpoints. Coverage and availability may change without notice. Once enabled, Bandcamp will appear as a search source in Discover and as a metadata enrichment source for downloaded tracks.",
+  get title() {
+    return i18nT('settings.connections.metadata.askBandcampTitle', {
+      defaultValue: 'Enable Bandcamp',
+    });
+  },
+  get message() {
+    return i18nT('settings.connections.metadata.askBandcampMessage', {
+      defaultValue:
+        "Bandcamp has no official public search/metadata API — this uses Bandcamp's own public search and release-page endpoints. Coverage and availability may change without notice. Once enabled, Bandcamp will appear as a search source in Discover and as a metadata enrichment source for downloaded tracks.",
+    });
+  },
 };
 
 export function ExperimentalCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const exp = sec(settings, 'experimental');
@@ -1455,16 +2141,29 @@ export function ExperimentalCard({ store }: { store: SettingsStore }) {
   return (
     <>
       <Card
-        title="Experimental"
-        hint="Optional preview features. They may change without notice and are not held to the same support standard as the core metadata sources."
+        title={t('settings.connections.metadata.experimentalTitle', {
+          defaultValue: 'Experimental',
+        })}
+        hint={t('settings.connections.metadata.experimentalHint', {
+          defaultValue:
+            'Optional preview features. They may change without notice and are not held to the same support standard as the core metadata sources.',
+        })}
         data-music-only=""
         id="stg-experimental"
       >
         <Row
-          label="JioSaavn metadata source"
+          label={t('settings.connections.metadata.jiosaavnLabel', {
+            defaultValue: 'JioSaavn metadata source',
+          })}
           htmlFor="experimental-jiosaavn-enabled"
-          help="Offers JioSaavn as a primary metadata source on Connections and in search. Strong for Indian and Bollywood catalogs."
-          more="Free, no account. It goes through a public proxy API, limited to one request a second. Off by default. Turning it off moves the metadata source back to Deezer if JioSaavn was picked."
+          help={t('settings.connections.metadata.jiosaavnHelp', {
+            defaultValue:
+              'Offers JioSaavn as a primary metadata source on Connections and in search. Strong for Indian and Bollywood catalogs.',
+          })}
+          more={t('settings.connections.metadata.jiosaavnMore', {
+            defaultValue:
+              'Free, no account. It goes through a public proxy API, limited to one request a second. Off by default. Turning it off moves the metadata source back to Deezer if JioSaavn was picked.',
+          })}
         >
           <Switch
             id="experimental-jiosaavn-enabled"
@@ -1473,10 +2172,18 @@ export function ExperimentalCard({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Bandcamp search and enrichment"
+          label={t('settings.connections.metadata.bandcampLabel', {
+            defaultValue: 'Bandcamp search and enrichment',
+          })}
           htmlFor="experimental-bandcamp-enabled"
-          help="Adds Bandcamp as a search source in Discover and fills in tags, label and credits for downloaded tracks."
-          more="Free, no account. It uses Bandcamp's own public search and release pages, which are unofficial: no promised uptime or rate limits. Off by default."
+          help={t('settings.connections.metadata.bandcampHelp', {
+            defaultValue:
+              'Adds Bandcamp as a search source in Discover and fills in tags, label and credits for downloaded tracks.',
+          })}
+          more={t('settings.connections.metadata.bandcampMore', {
+            defaultValue:
+              "Free, no account. It uses Bandcamp's own public search and release pages, which are unofficial: no promised uptime or rate limits. Off by default.",
+          })}
         >
           <Switch
             id="experimental-bandcamp-enabled"

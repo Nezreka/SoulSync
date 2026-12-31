@@ -5,6 +5,7 @@ GET /api/video/discover/genres        → {movie:[{id,name}], show:[{id,name}]}
 GET /api/video/discover/list?...      → one shelf/grid of items, e.g.
       ?key=trending                   → trending movies + shows
       ?key=<curated>&page=            → a canned list (popular_movies, top_shows…)
+      ?key=trending_anime_today       → anime trending today, popular anime to fill (empty: no anime library)
       ?kind=movie|show&genre=&year=&decade=&sort=&page=   → a filtered browse
 
 Items are annotated with ``library_id`` when already owned (so the card links to
@@ -21,6 +22,15 @@ from flask import jsonify, request
 from utils.logging_config import get_logger
 
 logger = get_logger("video_api.discover")
+
+
+def _recommended(eng, seeds) -> list:
+    """TMDB's recommendations for each of these, in their order. asked at the
+    same time: one after another the page waited for all of them in a row"""
+    if len(seeds) < 2:
+        return [eng.recommendations(s["kind"], s["tmdb_id"]) for s in seeds]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(seeds))) as ex:
+        return list(ex.map(lambda s: eng.recommendations(s["kind"], s["tmdb_id"]), seeds))
 
 
 def _kids_items(items):
@@ -114,9 +124,8 @@ def register_routes(bp):
                 if shows and len(ordered) < 3:
                     ordered.append(shows.pop(0))
             rails = []
-            for s in ordered:
-                items = [it for it in eng.recommendations(s["kind"], s["tmdb_id"])
-                         if it.get("tmdb_id") != s["tmdb_id"]]
+            for s, found in zip(ordered, _recommended(eng, ordered), strict=True):
+                items = [it for it in found if it.get("tmdb_id") != s["tmdb_id"]]
                 if len(items) >= 4:
                     rails.append({"title": "More like " + s["title"], "items": items[:30]})
             return jsonify({"rails": _kids_rails(rails)})
@@ -141,8 +150,7 @@ def register_routes(bp):
         try:
             seeds = db.random_owned_titles(6, srv)   # up to 6 movies + 6 shows
             seed_ids = [s["tmdb_id"] for s in seeds if s.get("tmdb_id")]
-            rec_lists = [eng.recommendations(s["kind"], s["tmdb_id"])
-                         for s in seeds if s.get("tmdb_id")]
+            rec_lists = _recommended(eng, [s for s in seeds if s.get("tmdb_id")])
             items = blend_recommendations(rec_lists, exclude_ids=seed_ids, limit=40)
             return jsonify({"items": _kids_items(items)})
         except Exception:
@@ -370,6 +378,8 @@ def register_routes(bp):
                 return eng.trending(window="day", kind="movie")   # split 'Top 10 Movies Today'
             if key == "trending_tv_today":
                 return eng.trending(window="day", kind="show")    # split 'Top 10 TV Shows Today'
+            if key == "trending_anime_today":
+                return eng.anime_trending_today()                 # 'Top 10 today' Anime (empty: no anime library)
             if key:
                 return eng.discover_curated(key, page=p)
             return eng.discover_filter(

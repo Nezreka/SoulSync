@@ -3,7 +3,12 @@
 import type { WatchParty } from '../../-player.api';
 
 import { remoteImage } from '../../-lib/images';
-import { joinListening, showListeningRoom, useListening } from '../../-lib/listening';
+import {
+  joinListening,
+  playsElsewhere,
+  showListeningRoom,
+  useListening,
+} from '../../-lib/listening';
 import { PlayIcon } from '../icons';
 import { styles as k } from '../kit';
 import wp from '../watch-party.module.css';
@@ -41,7 +46,13 @@ export function ListeningParties({ parties }: { parties: readonly WatchParty[] }
                 </span>
                 <span className={wp.whoChip}>
                   <Avatar who={p.host_profile} size={22} />
-                  <span>{here === 1 ? '1 listening' : `${here} listening`}</span>
+                  <span>
+                    {p.music?.sound === 'host'
+                      ? 'Jukebox'
+                      : here === 1
+                        ? '1 listening'
+                        : `${here} listening`}
+                  </span>
                 </span>
               </div>
               <div className={wp.cinemaBody}>
@@ -59,7 +70,11 @@ export function ListeningParties({ parties }: { parties: readonly WatchParty[] }
                     data-nav
                   >
                     <PlayIcon />
-                    {mine ? 'Open' : `Listen with ${p.is_host ? 'them' : p.host_profile.name}`}
+                    {mine
+                      ? 'Open'
+                      : playsElsewhere(p)
+                        ? `Pick songs for ${p.is_host ? 'your' : `${p.host_profile.name}'s`} jukebox`
+                        : `Listen with ${p.is_host ? 'them' : p.host_profile.name}`}
                   </button>
                 </div>
               </div>

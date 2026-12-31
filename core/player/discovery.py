@@ -31,6 +31,7 @@ SECTIONS: Tuple[Tuple[str, str], ...] = (
     ("sounds", "Sounds of your library"),
     ("fresh", "New for you"),
     ("picks", "Picks"),
+    ("explore", "Explore"),
     ("people", "People here"),
     ("listenbrainz", "ListenBrainz"),
 )
@@ -54,6 +55,7 @@ _LB_BLURB = {
     "user": "Your ListenBrainz playlist",
     "collaborative": "A collaborative ListenBrainz playlist",
     "lastfm_radio": "Last.fm radio",
+    "neighbours": "What {creator} played last month and you haven't",
 }
 
 
@@ -413,7 +415,7 @@ def _listenbrainz(db: Any, pid: int, only: Optional[int] = None) -> List[Dict[st
     for lid, title, creator, kind, updated in lists:
         rows = tracks.get(int(lid)) or []
         if rows:
-            blurb = _LB_BLURB.get(kind) or (f"By {creator}" if creator else "")
+            blurb = _LB_BLURB.get(kind, "").format(creator=creator or "they") or (f"By {creator}" if creator else "")
             out.append(_card(f"lb-{lid}", title, blurb, "listenbrainz", rows, owned=False, updated_at=updated))
     return out
 
@@ -424,6 +426,12 @@ def _people(db: Any, pid: int, only: Optional[str] = None) -> List[Dict[str, Any
     """what other people here play, for the ones who chose to show it"""
     from core.player.people import playlists
     return [_card(key, name, blurb, "people", tracks) for key, name, blurb, tracks in playlists(db, pid, only)]
+
+
+def _explore(db: Any, pid: int) -> List[Dict[str, Any]]:
+    """corners of music to walk into, the closest to what you play first"""
+    from core.player.explore import shelf
+    return shelf(db, pid)
 
 
 def _has_history(db: Any, pid: int) -> bool:
@@ -781,6 +789,7 @@ _FAMILIES: Tuple[Tuple[str, Callable[[Any, int], List[Dict[str, Any]]]], ...] = 
     ("listening-mix", _listening_mix),
     ("seasonal-", _seasonal),
     ("picks-", _picks),
+    ("explore-", _explore),
     ("person-", _people),
     ("lb-", _listenbrainz),
 )
@@ -863,6 +872,9 @@ def _find(db: Any, pid: int, key: str) -> Optional[Dict[str, Any]]:
         except ValueError:
             return None
         card = next(iter(_listenbrainz(db, pid, only=only)), None)
+    elif key.startswith("explore-"):
+        from core.player.explore import mix
+        card = mix(db, pid, key)
     elif key.startswith("person-"):
         card = next(iter(_people(db, pid, only=key)), None)
     else:
@@ -928,7 +940,8 @@ def _songs(db: Any, pid: int, card: Dict[str, Any], *, scope: Any, hide_explicit
             "track_id": tid if playable else None,
             "album_id": (f or {}).get("album_id"),
             "artist_id": (f or {}).get("artist_id"),
-            "unplayable": None if playable else ("explicit" if (n - 1) in explicit else "missing"),
+            "unplayable": None if playable else (
+                "explicit" if (n - 1) in explicit or (hide_explicit and t.get("explicit")) else "missing"),
             "wanted": bool(wid) and wid in wanted,
         })
     return songs
@@ -945,6 +958,9 @@ def detail(db: Any, profile_id: int, key: str, *, scope: Any, hide_explicit: boo
     out = _public(card)
     out.update({"track_count": len(songs), "songs": songs, "hides_explicit": bool(hide_explicit),
                 "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
+    if key.startswith("explore-"):
+        from core.player.explore import artists_of
+        out["artists"] = artists_of(db, pid, key)
     return out
 
 

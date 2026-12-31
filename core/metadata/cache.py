@@ -190,11 +190,13 @@ def get_metadata_cache():
 # after, off the read path. the stats only feed LRU eviction and the cache
 # browser, both fine a few seconds behind.
 _TOUCH_FLUSH_SECONDS = 15.0
+# hit counts written per transaction by flush_touches
+TOUCH_FLUSH_CHUNK = 200
 
 # maintenance deletes pick their rows with a plain read, then delete them a
 # chunk per transaction so other writers get the lock in between. one big
 # delete held it for 15s+ while every enrichment worker queued (Nov 1 2026).
-_MAINTENANCE_CHUNK = 500
+_MAINTENANCE_CHUNK = 200
 
 # a commit alone lets nobody in: a writer that waits for the lock sleeps up to
 # 100 ms between tries, and the next chunk had it again by then. on a slow disk
@@ -202,15 +204,21 @@ _MAINTENANCE_CHUNK = 500
 # of their 30 s. so a rest follows each chunk, as long as the chunk took, and a
 # slow chunk makes the next ones smaller.
 _CHUNK_TARGET_SECONDS = 0.5
-_CHUNK_MIN_ROWS = 25
+# with the disk loaded one chunk of 25 rows (14 indexes, big json rows) held
+# the lock 30 s+ and the waiting writers gave up: chunks go down to 5 rows
+_CHUNK_MIN_ROWS = 5
 _REST_MIN_SECONDS = 0.15
 _REST_MAX_SECONDS = 5.0
+# the first chunk of every delete is small and grows while chunks stay
+# quick: starting at the full 500 held the lock 17 s on a loaded disk
+# before the shrinking had a chance (six writers gave up, 26/12)
+_CHUNK_START_ROWS = 25
 
 
 def _delete_ids_in_chunks(conn, table: str, ids, *, clock=time.monotonic, sleep=time.sleep) -> int:
     cursor = conn.cursor()
     removed = start = 0
-    size = _MAINTENANCE_CHUNK
+    size = min(_CHUNK_START_ROWS, _MAINTENANCE_CHUNK)
     while start < len(ids):
         chunk = list(ids[start:start + size])
         began = clock()
@@ -271,21 +279,31 @@ class MetadataCache:
         by_table: Dict[str, List[Tuple[int, int]]] = {}
         for (table, row_id), hits in pending.items():
             by_table.setdefault(table, []).append((hits, row_id))
+        # in chunks, each its own transaction: hits pile up while the disk is
+        # busy, and one transaction over all of them held the write lock 20-30 s
+        # (beside a large capacity eviction of the same table)
+        written = set()
         try:
             conn = self._get_db()._get_connection()
             try:
                 for table, rows in by_table.items():
-                    conn.executemany(
-                        f"UPDATE {table} SET last_accessed_at = CURRENT_TIMESTAMP, "
-                        "access_count = COALESCE(access_count, 0) + ? WHERE id = ?", rows)
-                conn.commit()
+                    for i in range(0, len(rows), TOUCH_FLUSH_CHUNK):
+                        chunk = rows[i:i + TOUCH_FLUSH_CHUNK]
+                        if written:
+                            time.sleep(_REST_MIN_SECONDS)   # as between deletes: a waiting writer gets in
+                        conn.executemany(
+                            f"UPDATE {table} SET last_accessed_at = CURRENT_TIMESTAMP, "
+                            "access_count = COALESCE(access_count, 0) + ? WHERE id = ?", chunk)
+                        conn.commit()
+                        written.update((table, row_id) for _hits, row_id in chunk)
             finally:
                 conn.close()
         except Exception as e:
             logger.debug("Cache access stats write failed, keeping them: %s", e)
             with self._touch_lock:
                 for key, hits in pending.items():
-                    self._touches[key] = self._touches.get(key, 0) + hits
+                    if key not in written:
+                        self._touches[key] = self._touches.get(key, 0) + hits
 
     def _get_db(self):
         from database.music_database import get_database
@@ -1312,6 +1330,7 @@ class MetadataCache:
         144: 'Reggae', 129: 'Jazz', 84: 'Country', 67: 'Salsa', 173: 'Films/Games',
         98: 'Classical', 169: 'Soul & Funk', 2: 'African Music', 16: 'Asian Music',
         153: 'Blues', 75: 'Brazilian Music', 81: 'Indian Music', 95: 'Kids',
+        65: 'Traditional Mexicano', 71: 'Cumbia',
         # 464 is METAL. It read 'Rap' here, so every album that fell back to this
         # map with genre 464 was filed as rap — checked against
         # api.deezer.com/genre with Accept-Language: en, which is the same list

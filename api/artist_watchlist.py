@@ -29,7 +29,6 @@ from core.edition_grouping import (
     EDITION_PREFERENCE_ALL as _EDITION_PREFERENCE_ALL,
     EDITION_PREFERENCE_VALUES as _EDITION_PREFERENCE_VALUES,
 )
-from core.artists.map import _artmap_cache_invalidate
 from core.library2.provider_ids import ARTIST_IDS_SQL as _ARTIST_IDS_SQL
 from core.metadata.registry import get_spotify_client
 from core.watchlist import scan_state as _scan_state
@@ -289,6 +288,20 @@ def export_watchlist():
 # mirrored-playlist card polls. Entirely additive — new routes + an in-memory job registry.
 _playlist_export_jobs = {}
 _playlist_export_jobs_lock = threading.Lock()
+_PLAYLIST_EXPORT_JOB_TTL_SECONDS = 3600
+
+
+def _prune_playlist_export_jobs(max_age_seconds=_PLAYLIST_EXPORT_JOB_TTL_SECONDS):
+    """Drop finished export jobs (and their cached JSPF payloads) after max_age_seconds."""
+    cutoff = time.monotonic() - max_age_seconds
+    with _playlist_export_jobs_lock:
+        stale = [
+            jid for jid, job in _playlist_export_jobs.items()
+            if job.get('phase') in ('done', 'error')
+            and (job.get('updated_at') or 0) < cutoff
+        ]
+        for jid in stale:
+            _playlist_export_jobs.pop(jid, None)
 
 
 def _build_service_search_id_fn(service):
@@ -425,6 +438,8 @@ def _run_playlist_export(job_id, playlist_id, title, mode):
         logger.error(f"[Playlist Export] job {job_id} failed: {e}")
         job['phase'] = 'error'
         job['error'] = str(e)
+    finally:
+        job['updated_at'] = time.monotonic()
 
 
 @bp.route('/api/playlists/<playlist_id>/export/listenbrainz', methods=['POST'])
@@ -443,12 +458,13 @@ def start_playlist_export_listenbrainz(playlist_id):
         title = (meta.get('name') or meta.get('title') or 'SoulSync Export').strip() or 'SoulSync Export'
 
         import uuid
+        _prune_playlist_export_jobs()
         job_id = uuid.uuid4().hex
         with _playlist_export_jobs_lock:
             _playlist_export_jobs[job_id] = {
                 'job_id': job_id, 'playlist_id': str(playlist_id), 'title': title,
                 'mode': mode, 'phase': 'starting', 'done': 0, 'total': 0,
-                'stats': {}, 'error': None,
+                'stats': {}, 'error': None, 'updated_at': time.monotonic(),
             }
         t = threading.Thread(target=_run_playlist_export, args=(job_id, playlist_id, title, mode), daemon=True)
         t.start()
@@ -488,12 +504,13 @@ def start_playlist_export_service(playlist_id, service):
         title = (meta.get('name') or meta.get('title') or 'SoulSync Export').strip() or 'SoulSync Export'
 
         import uuid
+        _prune_playlist_export_jobs()
         job_id = uuid.uuid4().hex
         with _playlist_export_jobs_lock:
             _playlist_export_jobs[job_id] = {
                 'job_id': job_id, 'playlist_id': str(playlist_id), 'title': title,
                 'mode': service, 'backfill': backfill, 'phase': 'starting', 'done': 0,
-                'total': 0, 'stats': {}, 'error': None,
+                'total': 0, 'stats': {}, 'error': None, 'updated_at': time.monotonic(),
             }
         t = threading.Thread(target=_run_playlist_export,
                              args=(job_id, playlist_id, title, service), daemon=True)
@@ -833,7 +850,6 @@ def add_to_watchlist():
                     })
             except Exception as e:
                 logger.debug("watchlist_artist_added emit failed: %s", e)
-            _artmap_cache_invalidate(get_current_profile_id())
             return jsonify({"success": True, "message": f"Added {artist_name} to watchlist"})
         else:
             return jsonify({"success": False, "error": "Failed to add artist to watchlist"}), 500
@@ -885,7 +901,6 @@ def remove_from_watchlist():
                     })
             except Exception as e:
                 logger.debug("watchlist_artist_removed emit failed: %s", e)
-            _artmap_cache_invalidate(get_current_profile_id())
             return jsonify({"success": True, "message": "Removed artist from watchlist"})
         else:
             return jsonify({"success": False, "error": "Failed to remove artist from watchlist"}), 500
@@ -1124,7 +1139,6 @@ def remove_batch_from_watchlist():
                               room=f'profile:{pid}')
             except Exception as e:
                 logger.debug("watchlist count emit failed: %s", e)
-            _artmap_cache_invalidate(pid)
 
         return jsonify({
             "success": True,
@@ -1318,7 +1332,6 @@ def start_watchlist_scan():
                 # Store final results (skip if cancelled — already set by cancel handler)
                 was_cancelled = _scan_state.get_state().get('cancel_requested', False)
                 if not was_cancelled:
-                    _artmap_cache_invalidate(scan_profile_id)
                     successful_scans = [r for r in scan_results if r.success]
                     total_new_tracks = sum(r.new_tracks_found for r in successful_scans)
                     total_added_to_wishlist = sum(r.tracks_added_to_wishlist for r in successful_scans)

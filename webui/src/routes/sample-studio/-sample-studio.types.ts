@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 /**
  * Sample Studio — shared types.
  *
@@ -37,7 +39,7 @@ export function isAnalysisError(status: AnalysisStatus): boolean {
 /** Human-readable tail of an `error: …` analysis status. */
 export function analysisErrorMessage(status: AnalysisStatus): string {
   const tail = status.slice('error:'.length).trim();
-  return tail || 'Analysis failed';
+  return tail || i18nT('sampleStudio.types.analysisFailed', { defaultValue: 'Analysis failed' });
 }
 
 /**
@@ -47,8 +49,10 @@ export function analysisErrorMessage(status: AnalysisStatus): string {
  * 400 on every jellyfin and navidrome track.
  */
 export function analysisLoadError(error: unknown): string {
-  const offline =
-    'Could not reach SoulSync to load the analysis. Check your connection and try again.';
+  const offline = i18nT('sampleStudio.types.analysisOffline', {
+    defaultValue:
+      'Could not reach SoulSync to load the analysis. Check your connection and try again.',
+  });
   if (!(error instanceof Error)) return offline;
   if (error instanceof TypeError || error.name === 'TimeoutError') return offline;
   return error.message.trim() || offline;
@@ -100,9 +104,15 @@ export const DEFAULT_FILTERS: StudioFilters = {
 export type StashFormat = 'wav16' | 'wav24' | 'flac';
 
 export const STASH_FORMAT_LABEL: Record<StashFormat, string> = {
-  wav16: 'WAV 16-bit',
-  wav24: 'WAV 24-bit',
-  flac: 'FLAC 24-bit',
+  get wav16() {
+    return i18nT('sampleStudio.types.formatWav16', { defaultValue: 'WAV 16-bit' });
+  },
+  get wav24() {
+    return i18nT('sampleStudio.types.formatWav24', { defaultValue: 'WAV 24-bit' });
+  },
+  get flac() {
+    return i18nT('sampleStudio.types.formatFlac', { defaultValue: 'FLAC 24-bit' });
+  },
 };
 
 /** The four Demucs stems. Order matches the backend STEMS tuple. */
@@ -111,10 +121,18 @@ export type StemName = 'drums' | 'vocals' | 'bass' | 'other';
 export const STEM_NAMES: StemName[] = ['drums', 'vocals', 'bass', 'other'];
 
 export const STEM_LABEL: Record<StemName, string> = {
-  drums: 'Drums',
-  vocals: 'Vocals',
-  bass: 'Bass',
-  other: 'Other',
+  get drums() {
+    return i18nT('sampleStudio.types.stemDrums', { defaultValue: 'Drums' });
+  },
+  get vocals() {
+    return i18nT('sampleStudio.types.stemVocals', { defaultValue: 'Vocals' });
+  },
+  get bass() {
+    return i18nT('sampleStudio.types.stemBass', { defaultValue: 'Bass' });
+  },
+  get other() {
+    return i18nT('sampleStudio.types.stemOther', { defaultValue: 'Other' });
+  },
 };
 
 /** Beat-synced delay note values the backend accepts. */

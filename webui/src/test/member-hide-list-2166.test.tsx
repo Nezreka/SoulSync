@@ -136,11 +136,9 @@ describe('the pages that read these rows', () => {
 
   it('the watchlist tabs follow podcasts and audiobooks access, even by link', () => {
     const src = read('src/routes/watchlist/-ui/watchlist-page.tsx');
-    expect(src).toContain("const isPodcastsTab = search.tab === 'podcasts' && podcastsAllowed;");
+    expect(src).toContain("const isPodcastsTab = tab === 'podcasts' && podcastsAllowed;");
     expect(src).toContain("const podcastsOn = useFeatureOn('podcasts') && podcastsAllowed;");
-    expect(src).toContain(
-      "const isAudiobooksTab = search.tab === 'audiobooks' && audiobooksAllowed;",
-    );
+    expect(src).toContain("const isAudiobooksTab = tab === 'audiobooks' && audiobooksAllowed;");
   });
 
   it("search's Videos tab follows music videos", () => {

@@ -271,52 +271,6 @@ describe('formatting helpers', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Equalizer data
-// ---------------------------------------------------------------------------
-
-describe('equalizer presets', () => {
-  const { npv2EqPresetNames, npv2EqPresetGains, npv2ClampDb } = v2Harness(
-    ['npv2EqPresetNames', 'npv2EqPresetGains', 'npv2ClampDb'],
-    ['NPV2_EQ_PRESETS', 'NPV2_EQ_FREQS', 'NPV2_EQ_RANGE_DB'],
-  );
-
-  it('ships 11 presets', () => {
-    const names = npv2EqPresetNames();
-    expect(names).toHaveLength(11);
-    expect(names).toContain('Flat');
-    expect(names).toContain('Bass Booster');
-    expect(names).toContain('Podcast');
-  });
-
-  it('every preset has 10 in-range bands', () => {
-    for (const name of npv2EqPresetNames()) {
-      const g = npv2EqPresetGains(name);
-      expect(g, name).toHaveLength(10);
-      for (const v of g) expect(Math.abs(v) <= 12, `${name}=${v}`).toBe(true);
-    }
-  });
-
-  it('Flat is all zeros', () => {
-    expect(npv2EqPresetGains('Flat')).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-  });
-
-  it('returns null for unknown presets and a copy for known ones', () => {
-    expect(npv2EqPresetGains('Nope')).toBeNull();
-    const g = npv2EqPresetGains('Rock')!;
-    g[0] = 999;
-    expect(npv2EqPresetGains('Rock')![0]).not.toBe(999);
-  });
-
-  it('clamps dB to ±12 and rounds to 0.5', () => {
-    expect(npv2ClampDb(99)).toBe(12);
-    expect(npv2ClampDb(-99)).toBe(-12);
-    expect(npv2ClampDb(3.3)).toBe(3.5);
-    expect(npv2ClampDb(NaN)).toBe(0);
-    expect(npv2ClampDb('loud')).toBe(0);
-  });
-});
-
-// ---------------------------------------------------------------------------
 // Visualization themes + painter contract
 // ---------------------------------------------------------------------------
 
@@ -987,42 +941,8 @@ describe('fullscreen', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Button behaviors: EQ toggle, speed stepping
+// Button behaviors: speed stepping
 // ---------------------------------------------------------------------------
-
-describe('EQ toggle button', () => {
-  const build = () => {
-    const btn = npv2FakeEl('np-v2-eq-btn');
-    const doc = npv2FakeDocument({ 'np-v2-eq-btn': btn });
-    const factory = new Function(
-      'document',
-      [
-        extractConst('NPV2', v2),
-        'function npv2AttachAudioGraph() { return true; }',
-        'function npv2ApplyEq() {}',
-        'function npv2PersistEq() {}',
-        'function npv2RenderEqUI() {}',
-        extractFunction('npv2SetEqOn', v2),
-        extractFunction('npv2SyncEqBtn', v2),
-        'return { npv2SetEqOn, NPV2 };',
-      ].join('\n'),
-    );
-    return { api: factory(doc) as any, btn };
-  };
-
-  it('toggles EQ state and syncs the button active/aria state', () => {
-    const { api, btn } = build();
-    expect(api.NPV2.eq.on).toBe(false);
-    api.npv2SetEqOn(true);
-    expect(api.NPV2.eq.on).toBe(true);
-    expect(btn.classList.contains('active')).toBe(true);
-    expect(btn.getAttribute('aria-pressed')).toBe('true');
-    api.npv2SetEqOn(false);
-    expect(api.NPV2.eq.on).toBe(false);
-    expect(btn.classList.contains('active')).toBe(false);
-    expect(btn.getAttribute('aria-pressed')).toBe('false');
-  });
-});
 
 describe('speed stepping ([ and ])', () => {
   const build = () => {

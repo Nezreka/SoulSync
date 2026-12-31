@@ -24,7 +24,7 @@ import {
   fetchYourArtists,
 } from './-discover.api';
 import { discoverLimiter } from './-discover.limiter';
-import { resolveSection } from './-discover.section-state';
+import { keptShelf, resolveSection } from './-discover.section-state';
 
 /**
  * The discover page's load orchestration.
@@ -149,6 +149,7 @@ function shelfQuery<T>(key: string, fn: () => Promise<T>, enabled = true) {
     gcTime: SHELF_GC_MS,
     retry: false,
     enabled,
+    meta: keptShelf(key),
   };
 }
 

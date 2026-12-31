@@ -628,44 +628,11 @@
     outline-offset: 2px;
 }
 
-/* Equalizer */
-.np-v2-eq-head {
+/* Equalizer: its panel is /player's own (src/features/equalizer) */
+.np-v2-eq-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: 12px;
-    margin-bottom: 6px;
-}
-
-#np-v2-eq-sliders { display: flex; flex-direction: column; gap: 2px; }
-
-#np-v2-eq-sliders.disabled { opacity: 0.45; }
-
-.npv2-eq-row {
-    display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
-    align-items: center;
-    gap: 10px;
-    padding: 3px 0;
-}
-
-.npv2-eq-freq {
-    font-size: 0.72rem;
-    color: var(--fg-a60);
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-}
-
-.npv2-eq-val {
-    font-size: 0.72rem;
-    color: var(--fg-a75);
-    font-variant-numeric: tabular-nums;
-}
-
-.npv2-eq-slider {
-    width: 100%;
-    accent-color: rgb(var(--np-ambient-r, 60), var(--np-ambient-g, 120), var(--np-ambient-b, 255));
-    cursor: pointer;
 }
 
 .np-v2-danger-zone { margin-top: 26px; padding-top: 14px; border-top: 1px solid var(--white-a08); }

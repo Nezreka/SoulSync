@@ -19,6 +19,7 @@ from core.connect.device_access import device_playback
 import hashlib
 import html
 import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -237,6 +238,64 @@ def _with_downloaded_flags(show_data: Dict[str, Any], feed_url: str) -> Dict[str
             episodes.append({**ep, "downloaded": True})
         else:
             episodes.append({**ep, "downloaded": True, "file_path": path} if path else ep)
+    return {**show_data, "episodes": episodes}
+
+
+_CARD_WORDS = 300
+
+
+def _card_words(text: str) -> str:
+    """a description as plain words, as many as fit beside a picture."""
+    plain = html.unescape(re.sub(r"<[^>]*>", " ", text[:_CARD_WORDS * 8]))
+    return " ".join(plain.split())[:_CARD_WORDS]
+
+
+def _places_in_episodes() -> set:
+    """the episodes this profile is part way through, by the players' key."""
+    try:
+        from core.player import progress
+        from core.profile_context import get_current_profile_id
+        from database.player_database import get_player_database
+        pid = get_current_profile_id()
+        if pid is None:
+            return set()
+        rows = progress.continue_list(get_player_database(), int(pid), ["podcast_episode"], 50)
+        return {str(row.get("item_id") or "") for row in rows}
+    except Exception as exc:  # noqa: BLE001 - the newest episodes stand without them
+        logger.debug("Could not read places in podcast episodes: %s", exc)
+        return set()
+
+
+def _short_show(show_data: Dict[str, Any], limit: Optional[int], brief: bool) -> Dict[str, Any]:
+    """the show as a list of shows needs it.
+
+    a feed carries every episode with its whole notes, 6 MB for some. the
+    players' podcast page reads up to 24 of them: 56 MB in one go, which closed
+    the roku app for want of memory. limit keeps the newest episodes and the
+    ones you're in the middle of, brief leaves out what a card doesn't show.
+    the cached show is never touched."""
+    episodes = show_data.get("episodes") or []
+    if limit is not None and len(episodes) > limit:
+        places = _places_in_episodes()
+        # the key the players save a place under (PodcastShelf.episodeKey)
+        def key(ep):
+            for name in ("guid", "enclosure_url", "title"):
+                if ep.get(name) is not None:
+                    return str(ep[name])[:200]
+            return ""
+        episodes = episodes[:limit] + [ep for ep in episodes[limit:] if places and key(ep) in places]
+    if brief:
+        art = show_data.get("artwork_url")
+        short = []
+        for ep in episodes:
+            small = {k: v for k, v in ep.items()
+                     if v is not None and k not in ("show_notes", "show_title", "author")}
+            if small.get("artwork_url") == art:
+                small.pop("artwork_url", None)      # the show's own: said once
+            if small.get("description"):
+                small["description"] = _card_words(str(small["description"]))
+            short.append(small)
+        episodes = short
     return {**show_data, "episodes": episodes}
 
 
@@ -856,14 +915,34 @@ def create_podcasts_blueprint() -> Blueprint:
         shows = client.search_podcasts(term, limit=limit)
         results = [show_to_dict(s, include_episodes=False) for s in shows]
 
-        _featured_cache[cache_key] = {"timestamp": now, "results": results}
+        # a topic is never really empty: nothing means the search failed, and
+        # keeping that showed an empty topic for the next hour. what it had
+        # before is better than nothing, and the next visit asks again
+        if results:
+            _featured_cache[cache_key] = {"timestamp": now, "results": results}
+        elif cached:
+            results = cached["results"]
         return jsonify({"success": True, "category": category, "results": results})
 
     @bp.route("/show", methods=["GET"])
     @device_playback
     @requires("podcasts.access")
     def show_detail():
-        """Fetch full show metadata and episode list from RSS feed URL."""
+        """Fetch full show metadata and episode list from RSS feed URL.
+
+        limit=N keeps the newest N episodes (and any you're part way through),
+        brief=1 leaves out the notes and cuts the descriptions: for a page that
+        lists shows."""
+        limit_raw = request.args.get("limit", "").strip()
+        limit = max(1, int(limit_raw)) if limit_raw.isdigit() else None
+        brief = request.args.get("brief") == "1"
+
+        def answer(show):
+            show = _with_downloaded_flags(show, feed_url)
+            if limit is not None or brief:
+                show = _short_show(show, limit, brief)
+            return jsonify({"success": True, "show": show})
+
         feed_url = request.args.get("url", "").strip()
         itunes_id_raw = request.args.get("itunes_id", "").strip()
         itunes_id: Optional[int] = None
@@ -886,7 +965,7 @@ def create_podcasts_blueprint() -> Blueprint:
         now = time.time()
         cached_show = _show_cache.get(feed_url)
         if cached_show and (now - cached_show["timestamp"]) < _SHOW_CACHE_TTL:
-            return jsonify({"success": True, "show": _with_downloaded_flags(cached_show["show"], feed_url)})
+            return answer(cached_show["show"])
 
         show = client.fetch_feed(feed_url, show_hint=show_hint)
         if show is None:
@@ -895,7 +974,7 @@ def create_podcasts_blueprint() -> Blueprint:
         show_data = show_to_dict(show, include_episodes=True)
         _show_cache[feed_url] = {"timestamp": now, "show": show_data}
 
-        return jsonify({"success": True, "show": _with_downloaded_flags(show_data, feed_url)})
+        return answer(show_data)
 
     @bp.route("/download", methods=["POST"])
     @requires("podcasts.access")

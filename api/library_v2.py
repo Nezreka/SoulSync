@@ -21,6 +21,7 @@ from core.connect.device_access import device_playback
 import functools
 import json
 import os
+import uuid
 import sqlite3
 import threading
 import time
@@ -91,6 +92,8 @@ _scope_file_counts: Dict[int, Any] = {}
 # files or shared metadata. Flask endpoint names of the routes below.
 _OWN_LIBRARY_WISH_ENDPOINTS = frozenset({
     "lib2_set_monitored",
+    # a release MusicBrainz announced: filed in the catalogue, then wished for
+    "lib2_release_calendar_want",
     "lib2_bulk_monitor",
     "lib2_scoped_search",
     # Enhance Quality: monitor the picked upgrades, then the scoped search
@@ -603,6 +606,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         return (isinstance(entry, dict)
                 and entry.get("origin") == "discography"
                 and not entry.get("monitored"))
+
+    def _is_listed_only(entry: Any) -> bool:
+        """A release a provider lists and nobody has a song of here."""
+        return entry.get("origin") == "discography" and not entry.get("tracks_present")
 
     def _profile() -> int:
         try:
@@ -1743,6 +1750,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            return _with_friends("albums", limit, "title", lambda conn, search, sort, at: Q.list_albums(
+                conn, search=search, sort=sort, page=at, limit=limit))
         with closing(_conn()) as conn:
             albums, total = Q.list_albums(
                 conn, search=request.args.get("search", ""),
@@ -1795,6 +1805,77 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 {"track_name": song["title"], "artist_name": song["artist_name"]}) in liked
         return songs
 
+    def _merged_friends() -> List[Dict[str, Any]]:
+        """?friends=1: every friend whose music is in this profile's lists,
+        ?friends=<id> only that one"""
+        from core.friends import merged as M
+        friends = M.friends_for(get_database(), _profile())
+        asked = request.args.get("friends", "")
+        return friends if asked == "1" else [f for f in friends if str(f["id"]) == asked]
+
+    def _at_a_friends(friend_id: int, read):
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friend = next((f for f in M.friends_for(get_database(), _profile()) if f["id"] == friend_id), None)
+        with closing(_conn()) as conn:
+            found = read(M, conn, friend, hides_explicit()) if friend else None
+        return jsonify({"success": True, **found}) if found else _fail("Not found", 404)
+
+    @_route("/api/library/v2/friends/<int:friend_id>/albums/<int:album_id>")
+    @device_playback
+    def lib2_friend_album(friend_id, album_id):
+        """an album at a friend's whose music is in the lists here"""
+        return _at_a_friends(friend_id, lambda M, conn, friend, clean: M.album(conn, friend, album_id, clean=clean))
+
+    @_route("/api/library/v2/friends/<int:friend_id>/artists/<int:artist_id>")
+    @device_playback
+    def lib2_friend_artist(friend_id, artist_id):
+        return _at_a_friends(friend_id, lambda M, conn, friend, clean: M.artist(conn, friend, artist_id, clean=clean))
+
+    @_route("/api/library/v2/artists/<int:artist_id>/friends")
+    @device_playback
+    def lib2_artist_at_friends(artist_id):
+        """an artist's albums that aren't here and are at a friend's"""
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friends = M.friends_for(get_database(), _profile())
+        with closing(_conn()) as conn:
+            row = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (artist_id,)).fetchone() if friends else None
+            albums = M.by_artist(conn, friends, row[0], clean=hides_explicit()) if row else []
+        return jsonify({"success": True, "albums": [M.plain(a) for a in albums]})
+
+    def _with_friends(kind: str, limit: int, by: str, read):
+        """a list with the friends' music in its place among ours
+        (core/friends/merged.py). it goes on from ``next`` (?after=) instead of
+        by page: how much of a page is ours differs"""
+        from core.friends import merged as M
+        from core.player.sources.music import hides_explicit
+        friends, only = _merged_friends(), request.args.get("friends") != "1"
+        search, sort = request.args.get("search", ""), request.args.get("sort", by)
+        clean, (a, b) = hides_explicit(), M.cursor(request.args.get("after", ""))
+        with closing(_conn()) as conn:
+            ours: List[Dict[str, Any]] = []
+            total = 0
+            if not only:
+                ours, total = read(conn, search, sort, a // limit + 1)
+                ours = ours[a % limit:]
+                if a % limit and (a // limit + 1) * limit < total:
+                    ours += read(conn, search, sort, a // limit + 2)[0]
+            theirs = M.listed(conn, kind, friends, sort=sort, offset=b, limit=limit, clean=clean, search=search)
+            their_total = M.count(conn, kind, friends, clean=clean, search=search)
+            picked = M.woven(conn, ours, theirs, sort=sort, limit=limit)
+            mine = [r for who, r in picked if who == "ours"]
+            seen = {r["id"] for r in _hidden_out(conn, mine, kind[:-1])}
+        if kind == "songs":
+            _song_payload(mine)
+        else:
+            for row in mine:
+                _apply_artwork_urls(row, kind[:-1])
+        a, b = a + len(mine), b + len(picked) - len(mine)
+        rows = [r if who == "ours" else M.plain(r) for who, r in picked if who == "theirs" or r["id"] in seen]
+        return jsonify({"success": True, kind: rows, "total": total + their_total,
+                        "next": f"{a}.{b}" if a < total or b < their_total else None})
+
     @_route("/api/library/v2/songs")
     @device_playback
     def lib2_list_songs():
@@ -1808,6 +1889,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            def songs(conn, search, sort, at):
+                got = Q.list_songs(conn, search=search, sort=sort, page=at, limit=limit,
+                                   profile_id=_intent_profile(), owned_only=True)
+                return got["songs"], got["pagination"]["total_count"]
+            return _with_friends("songs", limit, "title", songs)
         quality = request.args.get("quality", "")
         with closing(_conn()) as conn:
             result = Q.list_songs(
@@ -1849,9 +1936,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         with closing(_conn()) as conn:
             from core.player.playlists import playable_shuffle
             from core.player.sources.music import _scope, hides_explicit
-            songs = Q.song_rows(conn, playable_shuffle(
-                conn, count, scope=_scope(), hide_explicit=hides_explicit(),
-                seed=request.args.get("seed", "")[:80]))
+            ids = playable_shuffle(conn, count, scope=_scope(), hide_explicit=hides_explicit(),
+                                   seed=request.args.get("seed", "")[:80])
+            if request.args.get("view") == "guide":
+                return jsonify({"success": True, "songs": Q.guide_song_rows(conn, ids)})
+            songs = Q.song_rows(conn, ids)
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs})
 
@@ -1863,6 +1952,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.player.sources.music import _scope, hides_explicit
         seed = request.args.get("seed", "")[:80] or secrets.token_hex(8)
         quality = request.args.get("quality", "")
+        # a letter, a quality or an artist picks among what's here
+        if request.args.get("friends") and not {"letter", "quality", "artist", "dupes"} & set(request.args):
+            return _shuffle_with_friends(count, seed)
         with closing(_conn()) as conn:
             scope, hide = _scope(), hides_explicit()
             ids, go_on = next_songs(
@@ -1875,6 +1967,93 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             songs = song_rows(conn, ids)
         _song_payload(songs)
         return jsonify({"success": True, "songs": songs, "seed": seed, "next": go_on})
+
+    def _shuffle_with_friends(count: int, seed: str):
+        """ours and the friends' songs in one round, as many of each as there
+        are. ``next`` is both places, with nothing for a side that's through"""
+        import random
+        from core.friends import merged as M
+        from core.library2.queries import song_rows
+        from core.library2.song_shuffle import next_songs
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        friends, search = _merged_friends(), request.args.get("search", "")
+        ours, _, theirs = request.args.get("after", "0").partition("_")
+        begins = request.args.get("after", "0") in ("", "0")
+        only = request.args.get("friends") != "1"
+        with closing(_conn()) as conn:
+            scope, hide = _scope(), hides_explicit()
+            here = 0 if only else conn.execute(
+                "SELECT COUNT(*) FROM lib2_track_files WHERE file_state = 'active'").fetchone()[0]
+            place = 0 if begins else int(theirs) if theirs.isdecimal() and len(theirs) < 18 else None
+            there = M.count(conn, "songs", friends, clean=hide, search=search) if place is not None else 0
+            more_ours = here and (begins or ours)
+            share = round(count * there / (here + there)) if more_ours and there else count if there else 0
+            share = min(count - 1, max(1, share)) if more_ours and there and count > 1 else share
+            rows, place, _n = (M.shuffled(conn, friends, seed=seed, place=place or 0, count=share, clean=hide, search=search)
+                               if share else ([], place if there else None, 0))
+            ids, go_on = ([], ours or None) if not more_ours or len(rows) >= count else next_songs(
+                conn, seed=seed, after=ours, count=count - len(rows), search=search, profile_id=_intent_profile(),
+                allow=lambda ids: playable_ids(conn, ids, scope=scope, hide_explicit=hide))
+            songs = song_rows(conn, ids)
+        _song_payload(songs)
+        # where theirs go among ours is drawn from the seed too
+        draw = random.Random(f"{seed} {request.args.get('after', '')}")  # noqa: S311 - an order, not a secret
+        spots = set(draw.sample(range(len(songs) + len(rows)), len(rows)))
+        a, b = iter(songs), iter([M.plain(r) for r in rows])
+        mixed = [next(b) if n in spots else next(a) for n in range(len(songs) + len(rows))]
+        done = go_on is None and place is None
+        return jsonify({"success": True, "songs": mixed, "seed": seed,
+                        "next": None if done else f"{go_on or ''}_{'' if place is None else place}"})
+
+    def _by_folder(read):
+        """``read(conn, **the profile's limits)``, or a 404 for a folder that's
+        gone or has nothing for this profile"""
+        from core.library2.folders import Gone
+        from core.player.playlists import playable_ids
+        from core.player.sources.music import _scope, hides_explicit
+        scope, hide = _scope(), hides_explicit()
+        with closing(_conn()) as conn:
+            allow = None
+            if hide or scope is not None:
+                def allow(ids):
+                    return playable_ids(conn, ids, scope=scope, hide_explicit=hide)
+            try:
+                return read(conn, scope=scope, allow=allow)
+            except Gone:
+                return _fail("That folder isn't there any more", 404)
+
+    @_route("/api/library/v2/folders")
+    @device_playback
+    def lib2_folders():
+        """the library by folder, the way the files lie on the disk
+        (core/library2/folders.py): ?path= from an answer before, ?page=, ?search="""
+        from core.library2 import folders as F
+        from core.library2.queries import song_rows
+
+        def read(conn, **limits):
+            here = F.level(conn, request.args.get("path", ""), page=request.args.get("page", 1, type=int),
+                           search=request.args.get("search", "")[:200], **limits)
+            here["song_count"] = len(here["songs"])
+            songs = song_rows(conn, here["songs"][:F.MOST_SONGS])
+            return jsonify({"success": True, **here, "songs": _song_payload(songs)})
+        return _by_folder(read)
+
+    @_route("/api/library/v2/folders/songs")
+    @device_playback
+    def lib2_folder_songs():
+        """every song in a folder and in the folders in it, in file order:
+        ?path=, ?after= (0, then the answer's ``next``), ?count= up to 500.
+        ?shuffle=1 is a random handful of all of them"""
+        from core.library2 import folders as F
+        from core.library2.queries import song_rows
+
+        def read(conn, **limits):
+            ids, go_on = F.below(conn, request.args.get("path", ""), after=request.args.get("after", 0, type=int),
+                                 count=request.args.get("count", 200, type=int),
+                                 mixed=request.args.get("shuffle") == "1", **limits)
+            return jsonify({"success": True, "songs": _song_payload(song_rows(conn, ids)), "next": go_on})
+        return _by_folder(read)
 
     @_route("/api/library/v2/recent-albums")
     @device_playback
@@ -1925,6 +2104,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         for a in result["albums"]:
             _apply_artwork_urls(a, "album")
         _song_payload(result["songs"])
+        if request.args.get("friends") and q:
+            from core.friends import merged as M
+            from core.player.sources.music import hides_explicit
+            friends = _merged_friends()
+            with closing(_conn()) as conn:
+                for kind, n in want.items() if friends else ():
+                    result[kind] += [M.plain(r) for r in M.listed(
+                        conn, kind, friends, search=q, limit=n, clean=hides_explicit())]
         from core.library2.song_search import refresh_in_background
         refresh_in_background(get_database())
         return jsonify({"success": True, "query": q, **result})
@@ -2190,6 +2377,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        if request.args.get("friends"):
+            return _with_friends("artists", limit, "name", lambda conn, search, sort, at: Q.list_artists(
+                conn, search=search, sort=sort, page=at, limit=limit, include_size=False))
         with closing(_conn()) as conn:
             # perf25-03/rev25-06/rev25-11: the disk-space roll-up needs a
             # window function over every file of the page's artists — by far
@@ -2697,25 +2887,25 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "monitored": monitor})
 
     def _holiday_names(conn, entity: str, eid: int) -> Optional[Dict[str, Any]]:
-        """the names (and genres) a holiday flag is keyed by, for one row"""
+        """the names (and the album's genres) a holiday flag is keyed by, for one
+        row. an artist has none: their genres never make their songs holiday music"""
         if entity == "artist":
-            row = conn.execute("SELECT name, genres, mood, style FROM lib2_artists WHERE id = ?",
-                               (eid,)).fetchone()
-            return row and {"artist": row[0], "genres": [row[1], row[2], row[3]]}
+            row = conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (eid,)).fetchone()
+            return row and {"artist": row[0]}
         if entity == "album":
             row = conn.execute(
-                "SELECT ar.name, al.title, al.genres, ar.genres FROM lib2_albums al"
+                "SELECT ar.name, al.title, al.genres FROM lib2_albums al"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE al.id = ?",
                 (eid,)).fetchone()
-            return row and {"artist": row[0], "album": row[1], "genres": [row[2], row[3]]}
+            return row and {"artist": row[0], "album": row[1], "genres": [row[2]]}
         if entity == "track":
             row = conn.execute(
-                "SELECT ar.name, al.title, t.title, al.genres, ar.genres FROM lib2_tracks t"
+                "SELECT ar.name, al.title, t.title, al.genres FROM lib2_tracks t"
                 " JOIN lib2_albums al ON al.id = t.album_id"
                 " JOIN lib2_artists ar ON ar.id = al.primary_artist_id WHERE t.id = ?",
                 (eid,)).fetchone()
             return row and {"artist": row[0], "album": row[1], "title": row[2],
-                            "genres": [row[3], row[4]]}
+                            "genres": [row[3]]}
         return None
 
     @_route("/api/library/v2/holiday/<entity>/<int:eid>", methods=["GET", "POST"])
@@ -2756,14 +2946,38 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core import holiday_music as H
         return jsonify({"success": True, "overrides": H.list_overrides(get_database())})
 
+    def _from_network(kind: str, id: int, data: Dict[str, Any]) -> None:
+        """genres and label MetaSync knows and the library doesn't (#3120)"""
+        from core.library2.from_network import fill
+        from core.settings import config_manager as cfg
+        fill(get_database(), cfg, kind, id, data)
+
     @_route("/api/library/v2/artists/<int:artist_id>")
     @device_playback
     def lib2_get_artist(artist_id):
+        """One artist with their releases. ``?resolve=1``: for a player's page.
+        The releases nobody has here come along when this listener plays songs
+        that aren't in the library (``listing.status`` "ready", or "pending"
+        while the artist's catalogue is fetched: ask again). "off": only what
+        is in the library."""
         from core.library2 import queries as Q
+        listing = None
+        if request.args.get("resolve") == "1":
+            listing = _artist_listing(artist_id)
         with closing(_conn()) as conn:
             data = Q.get_artist(conn, artist_id)
+            if data is not None:
+                from core.library2.release_calendar import coming_for
+                data["coming"] = coming_for(conn, artist_id)
         if data is None:
             return _fail("Artist not found", 404)
+        _from_network("artist", artist_id, data)
+        if listing:
+            data["listing"] = {"status": listing}
+            for kind in ("albums", "eps", "singles", "appears_on"):
+                data[kind] = [e for e in data[kind] if not _is_listed_only(e) or (
+                    listing != "off" and kind != "appears_on"
+                    and e.get("release_lead_id") in (None, e["id"]))]
         _apply_artwork_urls(data, "artist")
         for entry in data.get("albums", []) + data.get("eps", []) + data.get("singles", []) + data.get("appears_on", []):
             _apply_artwork_urls(entry, "album",
@@ -2877,10 +3091,58 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     _tracklist_resolves: set = set()
     _tracklist_resolves_lock = threading.Lock()
+    # the catalogues players' artist pages asked for: being fetched, and when
+    # each last ended. two at a time, someone flipping through artists starts many
+    _artist_listings: set = set()
+    _artist_listed: dict = {}
+    _artist_listings_lock = threading.Lock()
+    _artist_listing_slots = threading.BoundedSemaphore(2)
 
     def _tracklist_resolve_pending(album_id: int) -> bool:
         with _tracklist_resolves_lock:
             return int(album_id) in _tracklist_resolves
+
+    def _artist_listing(artist_id: int) -> str:
+        """Where a player's page is with an artist's full catalogue: "off",
+        "pending" or "ready". Starts the fetch when it is due; it only lists
+        releases, nothing is monitored or wished for."""
+        from api.player_missing import lists_unowned
+        from core.library2.discography import player_listing_due
+        artist_id = int(artist_id)
+        try:
+            if not lists_unowned():
+                return "off"
+            with _artist_listings_lock:
+                if artist_id in _artist_listings:
+                    return "pending"
+                # a provider that had nothing is not asked again by every poll
+                if time.monotonic() - _artist_listed.get(artist_id, float("-inf")) < 3600:
+                    return "ready"
+            if not player_listing_due(get_database(), artist_id):
+                return "ready"
+            with _artist_listings_lock:
+                if artist_id in _artist_listings:
+                    return "pending"
+                _artist_listings.add(artist_id)
+        except Exception as e:  # noqa: BLE001 - the page shows what's in the library
+            logger.warning("artist listing check failed (%s): %s", artist_id, e)
+            return "off"
+
+        def _run() -> None:
+            try:
+                from core.library2.discography import expand_artist_discography
+                with _artist_listing_slots:
+                    expand_artist_discography(get_database(), artist_id)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("artist listing failed (%s): %s", artist_id, e)
+            finally:
+                with _artist_listings_lock:
+                    _artist_listings.discard(artist_id)
+                    _artist_listed[artist_id] = time.monotonic()
+
+        threading.Thread(target=carrying_scope(_run), name=f"lib2-listing-{artist_id}",
+                         daemon=True).start()
+        return "pending"
 
     def _schedule_tracklist_resolve(album_id: int) -> None:
         """Resolve one album's provider tracklist in the background.
@@ -2911,20 +3173,30 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     logger.debug("tracklist pending flag failed (%s): %s", album_id, e)
                 from core.library2.completeness import load_album_catalogue
                 from core.library2.mirror_outbox import drain_since, queue_mark
-                # the landed tracks queue a member's wish for their wishlist
-                # (review 5 R5-B-1): deliver it now, not at the hourly reconcile
+                # the landed tracks queue the wish for them (review 5 R5-B-1):
+                # deliver it now, not at the hourly reconcile
                 try:
                     mark = queue_mark(worker_conn)
                 except Exception as e:  # noqa: BLE001 - no outbox: nothing to deliver
                     logger.debug("tracklist resolve outbox mark failed (%s): %s", album_id, e)
                     mark = None
-                # the tracklist lands (and the polling page shows it) before
-                # the slow all-services enrichment runs
+
+                def _deliver() -> None:
+                    if mark is None:
+                        return
+                    try:
+                        drain_since(database, mark)
+                    except Exception as e:  # noqa: BLE001 - the rows stay queued
+                        logger.debug("tracklist wishes not delivered (%s): %s", album_id, e)
+
+                # the tracklist lands (and the polling page shows it, and the
+                # wishlist gets its songs) before the slow all-services
+                # enrichment runs
                 resolved = load_album_catalogue(
                     database, config_manager, worker_conn, album_id,
                     services=(configured_match_services_getter()
                               if configured_match_services_getter else None),
-                    tracklist_first=True)
+                    tracklist_first=True, on_tracklist=_deliver)
                 if not resolved:
                     # Nothing came back. Leaving the row 'pending' would make
                     # the client poll forever for a tracklist no provider has.
@@ -2932,8 +3204,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         "UPDATE lib2_albums SET tracklist_status='failed' "
                         "WHERE id=? AND tracklist_status='pending'", (album_id,))
                     worker_conn.commit()
-                elif mark is not None:
-                    drain_since(database, mark)
+                else:
+                    _deliver()
             except Exception as e:  # noqa: BLE001
                 logger.debug("background tracklist resolve failed (%s): %s", album_id, e)
             finally:
@@ -3016,6 +3288,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if _tracklist_resolve_pending(album_id) and sync.get("status") != "ready":
             data["tracklist_sync"] = {**sync, "status": "pending"}
         _apply_artwork_urls(data, "album")
+        _from_network("album", album_id, data)
         return jsonify({"success": True, "album": data})
 
     @_route("/api/library/v2/albums/<int:album_id>/credits")
@@ -3293,6 +3566,98 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             conn.commit()
         return jsonify(res), (200 if res.get("success") else 400)
 
+    @_route("/api/library/v2/metadata-history")
+    def lib2_metadata_history():
+        """Who changed which catalogue field, when, from what to what.
+
+        ``entity_type`` (artist/album/track), one of them with ``entity_id``, or ``run_id``,
+        only some ``fields`` (comma separated), of a ``writer``, from a
+        ``source``, ``since`` and ``until`` a time. ``list`` runs or changes:
+        unless said the runs, newest first, when neither an entity nor a run is
+        named. ``history`` ids: the provider ids instead of the fields."""
+        from core.library2 import field_history
+        # every profile's library reads this one catalogue: admin only
+        if not _is_admin():
+            return _fail("The metadata history needs an admin profile", 403)
+        kind, run_id = str(request.args.get("entity_type") or "").strip().lower(), request.args.get("run_id")
+        if kind and kind not in field_history.TABLES:
+            return _fail(f"entity_type must be one of {', '.join(field_history.TABLES)}")
+        try:
+            entity_ids = [int(request.args["entity_id"])] if kind and request.args.get("entity_id") else ()
+            limit = min(max(int(request.args.get("limit", 200)), 1), 2000)
+            offset = max(int(request.args.get("offset", 0)), 0)
+        except (TypeError, ValueError):
+            return _fail("entity_id, limit and offset must be integers")
+        history = request.args.get("history") or "values"
+        if history not in field_history.HISTORIES:
+            return _fail(f"history must be one of {', '.join(field_history.HISTORIES)}")
+        asked = {"history": history, "entity_type": kind or None, "entity_ids": entity_ids,
+                 "run_id": run_id, "offset": offset,
+                 "fields": [f.strip() for f in str(request.args.get("fields") or "").split(",") if f.strip()],
+                 **{key: request.args.get(key) for key in ("writer", "source", "since", "until")}}
+        with closing(_conn()) as conn:
+            if (request.args.get("list") or ("changes" if kind or run_id else "runs")) == "runs":
+                return jsonify({"success": True, "runs": field_history.runs(conn, limit=min(limit, 201), **asked)})
+            found = field_history.changes(conn, limit=limit, **asked)
+            called = field_history.names(conn, found)
+        return jsonify({"success": True, "changes": [
+            {**row, "name": called.get((row["entity_type"], row["entity_id"]))} for row in found]})
+
+    @_route("/api/library/v2/metadata-history/revert", methods=["POST"])
+    def lib2_metadata_history_revert():
+        """Take changes back: of one run (``run_id``), some (``change_ids``) or
+        everything about one row (``entity_type``, ``entity_id``), all of it or
+        only ``fields``. ``dry_run`` (the default) says what would happen."""
+        from core.library2 import field_history
+        if not _is_admin():
+            return _fail("Taking metadata back needs an admin profile", 403)
+        body = request.get_json(silent=True) or {}
+        dry_run = body.get("dry_run") is not False
+        kind = str(body.get("entity_type") or "").strip().lower()
+        try:
+            change_ids = [int(i) for i in body.get("change_ids") or []]
+            entity = (kind, int(body["entity_id"])) if kind in field_history.TABLES else None
+            fields = [str(f) for f in body.get("fields") or []]
+        except (KeyError, TypeError, ValueError):
+            return _fail("entity_id and change_ids must be integers")
+        if not (body.get("run_id") or change_ids or entity):
+            return _fail("Say which run, changes or entity to take back")
+        with closing(_conn()) as conn:
+            with field_history.written_by("rollback", f"rollback:{uuid.uuid4().hex[:12]}"):
+                done = field_history.revert(conn, run_id=body.get("run_id"), change_ids=change_ids, entity=entity,
+                                            fields=fields, dry_run=dry_run)
+                conn.commit()
+        tracks, projection = done.pop("tracks"), None
+        if not dry_run and tracks:
+            # the files are Re-tag's and Reorganize's, by their own settings
+            worker = repair_worker_getter() if repair_worker_getter else None
+            projection = worker.request_projection(tracks, reason="Metadata taken back") if worker else None
+        if not dry_run and not done["reverted"]:
+            why = ("it has changed again since" if done["changed_since"] else "the album is locked" if done["locked"]
+                   else "there is nothing left to take back")
+            return jsonify({"success": False, "error": f"Nothing was changed: {why}", **done}), 400
+        return jsonify({"success": True, "dry_run": dry_run, "songs": len(tracks), "projection": projection,
+                        "counts": {key: len(rows) for key, rows in done.items()},
+                        **{key: rows[:500] for key, rows in done.items()}})
+
+    @_route("/api/library/v2/metadata-history/adopt-backup", methods=["POST"])
+    def lib2_metadata_history_adopt_backup():
+        """Read what changed since one of the database's own backups into the
+        history, for the time before it was kept. Changes no metadata."""
+        from core.db_integrity import list_backups
+        from core.library2.field_history import adopt_backup
+        if not _is_admin():
+            return _fail("Reading a backup needs an admin profile", 403)
+        name = str((request.get_json(silent=True) or {}).get("filename") or "")
+        with closing(_conn()) as conn:
+            path = next((p for p in list_backups(conn.execute("PRAGMA database_list").fetchone()[2])
+                         if os.path.basename(p) == name), None)
+            if path is None:
+                return _fail("There is no such backup", 404)
+            found = adopt_backup(conn, path, label=name.rsplit(".backup_", 1)[-1])
+            conn.commit()
+        return jsonify({"success": True, **found})
+
     @_route("/api/library/v2/tag-health")
     def lib2_tag_health():
         """Library-wide Tag Health score, letter grade, and actionable issue summary (Phase 8)."""
@@ -3396,7 +3761,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             finally:
                 release_perfect_run_slot(assigned_id)
 
-        threading.Thread(target=_bg, name=f"make-perfect-{assigned_id[:8]}", daemon=True).start()
+        threading.Thread(target=carrying_scope(_bg), name=f"make-perfect-{assigned_id[:8]}",
+                         daemon=True).start()
         return jsonify({"success": True, "run_id": assigned_id, "status": "queued"})
 
     @_route("/api/library/v2/make-it-perfect/runs/<run_id>")
@@ -3460,7 +3826,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         body = request.get_json(silent=True) or {}
         exclude = body.get("exclude_keys") or ()
         overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None
-        res = apply_managed_library_preset(cfg, exclude_keys=exclude, overrides=overrides)
+        worker = repair_worker_getter() if repair_worker_getter else None
+        res = apply_managed_library_preset(
+            cfg, exclude_keys=exclude, overrides=overrides,
+            set_job_enabled=worker.set_job_enabled if worker is not None else None)
         return jsonify(res)
 
     @_route("/api/library/v2/unmatched")
@@ -4435,7 +4804,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     @_route("/api/library/v2/release-calendar", methods=["GET"])
     def lib2_release_calendar():
         """Your artists' releases in a window of days (core/library2/release_calendar).
-        Opening it starts the day's MusicBrainz sweep when the last is old."""
+        Opening it starts the day's sweep when the last is old."""
         from core.library2.release_calendar import read_window
         from core.library2.release_sweep import status
         started = _release_sweep()
@@ -4450,8 +4819,25 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
     @_route("/api/library/v2/release-calendar/refresh", methods=["POST"])
     def lib2_release_calendar_refresh():
-        """Ask MusicBrainz about your artists now."""
+        """Look for your artists' releases now."""
         return jsonify({"success": True, "started": _release_sweep(force=True)})
+
+    @_route("/api/library/v2/release-calendar/want", methods=["POST"])
+    def lib2_release_calendar_want():
+        """Want an announced release the library doesn't list yet: it is filed in
+        the catalogue and monitored, and the wishlist gets its songs on the day
+        (core/library2/announced). Body: {release_group_mbid}."""
+        from core.library2.announced import file_release
+        group = (request.get_json(silent=True) or {}).get("release_group_mbid")
+        with closing(get_database()._get_connection()) as conn:
+            album_id = file_release(conn, group)
+            if album_id is None:
+                return _fail("That release isn't on the calendar any more", 404)
+            conn.commit()
+        answer = _apply_monitor("albums", album_id, True)
+        if isinstance(answer, tuple):
+            return answer
+        return jsonify({**answer.get_json(), "album_id": album_id})
 
     @_route("/api/library/v2/<entity>/<int:eid>/monitor", methods=["POST"])
     def lib2_set_monitored(entity, eid):
@@ -4475,6 +4861,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             # provider tracklist into real, monitorable track rows — otherwise
             # there is nothing to mirror into the wishlist (Lidarr: monitoring
             # an unowned album makes its tracks "wanted").
+            fetch_tracks = False
             if entity == "albums" and monitored:
                 has_tracks = conn.execute(
                     "SELECT 1 FROM lib2_tracks WHERE album_id=? LIMIT 1", (eid,)
@@ -4492,8 +4879,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     #
                     # The monitor flag below is written immediately, which is
                     # what the user asked for; the tracks appear when the walk
-                    # lands and the client's existing poll picks them up.
-                    _schedule_tracklist_resolve(eid)
+                    # lands and the client's existing poll picks them up. It
+                    # starts once the flag is saved: the landing tracks look
+                    # for that flag to know they belong on the wishlist.
+                    fetch_tracks = True
             marks = ",".join("?" for _ in entity_ids)
             if not conn.execute(f"SELECT 1 FROM {table} WHERE id IN ({marks})",
                                 entity_ids).fetchone():
@@ -4564,6 +4953,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     user_initiated=True,
                 )
             conn.commit()
+            if fetch_tracks:
+                _schedule_tracklist_resolve(eid)
             mirrored = mirror_pending = 0
             if outbox_ids:
                 drain_mirror_outbox(db, ids=outbox_ids)
@@ -4820,11 +5211,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         # Resolve the active profile in the request context, never in the thread.
         active_profile = _intent_profile()
         # review 4 R4-D-2: new-release auto-monitor follows the SHARED artist
-        # row's watch, which is the admin's. a household member reading the
-        # shared library refreshes the catalogue only; otherwise the admin's
-        # new releases were filed as the member's own wishes
+        # row's watch, which is the admin's. when a household member reading
+        # the shared library refreshes, what's new is the admin's wish, never
+        # the member's own. (it was no one's: the release was filed as known,
+        # so the watch never found it again)
         from core.library2.sql_util import shared_library_member
-        auto_monitor = _is_admin() or shared_library_member() is None
+        if not _is_admin() and shared_library_member() is not None:
+            active_profile = 1
 
         def _run():
             db = get_database()
@@ -4835,7 +5228,6 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     artist_id,
                     config_manager,
                     wishlist_profile_id=active_profile,
-                    auto_monitor=auto_monitor,
                 )
             except ValueError:
                 _job_registry.update(job_id, error="Artist not found")
@@ -6744,7 +7136,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         body = body if isinstance(body, dict) else {}
         source_id = _slot_move_source(body)
         path = body.get("path") if isinstance(body.get("path"), str) else None
-        return source_id, path
+        upload = body.get("upload") if isinstance(body.get("upload"), str) else None
+        return {"source_track_id": source_id, "path": path, "upload": upload,
+                "replace": body.get("replace") is True}
 
     @_route("/api/library/v2/use-file/browse")
     def lib2_use_file_browse():
@@ -6767,6 +7161,35 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         from core.library2.use_my_file import search_files
         return jsonify(search_files(config_manager, request.args.get("q") or ""))
 
+    @_route("/api/library/v2/use-file/upload", methods=["POST"])
+    def lib2_use_file_upload():
+        """one piece of a file from the browser's computer"""
+        piece = request.files.get("piece")
+        if piece is None:
+            return _fail("No piece in the request")
+        from core.library2.own_file_upload import take_piece
+        from core.library2.use_my_file import UseFileError
+        form = request.form
+        try:
+            return jsonify(take_piece(form.get("upload"), name=form.get("name"), size=form.get("size"),
+                                      offset=form.get("offset"), piece=piece))
+        except UseFileError as e:
+            return _use_file_fail(e)
+        except OSError as e:
+            logger.error("a song's file could not be saved: %s", e)
+            return _fail(f"Couldn't save that file: {e.strerror or e}", 500)
+
+    @_route("/api/library/v2/use-file/upload/<upload>", methods=["DELETE"])
+    def lib2_use_file_upload_forget(upload):
+        """the window closed without using the file"""
+        from core.library2.own_file_upload import forget
+        from core.library2.use_my_file import UseFileError
+        try:
+            forget(upload)
+        except UseFileError as e:
+            return _use_file_fail(e)
+        return jsonify({"success": True})
+
     @_route("/api/library/v2/use-file/wishlist-target", methods=["POST"])
     def lib2_use_file_wishlist_target():
         """the catalogue track behind a wishlist row (made when it has none)"""
@@ -6785,13 +7208,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_use_file_check(track_id):
         """is the picked file really this song, and what linking it would do.
         changes nothing."""
-        source_id, path = _use_file_pick(request.get_json(silent=True))
-        if not source_id and not path:
-            return _fail("Pick a file: path or source_track_id")
+        picked = _use_file_pick(request.get_json(silent=True))
+        if not (picked["source_track_id"] or picked["path"] or picked["upload"]):
+            return _fail("Pick a file: path, source_track_id or upload")
         from core.library2.use_my_file import UseFileError, check
         try:
-            return jsonify(check(get_database(), track_id, path=path, source_track_id=source_id,
-                                 config_manager=config_manager))
+            return jsonify(check(get_database(), track_id, config_manager=config_manager, **picked))
         except UseFileError as e:
             return _use_file_fail(e)
         except Exception as e:  # noqa: BLE001
@@ -6803,13 +7225,13 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """link the picked file to this track. a file the check heard as
         another recording needs use_anyway."""
         body = request.get_json(silent=True) or {}
-        source_id, path = _use_file_pick(body)
-        if not source_id and not path:
-            return _fail("Pick a file: path or source_track_id")
+        picked = _use_file_pick(body)
+        if not (picked["source_track_id"] or picked["path"] or picked["upload"]):
+            return _fail("Pick a file: path, source_track_id or upload")
         from core.library2.track_slot_move import SlotMoveError
         from core.library2.use_my_file import UseFileError, link
         try:
-            return jsonify(link(get_database(), track_id, path=path, source_track_id=source_id,
+            return jsonify(link(get_database(), track_id, **picked,
                                 use_anyway=body.get("use_anyway") is True,
                                 keep_original=body.get("keep_original") is True,
                                 config_manager=config_manager, profile_id=_intent_profile(),
@@ -7930,8 +8352,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 database = get_database()
                 state = lib2_bootstrap.get_state(database)
                 if (state.get("status") == "done"
-                        and state.get("source_watermark")
-                        == lib2_bootstrap.source_watermark(database)
+                        and lib2_bootstrap.same_source(
+                            state.get("source_watermark"),
+                            lib2_bootstrap.source_watermark(database))
                         and _lib2_has_catalogue_rows(database)):
                     return jsonify({
                         "success": False,
@@ -8024,6 +8447,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         lib2_bootstrap.run_deferred_backfills(get_database())
                     except Exception as conv_err:  # noqa: BLE001 - retries next start
                         logger.warning("Library convergence after import failed: %s", conv_err)
+                # no carrying_scope here: this is the whole library's pass, and
+                # parts of it run once per import. under the caller's own library
+                # it would skip the rest and still be marked done
                 threading.Thread(target=_converge, name="lib2-converge", daemon=True).start()
             except Exception as e:  # noqa: BLE001
                 logger.error("Library import failed: %s", e, exc_info=True)
@@ -8058,6 +8484,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         # truthful instead of being reattributed to a different entity.
         "lib2_entity_history",
         "lib2_external_id_history",
+        "lib2_field_history",
     }
 
     @_route("/api/library/v2/reset", methods=["POST"])

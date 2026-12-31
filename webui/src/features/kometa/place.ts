@@ -1,6 +1,6 @@
 import type { Source } from './files';
 
-import { type Report, type Wanted, review } from './analysis';
+import { type Reviewed, type Wanted, review } from './analysis';
 import { ReviewError } from './errors';
 import { LIMITS } from './files';
 
@@ -40,9 +40,7 @@ function fits(path: string, open: Wanted[]): { to: string; score: number } | 'un
     : found[0];
 }
 
-export interface Extended {
-  report: Report;
-  wanted: Wanted[];
+export interface Extended extends Reviewed {
   sources: Source[];
   /** files given that nothing asks for, or that fit in more than one place */
   extra: { name: string; why: 'unused' | 'unclear' }[];

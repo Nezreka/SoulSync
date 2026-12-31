@@ -56,11 +56,11 @@ const LIBRARIES = [
   },
 ];
 
-function setup() {
+function setup(libraries: unknown[] = LIBRARIES) {
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const body = (v: unknown) => new Response(JSON.stringify(v));
     if (url === '/api/video/libraries/folders' && !init?.method) {
-      return body({ libraries: LIBRARIES, genres: ['Comedy', 'Documentary'] });
+      return body({ libraries, genres: ['Comedy', 'Documentary'] });
     }
     if (url.startsWith('/api/video/libraries/folders')) return body({ success: true });
     if (url.includes('/quality/profiles')) {
@@ -212,6 +212,102 @@ describe('settings: more libraries', () => {
       expect(calls(fetcher).some((c) => c[1]?.method === 'DELETE' && c[0].endsWith('/5'))).toBe(
         true,
       ),
+    );
+  });
+});
+
+describe('settings: the anime libraries', () => {
+  const ANIME = [
+    {
+      id: 3,
+      kind: 'show',
+      name: 'TV',
+      path: '/tv',
+      builtin: 'main',
+      enabled: true,
+      usable: true,
+      is_default: true,
+      rules: { genres: [], keywords: [] },
+    },
+    {
+      id: 6,
+      kind: 'show',
+      name: 'Anime',
+      path: '/anime',
+      builtin: 'anime',
+      enabled: true,
+      usable: true,
+      is_default: false,
+      rules: { genres: [], keywords: [] },
+    },
+    {
+      id: 7,
+      kind: 'show',
+      name: 'Anime 4K',
+      path: '/anime-4k',
+      builtin: 'anime4k',
+      enabled: false,
+      usable: false,
+      is_default: false,
+      rules: { genres: [], keywords: [] },
+    },
+  ];
+
+  it('have no rules, no Make default and no remove; Anime 4K is off like a 4K one', async () => {
+    const { doc, fetcher } = setup(ANIME);
+    await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
+    const [tv, anime, anime4k] = Array.from(doc.querySelectorAll('.video-library-row'));
+    // TV keeps its rules
+    expect(tv.querySelector('.video-library-genres')).not.toBeNull();
+    for (const row of [anime, anime4k]) {
+      expect(row.querySelector('.video-library-genres')).toBeNull();
+      expect(row.querySelector('.video-library-keywords')).toBeNull();
+      expect(row.querySelector('[data-library-action="remove"]')).toBeNull();
+      expect(row.querySelector('[data-library-action="default"]')).toBeNull();
+      expect(row.querySelector('.video-library-profile')).not.toBeNull();
+    }
+    expect(anime.querySelector('.video-library-known')!.textContent).toContain('/anime');
+    expect(anime4k.querySelector('.video-library-state')!.textContent).toContain(
+      'switch it on above',
+    );
+    // saved with its other settings and no rules
+    (anime.querySelector('.video-library-tcat') as HTMLInputElement).value = 'anime';
+    click(anime.querySelector('[data-library-action="save"]'));
+    const put = calls(fetcher).find((c) => c[1]?.method === 'PUT');
+    expect(put![0]).toBe('/api/video/libraries/folders/6');
+    expect(JSON.parse(put![1]!.body as string)).toMatchObject({
+      name: 'Anime',
+      rules: { genres: [], keywords: [] },
+      torrent_category: 'anime',
+    });
+  });
+
+  it('a default saved on the Quality page draws the Anime card again, and only that card', async () => {
+    const libs = ANIME.map((l) => ({ ...l, quality_profile_id: 0 }));
+    const { doc, fetcher } = setup(libs);
+    await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
+    const card = (i: number) => doc.querySelectorAll('.video-library-row')[i] as HTMLElement;
+    const profileOf = (i: number) =>
+      (card(i).querySelector('.video-library-profile') as HTMLSelectElement).value;
+    expect(profileOf(1)).toBe('0');
+    // typed into the TV card, not saved
+    (card(0).querySelector('.video-library-keywords') as HTMLInputElement).value = 'drama';
+    const tv = card(0);
+    const reads = () =>
+      calls(fetcher).filter((c) => c[0] === '/api/video/libraries/folders' && !c[1]?.method).length;
+    const before = reads();
+    // Quality > New anime use saved UHD on the Anime card
+    libs[1].quality_profile_id = 7;
+    act(() => {
+      document.dispatchEvent(
+        new CustomEvent('soulsync:video-library-saved', { detail: { id: 6 } }),
+      );
+    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await waitFor(() => expect(profileOf(1)).toBe('7'));
+    expect(card(0)).toBe(tv);
+    expect((card(0).querySelector('.video-library-keywords') as HTMLInputElement).value).toBe(
+      'drama',
     );
   });
 });

@@ -29,12 +29,10 @@ import os
 from contextlib import closing
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from core.matching.recording_length import same_length
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.dead_file_twins")
-
-#: lengths this close are the same recording
-DURATION_SLACK_MS = 3000
 
 SAME_TRACK = "same_track"
 TWIN_TRACK = "twin_track"
@@ -64,14 +62,6 @@ def _dead_row(conn, file_id: int) -> Optional[Dict[str, Any]]:
              LEFT JOIN lib2_albums al ON al.id = t.album_id
             WHERE f.id = ?""", (int(file_id),)).fetchone()
     return dict(row) if row else None
-
-
-def _close(a: Any, b: Any, slack: int) -> bool:
-    try:
-        first, second = int(a or 0), int(b or 0)
-    except (TypeError, ValueError):
-        return False
-    return first > 0 and second > 0 and abs(first - second) <= slack
 
 
 def _same_bytes(dead: Dict[str, Any], live: Dict[str, Any]) -> bool:
@@ -157,8 +147,7 @@ def find_live_twin(conn, file_id: int, *, resolve=None, strict: bool = False,
             if live["owner_profile_id"] != dead["owner_profile_id"]:
                 continue
             same = _same_bytes(dead, live)
-            if not (same or (numbered and _close(track["duration"], dead.get("duration"),
-                                                 DURATION_SLACK_MS))):
+            if not (same or (numbered and same_length(track["duration"], dead.get("duration")))):
                 continue
             real = resolve(str(live["path"]))
             if real:
@@ -335,5 +324,5 @@ def _notify(file_ids: List[int]) -> None:
         pass
 
 
-__all__ = ["DURATION_SLACK_MS", "SAME_TRACK", "TWIN_TRACK", "find_live_twin", "settle",
+__all__ = ["SAME_TRACK", "TWIN_TRACK", "find_live_twin", "settle",
            "settle_unambiguous", "use_live_file", "where_looked"]

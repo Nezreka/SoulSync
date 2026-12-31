@@ -6,9 +6,11 @@ import type { ReactNode } from 'react';
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook as render } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { HttpResponse, http } from 'msw';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { setPlace } from '@/platform/place';
+import { server } from '@/test/msw';
 
 import { sharedHereQuery } from '../-player.api';
 import { useSections } from './sections';
@@ -29,6 +31,11 @@ function sidesOff(off: string[] | undefined) {
   } as unknown as typeof window.SoulSyncFeatures;
 }
 
+// the friends and the plugins are asked for beside the sections
+beforeEach(() => {
+  server.use(http.get('*/api/player/*', () => HttpResponse.json({ success: true, plugins: [] })));
+});
+
 afterEach(() => {
   window.SoulSyncFeatures = saved;
   setPlace(null);
@@ -47,6 +54,7 @@ describe('player sections and off sides', () => {
       podcasts: true,
       audiobooks: true,
       games: true,
+      friends: true,
     });
     // an older server that never sends the list: the same
     sidesOff(undefined);
@@ -91,5 +99,7 @@ describe('player sections and off sides', () => {
       games: false,
       isAdmin: false,
     });
+    // friends on other servers are your own, not that place's
+    expect(renderHook(() => useSections()).result.current.friends).toBeFalsy();
   });
 });

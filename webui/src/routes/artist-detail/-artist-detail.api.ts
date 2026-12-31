@@ -1,6 +1,7 @@
 import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import {
   type ArtistDetailResponse,
@@ -51,7 +52,10 @@ export function artistDetailQueryOptions(source: string, id: string, name: strin
  */
 export function readArtistDetail(payload: ArtistDetailResponse | undefined): ArtistDetailResponse {
   if (!payload || payload.success === false) {
-    throw new Error(payload?.error || 'Failed to load artist data');
+    throw new Error(
+      payload?.error ||
+        i18nT('artist.api.loadFailed', { defaultValue: 'Failed to load artist data' }),
+    );
   }
   return payload;
 }

@@ -93,7 +93,10 @@ def is_healthy(db_path: str, *, timeout: float = 30.0) -> bool:
 
 
 # a rolling backup's name: <db>.backup_YYYYMMDD_HHMMSS and nothing after it
-_BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}$")
+# a backup file: ``<db>.backup_<stamp>``, or ``<db>.backup_<stamp>.gz`` when
+# it was compressed (database.backups_compress)
+_BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}(\.gz)?$")
+COMPRESSED_SUFFIX = ".gz"
 # ``.verified``: what the backup's check found when it was made (size and
 # sha-256), so the rotation trusts it instead of reading the whole file again
 # over a network share (#2599). ``.partial``: a copy to the backup folder
@@ -237,6 +240,13 @@ def remove_backup(path: str) -> None:
             os.remove(target)
 
 
+def _young(path: str, seconds: float = 3600) -> bool:
+    try:
+        return time.time() - os.path.getmtime(path) < seconds
+    except OSError:
+        return False
+
+
 def sweep_backup_leftovers(db_path: str) -> list:
     """delete the sidecars of backups that are gone (a ``-wal``, ``-shm`` or
     ``.meta.json`` whose backup file no longer exists). returns what went."""
@@ -252,6 +262,8 @@ def sweep_backup_leftovers(db_path: str) -> list:
             if not n.startswith(prefix):
                 continue
             for side in _SIDECARS:
+                if side == _PARTIAL and _young(os.path.join(folder, n)):
+                    continue    # a copy or a compression still being written
                 if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
                     with contextlib.suppress(OSError):
                         os.remove(os.path.join(folder, n))
@@ -265,6 +277,244 @@ def sweep_backup_leftovers(db_path: str) -> list:
 BACKUPS_KEEP_KEY = "database.backups_keep"
 BACKUPS_KEEP_DEFAULT = 5
 BACKUPS_KEEP_RANGE = (1, 50)
+
+
+# compress the older backups (#large libraries): every rolling backup of the
+# music database but the newest, once it has passed its check. a 29 GB
+# database packs to about 4 GB. the newest stays a plain file, restorable
+# at once; an older one is unpacked beside the database when restored
+BACKUPS_COMPRESS_KEY = "database.backups_compress"
+
+
+def backups_compressed(config=None) -> bool:
+    """whether the admin asked for older backups to be compressed (off when unset)"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = config.get(BACKUPS_COMPRESS_KEY, False)
+    except Exception:  # noqa: BLE001 - unreadable: off
+        return False
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
+
+
+def is_compressed(path: str) -> bool:
+    return str(path).endswith(COMPRESSED_SUFFIX)
+
+
+def _verified_record(path: str) -> dict:
+    import json
+    try:
+        with open(path + _VERIFIED) as f:
+            record = json.load(f)
+        return record if isinstance(record, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _most_unpacked(path: str, folder: str) -> int:
+    """where unpacking stops: at the recorded size. without a record nobody
+    knows it (an empty-ish database packs far better than one in ten), so then
+    where the drive would run full"""
+    import shutil
+    known = unpacked_size(path)
+    if _verified_record(path).get("unpacked_size"):
+        return known
+    try:
+        return max(known, shutil.disk_usage(folder).free - 512 * 1024 * 1024)
+    except OSError:
+        return known
+
+
+def unpacked_size(path: str) -> int:
+    """the size a compressed backup unpacks to: from its check record, else
+    a guess on the safe side (ten times the packed size)"""
+    try:
+        size = int(_verified_record(path).get("unpacked_size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if size > 0:
+        return size
+    try:
+        return os.path.getsize(path) * 10
+    except OSError:
+        return 0
+
+
+# packing is gentle like the backup copy: 8 MiB a step, then a pause as long
+# as the step took (at most this), so the disk and a core stay free for the
+# running server about half of the time
+_PACK_CHUNK = 8 * 1024 * 1024
+_PACK_MAX_PAUSE_SECONDS = 2.0
+_PACK_REST_SECONDS = 5.0    # between two backups, for whoever waits for the lock
+_PACK_LEVEL = 1     # the fastest level: 29 GB packed to ~13% in tests; higher
+                    # levels cost several times the CPU for a few points more
+
+
+def _pace(started: float, gentle: bool) -> None:
+    if gentle:
+        time.sleep(min(_PACK_MAX_PAUSE_SECONDS, max(0.0, time.monotonic() - started)))
+
+
+def decompress_backup(src: str, dst: str, *, gentle: bool = False,
+                      max_bytes: Optional[int] = None) -> tuple:
+    """unpack a compressed backup to ``dst``; returns (sha-256, size) of what
+    was written. raises on a damaged file (gzip checks its own CRC and
+    length) and, past ``max_bytes`` (the room that was checked for), before
+    it can fill the drive"""
+    import gzip
+    import hashlib
+    h = hashlib.sha256()
+    written = 0
+    with gzip.open(src, "rb") as fin, open(dst, "wb") as fout:
+        while True:
+            started = time.monotonic()
+            chunk = fin.read(_PACK_CHUNK)
+            if not chunk:
+                break
+            written += len(chunk)
+            if max_bytes is not None and written > max_bytes:
+                raise OSError("the compressed backup unpacks to more than expected")
+            h.update(chunk)
+            fout.write(chunk)
+            _pace(started, gentle)
+        fout.flush()
+        os.fsync(fout.fileno())
+    return h.hexdigest(), written
+
+
+def compress_backup(path: str, *, gentle: bool = True) -> str:
+    """pack one plain backup into ``<backup>.gz``, prove the packed file
+    unpacks to the same bytes, then swap it in for the plain one. returns
+    the packed path. on any failure the plain backup is left as it was and
+    nothing half-written stays behind."""
+    import gzip
+    import hashlib
+    import json
+    packed = path + COMPRESSED_SUFFIX
+    partial = packed + _PARTIAL
+    raw_hash = hashlib.sha256()
+    raw_size = 0
+    try:
+        with open(path, "rb") as fin, open(partial, "wb") as raw_out:
+            # mtime=0 and no name: the same backup always packs to the same bytes
+            with gzip.GzipFile(filename="", mode="wb", compresslevel=_PACK_LEVEL,
+                               fileobj=raw_out, mtime=0) as fout:
+                while True:
+                    started = time.monotonic()
+                    chunk = fin.read(_PACK_CHUNK)
+                    if not chunk:
+                        break
+                    raw_hash.update(chunk)
+                    raw_size += len(chunk)
+                    fout.write(chunk)
+                    _pace(started, gentle)
+            raw_out.flush()
+            os.fsync(raw_out.fileno())
+        if raw_size != os.path.getsize(path):
+            raise OSError("the backup changed while it was being compressed")
+        # read back: the packed file must give the very bytes it was made from
+        check = hashlib.sha256()
+        unpacked = 0
+        with gzip.open(partial, "rb") as fin:
+            while True:
+                started = time.monotonic()
+                chunk = fin.read(_PACK_CHUNK)
+                if not chunk:
+                    break
+                check.update(chunk)
+                unpacked += len(chunk)
+                _pace(started, gentle)
+        if unpacked != raw_size or check.hexdigest() != raw_hash.hexdigest():
+            raise OSError("the compressed backup did not unpack to the same bytes")
+        stat = os.stat(path)
+        # the rotation and the list go by date: the packed file keeps the backup's.
+        # set before the swap, or one cut short right after it was the newest
+        os.utime(partial, (stat.st_atime, stat.st_mtime))
+        os.replace(partial, packed)
+        with open(packed + _VERIFIED, "w") as f:
+            json.dump({"size": os.path.getsize(packed), "unpacked_size": raw_size,
+                       "unpacked_sha256": raw_hash.hexdigest(), "checked": int(time.time())}, f)
+        if os.path.exists(path + ".meta.json"):
+            os.replace(path + ".meta.json", packed + ".meta.json")
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        raise
+    remove_backup(path)
+    return packed
+
+
+def compress_older_backups(db_path: str, *, gentle: bool = True, most: Optional[int] = None) -> list:
+    """with database.backups_compress on: pack every rolling backup of
+    ``db_path`` but the newest, each only once it has passed its check (a
+    kept one, pin_backup, is left as it is). returns the packed paths. one
+    that can't be packed (no room, a read error) stays plain and is tried
+    again after the next backup. ``most``: stop after so many."""
+    if not backups_compressed():
+        return []
+    rolling = sorted((p for p in list_backups(db_path) if backup_pin(p) is None), key=_safe_mtime)
+    packed = []
+    for path in rolling[:-1]:
+        if most is not None and len(packed) >= most:
+            break
+        if is_compressed(path):
+            continue
+        if os.path.exists(path + COMPRESSED_SUFFIX):
+            # packed before a restart cut the swap short: the plain one is spare
+            if backup_is_healthy(path + COMPRESSED_SUFFIX):
+                remove_backup(path)
+                continue
+            # cut short before its record was written: nobody can say it's
+            # whole, and the plain one is still here. packed again
+            remove_backup(path + COMPRESSED_SUFFIX)
+        if os.path.exists(path + "-wal") and os.path.getsize(path + "-wal") > 0:
+            continue    # part of it still lives in its -wal: left as it is
+        if not backup_is_healthy(path):
+            logger.warning("backup %s failed its check, left uncompressed", os.path.basename(path))
+            continue
+        # the packed file is about a sixth of the plain one; ask for half
+        short = room_for(path + COMPRESSED_SUFFIX, os.path.getsize(path) // 2)
+        if short:
+            logger.warning("backup %s not compressed: %s", os.path.basename(path), short)
+            break
+        started = time.monotonic()
+        try:
+            before = os.path.getsize(path)
+            done = compress_backup(path, gentle=gentle)
+        except Exception as e:  # noqa: BLE001 - the plain backup is untouched
+            logger.warning("backup %s not compressed: %s", os.path.basename(path), e)
+            continue
+        logger.info("compressed backup %s: %.1f GB to %.1f GB in %d s", os.path.basename(path),
+                    before / 1024 ** 3, os.path.getsize(done) / 1024 ** 3,
+                    int(time.monotonic() - started))
+        packed.append(done)
+    return packed
+
+
+def compress_older_backups_soon(db_path: str) -> Optional[threading.Thread]:
+    """compress_older_backups on a thread of its own, after any backup or
+    restore that is running (it holds backup_lock while it works: a restore
+    never reads a backup that is being swapped). None when it is off."""
+    if not backups_compressed():
+        return None
+
+    def work():
+        # one at a time: a restore or a backup somebody asks for gets its turn
+        # after this one, not after all of them (tens of minutes each)
+        try:
+            while True:
+                with backup_lock:
+                    if not compress_older_backups(db_path, most=1):
+                        return
+                time.sleep(_PACK_REST_SECONDS)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("compressing older backups failed: %s", e)
+
+    thread = threading.Thread(target=work, name="backup-compress", daemon=True)
+    thread.start()
+    return thread
 
 
 def backups_to_keep(config=None) -> int:
@@ -357,6 +607,22 @@ def _same_drive(a_dir: str, b_dir: str) -> bool:
         return True
 
 
+def _step_delay(elapsed, monitor):
+    """Only shorten rests on a responsive disk with a fresh idle sample."""
+    delay = min(elapsed, _GENTLE_MAX_PAUSE_SECONDS)
+    if elapsed >= 0.1 or monitor is None:
+        return delay
+    from core.background_work import governor
+    p = getattr(monitor, "pressure", None)
+    if (p and 0 <= time.time() - p.at <= 2 * governor.SAMPLE_SECONDS
+            and not (p.playing or p.games or p.transcodes or p.holders)
+            and p.cpu < 40 and p.free_memory >= governor.MIN_FREE_MEMORY
+            and not (p.stalled_at and p.at - p.stalled_at < governor.STALL_HOLD)
+            and not monitor.pressed(governor.HEAVY)):
+        return delay / 2
+    return delay
+
+
 def _copy_gently(src, dst, dst_path: str, report) -> None:
     """copy in small steps that reach the disk one by one, resting between
     them. one unbroken copy of a 27 GB database filled the page cache with
@@ -365,6 +631,8 @@ def _copy_gently(src, dst, dst_path: str, report) -> None:
 
     the read transaction pins one snapshot: without it a write from another
     connection between two steps starts the copy over."""
+    from core.background_work.governor import current_governor
+    monitor = current_governor()
     page = src.execute("PRAGMA page_size").fetchone()[0]
     src.execute("BEGIN")
     src.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
@@ -376,9 +644,11 @@ def _copy_gently(src, dst, dst_path: str, report) -> None:
     def step(_status, remaining, total):
         nonlocal started
         os.fsync(fd)
+        elapsed = time.perf_counter() - started
         report("copy", (total - remaining) * page, total * page)
         if remaining:
-            time.sleep(min(time.perf_counter() - started, _GENTLE_MAX_PAUSE_SECONDS))
+            # The caller can already have yielded to a busy player in report.
+            time.sleep(_step_delay(elapsed, monitor))
         started = time.perf_counter()
 
     try:
@@ -431,10 +701,18 @@ def _snapshot(src_path: str, dst_path: str, progress, report, gentle: bool = Fal
     src = dst = None
     try:
         src = sqlite3.connect(src_path)
+        if gentle:
+            # A header read. Free pages are reusable inside SQLite and are
+            # included in every ordinary rolling copy. Never vacuum a live DB.
+            page_size = src.execute("PRAGMA page_size").fetchone()[0]
+            free_pages = src.execute("PRAGMA freelist_count").fetchone()[0]
+            logger.info("Rolling backup source has %d reusable bytes", free_pages * page_size)
         dst = sqlite3.connect(dst_path)
         if gentle and _is_wal(src):
             _copy_gently(src, dst, dst_path, report)
-        elif progress is None:
+        elif progress is None or gentle:
+            # A non-WAL database must not pause between steps holding a read lock.
+            report("copy", 0, 0)
             src.backup(dst)
         else:
             page = src.execute("PRAGMA page_size").fetchone()[0]
@@ -466,9 +744,40 @@ def _sha256(path: str) -> str:
     import hashlib
     h = hashlib.sha256()
     with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(_TRANSFER_CHUNK), b""):
-            h.update(chunk)
+        buffer = bytearray(min(_TRANSFER_CHUNK, os.fstat(f.fileno()).st_size))
+        while n := f.readinto(buffer):
+            h.update(memoryview(buffer)[:n])
     return h.hexdigest()
+
+
+_ZERO_BLOCK = bytes(256 * 1024)
+
+
+def _write_transfer_chunk(out, chunk: bytes | bytearray) -> int:
+    """Skip aligned zero runs on a newly truncated file. Always write the
+    last byte so a trailing hole has the right length even on a share.
+    The full logical file is still hashed and read back before publication."""
+    block = len(_ZERO_BLOCK)
+    if len(chunk) < block or not out.seekable():
+        out.write(chunk)
+        return 0
+    start = skipped = 0
+    pos = 0
+    while pos + block <= len(chunk):
+        if not chunk.startswith(_ZERO_BLOCK, pos):
+            pos += block
+            continue
+        if start < pos:
+            out.write(memoryview(chunk)[start:pos])
+        end = pos + block
+        while chunk.startswith(_ZERO_BLOCK, end):
+            end += block
+        start = min(end, len(chunk) - 1)
+        out.seek(start - pos, os.SEEK_CUR)
+        skipped += start - pos
+        pos = end
+    out.write(memoryview(chunk)[start:])
+    return skipped
 
 
 def _transfer(local: str, dst_path: str, report) -> str:
@@ -481,15 +790,21 @@ def _transfer(local: str, dst_path: str, report) -> str:
     partial = dst_path + _PARTIAL
     total = os.path.getsize(local)
     h = hashlib.sha256()
-    done = 0
+    done = skipped = 0
     try:
         report("transfer", 0, total)
         with open(local, "rb") as fi, open(partial, "wb") as fo:
-            for chunk in iter(lambda: fi.read(_TRANSFER_CHUNK), b""):
-                fo.write(chunk)
+            # Reuse one buffer. Release it before allocating the readback
+            # buffer, including on a large multi-gigabyte transfer.
+            chunk = bytearray(min(total, _TRANSFER_CHUNK))
+            while n := fi.readinto(chunk):
+                if n < len(chunk):
+                    del chunk[n:]
+                skipped += _write_transfer_chunk(fo, chunk)
                 h.update(chunk)
-                done += len(chunk)
+                done += n
                 report("transfer", done, total)
+            del chunk
             fo.flush()
             os.fsync(fo.fileno())
         digest = h.hexdigest()
@@ -499,6 +814,8 @@ def _transfer(local: str, dst_path: str, report) -> str:
         if _sha256(partial) != digest:
             raise OSError(f"The copy in the backup folder doesn't match the checked backup ({dst_path})")
         os.replace(partial, dst_path)
+        if skipped:
+            logger.info("Backup transfer skipped writing %d zero bytes", skipped)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(partial)
@@ -539,6 +856,9 @@ def backup_is_healthy(path: str) -> bool:
             return True
     except (OSError, ValueError, TypeError, AttributeError):
         pass
+    if is_compressed(path):
+        # sqlite can't read a packed file; without its record it is unproven
+        return False
     return is_healthy(path)
 
 
@@ -551,6 +871,34 @@ def readable_copy(backup_path: str, beside: str):
     an hour). no room for the copy: the backup itself, as before"""
     import shutil
     here = os.path.dirname(os.path.abspath(beside))
+    if is_compressed(backup_path):
+        # a compressed backup is never read in place: unpacked beside the
+        # live database, checked and restored from there, removed afterwards
+        import tempfile
+        expected = unpacked_size(backup_path)
+        short = room_for(os.path.join(here, "x"), expected)
+        if short:
+            raise OSError(short + " (to unpack the compressed backup)")
+        # a name of its own: two restores never write into one file
+        fd, local = tempfile.mkstemp(
+            prefix="." + os.path.basename(backup_path)[:-len(COMPRESSED_SUFFIX)] + ".",
+            suffix=".restore-check", dir=here)
+        os.close(fd)
+        try:
+            record = _verified_record(backup_path)
+            digest, written = decompress_backup(backup_path, local,
+                                                max_bytes=_most_unpacked(backup_path, here))
+            # what it was packed from, when the pack left its record
+            if record.get("unpacked_sha256") and (
+                    digest != record["unpacked_sha256"]
+                    or written != int(record.get("unpacked_size") or -1)):
+                raise OSError("the compressed backup does not unpack to what was packed")
+            yield local
+        finally:
+            for leftover in (local, local + "-wal", local + "-shm"):
+                with contextlib.suppress(OSError):
+                    os.remove(leftover)
+        return
     if _same_drive(os.path.dirname(os.path.abspath(backup_path)), here):
         yield backup_path
         return
@@ -576,7 +924,8 @@ def readable_copy(backup_path: str, beside: str):
 
 
 def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
-                verify_result: bool = True, progress=None, gentle: bool = False) -> None:
+                verify_result: bool = True, progress=None, gentle: bool = False,
+                atomic: bool = False) -> None:
     """Back up ``src_path`` to ``dst_path`` via the SQLite Online Backup API,
     refusing to produce a backup from (or keep a backup of) a corrupt DB.
 
@@ -600,6 +949,10 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
     copy time; for backups nobody waits for. only in WAL mode, where a long
     read holds no writer up.
     """
+    # Rolling snapshots never expose a half-written file to list/restore.
+    # The caller holds backup_lock across name selection, copy and rotation.
+    if atomic and os.path.lexists(dst_path):
+        raise FileExistsError("A backup with this timestamp already exists. Try again.")
     report = progress or (lambda *_: None)
     if verify_source:
         report("check", 0, 0)
@@ -621,7 +974,12 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
         else:
             logger.warning("Backup of %s made straight in the backup folder (no room beside the "
                            "database to check it first): %s", src_path, short)
-    work = staged or dst_path
+    partial = atomic and not staged
+    work = staged or (dst_path + _PARTIAL if partial else dst_path)
+    if partial:
+        # Reserve the name without reusing a previous SQLite file.
+        with open(work, "xb"):
+            pass
     try:
         _snapshot(src_path, work, progress, report, gentle)
         _make_self_contained(work)
@@ -636,10 +994,13 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
                 f"Backup produced a corrupt file and was discarded ({dst_path})"
             )
         digest = _transfer(staged, dst_path, report) if staged else None
+        if partial:
+            os.replace(work, dst_path)
     finally:
-        if staged:
-            with contextlib.suppress(OSError):
-                os.remove(staged)
+        if staged or partial:
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                with contextlib.suppress(OSError):
+                    os.remove(work + suffix)
     if verify_result:
         _write_verified(dst_path, digest)
 

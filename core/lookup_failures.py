@@ -25,6 +25,11 @@ from utils.logging_config import get_logger
 
 logger = get_logger("lookup_failures")
 
+# why a request was not answered, for somebody who looks at the empty list (#3185)
+REFUSED = "refused"          # the key or login is missing or not accepted
+BUSY = "busy"                # too many requests
+UNREACHABLE = "unreachable"  # it is down, or the connection failed
+
 _active = threading.local()
 _install_lock = threading.Lock()
 _installed = False
@@ -41,31 +46,44 @@ class LookupFailures:
         # 503 its client retries; counting those left every lookup "could not
         # ask", so an empty answer was never remembered (dec 11)
         self.pending = {}
+        self._why = {}
 
-    def failed(self, key) -> None:
+    def failed(self, key, why: str = UNREACHABLE) -> None:
         self.count += 1
         self.pending[key] = self.pending.get(key, 0) + 1
+        self._why[key] = why
 
     def answered(self, key) -> None:
         self.count -= self.pending.pop(key, 0)
+        self._why.pop(key, None)
+
+    @property
+    def why(self) -> str:
+        """the reason of what is still unanswered, '' when all was. a refused
+        key goes first: that one the user can do something about"""
+        said = set(self._why.values())
+        return next((why for why in (REFUSED, BUSY, UNREACHABLE) if why in said),
+                    UNREACHABLE if self.count > 0 else '')
 
 
-def _could_not_answer(response) -> bool:
-    """A reply that says nothing about whether the item exists: a throttle, an
-    outage, a refused key. A 404 and a normal empty result are answers."""
+def _could_not_answer(response) -> str:
+    """Why a reply says nothing about whether the item exists: a throttle, an
+    outage, a refused key. '' for an answer, which a 404 and a normal empty
+    result are."""
     status = getattr(response, 'status_code', 200)
     if status >= 400:
-        return status != 404
+        return {404: '', 401: REFUSED, 403: REFUSED, 429: BUSY}.get(status, UNREACHABLE)
     # Deezer reports a spent quota as a 200 with an error body. "Not found" is
     # a DataException and is an answer.
     try:
         content = response.content
         if len(content) < 2048 and b'"error"' in content:
             error = json.loads(content).get('error')
-            return isinstance(error, dict) and error.get('type') != 'DataException'
+            if isinstance(error, dict) and error.get('type') != 'DataException':
+                return REFUSED if error.get('type') == 'OAuthException' else BUSY
     except Exception as e:  # an unreadable body is not evidence of a failure
         logger.debug("could not read a reply body to judge it: %s", e)
-    return False
+    return ''
 
 
 def _install() -> None:
@@ -82,11 +100,12 @@ def _install() -> None:
                 response = _send(self, request, *args, **kwargs)
             except Exception:
                 if watcher is not None:
-                    _failed(watcher, key)
+                    _failed(watcher, key, UNREACHABLE)
                 raise
             if watcher is not None:
-                if _could_not_answer(response):
-                    _failed(watcher, key)
+                why = _could_not_answer(response)
+                if why:
+                    _failed(watcher, key, why)
                 else:
                     _answered(watcher, key)
             return response
@@ -95,9 +114,9 @@ def _install() -> None:
         _installed = True
 
 
-def _failed(watcher, key) -> None:
+def _failed(watcher, key, why: str = UNREACHABLE) -> None:
     if hasattr(watcher, 'failed'):
-        watcher.failed(key)
+        watcher.failed(key, why)
     else:
         watcher.count += 1
 
@@ -125,9 +144,16 @@ def watch_lookup_failures() -> Iterator[LookupFailures]:
         _active.watcher = previous
 
 
-def report_lookup_failure() -> None:
-    """For a client that does not send through ``requests``: say that a lookup
-    could not be answered. Costs nothing when nobody is watching."""
+def report_lookup_failure(why: str = UNREACHABLE) -> None:
+    """For a client that does not send through ``requests``, or doesn't send at
+    all (no key): say that a lookup could not be answered. Costs nothing when
+    nobody is watching."""
     watcher = getattr(_active, 'watcher', None)
     if watcher is not None:
-        watcher.count += 1
+        _failed(watcher, object(), why)
+
+
+def was_refused() -> bool:
+    """this thread's watched lookups met a refused key or login: an empty
+    answer then says nothing about the item"""
+    return getattr(getattr(_active, 'watcher', None), 'why', '') == REFUSED

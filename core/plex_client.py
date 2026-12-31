@@ -2,7 +2,7 @@ from plexapi.server import PlexServer
 from plexapi.library import LibrarySection, MusicSection
 from plexapi.audio import Track as PlexTrack, Album as PlexAlbum, Artist as PlexArtist
 from plexapi.playlist import Playlist as PlexPlaylist
-from plexapi.exceptions import PlexApiException, NotFound
+from plexapi.exceptions import BadRequest, PlexApiException, NotFound
 from typing import List, Optional, Dict, Any
 import requests
 from datetime import datetime, timedelta, timezone
@@ -524,6 +524,43 @@ class PlexClient(MediaServerBase):
         if self.music_library:
             return self._retry_bulk(lambda: self.music_library.searchTracks(), 'track')
         return []
+
+    _WALK_PAGE = 500
+
+    def _walk_tracks(self, filters: Optional[Dict[str, Any]] = None):
+        """Every track in the configured scope, a page at a time, for the
+        reads that look at each one once. ``_all_tracks`` holds them all as
+        objects first, about 2 GB on 313,000 songs, and python hardly gives
+        that back (#2936).
+
+        Raises when a page stays unreadable or there is no section to read:
+        what was yielded until then is a part, and must not pass for all."""
+        sections = self._get_music_sections()
+        if not sections:
+            raise RuntimeError("no Plex music library could be read")
+        extra = {'filters': filters} if filters else {}
+        size = self._WALK_PAGE
+        for section in sections:
+            start = 0
+            while True:
+                page = self._retry_bulk(
+                    lambda section=section, start=start: section.search(
+                        libtype='track', container_start=start, container_size=size,
+                        maxresults=size, **extra), 'track')
+                yield from page
+                if len(page) < size:
+                    break
+                start += size
+
+    def _played_tracks(self):
+        """The tracks with at least one play. The server picks them out
+        (plexapi checks the filter against what the server says it knows);
+        one that doesn't know it is read whole, still a page at a time."""
+        try:
+            yield from self._walk_tracks({'track.viewCount>>': 0})
+        except (BadRequest, NotFound) as e:
+            logger.info(f"Plex can't filter on plays, reading every track: {e}")
+            yield from self._walk_tracks()
 
     def _search_general(self, **kwargs):
         """Generic search dispatch — single section or server-wide.
@@ -1354,6 +1391,26 @@ class PlexClient(MediaServerBase):
             logger.error(f"Error getting recently updated albums: {exc}")
             return []
 
+    def _known_ids(self, ids) -> Optional[set]:
+        """the ids plex has an item for, None when it couldn't say. an item in
+        its trash (``deletedAt``) has no file any more and isn't counted"""
+        if not self.ensure_connection():
+            return None
+        known: set = set()
+        try:
+            wanted = [int(i) for i in dict.fromkeys(ids)]
+            for i in range(0, len(wanted), 100):
+                try:
+                    items = self.server.fetchItems(wanted[i:i + 100])
+                except NotFound:
+                    continue  # it has none of these
+                known.update(str(item.ratingKey) for item in items
+                             if not item._data.attrib.get('deletedAt'))
+        except Exception as exc:
+            logger.debug(f"Could not ask Plex which ids it has: {exc}")
+            return None
+        return known
+
     def get_music_library_folders(self) -> List[Dict[str, Any]]:
         """every music library on the server with its folders, as Plex names
         them: ``[{library, folders}]``. All of them, not only the selected
@@ -1442,7 +1499,7 @@ class PlexClient(MediaServerBase):
             return []
 
     def get_track_play_counts(self):
-        """Get viewCount for all tracks in the music library.
+        """Get viewCount for every played track in the music library.
 
         Returns dict of {ratingKey: play_count}.
         """
@@ -1450,9 +1507,8 @@ class PlexClient(MediaServerBase):
             return {}
 
         try:
-            tracks = self._all_tracks()
             counts = {}
-            for track in tracks:
+            for track in self._played_tracks():
                 view_count = getattr(track, 'viewCount', 0) or 0
                 if view_count > 0:
                     counts[str(track.ratingKey)] = view_count
@@ -1492,7 +1548,9 @@ class PlexClient(MediaServerBase):
 
         per_track = {}
         try:
-            for track in self._all_tracks():
+            # every track, not a filter's pick: a rating missed here is a song
+            # the cleaner may delete
+            for track in self._walk_tracks():
                 rating = getattr(track, 'userRating', None)
                 if rating in (None, ''):
                     continue

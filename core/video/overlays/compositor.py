@@ -10,6 +10,7 @@ and that's injected via `image_loader` (defaults to requests).
 
 from __future__ import annotations
 
+from functools import lru_cache
 import io
 import math
 import os
@@ -56,7 +57,6 @@ _FAMILY_FILES = {
     "Montserrat":      ("Montserrat.ttf",           True),
     "Georgia":         ("Gelasio.ttf",              True),
 }
-_FONT_CACHE: dict = {}
 
 
 def _inter(wsel: int, px: int):
@@ -77,9 +77,12 @@ def _font(family: str, weight, px: int):
     px = max(1, int(px))
     w = _as_int(weight, 800)
     fam = str(family or "Inter")
-    key = (fam, w, px)
-    if key in _FONT_CACHE:
-        return _FONT_CACHE[key]
+    return _cached_font(fam, w, px)
+
+
+@lru_cache(maxsize=128)
+def _cached_font(fam: str, w: int, px: int):
+    # Text fitting tries many pixel sizes. Bound the retained font handles.
     font = None
     spec = _FAMILY_FILES.get(fam)
     if spec is not None:
@@ -107,7 +110,6 @@ def _font(family: str, weight, px: int):
     if font is None:
         wsel = min(_INTER_WEIGHTS, key=lambda a: abs(a - w))
         font = _inter(wsel, px)
-    _FONT_CACHE[key] = font
     return font
 
 
@@ -162,9 +164,19 @@ def _linear_gradient(w, h, c1, c2, angle):
     for i in range(diag):
         t = i / (diag - 1) if diag > 1 else 0
         ramp.putpixel((0, i), tuple(int(round(c1[k] + (c2[k] - c1[k]) * t)) for k in range(4)))
-    grad = ramp.resize((diag, diag))
-    grad = grad.rotate(180 - _as_float(angle, 180), resample=Image.BICUBIC, expand=False)
     left, top = (diag - w) // 2, (diag - h) // 2
+    turn = (180 - _as_float(angle, 180)) % 360
+    if turn in (0, 90, 180, 270):
+        # A rotated one-pixel ramp is constant along its other axis.
+        # Preserve Pillow's RGBA resize rounding before the rotation.
+        strip = ramp.resize((2, diag)).crop((0, 0, 1, diag))
+        if turn:
+            strip = strip.rotate(turn, expand=True)
+        if turn in (90, 270):
+            return strip.crop((left, 0, left + w, 1)).resize((w, h), Image.NEAREST)
+        return strip.crop((0, top, 1, top + h)).resize((w, h), Image.NEAREST)
+    grad = ramp.resize((diag, diag))
+    grad = grad.rotate(turn, resample=Image.BICUBIC, expand=False)
     return grad.crop((left, top, left + w, top + h))
 
 

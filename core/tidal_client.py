@@ -8,6 +8,7 @@ from functools import wraps
 from dataclasses import dataclass
 from core.http_error_status import http_error_status
 from core.playlists import source_state
+from core.playlists.account_lists import ListUnavailable, account_mark
 from utils.logging_config import get_logger
 from core.settings import config_manager
 import json
@@ -683,6 +684,7 @@ class TidalClient:
 
     def _get_user_id(self):
         """Get current user's ID from /users/me endpoint"""
+        self._user_id_refused = None
         try:
             endpoints_to_try = [
                 # V2 API (Prioritize this as it matches your documentation)
@@ -735,6 +737,8 @@ class TidalClient:
                             logger.warning(f"No user ID found in response: {data}")
                     else:
                         logger.warning(f"Failed to get user ID: {response.status_code} - {response.text[:200]}")
+                        # the first one is the real address, the others are guesses from before
+                        self._user_id_refused = getattr(self, '_user_id_refused', None) or response.status_code
                         
                 except Exception as e:
                     logger.warning(f"Error getting user ID from {version}: {e}")
@@ -748,17 +752,32 @@ class TidalClient:
 
     @rate_limited
     def get_user_playlists_metadata_only(self):
-        """Get user's playlists using the V2 filtered endpoint."""
+        """Get user's playlists using the V2 filtered endpoint.
+
+        raises ListUnavailable unless every page of them came (#3157)."""
+        def why(status=None):
+            if status == 429:
+                return ListUnavailable("Tidal is getting too many requests at the moment. Try again in a minute.")
+            if status in (401, 403):
+                return ListUnavailable(f"Tidal doesn't let SoulSync read your playlists (it answered {status}). "
+                                       "Connect Tidal again in Settings > Connections.", signed_out=True)
+            if status is not None:
+                return ListUnavailable(f"Tidal didn't give your playlists (it answered {status}). "
+                                       "Your sign-in is kept, try again in a minute.")
+            return ListUnavailable("Tidal isn't answering at the moment. Your sign-in is kept, try again in a minute.")
+
         try:
             if not self._ensure_valid_token():
                 logger.error("Not authenticated with Tidal")
-                return []
+                if self.needs_sign_in():
+                    raise ListUnavailable("Tidal wants you to sign in again, in Settings > Connections.", signed_out=True)
+                raise why()
 
             # Step 1: Get the user ID, which is needed for the filter.
             user_id, _ = self._get_user_id()
             if not user_id:
                 logger.error("Could not retrieve Tidal User ID to fetch playlists.")
-                return []
+                raise why(self._user_id_refused)
             
             logger.info(f"Using V2 endpoint to fetch playlists for user ID: {user_id}")
 
@@ -788,7 +807,9 @@ class TidalClient:
 
                 if response.status_code != 200:
                     logger.error(f"Failed to fetch V2 playlists: {response.status_code} - {response.text}")
-                    break
+                    unavailable = why(response.status_code)
+                    unavailable.got = playlists
+                    raise unavailable
 
                 data = response.json()
                 self._collect_v2_playlist_page(data, playlists)
@@ -832,9 +853,15 @@ class TidalClient:
 
             return playlists
 
+        except ListUnavailable:
+            raise
         except Exception as e:
             logger.error(f"A critical error occurred while fetching Tidal V2 playlists: {e}")
-            return []
+            raise why() from e
+
+    def account_mark(self) -> str:
+        """which account is signed in, without asking tidal"""
+        return account_mark(self.refresh_token)
 
     @staticmethod
     def _favorite_playlist_from_item(item):
@@ -1147,47 +1174,34 @@ class TidalClient:
     # ── Enrichment API Methods ──
 
     @rate_limited
-    def search_artist(self, name: str) -> Optional[Dict]:
-        """Search for an artist by name. Returns best matching result as raw dict or None."""
+    def search_artists(self, name: str) -> List[Dict]:
+        """The artists a search finds, the closest name first, as raw dicts."""
         try:
             if not self._ensure_valid_token():
-                return None
+                return []
 
-            from difflib import SequenceMatcher
+            from core.acceleration import ratio as sequence_ratio
 
-            data = self._search_results(name, 'artists', 'search_artist')
-            if data is not None:
-                # JSON:API format: included artists in 'artists' or nested in relationships
-                items = []
-                if 'artists' in data and isinstance(data['artists'], list):
-                    items = data['artists']
-                elif 'artists' in data and 'items' in data['artists']:
-                    items = data['artists']['items']
-                elif 'included' in data:
-                    items = [r for r in data['included'] if r.get('type') == 'artists']
-                if items:
-                    # Flatten all items and pick best name match
-                    best_item = None
-                    best_score = 0.0
-                    for item in items:
-                        if 'attributes' in item and 'id' in item:
-                            flat = dict(item['attributes'])
-                            flat['id'] = item['id']
-                        else:
-                            flat = item
-                        item_name = flat.get('name', '')
-                        score = SequenceMatcher(None, name.lower(), item_name.lower()).ratio()
-                        if score > best_score:
-                            best_score = score
-                            best_item = flat
-                    return best_item
-            return None
+            data = self._search_results(name, 'artists', 'search_artist') or {}
+            # JSON:API format: included artists in 'artists' or nested in relationships
+            items = data.get('artists') or [r for r in data.get('included') or [] if r.get('type') == 'artists']
+            if isinstance(items, dict):
+                items = items.get('items') or []
+            found = [{**item['attributes'], 'id': item['id']} if 'attributes' in item and 'id' in item else item
+                     for item in items]
+            return sorted(found, reverse=True, key=lambda one: sequence_ratio(
+                name.lower(), str(one.get('name') or '').lower()))
 
         except Exception as e:
             if _is_rate_limit_error(e):
                 raise  # Let rate_limited decorator handle retry
             logger.error(f"Error searching Tidal artist: {e}")
-            return None
+            return []
+
+    def search_artist(self, name: str) -> Optional[Dict]:
+        """The artist with the closest name, as a raw dict, or None."""
+        found = self.search_artists(name)
+        return found[0] if found else None
 
     def find_albums(self, artist: str, title: str) -> List[Dict[str, Any]]:
         """the albums Tidal finds, its best first, each whole and with its artists"""

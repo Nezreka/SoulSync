@@ -9,6 +9,7 @@ import {
   approveMusicRequest,
   declineMusicRequest,
   deleteMusicRequest,
+  fetchAcquisitionModes,
   fetchMusicRequestCounts,
   fetchMusicRequestQuota,
   fetchAwaitingQueue,
@@ -81,7 +82,8 @@ describe('music requests api', () => {
       counts: { pending: 1, approved: 1, available: 0, declined: 0, removed: 0 },
       asksFirst: true,
       quota: null,
-      acquisition: { music: 'auto', movie: 'auto', tv: 'auto', audiobook: 'auto' },
+      acquisition: { music: 'auto', movie: 'auto', tv: 'auto', anime: 'auto', audiobook: 'auto' },
+      animeSide: false,
       awaiting: 0,
     });
   });
@@ -258,8 +260,28 @@ describe('music requests api', () => {
       music: 'auto',
       movie: 'auto',
       tv: 'manual',
+      // anime with nothing saved reads tv's (PR 4)
+      anime: 'manual',
       audiobook: 'auto',
     });
+  });
+
+  it('reads the modes with whether this viewer may change them', async () => {
+    server.use(
+      http.get('/api/requests/acquisition', () =>
+        HttpResponse.json({ success: true, modes: { tv: 'manual' }, may_change: true }),
+      ),
+    );
+    await expect(fetchAcquisitionModes(1)).resolves.toEqual({
+      // anime with nothing saved reads tv's (PR 4)
+      modes: { music: 'auto', movie: 'auto', tv: 'manual', anime: 'manual', audiobook: 'auto' },
+      mayChange: true,
+      animeSide: false,
+    });
+    server.use(
+      http.get('/api/requests/acquisition', () => HttpResponse.json({ success: true, modes: {} })),
+    );
+    expect((await fetchAcquisitionModes(3)).mayChange).toBe(false);
   });
 
   it('saves only the kinds that changed', async () => {

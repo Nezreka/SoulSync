@@ -332,6 +332,93 @@ describe('bands that vanish when empty', () => {
   });
 });
 
+describe('the count tiles count anime apart', () => {
+  function anime(on: boolean) {
+    const watch = on
+      ? { show: 12, anime: 5, person: 2, studio: 1, total: 20 }
+      : { show: 17, person: 2, studio: 1, total: 20 };
+    const wish = on
+      ? { movie: 3, show: 2, episode: 9, anime: 1, anime_episode: 4, total: 16 }
+      : { movie: 3, show: 3, episode: 13, total: 16 };
+    const asked: string[] = [];
+    server.use(
+      http.get('/api/video/watchlist', ({ request }) => {
+        const kind = new URL(request.url).searchParams.get('kind') ?? '';
+        asked.push(kind);
+        return HttpResponse.json({
+          success: true,
+          counts: watch,
+          items: [{ poster_url: `/api/video/poster/show/${kind === 'anime' ? 9 : 5}` }],
+        });
+      }),
+      http.get('/api/video/wishlist', () =>
+        HttpResponse.json({ success: true, counts: wish, items: [] }),
+      ),
+    );
+    return asked;
+  }
+  const tileText = async (container: HTMLElement, label: string) =>
+    waitFor(() => {
+      const tile = [...container.querySelectorAll('.dash-tile')].find((t) =>
+        t.textContent?.includes(label),
+      );
+      if (!tile?.textContent?.includes('people')) throw new Error('not yet');
+      return tile.textContent ?? '';
+    });
+
+  it('gives anime its own lines, after shows and after episodes', async () => {
+    stub();
+    const asked = anime(true);
+    const { container } = mount();
+    const watch = await tileText(container, 'On your watchlist');
+    expect(watch).toContain('12shows');
+    expect(watch).toContain('5anime');
+    expect(watch.indexOf('12shows')).toBeLessThan(watch.indexOf('5anime'));
+    expect(watch.indexOf('5anime')).toBeLessThan(watch.indexOf('2people'));
+    // the big number stays the whole list
+    expect(watch).toContain('978');
+    const wish = await waitFor(() => {
+      const tile = [...container.querySelectorAll('.dash-tile')].find((t) =>
+        t.textContent?.includes('On your wishlist'),
+      );
+      if (!tile?.textContent?.includes('anime episodes')) throw new Error('not yet');
+      return tile.textContent ?? '';
+    });
+    expect(wish).toContain('9episodes');
+    expect(wish).toContain('4anime episodes');
+    expect(wish).toContain('across 2 shows and 1 anime');
+    // posters from both shows and anime
+    expect(asked).toEqual(expect.arrayContaining(['show', 'anime']));
+    await waitFor(() =>
+      expect(
+        [...container.querySelectorAll('.room-tile-art--posters img')].map((img) =>
+          img.getAttribute('src'),
+        ),
+      ).toEqual(['/api/video/poster/show/5?w=185', '/api/video/poster/show/9?w=185']),
+    );
+  });
+
+  it('with no anime library has no anime lines and never asks for anime', async () => {
+    stub();
+    const asked = anime(false);
+    const { container } = mount();
+    const watch = await tileText(container, 'On your watchlist');
+    expect(watch).toContain('17shows');
+    expect(watch).not.toContain('anime');
+    await waitFor(() => expect(asked).toContain('show'));
+    expect(asked).not.toContain('anime');
+    const wish = await waitFor(() => {
+      const tile = [...container.querySelectorAll('.dash-tile')].find((t) =>
+        t.textContent?.includes('On your wishlist'),
+      );
+      if (!tile?.textContent?.includes('across')) throw new Error('not yet');
+      return tile.textContent ?? '';
+    });
+    expect(wish).toContain('across 3 shows');
+    expect(wish).not.toContain('anime');
+  });
+});
+
 describe('the count tiles carry posters', () => {
   it('shows the newest watched shows and wished movies, as small posters', async () => {
     stub();

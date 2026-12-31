@@ -343,6 +343,32 @@ describe('fixAllSafePlan', () => {
     expect(plan.total).toBe(52);
   });
 
+  it('counts what the run takes, and says what stays for you (#3085)', () => {
+    const groups = [
+      group({ finding_type: 'library_retag', pending: 347, needs_you: 306 }),
+      group({ finding_type: 'missing_lyrics', pending: 7 }),
+    ];
+    const plan = fixAllSafePlan(groups, lookup);
+    expect(plan.total).toBe(48);
+    expect(safeFixablePending(groups, lookup)).toBe(48);
+    expect(plan.confirmText).toBe('Fix 48');
+    expect(plan.message).toContain('41  Library Re-tag (Apply Tags)\n7  Missing Lyrics');
+    expect(plan.message).toContain('306 more stay open for you to decide');
+    expect(fixAllSafePlan([groups[1]], lookup).message).not.toContain('stay open');
+  });
+
+  it("a type with nothing for a run isn't named (#3085)", () => {
+    const plan = fixAllSafePlan(
+      [
+        group({ finding_type: 'library_retag', pending: 5, needs_you: 5 }),
+        group({ finding_type: 'missing_lyrics', pending: 1 }),
+      ],
+      lookup,
+    );
+    expect(plan.message).not.toContain('Library Re-tag');
+    expect(plan.message).toContain('5 more stay open');
+  });
+
   it('speaks for the video side in its own terms', () => {
     const plan = fixAllSafePlan(
       [group({ finding_type: 'missing_lyrics', pending: 2 })],
@@ -425,6 +451,9 @@ describe('the blurbs', () => {
     'album_needs_enrichment',
     'album_release_year_mismatch',
     'provider_id_mismatch',
+    'wrong_recording',
+    'changed_release_facts',
+    'mass_metadata_change',
     'misfiled_song_repair',
   ];
 

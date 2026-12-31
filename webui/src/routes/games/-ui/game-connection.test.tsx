@@ -92,6 +92,9 @@ function Page({
     <>
       <video ref={videoRef} />
       <output>{`${s.streamState}|${s.statusMessage ?? ''}`}</output>
+      <p data-testid="rates">
+        {s.liveTelemetry?.submittedFps}/{s.liveTelemetry?.callbackFps}
+      </p>
       <p data-testid="dualsense">{s.dualSenseConnected ? s.dualSenseName : 'none'}</p>
       <p data-testid="missed">{s.rumbleMissed ? 'yes' : 'no'}</p>
       <button onClick={() => void s.connectDualSense()}>connect</button>
@@ -151,6 +154,92 @@ async function playing(id?: string) {
   act(() => last().show());
   expect(says()).toBe('live|');
 }
+
+it.each([
+  ['one', 4, 52],
+  ['remote-pc', 4, 52],
+  ['remote-ps5', 4, 52],
+  ['one', 3, 26],
+] as const)('negotiates tap recovery for %s with host version %i', async (id, version, size) => {
+  api.offer.mockResolvedValue({ ok: true, sdp: 'v=0', type: 'answer', input_version: version });
+  await playing(id);
+  await pass(10);
+  const sent = last().channel.sent;
+  fireEvent.keyDown(window, { code: 'KeyZ' });
+  fireEvent.keyUp(window, { code: 'KeyZ' });
+  const release = new DataView(sent.at(-1)!);
+  expect(release.getUint32(4, true)).toBe(0);
+  expect(release.byteLength).toBe(size);
+  if (version === 4) {
+    expect(release.getUint32(30, true)).toBe(1);
+    expect(release.getUint32(42, true)).toBe(release.getUint32(16, true) - 1);
+  }
+});
+
+it('reports two compositor submissions per browser callback without changing the stream', async () => {
+  await playing('remote-pc');
+  act(() => {
+    for (let i = 0; i <= 60; i++) {
+      const at = (i * 1000) / 60;
+      shown
+        .splice(0)
+        .forEach((fn) => fn(at, { expectedDisplayTime: at, presentedFrames: 2 * i + 1 }));
+    }
+  });
+  await pass(1100);
+  expect(screen.getByTestId('rates').textContent).toBe('120/60');
+  expect(Peer.all).toHaveLength(1);
+});
+
+it('requests one refresh and then reconnects for a persistent live decoder stall', async () => {
+  await playing('remote-pc');
+  const peer = last();
+  const video = document.querySelector('video')!;
+  Object.defineProperty(video, 'paused', { configurable: true, value: false });
+  let bytes = 100;
+  peer.getStats = async () =>
+    new Map([
+      [
+        'video',
+        { type: 'inbound-rtp', kind: 'video', bytesReceived: (bytes += 100), framesDecoded: 1 },
+      ],
+    ]);
+  await pass(3200);
+  expect(peer.channel.said.filter((m) => m.type === 'video_refresh')).toHaveLength(1);
+  expect(peer.closed).toBe(false);
+  await pass(3000);
+  expect(peer.closed).toBe(true);
+  expect(Peer.all).toHaveLength(2);
+});
+
+it.each(['one', 'remote-pc', 'remote-ps5'])(
+  'checks host progress before recovering a silent %s video track',
+  async (id) => {
+    await playing(id);
+    const peer = last();
+    Object.defineProperty(document.querySelector('video')!, 'paused', {
+      configurable: true,
+      value: false,
+    });
+    peer.getStats = async () =>
+      new Map([
+        ['video', { type: 'inbound-rtp', kind: 'video', bytesReceived: 100, framesDecoded: 1 }],
+      ]);
+    await pass(3200);
+    expect(peer.channel.said).toContainEqual(
+      expect.objectContaining({ type: 'net', probe_video: true }),
+    );
+    for (const frames of [100, 100, 99, 100, 100, 100, 100, 160, 220, 280, 340, 400]) {
+      peer.channel.onmessage?.({ data: JSON.stringify({ type: 'video_progress', frames }) });
+      await pass(1000);
+      if (frames <= 100)
+        expect(peer.channel.said.some((m) => m.type === 'video_refresh')).toBe(false);
+      if (frames < 400) expect(peer.closed).toBe(false);
+    }
+    expect(peer.channel.said.filter((m) => m.type === 'video_refresh')).toHaveLength(1);
+    expect(peer.closed).toBe(true);
+  },
+);
 
 it('makes a lost connection again by itself, with the last picture up', async () => {
   await playing();
@@ -229,6 +318,18 @@ it("believes a server that says the game is over, or someone else's", async () =
   await pass(60_000);
   expect(api.config).toHaveBeenCalledTimes(2);
 });
+
+it.each(['connected', 'completed', 'disconnected', 'failed'])(
+  'ignores late %s after the server closes input',
+  async (state) => {
+    await playing();
+    act(() => last().channel.onclose?.());
+    act(() => last().ice(state));
+    await pass(4500);
+    expect(says()).toMatch(/^error\|This stream was closed/);
+    expect(Peer.all).toHaveLength(1);
+  },
+);
 
 it("doesn't fight another screen for the game", async () => {
   await playing();
@@ -339,7 +440,7 @@ it.each([
   }
   await pass(200);
   const sent = last().channel.sent as ArrayBuffer[];
-  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort()).toEqual(slots);
+  expect([...new Set(sent.map((b) => new Uint8Array(b)[2]))].sort((a, b) => a - b)).toEqual(slots);
 });
 
 it('tells a PC what each controller is, and one that left lets go as what it was', async () => {

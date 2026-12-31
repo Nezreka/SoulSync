@@ -10,7 +10,11 @@ before every add, so they follow the same rules as that person's own clicks:
 - "Ask first": a request for an admin instead of a download, where a request
   path exists (video requests; a music wishlist row of an ask-first profile
   already is a request, see core/requests/music.py).
-- the owner's rating cap (movies, tv) and hide-explicit (music) hold.
+- the owner's rating cap (movies, tv, anime) and hide-explicit (music) hold.
+- a show is anime's when it is on the anime side and the anime rows are live:
+  a "tv" want with a tmdb id is placed first (api.video.access.place_show),
+  so a scan that only knows "a show" is held to the anime rows for anime.
+  one nothing can place is tv's.
 - the quality goes through resolve_request_quality. a pick the owner isn't
   allowed falls back to their default, logged.
 
@@ -36,9 +40,11 @@ ADD, REQUEST, SKIP = "add", "request", "skip"
 _MEDIA = {
     "movie": ("movies.access", "movies.get", "movies.max_rating", "movie"),
     "tv": ("tv.access", "tv.get", "tv.max_rating", "tv"),
+    "anime": ("anime.access", "anime.get", "anime.max_rating", "anime"),
     "music": ("music.access", "music.get", None, "music"),
 }
-_VIDEO_KIND = {"movie": "movie", "tv": "show"}
+_VIDEO_KIND = {"movie": "movie", "tv": "show", "anime": "show"}
+_SHOW_ASKS = ("show", "season", "episode")
 
 
 @dataclass(frozen=True)
@@ -80,6 +86,12 @@ def _default_rating(kind: str, tmdb_id) -> Optional[str]:
     return tmdb_title_rating(get_video_db(), kind, tmdb_id)
 
 
+def _default_place(tmdb_id) -> str:
+    from api.video import get_video_db
+    from api.video.access import place_show
+    return place_show(get_video_db(), tmdb_id)
+
+
 def current_owner() -> int:
     """the profile the running background work acts for (the automation
     owner, or the pass's profile in a per-profile fan-out)."""
@@ -100,6 +112,7 @@ class OwnerGate:
                  load_profile: Optional[Callable[[int], Optional[Dict[str, Any]]]] = None,
                  rating_of: Optional[Callable[[str, Any], Optional[str]]] = None,
                  resolver: Optional[Callable[..., Any]] = None,
+                 place_of: Optional[Callable[[Any], str]] = None,
                  clock: Callable[[], float] = time.monotonic, label: str = "background"):
         try:
             self.owner_id: Optional[int] = int(owner_id)
@@ -111,6 +124,8 @@ class OwnerGate:
         self._load_profile = load_profile or _default_profile
         self._rating_of = rating_of or _default_rating
         self._resolver = resolver
+        self._place_of = place_of or _default_place
+        self._placed: Dict[int, str] = {}
         self._clock = clock
         self._ctx: Optional[Mapping[str, Any]] = None
         self._at = 0.0
@@ -179,13 +194,35 @@ class OwnerGate:
 
     # ---- the check ------------------------------------------------------------
 
+    def place(self, tmdb_id) -> str:
+        """'anime' or 'tv' for a show (by tmdb id), asked once per pass. an
+        admin owner's shows are never placed (nothing they get differs); one
+        that can't be placed is tv's."""
+        try:
+            tid = int(tmdb_id)
+        except (TypeError, ValueError):
+            return "tv"
+        if self.is_admin:
+            return "tv"
+        if tid not in self._placed:
+            try:
+                self._placed[tid] = "anime" if self._place_of(tid) == "anime" else "tv"
+            except Exception:  # noqa: BLE001 - can't say: tv's rows
+                logger.warning("%s: couldn't place show %s, holding it to tv", self.label, tid, exc_info=True)
+                self._placed[tid] = "tv"
+        return self._placed[tid]
+
     def want(self, media: str, *, tmdb_id=None, explicit=None, quality_id=None,
              part: Optional[str] = None, title: str = "") -> Want:
-        """may a ``media`` want ("movie", "tv", "music") be added for the owner,
-        and how. ``part`` is the feature row the want comes through (a page
-        part like music.watchlist), checked when given."""
+        """may a ``media`` want ("movie", "tv", "anime", "music") be added for
+        the owner, and how. a "tv" want with a ``tmdb_id`` is placed first
+        (anime's rows for an anime show). ``part`` is the feature row the
+        want comes through (a page part like music.watchlist), checked when
+        given."""
         if media not in _MEDIA:
-            raise ValueError("media is movie, tv or music")
+            raise ValueError("media is movie, tv, anime or music")
+        if media == "tv" and tmdb_id is not None:
+            media = self.place(tmdb_id)
         access, get_row, rating_row, qmedia = _MEDIA[media]
         ctx = self.ctx()
         admin = bool(ctx.get("is_admin"))
@@ -230,6 +267,7 @@ class OwnerGate:
         if not isinstance(ctx.get("perms"), Mapping):
             self._once("youtube", "permissions couldn't be read")
             return False
+        # youtube rides with movies or tv, never anime (ask_limit_kind)
         ok = P.can(ctx, "video.youtube") and any(
             P.can(ctx, cat + ".access") and P.can(ctx, cat + ".get", "download") for cat in ("movies", "tv"))
         if not ok:
@@ -291,10 +329,11 @@ class OwnerGate:
             return False
         return any(r.get("kind") == "show" and str(r.get("tmdb_id")) == str(tmdb_id) for r in rows)
 
-    def under_limit(self, video_db, kind: str = "movie") -> bool:
+    def under_limit(self, video_db, kind: str = "movie", tmdb_id=None) -> bool:
         """may the owner file one more ``kind`` request (that kind's request
-        limit: movies, or tv for a show, season or episode)? a count that
-        can't be read is a full limit."""
+        limit: movies, or tv for a show, season or episode; anime for one of
+        an anime show, placed by ``tmdb_id``)? a count that can't be read is
+        a full limit."""
         ctx = self.ctx()
         if ctx.get("is_admin"):
             return True
@@ -302,6 +341,8 @@ class OwnerGate:
         if not isinstance(perms, dict):
             return False
         limit_kind = P.ask_limit_kind(kind, perms) or "movies"
+        if kind in _SHOW_ASKS and tmdb_id is not None and self.place(tmdb_id) == "anime":
+            limit_kind = "anime"
         lim = P.limit_of(perms, limit_kind)
         if lim["n"] <= 0:
             return True
@@ -318,7 +359,7 @@ class OwnerGate:
         """file a request for the owner. returns filed | asked | over_limit | failed."""
         if self.asked_before(video_db, kind, tmdb_id, season_number, episode_number):
             return "asked"
-        if not self.under_limit(video_db, kind):
+        if not self.under_limit(video_db, kind, tmdb_id):
             self._once("requests", "over the request limit")
             return "over_limit"
         try:

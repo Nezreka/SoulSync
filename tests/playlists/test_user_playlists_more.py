@@ -9,6 +9,7 @@ appearing, and a copied mirror losing its identify matches.
 import pytest
 
 from core.playlists import user_playlists as up
+from core.playlists.naming import effective_mirrored_name
 from database.music_database import MusicDatabase
 
 from tests.playlists.test_user_playlists import _client, _song, _titles
@@ -213,3 +214,36 @@ def test_copy_route_only_takes_your_own_mirror(mdb, monkeypatch):
     # a user playlist is already yours, there is nothing to convert
     own = up.create_playlist(mdb, 1, "Own")
     assert client.post(f"/api/user-playlists/from-mirror/{own}", json={}).status_code == 404
+
+# ── a new name, and gone ────────────────────────────────────────────────
+
+
+def test_a_playlist_gets_a_new_name_and_goes(mdb, monkeypatch):
+    client = _client(mdb, monkeypatch)
+    pid = up.create_playlist(mdb, 1, "Mix")
+    up.add_tracks(mdb, mdb.get_mirrored_playlist(pid), [_song("One")])
+    resp = client.patch(f"/api/user-playlists/{pid}", json={"name": "  Late   nights ", "description": "quiet ones"})
+    assert resp.get_json() == {"success": True, "name": "Late nights", "description": "quiet ones"}
+    assert effective_mirrored_name(mdb.get_mirrored_playlist(pid)) == "Late nights"
+    # one without the other leaves the other alone
+    assert client.patch(f"/api/user-playlists/{pid}", json={"name": "Later"}).get_json()["name"] == "Later"
+    assert mdb.get_mirrored_playlist(pid)["description"] == "quiet ones"
+    assert client.patch(f"/api/user-playlists/{pid}", json={"name": "  "}).status_code == 400
+    assert client.patch(f"/api/user-playlists/{pid}", json={}).status_code == 400
+    assert _titles(mdb, pid) == ["One"]
+    assert client.delete(f"/api/user-playlists/{pid}").status_code == 200
+    assert not mdb.get_mirrored_playlist(pid)
+    assert client.delete(f"/api/user-playlists/{pid}").status_code == 404
+
+
+def test_liked_songs_a_mirror_and_somebody_elses_stay_as_they_are(mdb, monkeypatch):
+    client = _client(mdb, monkeypatch)
+    client.post("/api/user-playlists/liked", json={"tracks": [_song("One")]})
+    liked = next(p["id"] for p in mdb.get_mirrored_playlists(profile_id=1) if up.is_liked_playlist(p))
+    theirs = up.create_playlist(mdb, 2, "Theirs")
+    mirror = mdb.mirror_playlist(source="spotify", source_playlist_id="x", name="M", tracks=[_song("A")])
+    for pid, said in ((liked, 400), (theirs, 404), (mirror, 404)):
+        before = mdb.get_mirrored_playlist(pid)
+        assert client.patch(f"/api/user-playlists/{pid}", json={"name": "Mine"}).status_code == said
+        assert client.delete(f"/api/user-playlists/{pid}").status_code == said
+        assert mdb.get_mirrored_playlist(pid) == before

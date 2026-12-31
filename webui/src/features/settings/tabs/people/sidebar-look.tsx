@@ -6,15 +6,23 @@
  * every template's sidebar, so nothing was lost.
  */
 
+import { useTranslation } from '@/i18n';
+
 import type { Catalogue, Feature, FeatureCatalogue, PermMap, Sidebar, Template } from './types';
 
 import { Seg, Switch, LockLine } from './controls';
 import { Icon } from './icons';
+import { animeLive } from './model';
 import css from './people.module.css';
 
 /** whether a template lets its people use a part at all */
 export function featureUsable(feature: Feature, perms: PermMap, catalogue: Catalogue): boolean {
-  if (feature.id === 'video') return perms['movies.access'] === true || perms['tv.access'] === true;
+  if (feature.id === 'video')
+    return (
+      perms['movies.access'] === true ||
+      perms['tv.access'] === true ||
+      (animeLive(catalogue) && perms['anime.access'] === true)
+    );
   if (feature.id === 'games') return perms['games.access'] === true;
   if (feature.id === 'music_videos')
     return perms['music.access'] === true && perms['music.videos'] === true;
@@ -47,13 +55,22 @@ export function SidebarLook({
   value: Sidebar;
   onChange: (next: Sidebar) => void;
 }) {
+  const { t } = useTranslation();
   const note = (
     <div className={`${css.note} ${css.noteInfo}`}>
       <Icon name="info" />
       <span>
-        What shows in their sidebar, out of what {template.name} allows.{' '}
-        <b>It never grants anything.</b> This replaces &quot;What new profiles see&quot;: every
-        template starts with its own sidebar.
+        {t('settings.people.sidebar.noteIntro', {
+          name: template.name,
+          defaultValue: 'What shows in their sidebar, out of what {{name}} allows.',
+        })}{' '}
+        <b>
+          {t('settings.people.sidebar.noteNever', { defaultValue: 'It never grants anything.' })}
+        </b>{' '}
+        {t('settings.people.sidebar.noteReplaces', {
+          defaultValue:
+            'This replaces "What new profiles see": every template starts with its own sidebar.',
+        })}
       </span>
     </div>
   );
@@ -69,7 +86,11 @@ export function SidebarLook({
     return (
       <>
         {note}
-        <p className={css.t2}>Loading the parts of SoulSync...</p>
+        <p className={css.t2}>
+          {t('settings.people.sidebar.loading', {
+            defaultValue: 'Loading the parts of SoulSync...',
+          })}
+        </p>
       </>
     );
   }
@@ -82,12 +103,18 @@ export function SidebarLook({
     // Everything first, as the mockup has it
     .sort((a, b) => Number(b.id === 'full') - Number(a.id === 'full'))
     .map((p) => ({ value: p.id, label: p.label }));
-  if (!preset) startOptions.push({ value: 'custom', label: 'Your own mix' });
+  if (!preset)
+    startOptions.push({
+      value: 'custom',
+      label: t('settings.people.sidebar.ownMix', { defaultValue: 'Your own mix' }),
+    });
   const toggle = (id: string, show: boolean) => {
     const next = show ? value.off.filter((x) => x !== id) : [...value.off, id];
     onChange({ ...value, off: features.features.map((f) => f.id).filter((f) => next.includes(f)) });
   };
-  const groups = features.groups.length ? features.groups : [{ id: '', label: 'Parts' }];
+  const groups = features.groups.length
+    ? features.groups
+    : [{ id: '', label: t('settings.people.sidebar.parts', { defaultValue: 'Parts' }) }];
 
   return (
     <>
@@ -95,14 +122,19 @@ export function SidebarLook({
       <div className={css.group}>
         <div className={css.row}>
           <div>
-            <div className={css.rowT}>Start from</div>
+            <div className={css.rowT}>
+              {t('settings.people.sidebar.startFrom', { defaultValue: 'Start from' })}
+            </div>
             <div className={css.rowD}>
-              {preset?.desc ?? 'Your own mix of parts. Pick one to start over.'}
+              {preset?.desc ??
+                t('settings.people.sidebar.ownMixDesc', {
+                  defaultValue: 'Your own mix of parts. Pick one to start over.',
+                })}
             </div>
           </div>
           <div className={css.rowCtl}>
             <Seg
-              label="Start from"
+              label={t('settings.people.sidebar.startFrom', { defaultValue: 'Start from' })}
               options={startOptions.map((o) => ({ ...o, disabled: o.value === 'custom' }))}
               value={preset?.id ?? 'custom'}
               onChange={(id) => {
@@ -114,15 +146,21 @@ export function SidebarLook({
         </div>
         <div className={css.row}>
           <div>
-            <div className={css.rowT}>Let them change it</div>
+            <div className={css.rowT}>
+              {t('settings.people.sidebar.letThemChange', { defaultValue: 'Let them change it' })}
+            </div>
             <div className={css.rowD}>
-              Off: they see exactly this and Customize goes away for them.
+              {t('settings.people.sidebar.letThemChangeHint', {
+                defaultValue: 'Off: they see exactly this and Customize goes away for them.',
+              })}
             </div>
           </div>
           <div className={css.rowCtl}>
             <Switch
               checked={!value.locked}
-              label="Let them change it"
+              label={t('settings.people.sidebar.letThemChange', {
+                defaultValue: 'Let them change it',
+              })}
               onChange={(next) => onChange({ ...value, locked: !next })}
             />
           </div>
@@ -145,13 +183,21 @@ export function SidebarLook({
                       <div className={css.rowT}>{f.label}</div>
                       {f.desc ? <div className={css.rowD}>{f.desc}</div> : null}
                       {usable ? null : (
-                        <LockLine>Not part of {template.name}, so it never shows.</LockLine>
+                        <LockLine>
+                          {t('settings.people.sidebar.notPart', {
+                            name: template.name,
+                            defaultValue: 'Not part of {{name}}, so it never shows.',
+                          })}
+                        </LockLine>
                       )}
                     </div>
                     <div className={css.rowCtl}>
                       <Switch
                         checked={usable && !off.has(f.id)}
-                        label={`Show ${f.label}`}
+                        label={t('settings.people.sidebar.showLabel', {
+                          label: f.label,
+                          defaultValue: 'Show {{label}}',
+                        })}
                         disabled={!usable}
                         onChange={(next) => toggle(f.id, next)}
                       />

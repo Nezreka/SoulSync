@@ -11,6 +11,8 @@
  * outside it.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface ReorganizePreviewTrack {
   track_number?: number | string;
   title?: string;
@@ -57,11 +59,21 @@ export function classifyPreviewTrack(t: ReorganizePreviewTrack): PreviewRowView 
   const newCell: PreviewRowView['newCell'] = noFile
     ? { kind: 'none', text: '', collision: false }
     : unmatched
-      ? { kind: 'reason', text: t.reason || 'Not placed on the release', collision: false }
+      ? {
+          kind: 'reason',
+          text:
+            t.reason ||
+            i18nT('artist.reorganize.notPlaced', { defaultValue: 'Not placed on the release' }),
+          collision: false,
+        }
       : missingPath
         ? {
             kind: 'reason',
-            text: t.reason || "Couldn't compute destination path",
+            text:
+              t.reason ||
+              i18nT('artist.reorganize.noDestination', {
+                defaultValue: "Couldn't compute destination path",
+              }),
             collision: false,
           }
         : { kind: 'path', text: String(t.new_path), collision };
@@ -89,16 +101,59 @@ export function summarizeReorganizePreview(tracks: ReorganizePreviewTrack[]): Pr
   ).length;
 
   const chips: PreviewSummary['chips'] = [];
-  if (changed > 0) chips.push({ className: 'changed', text: `${changed} will move` });
-  if (skipped > 0) chips.push({ className: 'unchanged', text: `${skipped} unchanged` });
-  if (unmatched > 0) chips.push({ className: 'missing', text: `${unmatched} not placed` });
+  if (changed > 0)
+    chips.push({
+      className: 'changed',
+      text: i18nT('artist.reorganize.chipMove', {
+        count: changed,
+        defaultValue_one: '{{count}} will move',
+        defaultValue_other: '{{count}} will move',
+      }),
+    });
+  if (skipped > 0)
+    chips.push({
+      className: 'unchanged',
+      text: i18nT('artist.reorganize.chipUnchanged', {
+        count: skipped,
+        defaultValue_one: '{{count}} unchanged',
+        defaultValue_other: '{{count}} unchanged',
+      }),
+    });
+  if (unmatched > 0)
+    chips.push({
+      className: 'missing',
+      text: i18nT('artist.reorganize.chipNotPlaced', {
+        count: unmatched,
+        defaultValue_one: '{{count}} not placed',
+        defaultValue_other: '{{count}} not placed',
+      }),
+    });
   if (noPath > 0)
-    chips.push({ className: 'missing', text: `${noPath} couldn't compute destination` });
-  if (missing > 0) chips.push({ className: 'missing', text: `${missing} missing on disk` });
+    chips.push({
+      className: 'missing',
+      text: i18nT('artist.reorganize.chipNoPath', {
+        count: noPath,
+        defaultValue_one: "{{count}} couldn't compute destination",
+        defaultValue_other: "{{count}} couldn't compute destination",
+      }),
+    });
+  if (missing > 0)
+    chips.push({
+      className: 'missing',
+      text: i18nT('artist.reorganize.chipMissing', {
+        count: missing,
+        defaultValue_one: '{{count}} missing on disk',
+        defaultValue_other: '{{count}} missing on disk',
+      }),
+    });
   if (collisions > 0) {
     chips.push({
       className: 'collision',
-      text: `${collisions} collision${collisions !== 1 ? 's' : ''} — two files would get the same path`,
+      text: i18nT('artist.reorganize.chipCollision', {
+        count: collisions,
+        defaultValue_one: '{{count}} collision — two files would get the same path',
+        defaultValue_other: '{{count}} collisions — two files would get the same path',
+      }),
     });
   }
 
@@ -131,15 +186,41 @@ export function formatReorganizeResultMessage(state: {
   errors?: { error?: string }[];
 }): string {
   const status = state.result_status;
-  if (status === 'no_album') return 'Reorganize skipped — album not found in DB.';
-  if (status === 'no_tracks') return 'Reorganize skipped — album has no tracks.';
-  if (status === 'setup_failed') return 'Reorganize failed — the path builder is unavailable.';
-  if (status === 'error') return 'Reorganize failed — see server logs for details.';
-  let msg = `Reorganized: ${state.moved || 0} moved`;
-  if ((state.skipped || 0) > 0) msg += `, ${state.skipped} skipped`;
-  if ((state.failed || 0) > 0) msg += `, ${state.failed} failed`;
+  if (status === 'no_album')
+    return i18nT('artist.reorganize.skippedNoAlbum', {
+      defaultValue: 'Reorganize skipped — album not found in DB.',
+    });
+  if (status === 'no_tracks')
+    return i18nT('artist.reorganize.skippedNoTracks', {
+      defaultValue: 'Reorganize skipped — album has no tracks.',
+    });
+  if (status === 'setup_failed')
+    return i18nT('artist.reorganize.failedPathBuilder', {
+      defaultValue: 'Reorganize failed — the path builder is unavailable.',
+    });
+  if (status === 'error')
+    return i18nT('artist.reorganize.failedLogs', {
+      defaultValue: 'Reorganize failed — see server logs for details.',
+    });
+  let msg = i18nT('artist.reorganize.resultMoved', {
+    defaultValue: 'Reorganized: {{moved}} moved',
+    moved: state.moved || 0,
+  });
+  if ((state.skipped || 0) > 0)
+    msg += i18nT('artist.reorganize.resultSkipped', {
+      defaultValue: ', {{skipped}} skipped',
+      skipped: state.skipped,
+    });
+  if ((state.failed || 0) > 0)
+    msg += i18nT('artist.reorganize.resultFailed', {
+      defaultValue: ', {{failed}} failed',
+      failed: state.failed,
+    });
   if ((state.failed || 0) > 0 && state.errors && state.errors.length > 0) {
-    msg += ` (${state.errors[0].error})`;
+    msg += i18nT('artist.reorganize.resultError', {
+      defaultValue: ' ({{error}})',
+      error: state.errors[0].error ?? '',
+    });
   }
   return msg;
 }
@@ -156,7 +237,13 @@ export async function fetchReorganizePreview(
     body: '{}',
   });
   const result = await response.json();
-  if (!result.success) return { tracks: [], error: result.error || 'Preview failed' };
+  if (!result.success)
+    return {
+      tracks: [],
+      error:
+        result.error ||
+        i18nT('artist.reorganize.previewFailed', { defaultValue: 'Preview failed' }),
+    };
   return { tracks: result.tracks || [] };
 }
 
@@ -174,11 +261,24 @@ export async function queueReorganizeRequest(
   if (!result.success) throw new Error(result.error);
   if (result.queued) {
     const posLabel =
-      result.position && result.position > 1 ? ` (#${result.position} in queue)` : '';
-    return `Queued: ${albumTitle}${posLabel}`;
+      result.position && result.position > 1
+        ? i18nT('artist.reorganize.queuePosition', {
+            defaultValue: ' (#{{position}} in queue)',
+            position: result.position,
+          })
+        : '';
+    return i18nT('artist.reorganize.queued', {
+      defaultValue: 'Queued: {{album}}{{position}}',
+      album: albumTitle,
+      position: posLabel,
+    });
   }
-  if (result.reason === 'already_queued') return `Already queued: ${albumTitle}`;
-  return 'Reorganize queued';
+  if (result.reason === 'already_queued')
+    return i18nT('artist.reorganize.alreadyQueued', {
+      defaultValue: 'Already queued: {{album}}',
+      album: albumTitle,
+    });
+  return i18nT('artist.reorganize.queuedSimple', { defaultValue: 'Reorganize queued' });
 }
 
 /** Queue every album for an artist; toast line combos from 6305-6315. */
@@ -192,28 +292,49 @@ export async function queueReorganizeAllRequest(
     body: '{}',
   });
   const result = await response.json();
-  if (!result.success) throw new Error(result.error || 'Queue request failed');
+  if (!result.success)
+    throw new Error(
+      result.error ||
+        i18nT('artist.reorganize.queueRequestFailed', { defaultValue: 'Queue request failed' }),
+    );
   const enqueued = result.enqueued || 0;
   const already = result.already_queued || 0;
   if (enqueued > 0 && already > 0) {
     return {
-      message: `Queued ${enqueued} album${enqueued !== 1 ? 's' : ''}; ${already} already in queue`,
+      message: i18nT('artist.reorganize.allQueuedBoth', {
+        count: enqueued,
+        already,
+        defaultValue_one: 'Queued {{count}} album; {{already}} already in queue',
+        defaultValue_other: 'Queued {{count}} albums; {{already}} already in queue',
+      }),
       tone: 'info',
     };
   }
   if (enqueued > 0) {
     return {
-      message: `Queued ${enqueued} album${enqueued !== 1 ? 's' : ''} for ${artistName}`,
+      message: i18nT('artist.reorganize.allQueuedFor', {
+        count: enqueued,
+        artist: artistName,
+        defaultValue_one: 'Queued {{count}} album for {{artist}}',
+        defaultValue_other: 'Queued {{count}} albums for {{artist}}',
+      }),
       tone: 'info',
     };
   }
   if (already > 0) {
     return {
-      message: `All ${already} album${already !== 1 ? 's' : ''} already in queue`,
+      message: i18nT('artist.reorganize.allAlready', {
+        count: already,
+        defaultValue_one: 'All {{count}} album already in queue',
+        defaultValue_other: 'All {{count}} albums already in queue',
+      }),
       tone: 'info',
     };
   }
-  return { message: 'No albums to queue', tone: 'warning' };
+  return {
+    message: i18nT('artist.reorganize.nothingToQueue', { defaultValue: 'No albums to queue' }),
+    tone: 'warning',
+  };
 }
 
 export async function cancelReorganizeQueueItemRequest(queueId: string): Promise<void> {
@@ -224,14 +345,31 @@ export async function cancelReorganizeQueueItemRequest(queueId: string): Promise
     );
     const data = await response.json();
     if (data.cancelled) {
-      window.showToast?.('Cancelled queued item', 'info');
+      window.showToast?.(
+        i18nT('artist.reorganize.cancelledItem', { defaultValue: 'Cancelled queued item' }),
+        'info',
+      );
     } else if (data.reason === 'running_cant_cancel') {
-      window.showToast?.('Already running — too late to cancel', 'warning');
+      window.showToast?.(
+        i18nT('artist.reorganize.runningCantCancel', {
+          defaultValue: 'Already running — too late to cancel',
+        }),
+        'warning',
+      );
     } else {
-      window.showToast?.('Could not cancel item', 'warning');
+      window.showToast?.(
+        i18nT('artist.reorganize.couldNotCancel', { defaultValue: 'Could not cancel item' }),
+        'warning',
+      );
     }
   } catch (error) {
-    window.showToast?.(`Cancel failed: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('artist.reorganize.cancelFailed', {
+        defaultValue: 'Cancel failed: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
   void refreshReorganizeQueue();
 }
@@ -241,9 +379,15 @@ export async function clearReorganizeQueueRequest(): Promise<void> {
   const queued = lastSnapshot?.queued?.length || 0;
   if (queued === 0) return;
   const confirmed = await window.showConfirmDialog?.({
-    title: 'Cancel All Queued',
-    message: `Cancel ${queued} queued reorganize${queued !== 1 ? 's' : ''}? The currently-running item will continue.`,
-    confirmText: 'Cancel All',
+    title: i18nT('artist.reorganize.cancelAllTitle', { defaultValue: 'Cancel All Queued' }),
+    message: i18nT('artist.reorganize.cancelAllConfirm', {
+      count: queued,
+      defaultValue_one:
+        'Cancel {{count}} queued reorganize? The currently-running item will continue.',
+      defaultValue_other:
+        'Cancel {{count}} queued reorganizes? The currently-running item will continue.',
+    }),
+    confirmText: i18nT('artist.reorganize.cancelAllButton', { defaultValue: 'Cancel All' }),
     destructive: true,
   });
   if (!confirmed) return;
@@ -252,12 +396,22 @@ export async function clearReorganizeQueueRequest(): Promise<void> {
     const data = await response.json();
     if (data.success) {
       window.showToast?.(
-        `Cancelled ${data.cancelled} queued item${data.cancelled !== 1 ? 's' : ''}`,
+        i18nT('artist.reorganize.cancelledCount', {
+          count: data.cancelled,
+          defaultValue_one: 'Cancelled {{count}} queued item',
+          defaultValue_other: 'Cancelled {{count}} queued items',
+        }),
         'info',
       );
     }
   } catch (error) {
-    window.showToast?.(`Clear failed: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('artist.reorganize.clearFailed', {
+        defaultValue: 'Clear failed: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
   void refreshReorganizeQueue();
 }
@@ -382,9 +536,11 @@ export function reorganizeStateForAlbum(albumId: unknown): 'running' | 'queued' 
 export function reorgDisplayLabel(item: ReorganizeQueueItem | null | undefined): string {
   if (!item) return '';
   if (panelArtistId && item.artist_id && String(item.artist_id) !== panelArtistId) {
-    return `${item.album_title || 'Unknown album'} (${item.artist_name || 'other artist'})`;
+    return `${item.album_title || i18nT('artist.reorganize.unknownAlbum', { defaultValue: 'Unknown album' })} (${item.artist_name || i18nT('artist.reorganize.otherArtist', { defaultValue: 'other artist' })})`;
   }
-  return item.album_title || 'Unknown album';
+  return (
+    item.album_title || i18nT('artist.reorganize.unknownAlbum', { defaultValue: 'Unknown album' })
+  );
 }
 
 export function isCrossArtist(item: ReorganizeQueueItem): boolean {
@@ -410,14 +566,20 @@ export function paintQueuedAlbumButtons(snapshot: ReorganizeSnapshot | null): vo
     if (runningIds.has(id)) {
       el.classList.add('reorg-state-running');
       el.classList.remove('reorg-state-queued');
-      el.title = 'Reorganize already running for this album';
+      el.title = i18nT('artist.reorganize.runningTitle', {
+        defaultValue: 'Reorganize already running for this album',
+      });
     } else if (queuedIds.has(id)) {
       el.classList.add('reorg-state-queued');
       el.classList.remove('reorg-state-running');
-      el.title = 'Album already queued for reorganize';
+      el.title = i18nT('artist.reorganize.queuedTitle', {
+        defaultValue: 'Album already queued for reorganize',
+      });
     } else {
       el.classList.remove('reorg-state-queued', 'reorg-state-running');
-      el.title = 'Reorganize album files using your configured download template';
+      el.title = i18nT('artist.reorganize.idleTitle', {
+        defaultValue: 'Reorganize album files using your configured download template',
+      });
     }
   });
 }

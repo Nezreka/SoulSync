@@ -32,6 +32,9 @@ class _Resp:
     def iter_content(self, _n):
         yield self.content
 
+    def close(self):
+        pass
+
 
 class _Engine:
     def __init__(self, answer):

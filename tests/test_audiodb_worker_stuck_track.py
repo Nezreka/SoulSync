@@ -158,7 +158,6 @@ class TestDirectLookupFailureMarksError:
 
         worker._process_item({
             'type': 'track', 'id': track, 'name': 'Y', 'artist': 'Test Artist',
-            'artist_audiodb_id': None,
         })
 
         state, _ids = _track_state(db, track)
@@ -173,22 +172,23 @@ class TestDirectLookupFailureMarksError:
         fake_client = SimpleNamespace(
             lookup_artist_by_id=MagicMock(),
             lookup_album_by_id=MagicMock(),
+            search_track=MagicMock(),
             lookup_track_by_id=MagicMock(return_value={
                 'idTrack': '111',
                 'strTrack': 'T',
+                'strArtist': 'Test Artist',
                 'idArtist': '999',
             }),
         )
         worker = _make_worker(db, fake_client)
         worker._update_track = MagicMock()
-        worker._verify_artist_id = MagicMock(return_value=True)
 
         worker._process_item({
             'type': 'track', 'id': track, 'name': 'T', 'artist': 'Test Artist',
-            'artist_audiodb_id': None,
         })
 
         worker._update_track.assert_called_once()
+        fake_client.search_track.assert_not_called()
         assert worker.stats['matched'] == 1
         assert worker.stats['errors'] == 0
 

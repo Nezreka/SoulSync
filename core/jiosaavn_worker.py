@@ -1,6 +1,5 @@
-import re
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 
@@ -9,17 +8,23 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.metadata.registry import get_jiosaavn_client, is_jiosaavn_enabled
-from core.worker_utils import artist_name_matches, interruptible_sleep
+from core.worker_utils import bare_name, interruptible_sleep
 from core.item_clock import ItemClock
+from core.library2.ours import Ours, said
 from core.library2.worker_support import (
-    MATCHED, accept_artist_match, honor_stored_match,
+    MATCHED,
+    honor_stored_match,
+    match_artist,
 )
 
 logger = get_logger("jiosaavn_worker")
 
 
 class JioSaavnWorker:
-    """Background worker for enriching library artists, albums, and tracks with JioSaavn metadata."""
+    """Background worker for enriching library artists, albums, and tracks with JioSaavn metadata.
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -191,12 +196,7 @@ class JioSaavnWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         # names that differ by a number are other releases: 'Group Therapy 702'
@@ -212,14 +212,12 @@ class JioSaavnWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug("Name similarity: '%s' vs '%s' = %.2f", query_name, result_name, similarity)
         return similarity >= self.name_similarity_threshold
 
-    def _artist_matches_result(self, artist_name: str, result_artists: list) -> bool:
-        if not result_artists:
-            return False
-        return any(artist_name_matches(artist_name, a) for a in result_artists)
+    def _tracklist(self, album_id: Any) -> list:
+        return (self.client.get_album(album_id) or {}).get('tracks') or []
 
     @with_job("jiosaavn", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -245,55 +243,10 @@ class JioSaavnWorker:
             except Exception as e2:
                 logger.error("Error updating item status: %s", e2)
 
-    def _get_existing_id(self, entity_type: str, entity_id: int) -> Optional[str]:
-        """The JioSaavn id already stored for this entity, if any."""
-        conn = None
-        try:
-            from core.library2.worker_support import stored_provider_id
-
-            conn = self.db._get_connection()
-            return stored_provider_id(conn, entity_type, entity_id, 'jiosaavn')
-        except Exception:
-            return None
-        finally:
-            if conn:
-                conn.close()
-
     def _process_artist(self, artist_id: int, artist_name: str):
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            # Has an id but status may still be NULL (e.g. an id-only manual match),
-            # and _get_next_item selects NULL rows every loop — stamp 'matched' so it
-            # stops re-selecting this artist and blocking the queue (#964).
-            self._mark_status('artist', artist_id, 'matched')
-            logger.debug("Preserving existing JioSaavn ID for artist '%s': %s", artist_name, existing_id)
-            return
-
-        results = self.client.search_artists(artist_name, limit=5)
-        gated = [a for a in (results or []) if artist_name_matches(artist_name, getattr(a, 'name', ''))]
-        chosen = gated[0] if gated else None
-
-        if chosen:
-            conn = self.db._get_connection()
-            try:
-                ok, reason = accept_artist_match(
-                    conn, 'jiosaavn', chosen.id, artist_id,
-                    artist_name, chosen.name,
-                )
-            finally:
-                conn.close()
-            if ok:
-                self._update_artist(artist_id, chosen)
-                self.stats['matched'] += 1
-                logger.info("Matched artist '%s' -> JioSaavn ID: %s", artist_name, chosen.id)
-            else:
-                self._mark_status('artist', artist_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug("Artist '%s' not matched: %s", artist_name, reason)
-        else:
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug("No match for artist '%s'", artist_name)
+        # its list of an artist's albums is a search by the name: no evidence
+        match_artist(self, 'jiosaavn', artist_id, artist_name, read=self.client.get_artist, whole=True,
+                     search=lambda name: self.client.search_artists(name, limit=5))
 
     def _refresh_album_via_stored_id(self, album_id, stored_id, full_album_dict):
         self._update_album(album_id, full_album_dict)
@@ -302,11 +255,12 @@ class JioSaavnWorker:
         self._update_track(track_id, full_track_dict)
 
     def _process_album(self, album_id: int, album_name: str, artist_name: str):
+        ours = Ours.album(self.db, album_id, 'jiosaavn', songs=self._tracklist)
         _stored = honor_stored_match(
             self.db, entity_type='album', entity_id=album_id, service='jiosaavn',
             fetch=self.client.get_album,
             on_match=self._refresh_album_via_stored_id,
-            log_prefix='JioSaavn',
+            log_prefix='JioSaavn', ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -316,23 +270,10 @@ class JioSaavnWorker:
             if _stored == MATCHED:
                 self.stats['matched'] += 1
             return
-        # honor_stored_match also returns False when the stored id failed to
-        # re-fetch (transient error / rate limit). Don't fall through to a
-        # name search — it could clobber a manual match. Only search when
-        # there's genuinely no stored id (the Bandcamp guard, applied here).
-        if self._get_existing_id('album', album_id):
-            logger.debug("Preserving JioSaavn match for album '%s' despite a refresh miss", album_name)
-            return
 
         query = f"{artist_name} {album_name}".strip()
         results = self.client.search_albums(query, limit=5)
-        chosen = None
-        for candidate in results or []:
-            if self._name_matches(album_name, candidate.name) and self._artist_matches_result(
-                artist_name, candidate.artists
-            ):
-                chosen = candidate
-                break
+        chosen = ours.pick(album_name, results, lambda title: self._name_matches(album_name, title))
 
         if chosen:
             full_album = self.client.get_album(chosen.id)
@@ -359,11 +300,12 @@ class JioSaavnWorker:
             logger.debug("No match for album '%s'", album_name)
 
     def _process_track(self, track_id: int, track_name: str, artist_name: str):
+        ours = Ours.song(self.db, track_id, 'jiosaavn', songs=self._tracklist)
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id, service='jiosaavn',
             fetch=self.client.get_track_details,
             on_match=self._refresh_track_via_stored_id,
-            log_prefix='JioSaavn',
+            log_prefix='JioSaavn', ours=ours,
         )
         if _stored:
             # L2-005: a stored ID the source could not confirm right now is
@@ -373,23 +315,10 @@ class JioSaavnWorker:
             if _stored == MATCHED:
                 self.stats['matched'] += 1
             return
-        # honor_stored_match also returns False when the stored id failed to
-        # re-fetch (transient error / rate limit). Don't fall through to a
-        # name search — it could clobber a manual match. Only search when
-        # there's genuinely no stored id (the Bandcamp guard, applied here).
-        if self._get_existing_id('track', track_id):
-            logger.debug("Preserving JioSaavn match for track '%s' despite a refresh miss", track_name)
-            return
 
         query = f"{artist_name} {track_name}".strip()
         results = self.client.search_tracks(query, limit=5)
-        chosen = None
-        for candidate in results or []:
-            if self._name_matches(track_name, candidate.name) and self._artist_matches_result(
-                artist_name, candidate.artists
-            ):
-                chosen = candidate
-                break
+        chosen = ours.pick(track_name, results, lambda title: self._name_matches(track_name, title))
 
         if chosen:
             full_track = self.client.get_track_details(chosen.id)
@@ -433,7 +362,7 @@ class JioSaavnWorker:
         )
 
     def _update_track(self, track_id: int, data: Dict[str, Any]) -> None:
-        self._write('track', track_id, str(data.get('id')))
+        self._write('track', track_id, str(data.get('id')), payload=said(data, data.get('id')))
 
     def _write(self, entity_type: str, entity_id: int, provider_id,
                payload: Optional[Dict[str, Any]] = None,

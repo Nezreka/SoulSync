@@ -120,6 +120,28 @@ def test_template_variables(template, expected):
     assert render_audiobook_path(template, BOOK) == expected
 
 
+@pytest.mark.parametrize("template,language,expected", [
+    ("$title ($year) ($LANG)", "swedish", ["Project Hail Mary (2021) (SV)"]),
+    ("$title ($year) ($lang)", "sv", ["Project Hail Mary (2021) (sv)"]),
+    ("$language/$title", "Svenska", ["Swedish", "Project Hail Mary"]),
+    ("$language $lang", "swedish", ["Swedish sv"]),
+    ("$title${LANG}_${language}", "swedish", ["Project Hail MarySV_Swedish"]),
+    ("$title [$LANG]", "brazilian_portuguese", ["Project Hail Mary [PT-BR]"]),
+    ("$language", "brazilian_portuguese", ["Brazilian Portuguese"]),
+    # a book that doesn't say: nothing left over
+    ("$language/$title ($year) ($LANG)", "", ["Project Hail Mary (2021)"]),
+    ("$title - $lang", None, ["Project Hail Mary"]),
+])
+def test_the_language_in_a_path(template, language, expected):
+    assert render_audiobook_path(template, dict(STANDALONE, language=language)) == expected
+
+
+def test_a_dollar_in_a_title_is_only_a_dollar():
+    # the title went in first, and what came after it was looked for in the title too
+    book = dict(BOOK, title="The $year of $LANG", language="english")
+    assert render_audiobook_path("$title ($year)", book) == ["The $year of $LANG (2006)"]
+
+
 def test_an_unknown_author_still_yields_a_letter_folder():
     book = dict(STANDALONE, author_names=[])
     assert render_audiobook_path("$authorletter/$title", book) == ["#", "Project Hail Mary"]
@@ -133,6 +155,23 @@ def test_a_template_that_renders_to_nothing_still_produces_a_folder():
 def test_illegal_characters_in_metadata_are_made_safe():
     book = dict(STANDALONE, title="Who? What: Where/When")
     assert "/" not in render_audiobook_path("$title", book)[0]
+
+
+def test_slash_in_a_title_does_not_make_folders():
+    book = {"title": "11/22/63", "author_names": ["Stephen King"]}
+    assert render_audiobook_path(DEFAULT_TEMPLATE, book) == ["Stephen King", "11_22_63"]
+
+
+def test_a_long_title_fits_the_filesystem_in_bytes():
+    title = "Преступление и наказание / Братья Карамазовы. " * 6
+    folder = render_audiobook_path("$title", {"title": title})[0]
+    chapter = chapter_filename(1, Path(folder + ".flac"), 120) + ".tmp.12345678"
+    assert len(folder.encode("utf-8")) > 150
+    assert len(chapter.encode("utf-8")) <= 255
+    # two long titles that start the same stay two books
+    assert render_audiobook_path("$title", {"title": title + "2"})[0] != folder
+    # a long english title keeps the name it always had
+    assert render_audiobook_path("$title", {"title": "A" * 300}) == ["A" * 180]
 
 
 def test_an_empty_template_falls_back_to_the_default():

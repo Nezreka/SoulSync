@@ -6,6 +6,7 @@ import type { ShellBridge } from '@/platform/shell/bridge';
 
 import { DialogFrame } from '@/components/dialog';
 import { EmptyState } from '@/components/primitives';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { useReactPageShell, useShellStatus } from '@/platform/shell/route-controllers';
 
 import type {
@@ -63,7 +64,7 @@ import {
   periodSentence,
   statDelta,
   statsRangePhrase,
-  WEEKDAY_LABELS,
+  weekdayLabels,
   visibleStatsEnrichmentServices,
 } from '../-stats.helpers';
 import { STATS_TAB_VALUES } from '../-stats.types';
@@ -88,6 +89,7 @@ const PLAY_ICON = (
 
 export function StatsPage() {
   const bridge = useReactPageShell('stats');
+  const { t } = useTranslation();
 
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
@@ -122,7 +124,11 @@ export function StatsPage() {
   const listeningDetailsQuery = useQuery({
     queryKey: [...STATS_DETAIL_QUERY_KEY, range, listeningDetailFilter],
     queryFn: () => {
-      if (!listeningDetailFilter) throw new Error('No listening detail selected');
+      if (!listeningDetailFilter) {
+        throw new Error(
+          t('stats.page.detail.noSelection', { defaultValue: 'No listening detail selected' }),
+        );
+      }
       return fetchStatsListeningEvents(range, listeningDetailFilter);
     },
     enabled: !!listeningDetailFilter,
@@ -144,39 +150,67 @@ export function StatsPage() {
       setSyncing(true);
     },
     onSuccess: () => {
-      window.showToast?.('Syncing listening data...', 'info');
+      window.showToast?.(
+        t('stats.page.toast.syncing', { defaultValue: 'Syncing listening data...' }),
+        'info',
+      );
       syncTimeoutRef.current = window.setTimeout(() => {
         void invalidateStatsQueries(queryClient);
         setSyncing(false);
-        window.showToast?.('Listening stats updated', 'success');
+        window.showToast?.(
+          t('stats.page.toast.synced', { defaultValue: 'Listening stats updated' }),
+          'success',
+        );
       }, 5000);
     },
     onError: (error) => {
       setSyncing(false);
-      window.showToast?.(error instanceof Error ? error.message : 'Sync failed', 'error');
+      window.showToast?.(
+        error instanceof Error
+          ? error.message
+          : t('stats.page.sync.failed', { defaultValue: 'Sync failed' }),
+        'error',
+      );
     },
   });
 
   const lastfmMutation = useMutation({
     mutationFn: () => runLastfmListeningImport(),
     onSuccess: () => {
-      window.showToast?.('Last.fm listening import started', 'info');
+      window.showToast?.(
+        t('stats.page.toast.lastfmStarted', { defaultValue: 'Last.fm listening import started' }),
+        'info',
+      );
       void lastfmImportQuery.refetch();
     },
     onError: (error) => {
-      window.showToast?.(error instanceof Error ? error.message : 'Last.fm import failed', 'error');
+      window.showToast?.(
+        error instanceof Error
+          ? error.message
+          : t('stats.page.toast.lastfmFailed', { defaultValue: 'Last.fm import failed' }),
+        'error',
+      );
     },
   });
 
   const listenbrainzMutation = useMutation({
     mutationFn: () => runListenbrainzListeningImport(),
     onSuccess: () => {
-      window.showToast?.('ListenBrainz listening import started', 'info');
+      window.showToast?.(
+        t('stats.page.toast.listenbrainzStarted', {
+          defaultValue: 'ListenBrainz listening import started',
+        }),
+        'info',
+      );
       void listenbrainzImportQuery.refetch();
     },
     onError: (error) => {
       window.showToast?.(
-        error instanceof Error ? error.message : 'ListenBrainz import failed',
+        error instanceof Error
+          ? error.message
+          : t('stats.page.toast.listenbrainzFailed', {
+              defaultValue: 'ListenBrainz import failed',
+            }),
         'error',
       );
     },
@@ -254,13 +288,19 @@ export function StatsPage() {
       <div id="stats-container" className={`pgf-page ${styles.page}`} data-testid="stats-page">
         <header className={styles.head}>
           <div className={styles.headMain}>
-            <h1 className="pgf-title">Stats</h1>
+            <h1 className="pgf-title">{t('stats.page.title', { defaultValue: 'Stats' })}</h1>
             <p className={styles.headSub}>
               {tab === 'library'
-                ? 'What is in your library today'
+                ? t('stats.page.sub.library', { defaultValue: 'What is in your library today' })
                 : hasData
-                  ? `${(overview.total_plays ?? 0).toLocaleString('en-US')} plays ${statsRangePhrase(range)}`
-                  : 'Your listening, once there is some'}
+                  ? t('stats.page.sub.listening', {
+                      formatted: (overview.total_plays ?? 0).toLocaleString(dateLocale()),
+                      range: statsRangePhrase(range),
+                      defaultValue: '{{formatted}} plays {{range}}',
+                    })
+                  : t('stats.page.sub.empty', {
+                      defaultValue: 'Your listening, once there is some',
+                    })}
             </p>
           </div>
           <div className={styles.headActs}>
@@ -273,7 +313,7 @@ export function StatsPage() {
                 onClick={openStory}
                 data-testid="stats-year-button"
               >
-                Your Year
+                {t('stats.page.year', { defaultValue: 'Your Year' })}
               </button>
             ) : null}
             {/* Library stats are not range-scoped: disk usage is what it is
@@ -282,7 +322,7 @@ export function StatsPage() {
               id="stats-time-range"
               className={styles.seg}
               role="group"
-              aria-label="Listening stats range"
+              aria-label={t('stats.page.rangeAria', { defaultValue: 'Listening stats range' })}
               hidden={tab !== 'listening'}
             >
               {(['7d', '30d', '12m', 'all'] as const).map((option) => (
@@ -301,7 +341,11 @@ export function StatsPage() {
         </header>
 
         <div className={styles.subBar}>
-          <div className={styles.seg} role="tablist" aria-label="Stats section">
+          <div
+            className={styles.seg}
+            role="tablist"
+            aria-label={t('stats.page.tabsAria', { defaultValue: 'Stats section' })}
+          >
             {STATS_TAB_VALUES.map((option) => (
               <button
                 key={option}
@@ -311,7 +355,9 @@ export function StatsPage() {
                 className={styles.segButton}
                 onClick={() => onTabChange(option)}
               >
-                {option === 'listening' ? 'Listening' : 'Library'}
+                {option === 'listening'
+                  ? t('stats.page.tab.listening', { defaultValue: 'Listening' })
+                  : t('stats.page.tab.library', { defaultValue: 'Library' })}
               </button>
             ))}
           </div>
@@ -321,24 +367,38 @@ export function StatsPage() {
               <span
                 className={styles.syncItem}
                 role="note"
-                title="SoulSync standalone does not use an external media server, so manual listening stats sync is unavailable."
+                title={t('stats.page.standalone.title', {
+                  defaultValue:
+                    'SoulSync standalone does not use an external media server, so manual listening stats sync is unavailable.',
+                })}
               >
-                Standalone mode: manual sync unavailable
+                {t('stats.page.standalone.mode', {
+                  defaultValue: 'Standalone mode: manual sync unavailable',
+                })}
               </span>
             ) : (
               <span className={styles.syncItem}>
                 <span className={styles.syncDot} aria-hidden="true" />
-                <span>{lastSynced ? `Last synced: ${lastSynced}` : 'Not synced yet'}</span>
+                <span>
+                  {lastSynced
+                    ? t('stats.page.sync.lastSynced', {
+                        when: lastSynced,
+                        defaultValue: 'Last synced: {{when}}',
+                      })
+                    : t('stats.page.sync.notSynced', { defaultValue: 'Not synced yet' })}
+                </span>
                 <button
                   id="stats-sync-btn"
                   type="button"
                   className={styles.linkButton}
                   onClick={() => syncMutation.mutate()}
                   disabled={syncing}
-                  aria-label="Sync listening stats"
-                  title="Sync now"
+                  aria-label={t('stats.page.sync.aria', { defaultValue: 'Sync listening stats' })}
+                  title={t('stats.page.sync.now', { defaultValue: 'Sync now' })}
                 >
-                  {syncing ? 'Syncing…' : 'Sync now'}
+                  {syncing
+                    ? t('stats.page.sync.syncing', { defaultValue: 'Syncing…' })
+                    : t('stats.page.sync.now', { defaultValue: 'Sync now' })}
                 </button>
               </span>
             )}
@@ -362,9 +422,11 @@ export function StatsPage() {
                 type="button"
                 className={styles.linkButton}
                 onClick={() => setSpotifyImportOpen(true)}
-                title="Import your streaming history from Spotify's privacy export"
+                title={t('stats.page.import.spotifyTitle', {
+                  defaultValue: "Import your streaming history from Spotify's privacy export",
+                })}
               >
-                Import Spotify history
+                {t('stats.page.import.spotify', { defaultValue: 'Import Spotify history' })}
               </button>
             </span>
             <span className={styles.syncItem}>
@@ -373,9 +435,11 @@ export function StatsPage() {
                 type="button"
                 className={styles.linkButton}
                 onClick={() => setYoutubeImportOpen(true)}
-                title="Import your YouTube Music history from a Google Takeout"
+                title={t('stats.page.import.youtubeTitle', {
+                  defaultValue: 'Import your YouTube Music history from a Google Takeout',
+                })}
               >
-                Import YouTube Music history
+                {t('stats.page.import.youtube', { defaultValue: 'Import YouTube Music history' })}
               </button>
             </span>
           </div>
@@ -402,17 +466,24 @@ export function StatsPage() {
               databaseBytes={dbStorageQuery.data?.total_file_size}
             />
             <div className={styles.two}>
-              <StatsSectionCard title="Library disk usage">
+              <StatsSectionCard
+                title={t('stats.page.card.diskUsage', { defaultValue: 'Library disk usage' })}
+              >
                 <StatsDiskUsage payload={diskUsageQuery.data} error={diskUsageQuery.error} />
               </StatsSectionCard>
-              <StatsSectionCard title="Database storage">
+              <StatsSectionCard
+                title={t('stats.page.card.dbStorage', { defaultValue: 'Database storage' })}
+              >
                 <StatsDbStorage payload={dbStorageQuery.data} error={dbStorageQuery.error} />
               </StatsSectionCard>
             </div>
           </div>
         ) : hasData ? (
           <div className={styles.view}>
-            <section className={`${styles.card} ${styles.hero}`} aria-label="This period">
+            <section
+              className={`${styles.card} ${styles.hero}`}
+              aria-label={t('stats.page.hero.aria', { defaultValue: 'This period' })}
+            >
               <HeroArtist artist={topArtist} />
               <div className={styles.heroBody}>
                 {sentence.length ? (
@@ -432,8 +503,10 @@ export function StatsPage() {
 
             <div className={styles.two}>
               <StatsSectionCard
-                title="Listening activity"
-                note="Plays over time. Click a bar to see what you played."
+                title={t('stats.page.card.activity', { defaultValue: 'Listening activity' })}
+                note={t('stats.page.card.activityNote', {
+                  defaultValue: 'Plays over time. Click a bar to see what you played.',
+                })}
               >
                 <StatsActivityChart
                   timeline={cachedStats?.timeline ?? []}
@@ -441,7 +514,10 @@ export function StatsPage() {
                   onDateSelect={(date) => setListeningDetailFilter({ type: 'date', date })}
                 />
               </StatsSectionCard>
-              <StatsSectionCard title="When you listen" note="Hour by weekday">
+              <StatsSectionCard
+                title={t('stats.page.card.clock', { defaultValue: 'When you listen' })}
+                note={t('stats.page.card.clockNote', { defaultValue: 'Hour by weekday' })}
+              >
                 <StatsListeningClock
                   clock={cachedStats?.clock}
                   rhythm={cachedStats?.rhythm}
@@ -458,8 +534,12 @@ export function StatsPage() {
             <div className={styles.two}>
               <StatsTopTracks tracks={cachedStats?.top_tracks ?? []} onPlay={play} />
               <StatsSectionCard
-                title="What you own and what you play"
-                note="By genre, as a share of each"
+                title={t('stats.page.card.ownVsPlay', {
+                  defaultValue: 'What you own and what you play',
+                })}
+                note={t('stats.page.card.ownVsPlayNote', {
+                  defaultValue: 'By genre, as a share of each',
+                })}
               >
                 <StatsOwnVsPlayCard
                   rows={cachedStats?.own_vs_play ?? []}
@@ -469,12 +549,16 @@ export function StatsPage() {
             </div>
 
             <div className={styles.two}>
-              <StatsSectionCard title="Recently played">
+              <StatsSectionCard
+                title={t('stats.page.card.recent', { defaultValue: 'Recently played' })}
+              >
                 <StatsRecentPlays tracks={cachedStats?.recent ?? []} onPlay={play} />
               </StatsSectionCard>
               <StatsSectionCard
-                title="Never played"
-                note="The biggest albums you own and have not started"
+                title={t('stats.page.card.neverPlayed', { defaultValue: 'Never played' })}
+                note={t('stats.page.card.neverPlayedNote', {
+                  defaultValue: 'The biggest albums you own and have not started',
+                })}
               >
                 <StatsNeverPlayed albums={cachedStats?.neglected ?? []} />
               </StatsSectionCard>
@@ -503,9 +587,15 @@ export function StatsPage() {
  * there is no period before everything, so its figures carry no comparison.
  */
 const PREVIOUS_PERIOD_LABEL: Partial<Record<StatsRange, string>> = {
-  '7d': 'vs previous 7 days',
-  '30d': 'vs previous 30 days',
-  '12m': 'vs previous 12 months',
+  get '7d'() {
+    return i18nT('stats.page.previous7d', { defaultValue: 'vs previous 7 days' });
+  },
+  get '30d'() {
+    return i18nT('stats.page.previous30d', { defaultValue: 'vs previous 30 days' });
+  },
+  get '12m'() {
+    return i18nT('stats.page.previous12m', { defaultValue: 'vs previous 12 months' });
+  },
 };
 
 /**
@@ -564,36 +654,74 @@ function HistoryImportControl({
   status: LastfmListeningImportStatus | ListenbrainzListeningImportStatus | undefined;
   configured: boolean;
 }) {
+  const { t } = useTranslation();
   const active = running || !!status?.running;
   const progress = clampProgress(status?.progress);
   const needsResume = status?.status === 'partial' || status?.status === 'cancelled';
   const failed = status?.status === 'error';
   const label = !status
-    ? 'Checking settings…'
+    ? t('stats.page.history.checking', { defaultValue: 'Checking settings…' })
     : !configured
-      ? 'Configure in Settings'
+      ? t('stats.page.history.configure', { defaultValue: 'Configure in Settings' })
       : active
-        ? `Syncing${progress == null ? '…' : ` · ${progress}%`}`
+        ? progress == null
+          ? t('stats.page.sync.syncing', { defaultValue: 'Syncing…' })
+          : t('stats.page.history.syncingProgress', {
+              progress,
+              defaultValue: 'Syncing · {{progress}}%',
+            })
         : failed
-          ? 'Sync failed'
+          ? t('stats.page.sync.failed', { defaultValue: 'Sync failed' })
           : needsResume
-            ? 'Sync paused'
+            ? t('stats.page.history.paused', { defaultValue: 'Sync paused' })
             : status.last_success_at
-              ? 'Up to date'
-              : 'Ready to sync';
+              ? t('stats.page.history.upToDate', { defaultValue: 'Up to date' })
+              : t('stats.page.history.ready', { defaultValue: 'Ready to sync' });
+  const phase =
+    status?.phase || t('stats.page.history.starting', { defaultValue: 'Starting sync' });
   const detail = active
-    ? `${status?.phase || 'Starting sync'} · ${formatCompactNumber(status?.inserted || 0)} added`
+    ? t('stats.page.history.detail', {
+        phase,
+        added: formatCompactNumber(status?.inserted || 0),
+        defaultValue: '{{phase}} · {{added}} added',
+      })
     : failed
-      ? status?.error || 'Check your account in Settings and retry.'
+      ? status?.error ||
+        t('stats.page.history.checkAccount', {
+          defaultValue: 'Check your account in Settings and retry.',
+        })
       : status?.last_success_at
-        ? `Last synced ${status.last_success_at}${status.next_run_in_seconds ? ` · next check in ${formatShortDuration(status.next_run_in_seconds)}` : ''}`
-        : 'Uses your account from Settings. Sync once to enable hourly updates.';
+        ? status.next_run_in_seconds
+          ? t('stats.page.history.lastSyncedNext', {
+              when: status.last_success_at,
+              next: formatShortDuration(status.next_run_in_seconds),
+              defaultValue: 'Last synced {{when}} · next check in {{next}}',
+            })
+          : t('stats.page.history.lastSynced', {
+              when: status.last_success_at,
+              defaultValue: 'Last synced {{when}}',
+            })
+        : t('stats.page.history.settingsHint', {
+            defaultValue: 'Uses your account from Settings. Sync once to enable hourly updates.',
+          });
 
   return (
-    <span className={styles.syncItem} role="group" aria-label={`${service} history sync`}>
+    <span
+      className={styles.syncItem}
+      role="group"
+      aria-label={t('stats.page.history.groupAria', {
+        service,
+        defaultValue: '{{service}} history sync',
+      })}
+    >
       <b>{service}</b>
-      <span title="Manage this account in Settings">
-        {status?.username || 'Account from Settings'}
+      <span
+        title={t('stats.page.history.manageAccount', {
+          defaultValue: 'Manage this account in Settings',
+        })}
+      >
+        {status?.username ||
+          t('stats.page.history.accountFallback', { defaultValue: 'Account from Settings' })}
       </span>
       <span className={failed ? styles.syncBad : styles.syncQuiet} role="status" title={detail}>
         {label}
@@ -603,16 +731,52 @@ function HistoryImportControl({
         className={styles.linkButton}
         onClick={onRun}
         disabled={active || !configured || !status?.success}
-        aria-label={`${active ? 'Syncing' : needsResume ? 'Resume' : failed ? 'Retry' : 'Sync'} ${service} history`}
+        aria-label={
+          active
+            ? t('stats.page.history.aria.syncing', {
+                service,
+                defaultValue: 'Syncing {{service}} history',
+              })
+            : needsResume
+              ? t('stats.page.history.aria.resume', {
+                  service,
+                  defaultValue: 'Resume {{service}} history',
+                })
+              : failed
+                ? t('stats.page.history.aria.retry', {
+                    service,
+                    defaultValue: 'Retry {{service}} history',
+                  })
+                : t('stats.page.history.aria.sync', {
+                    service,
+                    defaultValue: 'Sync {{service}} history',
+                  })
+        }
         aria-busy={active}
-        title={configured ? detail : `Configure ${service} in Settings`}
+        title={
+          configured
+            ? detail
+            : t('stats.page.history.configureService', {
+                service,
+                defaultValue: 'Configure {{service}} in Settings',
+              })
+        }
       >
-        {active ? 'Syncing…' : needsResume ? 'Resume sync' : failed ? 'Retry sync' : 'Sync now'}
+        {active
+          ? t('stats.page.sync.syncing', { defaultValue: 'Syncing…' })
+          : needsResume
+            ? t('stats.page.history.resume', { defaultValue: 'Resume sync' })
+            : failed
+              ? t('stats.page.history.retry', { defaultValue: 'Retry sync' })
+              : t('stats.page.sync.now', { defaultValue: 'Sync now' })}
       </button>
       {active || needsResume ? (
         <progress
           className={styles.syncProgress}
-          aria-label={`${service} sync progress`}
+          aria-label={t('stats.page.history.progressAria', {
+            service,
+            defaultValue: '{{service}} sync progress',
+          })}
           max={100}
           value={progress ?? undefined}
         />
@@ -630,10 +794,18 @@ function clampProgress(value: unknown): number | null {
 
 function formatShortDuration(seconds: number): string {
   const minutes = Math.max(1, Math.round(seconds / 60));
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) {
+    return i18nT('stats.page.duration.minutes', { n: minutes, defaultValue: '{{n}}m' });
+  }
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return rest ? `${hours}h ${rest}m` : `${hours}h`;
+  return rest
+    ? i18nT('stats.page.duration.hoursMinutes', {
+        hours,
+        minutes: rest,
+        defaultValue: '{{hours}}h {{minutes}}m',
+      })
+    : i18nT('stats.page.duration.hours', { n: hours, defaultValue: '{{n}}h' });
 }
 
 /** A cover or portrait, or the name's first letter where there is none. */
@@ -659,19 +831,29 @@ function Art({ src, name }: { src?: string | null; name: string }) {
 
 /** The period's most played artist, as the picture the page opens on. */
 function HeroArtist({ artist }: { artist: StatsArtistRow | undefined }) {
+  const { t } = useTranslation();
   if (!artist) return null;
   const body = (
     <>
       <Art src={artist.image_url} name={artist.name} />
       <span className={styles.heroShade} aria-hidden="true" />
       <span className={styles.heroCaption}>
-        <small>Most played artist</small>
+        <small>{t('stats.page.artist.mostPlayed', { defaultValue: 'Most played artist' })}</small>
         <b>{artist.name}</b>
         <span>
-          {formatCompactNumber(artist.play_count)} plays
-          {artist.global_listeners
-            ? ` · ${formatCompactNumber(artist.global_listeners)} listeners worldwide`
-            : ''}
+          {t('stats.page.plays', {
+            formatted: formatCompactNumber(artist.play_count),
+            defaultValue: '{{formatted}} plays',
+          })}
+          {artist.global_listeners ? (
+            <>
+              {' · '}
+              {t('stats.page.artist.globalListenersWorldwide', {
+                formatted: formatCompactNumber(artist.global_listeners),
+                defaultValue: '{{formatted}} listeners worldwide',
+              })}
+            </>
+          ) : null}
         </span>
       </span>
     </>
@@ -680,7 +862,10 @@ function HeroArtist({ artist }: { artist: StatsArtistRow | undefined }) {
     <ArtistDetailLink
       artistId={artist.id}
       className={styles.heroArt}
-      aria-label={`Open artist detail for ${artist.name}`}
+      aria-label={t('stats.page.artist.openAria', {
+        name: artist.name,
+        defaultValue: 'Open artist detail for {{name}}',
+      })}
       data-hero-artist=""
     >
       {body}
@@ -699,20 +884,33 @@ function OverviewFigures({
   periodLabel: string | null;
   previous: Partial<StatsOverview> | null;
 }) {
+  const { t } = useTranslation();
   const figures = [
-    { key: 'total_plays', label: 'plays', value: formatCompactNumber(overview.total_plays) },
+    {
+      key: 'total_plays',
+      label: t('stats.page.figure.plays', { defaultValue: 'plays' }),
+      value: formatCompactNumber(overview.total_plays),
+    },
     {
       key: 'total_time_ms',
-      label: 'listening time',
+      label: t('stats.page.figure.listeningTime', { defaultValue: 'listening time' }),
       value: formatListeningTime(overview.total_time_ms),
     },
     {
       key: 'unique_artists',
-      label: 'artists',
+      label: t('stats.page.figure.artists', { defaultValue: 'artists' }),
       value: formatCompactNumber(overview.unique_artists),
     },
-    { key: 'unique_albums', label: 'albums', value: formatCompactNumber(overview.unique_albums) },
-    { key: 'unique_tracks', label: 'tracks', value: formatCompactNumber(overview.unique_tracks) },
+    {
+      key: 'unique_albums',
+      label: t('stats.page.figure.albums', { defaultValue: 'albums' }),
+      value: formatCompactNumber(overview.unique_albums),
+    },
+    {
+      key: 'unique_tracks',
+      label: t('stats.page.figure.tracks', { defaultValue: 'tracks' }),
+      value: formatCompactNumber(overview.unique_tracks),
+    },
   ] as const;
 
   return (
@@ -750,16 +948,36 @@ function StatsCardDelta({
   periodLabel: string | null;
   previous: number | undefined;
 }) {
+  const { t } = useTranslation();
   if (!periodLabel) return null;
   if (isNewSincePrevious(current, previous)) {
-    return <em className={styles.deltaUp}>new {periodLabel}</em>;
+    return (
+      <em className={styles.deltaUp}>
+        {t('stats.page.delta.new', { period: periodLabel, defaultValue: 'new {{period}}' })}
+      </em>
+    );
   }
   const delta = statDelta(current, previous);
   if (!delta) return null;
-  if (delta.direction === 'flat') return <em>no change {periodLabel}</em>;
+  if (delta.direction === 'flat') {
+    return (
+      <em>
+        {t('stats.page.delta.flat', { period: periodLabel, defaultValue: 'no change {{period}}' })}
+      </em>
+    );
+  }
+  const direction =
+    delta.direction === 'up'
+      ? t('stats.page.delta.up', { defaultValue: 'up' })
+      : t('stats.page.delta.down', { defaultValue: 'down' });
   return (
     <em className={delta.direction === 'up' ? styles.deltaUp : undefined}>
-      {delta.direction} {delta.pct}% {periodLabel}
+      {t('stats.page.delta.change', {
+        direction,
+        pct: delta.pct,
+        period: periodLabel,
+        defaultValue: '{{direction}} {{pct}}% {{period}}',
+      })}
     </em>
   );
 }
@@ -781,12 +999,17 @@ function StatsListeningClock({
   onCellSelect: (weekday: number, hour: number) => void;
   rhythm: StatsRhythm | undefined;
 }) {
+  const { t } = useTranslation();
   const grid = clock?.grid;
   const peak = clock?.peak;
   const peakPlays = peak?.plays ?? 0;
 
   if (!grid || !clock?.total) {
-    return <div className={styles.none}>No plays in this range yet.</div>;
+    return (
+      <div className={styles.none}>
+        {t('stats.page.clock.empty', { defaultValue: 'No plays in this range yet.' })}
+      </div>
+    );
   }
 
   const peakSlot = formatPeakSlot(peak?.weekday, peak?.hour);
@@ -796,7 +1019,7 @@ function StatsListeningClock({
       <div className={styles.clock}>
         {grid.map((row, weekday) => (
           <div key={weekday} className={styles.clockRow}>
-            <span className={styles.clockDay}>{WEEKDAY_LABELS[weekday]}</span>
+            <span className={styles.clockDay}>{weekdayLabels()[weekday]}</span>
             {row.map((plays, hour) => (
               <button
                 key={hour}
@@ -804,10 +1027,19 @@ function StatsListeningClock({
                 className={`${styles.clockCell} ${plays > 0 ? styles.clockCellActive : ''}`}
                 data-stats-mark=""
                 style={plays > 0 ? { opacity: heatIntensity(plays, peakPlays) } : undefined}
-                title={`${WEEKDAY_LABELS[weekday]} ${formatHourLabel(hour)} - ${plays} ${
-                  plays === 1 ? 'play' : 'plays'
-                }`}
-                aria-label={`${WEEKDAY_LABELS[weekday]} ${formatHourLabel(hour)}: ${plays} plays`}
+                title={t('stats.page.clock.cellTitle', {
+                  weekday: weekdayLabels()[weekday],
+                  hour: formatHourLabel(hour),
+                  count: plays,
+                  defaultValue_one: '{{weekday}} {{hour}} - {{count}} play',
+                  defaultValue_other: '{{weekday}} {{hour}} - {{count}} plays',
+                })}
+                aria-label={t('stats.page.clock.cellAria', {
+                  weekday: weekdayLabels()[weekday],
+                  hour: formatHourLabel(hour),
+                  n: plays,
+                  defaultValue: '{{weekday}} {{hour}}: {{n}} plays',
+                })}
                 disabled={plays <= 0}
                 onClick={() => onCellSelect(weekday, hour)}
               />
@@ -828,22 +1060,28 @@ function StatsListeningClock({
         {peakSlot ? (
           <div className={styles.rhythmItem}>
             <b>{peakSlot}</b>
-            <span>peak slot</span>
+            <span>{t('stats.page.clock.peakSlot', { defaultValue: 'peak slot' })}</span>
           </div>
         ) : null}
         {rhythm ? (
           <>
             <div className={styles.rhythmItem}>
               <b>{rhythm.current_streak}</b>
-              <span>day{rhythm.current_streak === 1 ? '' : 's'} in a row</span>
+              <span>
+                {t('stats.page.clock.dayStreak', {
+                  count: rhythm.current_streak,
+                  defaultValue_one: 'day in a row',
+                  defaultValue_other: 'days in a row',
+                })}
+              </span>
             </div>
             <div className={styles.rhythmItem}>
               <b>{rhythm.longest_streak}</b>
-              <span>longest streak</span>
+              <span>{t('stats.page.clock.longestStreak', { defaultValue: 'longest streak' })}</span>
             </div>
             <div className={styles.rhythmItem}>
               <b>{rhythm.busiest_day.plays}</b>
-              <span>busiest day</span>
+              <span>{t('stats.page.clock.busiestDay', { defaultValue: 'busiest day' })}</span>
             </div>
           </>
         ) : null}
@@ -869,6 +1107,7 @@ function StatsOwnVsPlayCard({
   genres: Array<{ genre: string; play_count: number; percentage: number }>;
   rows: StatsOwnVsPlay[];
 }) {
+  const { t } = useTranslation();
   const top = genres.slice(0, 6);
   const widest = Math.max(1, ...rows.map((row) => Math.max(row.owned_pct, row.played_pct)));
   const share = (pct: number) => `${Math.min(100, (pct / widest) * 100)}%`;
@@ -876,7 +1115,11 @@ function StatsOwnVsPlayCard({
   return (
     <div>
       {rows.length === 0 ? (
-        <div className={styles.none}>Not enough tagged artists to compare yet.</div>
+        <div className={styles.none}>
+          {t('stats.page.ownVsPlay.empty', {
+            defaultValue: 'Not enough tagged artists to compare yet.',
+          })}
+        </div>
       ) : (
         <>
           {rows.map((row, index) => (
@@ -892,20 +1135,32 @@ function StatsOwnVsPlayCard({
                 <i
                   className={styles.genrePlayed}
                   style={{ width: share(row.played_pct) }}
-                  title={`${row.played_pct}% of your plays (${row.plays})`}
+                  title={t('stats.page.ownVsPlay.playedTitle', {
+                    pct: row.played_pct,
+                    n: row.plays,
+                    defaultValue: '{{pct}}% of your plays ({{n}})',
+                  })}
                 />
                 <i
                   className={styles.genreOwned}
                   style={{ width: share(row.owned_pct) }}
-                  title={`${row.owned_pct}% of your library (${row.owned_tracks} tracks)`}
+                  title={t('stats.page.ownVsPlay.ownedTitle', {
+                    pct: row.owned_pct,
+                    tracks: row.owned_tracks,
+                    defaultValue: '{{pct}}% of your library ({{tracks}} tracks)',
+                  })}
                 />
               </span>
               <span
                 className={`${styles.genreGap} ${row.gap > 0 ? styles.genreGapUp : ''}`}
                 title={
                   row.gap >= 0
-                    ? 'You play this more than you own it'
-                    : 'You own this more than you play it'
+                    ? t('stats.page.ownVsPlay.gapMorePlayed', {
+                        defaultValue: 'You play this more than you own it',
+                      })
+                    : t('stats.page.ownVsPlay.gapMoreOwned', {
+                        defaultValue: 'You own this more than you play it',
+                      })
                 }
               >
                 {row.gap > 0 ? '+' : ''}
@@ -916,19 +1171,23 @@ function StatsOwnVsPlayCard({
           <div className={styles.legend}>
             <span>
               <i className={styles.genrePlayed} />
-              Share of your plays
+              {t('stats.page.ownVsPlay.legendPlayed', { defaultValue: 'Share of your plays' })}
             </span>
             <span>
               <i className={styles.genreOwned} />
-              Share of your library
+              {t('stats.page.ownVsPlay.legendOwned', { defaultValue: 'Share of your library' })}
             </span>
-            <span>The number is the gap, in points</span>
+            <span>
+              {t('stats.page.ownVsPlay.legendGap', {
+                defaultValue: 'The number is the gap, in points',
+              })}
+            </span>
           </div>
         </>
       )}
       {top.length ? (
         <p id="stats-genre-chart" className={styles.genreTop}>
-          Most played:{' '}
+          {t('stats.page.ownVsPlay.mostPlayed', { defaultValue: 'Most played:' })}{' '}
           {top.map((genre, index) => (
             <span key={genre.genre}>
               {index ? ' · ' : ''}
@@ -943,7 +1202,14 @@ function StatsOwnVsPlayCard({
 
 function StatsNeverPlayed({ albums }: { albums: StatsNeglectedAlbum[] }) {
   const [all, setAll] = useState(false);
-  if (!albums.length) return <div className={styles.none}>Nothing you own is unplayed.</div>;
+  const { t } = useTranslation();
+  if (!albums.length) {
+    return (
+      <div className={styles.none}>
+        {t('stats.page.neverPlayed.empty', { defaultValue: 'Nothing you own is unplayed.' })}
+      </div>
+    );
+  }
   const shown = all ? albums : albums.slice(0, NEVER_SHOWN);
   return (
     <div>
@@ -954,7 +1220,12 @@ function StatsNeverPlayed({ albums }: { albums: StatsNeglectedAlbum[] }) {
               <span className={styles.rowName}>{album.name}</span>
               <span className={styles.rowMeta}>{album.artist}</span>
             </div>
-            <span className={styles.rowCount}>{album.tracks} tracks</span>
+            <span className={styles.rowCount}>
+              {t('stats.page.neverPlayed.trackCount', {
+                n: album.tracks,
+                defaultValue: '{{n}} tracks',
+              })}
+            </span>
           </div>
         ))}
       </div>
@@ -974,10 +1245,13 @@ function ShowAll({
   shown: number;
   total: number;
 }) {
+  const { t } = useTranslation();
   if (total <= shown) return null;
   return (
     <button type="button" className={styles.linkButton} onClick={() => onToggle(!all)}>
-      {all ? 'Show fewer' : `Show all ${total}`}
+      {all
+        ? t('stats.page.showFewer', { defaultValue: 'Show fewer' })
+        : t('stats.page.showAll', { total, defaultValue: 'Show all {{total}}' })}
     </button>
   );
 }
@@ -1011,12 +1285,12 @@ export function statsDateLabel(value: string): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (day) {
     const d = new Date(+day[1], +day[2] - 1, +day[3]);
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return d.toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
   }
   const month = /^(\d{4})-(\d{2})$/.exec(value);
   if (month) {
     const d = new Date(+month[1], +month[2] - 1, 1);
-    return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+    return d.toLocaleDateString(dateLocale(), { month: 'short', year: 'numeric' });
   }
   return value;
 }
@@ -1037,8 +1311,15 @@ function StatsActivityChart({
   onDateSelect: (date: string) => void;
   timeline: Array<{ date: string; plays: number }>;
 }) {
+  const { t } = useTranslation();
   const [hover, setHover] = useState<{ date: string; plays: number } | null>(null);
-  if (!timeline.length) return <div className={styles.none}>Nothing to chart yet.</div>;
+  if (!timeline.length) {
+    return (
+      <div className={styles.none}>
+        {t('stats.page.activity.empty', { defaultValue: 'Nothing to chart yet.' })}
+      </div>
+    );
+  }
   const peak = Math.max(1, ...timeline.map((point) => point.plays));
   const shownPoint = hover ?? (busiest?.date ? { date: busiest.date, plays: busiest.plays } : null);
   const middle = timeline[Math.floor(timeline.length / 2)];
@@ -1058,7 +1339,11 @@ function StatsActivityChart({
                 '--stats-i': index,
               } as React.CSSProperties
             }
-            aria-label={`${statsDateLabel(point.date)}: ${point.plays} plays`}
+            aria-label={t('stats.page.activity.barAria', {
+              date: statsDateLabel(point.date),
+              n: point.plays,
+              defaultValue: '{{date}}: {{n}} plays',
+            })}
             disabled={point.plays <= 0}
             onMouseEnter={() => setHover(point)}
             onMouseLeave={() => setHover(null)}
@@ -1076,9 +1361,12 @@ function StatsActivityChart({
       <p className={styles.readout}>
         {shownPoint ? (
           <>
-            {hover ? '' : 'Busiest: '}
-            <b>{statsDateLabel(shownPoint.date)}</b>, {shownPoint.plays.toLocaleString('en-US')}{' '}
-            plays
+            {hover ? null : t('stats.page.activity.busiest', { defaultValue: 'Busiest: ' })}
+            <b>{statsDateLabel(shownPoint.date)}</b>
+            {t('stats.page.activity.readoutPlays', {
+              formatted: shownPoint.plays.toLocaleString(dateLocale()),
+              defaultValue: ', {{formatted}} plays',
+            })}
           </>
         ) : (
           ' '
@@ -1116,15 +1404,18 @@ function ArtistDetailLink({
  * rest: twenty five faces is a wall, and the first nine are the answer.
  */
 function StatsTopArtists({ artists }: { artists: StatsArtistRow[] }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const most = artists[0]?.play_count || 1;
   return (
     <StatsSectionCard
-      title="Top artists"
-      note="An artist opens their page"
+      title={t('stats.page.artist.topTitle', { defaultValue: 'Top artists' })}
+      note={t('stats.page.artist.topNote', { defaultValue: 'An artist opens their page' })}
       action={<ShelfToggle total={artists.length} all={all} onToggle={setAll} />}
     >
-      {artists.length === 0 ? <EmptyListState message="No data yet" /> : null}
+      {artists.length === 0 ? (
+        <EmptyListState message={t('stats.page.empty.noData', { defaultValue: 'No data yet' })} />
+      ) : null}
       <div id="stats-top-artists" className={`${styles.shelf} ${all ? styles.shelfAll : ''}`}>
         {artists.map((artist, index) => {
           const body = (
@@ -1140,10 +1431,19 @@ function StatsTopArtists({ artists }: { artists: StatsArtistRow[] }) {
                   ) : null}
                 </span>
                 <span className={styles.tileMeta}>
-                  {formatCompactNumber(artist.play_count)} plays
-                  {artist.global_listeners
-                    ? ` · ${formatCompactNumber(artist.global_listeners)} listeners`
-                    : ''}
+                  {t('stats.page.plays', {
+                    formatted: formatCompactNumber(artist.play_count),
+                    defaultValue: '{{formatted}} plays',
+                  })}
+                  {artist.global_listeners ? (
+                    <>
+                      {' · '}
+                      {t('stats.page.artist.listeners', {
+                        formatted: formatCompactNumber(artist.global_listeners),
+                        defaultValue: '{{formatted}} listeners',
+                      })}
+                    </>
+                  ) : null}
                 </span>
                 <span className={styles.meter}>
                   <i style={{ width: `${Math.round((artist.play_count / most) * 100)}%` }} />
@@ -1157,7 +1457,10 @@ function StatsTopArtists({ artists }: { artists: StatsArtistRow[] }) {
               key={key}
               artistId={artist.id}
               className={`${styles.tile} ${styles.tileCentered}`}
-              aria-label={`Open artist detail for ${artist.name}`}
+              aria-label={t('stats.page.artist.openAria', {
+                name: artist.name,
+                defaultValue: 'Open artist detail for {{name}}',
+              })}
             >
               {body}
             </ArtistDetailLink>
@@ -1181,11 +1484,14 @@ function ShelfToggle({
   onToggle: (next: boolean) => void;
   total: number;
 }) {
+  const { t } = useTranslation();
   // a shelf row holds about nine at full width; below that there is no "rest"
   if (total <= 6) return null;
   return (
     <button type="button" className={styles.linkButton} onClick={() => onToggle(!all)}>
-      {all ? 'Show fewer' : `Show all ${total}`}
+      {all
+        ? t('stats.page.showFewer', { defaultValue: 'Show fewer' })
+        : t('stats.page.showAll', { total, defaultValue: 'Show all {{total}}' })}
     </button>
   );
 }
@@ -1195,6 +1501,7 @@ function ShelfToggle({
  * has it: the tracks load at click time, since at most one gets played.
  */
 function StatsTopAlbums({ albums }: { albums: StatsAlbumRow[] }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const [loading, setLoading] = useState<string | number | null>(null);
 
@@ -1204,12 +1511,21 @@ function StatsTopAlbums({ albums }: { albums: StatsAlbumRow[] }) {
     try {
       const tracks = await fetchAlbumPlayTracks(album.id);
       if (!tracks.length) {
-        window.showToast?.(`No owned tracks for ${album.name} yet`, 'info');
+        window.showToast?.(
+          t('stats.page.album.noTracks', {
+            name: album.name,
+            defaultValue: 'No owned tracks for {{name}} yet',
+          }),
+          'info',
+        );
         return;
       }
       await window.playTrackList?.(tracks, album.name);
     } catch {
-      window.showToast?.('Could not play that album', 'error');
+      window.showToast?.(
+        t('stats.page.album.playFailed', { defaultValue: 'Could not play that album' }),
+        'error',
+      );
     } finally {
       setLoading(null);
     }
@@ -1217,11 +1533,13 @@ function StatsTopAlbums({ albums }: { albums: StatsAlbumRow[] }) {
 
   return (
     <StatsSectionCard
-      title="Top albums"
-      note="A cover plays the album"
+      title={t('stats.page.album.topTitle', { defaultValue: 'Top albums' })}
+      note={t('stats.page.album.topNote', { defaultValue: 'A cover plays the album' })}
       action={<ShelfToggle total={albums.length} all={all} onToggle={setAll} />}
     >
-      {albums.length === 0 ? <EmptyListState message="No data yet" /> : null}
+      {albums.length === 0 ? (
+        <EmptyListState message={t('stats.page.empty.noData', { defaultValue: 'No data yet' })} />
+      ) : null}
       <div id="stats-top-albums" className={`${styles.shelf} ${all ? styles.shelfAll : ''}`}>
         {albums.map((album, index) => {
           const playable = album.id != null && album.id !== '';
@@ -1242,8 +1560,11 @@ function StatsTopAlbums({ albums }: { albums: StatsAlbumRow[] }) {
                 <button
                   type="button"
                   className={styles.tileButton}
-                  title="Play"
-                  aria-label={`Play ${album.name}`}
+                  title={t('stats.page.playButton', { defaultValue: 'Play' })}
+                  aria-label={t('stats.page.album.playAria', {
+                    name: album.name,
+                    defaultValue: 'Play {{name}}',
+                  })}
                   onClick={() => void play(album)}
                 >
                   {art}
@@ -1257,7 +1578,11 @@ function StatsTopAlbums({ albums }: { albums: StatsAlbumRow[] }) {
                   <ArtistDetailLink artistId={album.artist_id} className={styles.artistLink}>
                     {album.artist || ''}
                   </ArtistDetailLink>
-                  {` · ${formatCompactNumber(album.play_count)} plays`}
+                  {' · '}
+                  {t('stats.page.plays', {
+                    formatted: formatCompactNumber(album.play_count),
+                    defaultValue: '{{formatted}} plays',
+                  })}
                 </span>
               </span>
             </div>
@@ -1275,11 +1600,14 @@ function StatsTopTracks({
   tracks: StatsTrackRow[];
   onPlay: (track: { title: string; artist: string; album: string }) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const shown = all ? tracks : tracks.slice(0, TRACKS_SHOWN);
   return (
-    <StatsSectionCard title="Top tracks">
-      {tracks.length === 0 ? <EmptyListState message="No data yet" /> : null}
+    <StatsSectionCard title={t('stats.page.track.topTitle', { defaultValue: 'Top tracks' })}>
+      {tracks.length === 0 ? (
+        <EmptyListState message={t('stats.page.empty.noData', { defaultValue: 'No data yet' })} />
+      ) : null}
       <div id="stats-top-tracks" className={styles.rows}>
         {shown.map((track, index) => (
           <div key={`${track.name}-${index}`} className={styles.row}>
@@ -1296,7 +1624,12 @@ function StatsTopTracks({
                 {track.album ? ` · ${track.album}` : ''}
               </span>
             </div>
-            <span className={styles.rowCount}>{formatCompactNumber(track.play_count)} plays</span>
+            <span className={styles.rowCount}>
+              {t('stats.page.plays', {
+                formatted: formatCompactNumber(track.play_count),
+                defaultValue: '{{formatted}} plays',
+              })}
+            </span>
             <button
               type="button"
               className={styles.iconButton}
@@ -1307,7 +1640,7 @@ function StatsTopTracks({
                   album: track.album || '',
                 })
               }
-              title="Play"
+              title={t('stats.page.playButton', { defaultValue: 'Play' })}
             >
               {PLAY_ICON}
             </button>
@@ -1326,12 +1659,17 @@ function StatsRecentPlays({
   tracks: StatsRecentTrack[];
   onPlay: (track: { title: string; artist: string; album: string }) => Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState(false);
   const shown = all ? tracks : tracks.slice(0, RECENT_SHOWN);
   return (
     <div>
       <div id="stats-recent-plays" className={styles.rows}>
-        {tracks.length === 0 ? <EmptyListState message="No recent plays" /> : null}
+        {tracks.length === 0 ? (
+          <EmptyListState
+            message={t('stats.page.recent.empty', { defaultValue: 'No recent plays' })}
+          />
+        ) : null}
         {shown.map((track, index) => (
           <div
             key={`${track.title}-${track.artist ?? ''}-${track.album ?? ''}-${track.played_at ?? ''}-${index}`}
@@ -1352,7 +1690,7 @@ function StatsRecentPlays({
                   album: track.album || '',
                 })
               }
-              title="Play"
+              title={t('stats.page.playButton', { defaultValue: 'Play' })}
             >
               {PLAY_ICON}
             </button>
@@ -1367,7 +1705,8 @@ function StatsRecentPlays({
 function getListeningDetailFallbackTitle(filter: StatsListeningEventsFilter): string {
   if (filter.type === 'date') return formatDetailDateTitle(filter.date);
   if (filter.type === 'weekday_hour') {
-    return `${WEEKDAY_LABELS[filter.weekday] ?? 'Selected day'} ${formatHourLabel(filter.hour)}`;
+    const fallbackDay = i18nT('stats.page.detail.selectedDay', { defaultValue: 'Selected day' });
+    return `${weekdayLabels()[filter.weekday] ?? fallbackDay} ${formatHourLabel(filter.hour)}`;
   }
   return formatHourLabel(filter.hour);
 }
@@ -1376,7 +1715,7 @@ function formatDetailDateTitle(date: string): string {
   if (/^\d{4}-\d{2}$/.test(date)) {
     const parsedMonth = new Date(`${date}-01T00:00:00`);
     if (!Number.isNaN(parsedMonth.getTime())) {
-      return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(
+      return new Intl.DateTimeFormat(dateLocale(), { month: 'long', year: 'numeric' }).format(
         parsedMonth,
       );
     }
@@ -1384,7 +1723,7 @@ function formatDetailDateTitle(date: string): string {
 
   const parsed = new Date(`${date}T00:00:00`);
   if (Number.isNaN(parsed.getTime())) return date;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(dateLocale(), {
     weekday: 'long',
     month: 'short',
     day: 'numeric',
@@ -1414,14 +1753,23 @@ function StatsListeningDetailModal({
       }
     | undefined;
 }) {
+  const { t } = useTranslation();
   const tracks = payload?.items ?? [];
   const total = payload?.total ?? 0;
   const title = payload?.title || getListeningDetailFallbackTitle(filter);
   const summary = loading
-    ? 'Finding the matching plays...'
+    ? t('stats.page.detail.loadingSummary', { defaultValue: 'Finding the matching plays...' })
     : payload?.has_more
-      ? `Showing latest ${formatCompactNumber(tracks.length)} plays`
-      : `${formatCompactNumber(total)} ${total === 1 ? 'play' : 'plays'}`;
+      ? t('stats.page.detail.showingLatest', {
+          formatted: formatCompactNumber(tracks.length),
+          defaultValue: 'Showing latest {{formatted}} plays',
+        })
+      : t('stats.page.detail.totalPlays', {
+          count: total,
+          formatted: formatCompactNumber(total),
+          defaultValue_one: '{{formatted}} play',
+          defaultValue_other: '{{formatted}} plays',
+        });
   return (
     <DialogFrame
       open
@@ -1430,11 +1778,13 @@ function StatsListeningDetailModal({
       }}
       viewportClassName={styles.statsDetailBackdrop}
       className={styles.statsDetailModal}
-      aria-label="Listening details"
+      aria-label={t('stats.page.detail.modalAria', { defaultValue: 'Listening details' })}
     >
       <div className={styles.statsDetailHeader}>
         <div>
-          <div className={styles.statsDetailEyebrow}>Listening Details</div>
+          <div className={styles.statsDetailEyebrow}>
+            {t('stats.page.detail.eyebrow', { defaultValue: 'Listening Details' })}
+          </div>
           <h3>{title}</h3>
           <p>{summary}</p>
         </div>
@@ -1442,7 +1792,7 @@ function StatsListeningDetailModal({
           type="button"
           className={styles.statsDetailClose}
           onClick={onClose}
-          aria-label="Close"
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
         >
           x
         </button>
@@ -1450,10 +1800,14 @@ function StatsListeningDetailModal({
 
       {error ? <SectionSubtleError message={getErrorMessage(error)} /> : null}
       {!error && loading ? (
-        <div className={styles.statsDetailLoading}>Loading listening details...</div>
+        <div className={styles.statsDetailLoading}>
+          {t('stats.page.detail.loading', { defaultValue: 'Loading listening details...' })}
+        </div>
       ) : null}
       {!error && !loading && tracks.length === 0 ? (
-        <EmptyListState message="No plays found" />
+        <EmptyListState
+          message={t('stats.page.detail.empty', { defaultValue: 'No plays found' })}
+        />
       ) : null}
 
       {!error && tracks.length ? (
@@ -1473,10 +1827,14 @@ function StatsListeningDetailModal({
                 <div className={styles.statsDetailTrackMeta}>
                   {track.artist_db_id ? (
                     <ArtistDetailLink artistId={track.artist_db_id} className={styles.artistLink}>
-                      {track.artist || 'Unknown artist'}
+                      {track.artist ||
+                        t('stats.page.detail.unknownArtist', { defaultValue: 'Unknown artist' })}
                     </ArtistDetailLink>
                   ) : (
-                    <span>{track.artist || 'Unknown artist'}</span>
+                    <span>
+                      {track.artist ||
+                        t('stats.page.detail.unknownArtist', { defaultValue: 'Unknown artist' })}
+                    </span>
                   )}
                   {track.album ? ` · ${track.album}` : ''}
                 </div>
@@ -1497,7 +1855,7 @@ function StatsListeningDetailModal({
                     album: track.album || '',
                   })
                 }
-                title="Play"
+                title={t('stats.page.playButton', { defaultValue: 'Play' })}
               >
                 ▶
               </button>
@@ -1516,6 +1874,7 @@ function StatsLibraryHealth({
   databaseBytes?: number;
   health: StatsHealth;
 }) {
+  const { t } = useTranslation();
   const shellStatus = useShellStatus();
   const jiosaavnEnabled = shellStatus?._experimental?.jiosaavn_enabled === true;
   const bandcampEnabled = shellStatus?._experimental?.bandcamp_enabled === true;
@@ -1526,36 +1885,60 @@ function StatsLibraryHealth({
 
   return (
     <>
-      <section id="stats-library-health" className={styles.card} aria-label="Library health">
-        <div className={`${styles.figures} ${styles.figuresFour}`}>
+      <section
+        id="stats-library-health"
+        className={styles.card}
+        aria-label={t('stats.page.health.aria', { defaultValue: 'Library health' })}
+      >
+        <div className={styles.figures}>
           <div className={styles.figure}>
             <b>{formatCompactNumber(health.total_tracks ?? 0)}</b>
-            <span>tracks</span>
+            <span>{t('stats.page.figure.tracks', { defaultValue: 'tracks' })}</span>
           </div>
           <div className={styles.figure}>
             <b>{formatTotalDuration(health.total_duration_ms)}</b>
-            <span>of music</span>
-            {years >= 0.1 ? <em>{years.toFixed(1)} years end to end</em> : null}
+            <span>{t('stats.page.health.ofMusic', { defaultValue: 'of music' })}</span>
+            {years >= 0.1 ? (
+              <em>
+                {t('stats.page.health.yearsEndToEnd', {
+                  years: years.toFixed(1),
+                  defaultValue: '{{years}} years end to end',
+                })}
+              </em>
+            ) : null}
           </div>
           <div className={styles.figure}>
             <b>{health.unplayed_percentage || 0}%</b>
-            <span>never played</span>
-            <em>{formatCompactNumber(health.unplayed_count)} tracks</em>
+            <span>{t('stats.page.health.neverPlayed', { defaultValue: 'never played' })}</span>
+            <em>
+              {t('stats.page.tracksCount', {
+                formatted: formatCompactNumber(health.unplayed_count),
+                defaultValue: '{{formatted}} tracks',
+              })}
+            </em>
           </div>
           <div className={styles.figure}>
             <b>{databaseBytes ? formatBytes(databaseBytes) : '—'}</b>
-            <span>database</span>
+            <span>{t('stats.page.health.database', { defaultValue: 'database' })}</span>
           </div>
         </div>
       </section>
 
-      <StatsSectionCard title="Formats" note="By track count">
+      <StatsSectionCard
+        title={t('stats.page.format.title', { defaultValue: 'Formats' })}
+        note={t('stats.page.format.note', { defaultValue: 'By track count' })}
+      >
         <div className={styles.formatBar}>
           {formatEntries.map(([format, count]) => (
             <i
               key={format}
               style={{ flex: count }}
-              title={`${format}: ${count} tracks (${((count / formatTotal) * 100).toFixed(1)}%)`}
+              title={t('stats.page.format.barTitle', {
+                fmt: format,
+                n: count,
+                pct: ((count / formatTotal) * 100).toFixed(1),
+                defaultValue: '{{fmt}}: {{n}} tracks ({{pct}}%)',
+              })}
             />
           ))}
         </div>
@@ -1563,15 +1946,17 @@ function StatsLibraryHealth({
           {formatEntries.map(([format, count]) => (
             <span key={format}>
               {format}
-              <b>{count.toLocaleString('en-US')}</b>
+              <b>{count.toLocaleString(dateLocale())}</b>
             </span>
           ))}
         </div>
       </StatsSectionCard>
 
       <StatsSectionCard
-        title="Metadata coverage"
-        note="Share of your tracks each source has matched"
+        title={t('stats.page.coverage.title', { defaultValue: 'Metadata coverage' })}
+        note={t('stats.page.coverage.note', {
+          defaultValue: 'Share of your tracks each source has matched',
+        })}
       >
         <div id="stats-enrichment-coverage" className={styles.coverage}>
           {[...enrichmentServices]
@@ -1605,6 +1990,7 @@ function StatsDiskUsage({
   error: unknown;
   payload: StatsLibraryDiskUsagePayload | undefined;
 }) {
+  const { t } = useTranslation();
   if (error) {
     return <SectionSubtleError message={getErrorMessage(error)} />;
   }
@@ -1621,18 +2007,29 @@ function StatsDiskUsage({
         <b>{hasData ? formatBytes(payload?.total_bytes) : '—'}</b>
         <span>
           {hasData
-            ? `${tracksWithSize.toLocaleString()} tracks measured${
-                tracksWithoutSize > 0
-                  ? ` (+${tracksWithoutSize.toLocaleString()} pending next Deep Scan)`
-                  : ''
-              }`
+            ? tracksWithoutSize > 0
+              ? t('stats.page.disk.measuredPending', {
+                  measured: tracksWithSize.toLocaleString(dateLocale()),
+                  pending: tracksWithoutSize.toLocaleString(dateLocale()),
+                  defaultValue:
+                    '{{measured}} tracks measured (+{{pending}} pending next Deep Scan)',
+                })
+              : t('stats.page.disk.measured', {
+                  measured: tracksWithSize.toLocaleString(dateLocale()),
+                  defaultValue: '{{measured}} tracks measured',
+                })
             : payload?.refreshing
-              ? 'Measuring your library…'
+              ? t('stats.page.disk.measuring', { defaultValue: 'Measuring your library…' })
               : payload?.report_failed
-                ? 'Couldn’t measure your library just now. Try again in a minute.'
+                ? t('stats.page.disk.reportFailed', {
+                    defaultValue: 'Couldn’t measure your library just now. Try again in a minute.',
+                  })
                 : tracksWithoutSize > 0
-                  ? `Run a Deep Scan to populate (${tracksWithoutSize.toLocaleString()} tracks pending)`
-                  : 'No tracks in library yet'}
+                  ? t('stats.page.disk.deepScanPending', {
+                      pending: tracksWithoutSize.toLocaleString(dateLocale()),
+                      defaultValue: 'Run a Deep Scan to populate ({{pending}} tracks pending)',
+                    })
+                  : t('stats.page.disk.empty', { defaultValue: 'No tracks in library yet' })}
         </span>
       </div>
       <div className={styles.coverage}>
@@ -1657,6 +2054,7 @@ function StatsDbStorage({
   error: unknown;
   payload: StatsDbStoragePayload | undefined;
 }) {
+  const { t } = useTranslation();
   if (error) {
     return <SectionSubtleError message={getErrorMessage(error)} />;
   }
@@ -1673,10 +2071,10 @@ function StatsDbStorage({
         <b>{payload?.total_file_size ? formatBytes(payload.total_file_size) : '—'}</b>
         <span>
           {payload?.refreshing && !tables.length
-            ? 'Measuring tables…'
+            ? t('stats.page.db.measuring', { defaultValue: 'Measuring tables…' })
             : payload?.report_failed && !tables.length
-              ? 'Couldn’t measure tables'
-              : 'Total Size'}
+              ? t('stats.page.db.reportFailed', { defaultValue: 'Couldn’t measure tables' })
+              : t('stats.page.db.total', { defaultValue: 'Total Size' })}
         </span>
       </div>
       <div className={styles.coverage}>
@@ -1695,30 +2093,35 @@ function StatsDbStorage({
 }
 
 function StatsEmptyState() {
+  const { t } = useTranslation();
   return (
     <EmptyState
       className={styles.statsEmpty}
       icon="📊"
-      title="No Listening Data Yet"
-      description={
-        <>
-          Enable &quot;Listening Stats&quot; in Settings to start tracking your listening activity
-          from your media server.
-        </>
-      }
+      title={t('stats.page.empty.title', { defaultValue: 'No Listening Data Yet' })}
+      description={t('stats.page.empty.description', {
+        defaultValue:
+          'Enable "Listening Stats" in Settings to start tracking your listening activity from your media server.',
+      })}
     />
   );
 }
 
 function SectionLoadingState() {
-  return <div className={styles.statsLoading}>Loading listening stats...</div>;
+  const { t } = useTranslation();
+  return (
+    <div className={styles.statsLoading}>
+      {t('stats.page.loading', { defaultValue: 'Loading listening stats...' })}
+    </div>
+  );
 }
 
 function SectionErrorState({ message }: { message: string }) {
+  const { t } = useTranslation();
   return (
     <EmptyState
       className={styles.statsEmpty}
-      title="Failed to load listening stats"
+      title={t('stats.page.loadFailed', { defaultValue: 'Failed to load listening stats' })}
       description={message}
     />
   );
@@ -1758,7 +2161,12 @@ async function playStatsTrack(
     // Library resolve is best-effort; fall through to stream lookup on failure.
   }
 
-  bridge.showLoadingOverlay(`Searching for ${track.title}...`);
+  bridge.showLoadingOverlay(
+    i18nT('stats.page.play.searching', {
+      title: track.title,
+      defaultValue: 'Searching for {{title}}...',
+    }),
+  );
   try {
     const streamResult = await streamStatsTrack(track.title, track.artist, track.album);
     bridge.hideLoadingOverlay();
@@ -1768,7 +2176,12 @@ async function playStatsTrack(
       return;
     }
 
-    window.showToast?.('Track not found in library or any source', 'error');
+    window.showToast?.(
+      i18nT('stats.page.play.notFound', {
+        defaultValue: 'Track not found in library or any source',
+      }),
+      'error',
+    );
   } catch (error) {
     bridge.hideLoadingOverlay();
     window.showToast?.(getErrorMessage(error), 'error');
@@ -1779,7 +2192,7 @@ function formatDetailPlayedAt(value: string | null | undefined): string {
   if (!value) return '';
   const parsed = parsePlayedAt(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return parsed.toLocaleString([], {
+  return parsed.toLocaleString(dateLocale(), {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -1788,5 +2201,7 @@ function formatDetailPlayedAt(value: string | null | undefined): string {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unknown error';
+  return error instanceof Error
+    ? error.message
+    : i18nT('stats.page.error.unknown', { defaultValue: 'Unknown error' });
 }

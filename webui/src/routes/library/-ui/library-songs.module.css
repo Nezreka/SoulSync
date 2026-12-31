@@ -375,6 +375,7 @@
 
 /* several songs ticked: what you can do with them */
 .selectionBar {
+  composes: hscroll-fade from global;
   position: sticky;
   bottom: 12px;
   z-index: 5;

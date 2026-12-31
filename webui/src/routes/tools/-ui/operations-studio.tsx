@@ -17,6 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 
 import type { FindingGroup, FindingTypeInfo } from '../-tools.groups';
@@ -52,12 +53,24 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
   {
     id: 'audio',
     category: 'Audio quality',
-    title: 'Audio Fidelity & Integrity',
+    get title() {
+      return i18nT('tools.opsStudio.musicPillars.audio.title', {
+        defaultValue: 'Audio Fidelity & Integrity',
+      });
+    },
     icon: '🎵',
     glow: '244, 114, 182',
-    tagline: 'Whether the audio is what it claims to be, and good enough',
-    description:
-      'Finds files that fail to decode, FLAC made from a lossy source, 30-second preview clips saved as full tracks, AAC that shows 0:00, and files below their quality profile.',
+    get tagline() {
+      return i18nT('tools.opsStudio.musicPillars.audio.tagline', {
+        defaultValue: 'Whether the audio is what it claims to be, and good enough',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.musicPillars.audio.description', {
+        defaultValue:
+          'Finds files that fail to decode, FLAC made from a lossy source, 30-second preview clips saved as full tracks, AAC that shows 0:00, and files below their quality profile.',
+      });
+    },
     jobIds: [
       'audio_corruption_detector',
       'fake_lossless_detector',
@@ -79,18 +92,31 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
   {
     id: 'metadata',
     category: 'Tags & metadata',
-    title: 'Metadata & Tag Perfection',
+    get title() {
+      return i18nT('tools.opsStudio.musicPillars.metadata.title', {
+        defaultValue: 'Metadata & Tag Perfection',
+      });
+    },
     icon: '🏷️',
     glow: '129, 140, 248',
-    tagline: 'What is written on and about your tracks',
-    description:
-      'Splits combined artists, cleans genres, lines up track numbers and release years, and flags tracks filed under the wrong album.',
+    get tagline() {
+      return i18nT('tools.opsStudio.musicPillars.metadata.tagline', {
+        defaultValue: 'What is written on and about your tracks',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.musicPillars.metadata.description', {
+        defaultValue:
+          'Splits combined artists, cleans genres, lines up track numbers and release years, and flags tracks filed under the wrong album.',
+      });
+    },
     jobIds: [
       'album_tag_consistency',
       'use_file_tags',
       'compilation_origins',
       'artist_merge_review',
       'provider_id_check',
+      'metadata_integrity',
       'album_release_year_repair',
       'comma_artist_splitter',
       'genre_cleanup',
@@ -112,6 +138,9 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       'artist_merge_doubt',
       'artist_merged_by_mistake',
       'provider_id_mismatch',
+      'wrong_recording',
+      'changed_release_facts',
+      'mass_metadata_change',
       'album_release_year_mismatch',
       'comma_artist_split',
       'genre_cleanup',
@@ -128,23 +157,48 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
   {
     id: 'media',
     category: 'Artwork & lyrics',
-    title: 'Media & Artwork Enrichment',
+    get title() {
+      return i18nT('tools.opsStudio.musicPillars.media.title', {
+        defaultValue: 'Media & Artwork Enrichment',
+      });
+    },
     icon: '🎨',
     glow: '251, 191, 36',
-    tagline: 'The extras that make a library feel finished',
-    description: 'Fills in synced lyrics, album and artist artwork, and ReplayGain loudness tags.',
+    get tagline() {
+      return i18nT('tools.opsStudio.musicPillars.media.tagline', {
+        defaultValue: 'The extras that make a library feel finished',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.musicPillars.media.description', {
+        defaultValue:
+          'Fills in synced lyrics, album and artist artwork, and ReplayGain loudness tags.',
+      });
+    },
     jobIds: ['missing_lyrics', 'missing_cover_art', 'replaygain_filler'],
     findingTypes: ['missing_lyrics', 'missing_cover_art', 'missing_replaygain', 'replaygain_retag'],
   },
   {
     id: 'hygiene',
     category: 'Files & storage',
-    title: 'Storage & Library Hygiene',
+    get title() {
+      return i18nT('tools.opsStudio.musicPillars.hygiene.title', {
+        defaultValue: 'Storage & Library Hygiene',
+      });
+    },
     icon: '📦',
     glow: '56, 189, 248',
-    tagline: 'Find unlinked files, missing paths, and empty folders',
-    description:
-      'Finds duplicate copies of a song, orphan audio files, stale library paths, and empty folders.',
+    get tagline() {
+      return i18nT('tools.opsStudio.musicPillars.hygiene.tagline', {
+        defaultValue: 'Find unlinked files, missing paths, and empty folders',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.musicPillars.hygiene.description', {
+        defaultValue:
+          'Finds duplicate copies of a song, orphan audio files, stale library paths, and empty folders.',
+      });
+    },
     jobIds: [
       'native_duplicate_detector',
       'orphan_file_detector',
@@ -174,8 +228,16 @@ export interface PlaybookPreset {
 export const PLAYBOOK_PRESETS: readonly PlaybookPreset[] = [
   {
     id: 'tune_up',
-    title: 'Full Library Tune-Up',
-    subtitle: 'One pass over audio, tags, artwork, lyrics and duplicates',
+    get title() {
+      return i18nT('tools.opsStudio.musicPlaybooks.tuneUp.title', {
+        defaultValue: 'Full Library Tune-Up',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.musicPlaybooks.tuneUp.subtitle', {
+        defaultValue: 'One pass over audio, tags, artwork, lyrics and duplicates',
+      });
+    },
     icon: '🛡️',
     jobIds: [
       'audio_corruption_detector',
@@ -189,8 +251,17 @@ export const PLAYBOOK_PRESETS: readonly PlaybookPreset[] = [
   },
   {
     id: 'audio_sweep',
-    title: 'Audio Fidelity Sweep',
-    subtitle: 'Broken files, fake FLAC, preview clips and tracks below your quality profile',
+    get title() {
+      return i18nT('tools.opsStudio.musicPlaybooks.audioSweep.title', {
+        defaultValue: 'Audio Fidelity Sweep',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.musicPlaybooks.audioSweep.subtitle', {
+        defaultValue:
+          'Broken files, fake FLAC, preview clips and tracks below your quality profile',
+      });
+    },
     icon: '🎵',
     jobIds: [
       'audio_corruption_detector',
@@ -202,8 +273,16 @@ export const PLAYBOOK_PRESETS: readonly PlaybookPreset[] = [
   },
   {
     id: 'metadata_polish',
-    title: 'Metadata Polish',
-    subtitle: 'Album tags, combined artists, genres and track numbers',
+    get title() {
+      return i18nT('tools.opsStudio.musicPlaybooks.metadataPolish.title', {
+        defaultValue: 'Metadata Polish',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.musicPlaybooks.metadataPolish.subtitle', {
+        defaultValue: 'Album tags, combined artists, genres and track numbers',
+      });
+    },
     icon: '🏷️',
     jobIds: [
       'album_tag_consistency',
@@ -214,8 +293,16 @@ export const PLAYBOOK_PRESETS: readonly PlaybookPreset[] = [
   },
   {
     id: 'enrichment_pass',
-    title: 'Media Enrichment',
-    subtitle: 'Lyrics, cover art and loudness tags',
+    get title() {
+      return i18nT('tools.opsStudio.musicPlaybooks.enrichmentPass.title', {
+        defaultValue: 'Media Enrichment',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.musicPlaybooks.enrichmentPass.subtitle', {
+        defaultValue: 'Lyrics, cover art and loudness tags',
+      });
+    },
     icon: '🎨',
     jobIds: ['missing_lyrics', 'missing_cover_art', 'replaygain_filler'],
   },
@@ -225,12 +312,24 @@ export const VIDEO_PILLARS: readonly StrategicPillar[] = [
   {
     id: 'files',
     category: 'Files & storage',
-    title: 'Files & Storage',
+    get title() {
+      return i18nT('tools.opsStudio.videoPillars.files.title', {
+        defaultValue: 'Files & Storage',
+      });
+    },
     icon: '📦',
     glow: '56, 189, 248',
-    tagline: 'Broken files, extra copies, names and disk you could reclaim',
-    description:
-      'Finds truncated or stub files, titles you own twice, file names that drift from your templates, watched movies taking up disk, the titles that have earned their space least, and YouTube downloads whose file is gone.',
+    get tagline() {
+      return i18nT('tools.opsStudio.videoPillars.files.tagline', {
+        defaultValue: 'Broken files, extra copies, names and disk you could reclaim',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.videoPillars.files.description', {
+        defaultValue:
+          'Finds truncated or stub files, titles you own twice, file names that drift from your templates, watched movies taking up disk, the titles that have earned their space least, and YouTube downloads whose file is gone.',
+      });
+    },
     jobIds: [
       'broken_files',
       'duplicate_movies',
@@ -254,36 +353,72 @@ export const VIDEO_PILLARS: readonly StrategicPillar[] = [
   {
     id: 'quality',
     category: 'Quality',
-    title: 'Picture & Subtitles',
+    get title() {
+      return i18nT('tools.opsStudio.videoPillars.quality.title', {
+        defaultValue: 'Picture & Subtitles',
+      });
+    },
     icon: '🎞️',
     glow: '244, 114, 182',
-    tagline: 'Upgrades to your quality cutoff, and subtitles in your languages',
-    description:
-      'Finds movies and episodes whose best file sits below the cutoff in your quality profile, and videos with no subtitles in the languages you watch in.',
+    get tagline() {
+      return i18nT('tools.opsStudio.videoPillars.quality.tagline', {
+        defaultValue: 'Upgrades to your quality cutoff, and subtitles in your languages',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.videoPillars.quality.description', {
+        defaultValue:
+          'Finds movies and episodes whose best file sits below the cutoff in your quality profile, and videos with no subtitles in the languages you watch in.',
+      });
+    },
     jobIds: ['quality_upgrade', 'missing_subtitles'],
     findingTypes: ['quality_upgrade', 'missing_subtitles'],
   },
   {
     id: 'gaps',
     category: 'Collection gaps',
-    title: 'Collection Gaps',
+    get title() {
+      return i18nT('tools.opsStudio.videoPillars.gaps.title', {
+        defaultValue: 'Collection Gaps',
+      });
+    },
     icon: '🧩',
     glow: '34, 197, 94',
-    tagline: 'Missing episodes, unfinished franchises, a tidy wishlist',
-    description:
-      'Finds aired episodes of your shows with no file, franchises you started but have not finished, and wishlist rows for things you already own.',
+    get tagline() {
+      return i18nT('tools.opsStudio.videoPillars.gaps.tagline', {
+        defaultValue: 'Missing episodes, unfinished franchises, a tidy wishlist',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.videoPillars.gaps.description', {
+        defaultValue:
+          'Finds aired episodes of your shows with no file, franchises you started but have not finished, and wishlist rows for things you already own.',
+      });
+    },
     jobIds: ['missing_episodes', 'movie_collections', 'wishlist_audit'],
     findingTypes: ['missing_episodes', 'incomplete_collection', 'stale_wishlist'],
   },
   {
     id: 'metadata',
     category: 'Metadata',
-    title: 'Metadata',
+    get title() {
+      return i18nT('tools.opsStudio.videoPillars.metadata.title', {
+        defaultValue: 'Metadata',
+      });
+    },
     icon: '🏷️',
     glow: '168, 85, 247',
-    tagline: 'Summaries, genres, artwork and TMDB matches',
-    description:
-      'Finds movies missing a summary, genres, a poster or backdrop, or a TMDB match, fills them in from the metadata sources, and puts right titles matched to the wrong film.',
+    get tagline() {
+      return i18nT('tools.opsStudio.videoPillars.metadata.tagline', {
+        defaultValue: 'Summaries, genres, artwork and TMDB matches',
+      });
+    },
+    get description() {
+      return i18nT('tools.opsStudio.videoPillars.metadata.description', {
+        defaultValue:
+          'Finds movies missing a summary, genres, a poster or backdrop, or a TMDB match, fills them in from the metadata sources, and puts right titles matched to the wrong film.',
+      });
+    },
     jobIds: ['metadata_gaps', 'wrong_matches', 'media_info', 'loudness'],
     findingTypes: ['metadata_gap', 'wrong_match'],
   },
@@ -292,8 +427,16 @@ export const VIDEO_PILLARS: readonly StrategicPillar[] = [
 export const VIDEO_PLAYBOOKS: readonly PlaybookPreset[] = [
   {
     id: 'checkup',
-    title: 'Full Library Check-Up',
-    subtitle: 'Broken files, quality, missing episodes, metadata and duplicates',
+    get title() {
+      return i18nT('tools.opsStudio.videoPlaybooks.checkup.title', {
+        defaultValue: 'Full Library Check-Up',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.videoPlaybooks.checkup.subtitle', {
+        defaultValue: 'Broken files, quality, missing episodes, metadata and duplicates',
+      });
+    },
     icon: '🛡️',
     jobIds: [
       'broken_files',
@@ -305,22 +448,46 @@ export const VIDEO_PLAYBOOKS: readonly PlaybookPreset[] = [
   },
   {
     id: 'gaps',
-    title: 'Fill The Gaps',
-    subtitle: 'Missing episodes, unfinished collections and subtitles',
+    get title() {
+      return i18nT('tools.opsStudio.videoPlaybooks.gaps.title', {
+        defaultValue: 'Fill The Gaps',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.videoPlaybooks.gaps.subtitle', {
+        defaultValue: 'Missing episodes, unfinished collections and subtitles',
+      });
+    },
     icon: '🧩',
     jobIds: ['missing_episodes', 'movie_collections', 'missing_subtitles'],
   },
   {
     id: 'files',
-    title: 'File Health',
-    subtitle: 'Broken files, duplicate copies and names off your templates',
+    get title() {
+      return i18nT('tools.opsStudio.videoPlaybooks.files.title', {
+        defaultValue: 'File Health',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.videoPlaybooks.files.subtitle', {
+        defaultValue: 'Broken files, duplicate copies and names off your templates',
+      });
+    },
     icon: '🩺',
     jobIds: ['broken_files', 'duplicate_movies', 'naming_conformance'],
   },
   {
     id: 'tidy',
-    title: 'Tidy Up',
-    subtitle: 'Stale wishlist rows, YouTube ghosts and watched movies',
+    get title() {
+      return i18nT('tools.opsStudio.videoPlaybooks.tidy.title', {
+        defaultValue: 'Tidy Up',
+      });
+    },
+    get subtitle() {
+      return i18nT('tools.opsStudio.videoPlaybooks.tidy.subtitle', {
+        defaultValue: 'Stale wishlist rows, YouTube ghosts and watched movies',
+      });
+    },
     icon: '🧹',
     jobIds: ['wishlist_audit', 'youtube_ghosts', 'watched_cleanup'],
   },
@@ -343,18 +510,42 @@ export const STUDIO_CONFIG: Record<ToolsMedia, StudioConfig> = {
     pillars: STRATEGIC_PILLARS,
     playbooks: PLAYBOOK_PRESETS,
     spotlight: true,
-    safeHint: 'These only write tags and data. No file is moved or deleted.',
-    callHint:
-      'Fixing these moves or removes files, starts downloads, or decides something only you should. Each one asks first.',
-    reviewHint: 'Reported for you to look at. There is no automatic fix.',
+    get safeHint() {
+      return i18nT('tools.opsStudio.hints.musicSafe', {
+        defaultValue: 'These only write tags and data. No file is moved or deleted.',
+      });
+    },
+    get callHint() {
+      return i18nT('tools.opsStudio.hints.musicCall', {
+        defaultValue:
+          'Fixing these moves or removes files, starts downloads, or decides something only you should. Each one asks first.',
+      });
+    },
+    get reviewHint() {
+      return i18nT('tools.opsStudio.hints.musicReview', {
+        defaultValue: 'Reported for you to look at. There is no automatic fix.',
+      });
+    },
   },
   video: {
     pillars: VIDEO_PILLARS,
     playbooks: VIDEO_PLAYBOOKS,
     spotlight: false,
-    safeHint: "These only change SoulSync's own data. Nothing on disk, nothing downloaded.",
-    callHint: 'Fixing these renames or recycles files, or starts downloads, so look first.',
-    reviewHint: 'Reported for you to look at. There is no automatic fix.',
+    get safeHint() {
+      return i18nT('tools.opsStudio.hints.videoSafe', {
+        defaultValue: "These only change SoulSync's own data. Nothing on disk, nothing downloaded.",
+      });
+    },
+    get callHint() {
+      return i18nT('tools.opsStudio.hints.videoCall', {
+        defaultValue: 'Fixing these renames or recycles files, or starts downloads, so look first.',
+      });
+    },
+    get reviewHint() {
+      return i18nT('tools.opsStudio.hints.videoReview', {
+        defaultValue: 'Reported for you to look at. There is no automatic fix.',
+      });
+    },
   },
 };
 
@@ -414,6 +605,7 @@ export function OperationsStudio({
   onShowFindings,
   onShowFamily,
 }: OperationsStudioProps) {
+  const { t } = useTranslation();
   const media = useToolsMedia();
   const config = STUDIO_CONFIG[media];
   const [runningPlaybook, setRunningPlaybook] = useState<string | null>(null);
@@ -469,13 +661,16 @@ export function OperationsStudio({
     async (jobId: string) => {
       try {
         await stopRepairJob(jobId);
-        toast('Stopping the job', 'info');
+        toast(t('tools.opsStudio.toast.stopping', { defaultValue: 'Stopping the job' }), 'info');
         setTimeout(onChanged, 800);
       } catch {
-        toast('Could not stop the job', 'error');
+        toast(
+          t('tools.opsStudio.toast.stopFailed', { defaultValue: 'Could not stop the job' }),
+          'error',
+        );
       }
     },
-    [onChanged],
+    [onChanged, t],
   );
 
   const runJobSequence = useCallback(
@@ -485,7 +680,13 @@ export function OperationsStudio({
         .filter((j): j is RepairJob => Boolean(j));
 
       if (activeTargets.length === 0) {
-        toast(`No jobs found for ${label}`, 'info');
+        toast(
+          t('tools.opsStudio.toast.noJobs', {
+            defaultValue: 'No jobs found for {{label}}',
+            label,
+          }),
+          'info',
+        );
         return;
       }
 
@@ -498,12 +699,17 @@ export function OperationsStudio({
       }
 
       toast(
-        `${label}: ${activeTargets.length} job${activeTargets.length === 1 ? '' : 's'} queued`,
+        t('tools.opsStudio.toast.queued', {
+          label,
+          count: activeTargets.length,
+          defaultValue_one: '{{label}}: {{count}} job queued',
+          defaultValue_other: '{{label}}: {{count}} jobs queued',
+        }),
         'success',
       );
       setTimeout(onChanged, 800);
     },
-    [jobMap, onChanged],
+    [jobMap, onChanged, t],
   );
 
   const handlePlaybookRun = useCallback(
@@ -541,15 +747,28 @@ export function OperationsStudio({
           await setRepairJobEnabled(target.job_id, enable);
         }
         toast(
-          `${pillar.title} ${enable ? 'now runs on its schedule' : 'is off its schedule'}`,
+          enable
+            ? t('tools.opsStudio.toast.pillarOn', {
+                defaultValue: '{{title}} now runs on its schedule',
+                title: pillar.title,
+              })
+            : t('tools.opsStudio.toast.pillarOff', {
+                defaultValue: '{{title}} is off its schedule',
+                title: pillar.title,
+              }),
           'success',
         );
         onChanged();
       } catch {
-        toast('Could not change the schedule', 'error');
+        toast(
+          t('tools.opsStudio.toast.scheduleFailed', {
+            defaultValue: 'Could not change the schedule',
+          }),
+          'error',
+        );
       }
     },
-    [jobMap, onChanged],
+    [jobMap, onChanged, t],
   );
 
   return (
@@ -562,7 +781,9 @@ export function OperationsStudio({
             <div className="operations-live-hud-title-wrap">
               <h6 className="operations-live-hud-name">{activeRunningJob.job.display_name}</h6>
               <span className="operations-live-hud-phase">
-                <span className="operations-live-hud-badge">Running now</span>
+                <span className="operations-live-hud-badge">
+                  {t('tools.opsStudio.runningNow', { defaultValue: 'Running now' })}
+                </span>
                 {activeRunningJob.prog?.phase ? ` · ${activeRunningJob.prog.phase}` : ''}
               </span>
             </div>
@@ -570,9 +791,12 @@ export function OperationsStudio({
               type="button"
               className="operations-live-hud-stop-btn"
               onClick={() => void handleStopSingleJob(activeRunningJob.job.job_id)}
-              title={`Stop ${activeRunningJob.job.display_name}`}
+              title={t('tools.opsStudio.stopTitle', {
+                defaultValue: 'Stop {{name}}',
+                name: activeRunningJob.job.display_name,
+              })}
             >
-              Stop
+              {t('tools.opsStudio.stop', { defaultValue: 'Stop' })}
             </button>
           </div>
           {typeof activeRunningJob.prog?.progress === 'number' &&
@@ -590,9 +814,14 @@ export function OperationsStudio({
       {/* ── Checks ─────────────────────────────────────────────────────── */}
       <section className="operations-playbooks-section">
         <div className="tools-section-head">
-          <h3 className="tools-section-title">Run a check</h3>
+          <h3 className="tools-section-title">
+            {t('tools.opsStudio.checksTitle', { defaultValue: 'Run a check' })}
+          </h3>
           <span className="tools-section-blurb">
-            Each one queues a handful of jobs together. What they find lands on Findings.
+            {t('tools.opsStudio.checksBlurb', {
+              defaultValue:
+                'Each one queues a handful of jobs together. What they find lands on Findings.',
+            })}
           </span>
         </div>
 
@@ -606,16 +835,19 @@ export function OperationsStudio({
                 className={`operations-playbook-card ${isRunning ? 'running' : ''}`}
                 disabled={isRunning}
                 onClick={() => void handlePlaybookRun(playbook)}
-                title={`Run ${playbook.title}`}
+                title={t('tools.opsStudio.playbookRunTitle', {
+                  defaultValue: 'Run {{title}}',
+                  title: playbook.title,
+                })}
               >
                 <span className="operations-playbook-name">{playbook.title}</span>
                 <span className="operations-playbook-desc">{playbook.subtitle}</span>
                 <span className="operations-playbook-cta">
                   {isRunning ? (
-                    'Queuing…'
+                    t('tools.opsStudio.queuing', { defaultValue: 'Queuing…' })
                   ) : (
                     <>
-                      <PlayIcon /> Run
+                      <PlayIcon /> {t('tools.opsStudio.run', { defaultValue: 'Run' })}
                     </>
                   )}
                 </span>
@@ -628,10 +860,14 @@ export function OperationsStudio({
       {/* ── Areas ──────────────────────────────────────────────────────── */}
       <section className="operations-pillars-section">
         <div className="tools-section-head">
-          <h3 className="tools-section-title">Areas</h3>
+          <h3 className="tools-section-title">
+            {t('tools.opsStudio.areasTitle', { defaultValue: 'Areas' })}
+          </h3>
           <span className="tools-section-blurb">
-            The jobs grouped by what they look after. Put an area on its schedule, or run all of its
-            jobs now, scheduled or not.
+            {t('tools.opsStudio.areasBlurb', {
+              defaultValue:
+                'The jobs grouped by what they look after. Put an area on its schedule, or run all of its jobs now, scheduled or not.',
+            })}
           </span>
         </div>
 
@@ -659,7 +895,14 @@ export function OperationsStudio({
               pillarJobs
                 .map((j) => j.display_name)
                 .slice(0, 3)
-                .join(', ') + (pillarJobs.length > 3 ? ` +${pillarJobs.length - 3} more` : '');
+                .join(', ') +
+              (pillarJobs.length > 3
+                ? ' ' +
+                  t('tools.opsStudio.moreJobs', {
+                    count: pillarJobs.length - 3,
+                    defaultValue: '+{{count}} more',
+                  })
+                : '');
 
             return (
               <div
@@ -678,16 +921,24 @@ export function OperationsStudio({
                       type="button"
                       className="operations-pillar-inspect-link"
                       onClick={() => onShowFamily(pillar.category)}
-                      title="See each job's schedule and settings below"
+                      title={t('tools.opsStudio.jobSettingsTitle', {
+                        defaultValue: "See each job's schedule and settings below",
+                      })}
                     >
-                      Job settings
+                      {t('tools.opsStudio.jobSettings', { defaultValue: 'Job settings' })}
                     </button>
                   </span>
                 </div>
 
                 <div className="operations-pillar-stat">
                   <span className="operations-pillar-stat-val">
-                    {isRunning ? 'Checking' : `${enabledCount} of ${pillarJobs.length} on schedule`}
+                    {isRunning
+                      ? t('tools.opsStudio.checking', { defaultValue: 'Checking' })
+                      : t('tools.opsStudio.onScheduleCount', {
+                          defaultValue: '{{enabled}} of {{total}} on schedule',
+                          enabled: enabledCount,
+                          total: pillarJobs.length,
+                        })}
                   </span>
                 </div>
 
@@ -696,7 +947,9 @@ export function OperationsStudio({
                     <button
                       type="button"
                       className="operations-pillar-findings-badge"
-                      title="See these findings"
+                      title={t('tools.opsStudio.seeFindings', {
+                        defaultValue: 'See these findings',
+                      })}
                       onClick={() => {
                         if (topType) {
                           openType(topType);
@@ -708,10 +961,16 @@ export function OperationsStudio({
                         onShowFindings(firstWithFindings?.job_id || '');
                       }}
                     >
-                      {openFindings.toLocaleString()} open
+                      {t('tools.opsStudio.openCount', {
+                        count: openFindings,
+                        formatted: openFindings.toLocaleString(),
+                        defaultValue: '{{formatted}} open',
+                      })}
                     </button>
                   ) : (
-                    <span className="operations-pillar-stat-val">Clean</span>
+                    <span className="operations-pillar-stat-val">
+                      {t('tools.opsStudio.clean', { defaultValue: 'Clean' })}
+                    </span>
                   )}
                 </div>
 
@@ -719,8 +978,12 @@ export function OperationsStudio({
                   className="operations-pillar-autopilot"
                   title={
                     allEnabled
-                      ? 'Take every job in this area off its schedule'
-                      : 'Put every job in this area on its schedule'
+                      ? t('tools.opsStudio.scheduleOffToggleTitle', {
+                          defaultValue: 'Take every job in this area off its schedule',
+                        })
+                      : t('tools.opsStudio.scheduleOnToggleTitle', {
+                          defaultValue: 'Put every job in this area on its schedule',
+                        })
                   }
                 >
                   <input
@@ -730,7 +993,9 @@ export function OperationsStudio({
                   />
                   <span className="repair-toggle-slider small" />
                   <span className="operations-pillar-autopilot-label">
-                    {allEnabled ? 'On schedule' : 'Off schedule'}
+                    {allEnabled
+                      ? t('tools.opsStudio.onSchedule', { defaultValue: 'On schedule' })
+                      : t('tools.opsStudio.offSchedule', { defaultValue: 'Off schedule' })}
                   </span>
                 </label>
 
@@ -739,9 +1004,14 @@ export function OperationsStudio({
                   className="operations-pillar-scan-btn"
                   disabled={isRunning}
                   onClick={() => void handlePillarScan(pillar)}
-                  title={`Run every job in ${pillar.title} now, scheduled or not`}
+                  title={t('tools.opsStudio.runAreaTitle', {
+                    defaultValue: 'Run every job in {{title}} now, scheduled or not',
+                    title: pillar.title,
+                  })}
                 >
-                  {isRunning ? 'Checking…' : 'Check now'}
+                  {isRunning
+                    ? t('tools.opsStudio.checkingEllipsis', { defaultValue: 'Checking…' })
+                    : t('tools.opsStudio.checkNow', { defaultValue: 'Check now' })}
                 </button>
               </div>
             );

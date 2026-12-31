@@ -5,11 +5,19 @@ export function screenRate(frames = 12): Promise<number> {
     const gaps: number[] = [];
     let last = 0;
     // a tab in the background is given no frames at all
-    const giveUp = window.setTimeout(() => resolve(60), 600);
+    let stopped = false;
+    const giveUp = window.setTimeout(() => {
+      stopped = true;
+      resolve(60);
+    }, 600);
     const tick = (now: number) => {
+      if (stopped) return;
       if (last) gaps.push(now - last);
       last = now;
-      if (gaps.length < frames) {
+      // A steady display can launch after five intervals. Keep sampling
+      // to the original median window on stutters or a variable refresh.
+      const steady = gaps.length >= 5 && Math.max(...gaps) - Math.min(...gaps) < 0.5;
+      if (!steady && gaps.length < frames) {
         requestAnimationFrame(tick);
         return;
       }

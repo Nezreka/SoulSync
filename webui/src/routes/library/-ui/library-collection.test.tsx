@@ -2,12 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { LibraryV2ArtistSummary } from '../-library-v2.types';
 
-import {
-  artistCompletion,
-  completionPercent,
-  indexParamsOf,
-  sortIsDescending,
-} from './library-collection';
+import { indexParamsOf } from '../-library-v2.index-memory';
+import { artistCompletion, completionPercent, sortIsDescending } from './library-collection';
 
 const artist = (over: Partial<LibraryV2ArtistSummary>) =>
   ({ id: 1, name: 'A', track_count: 10, tracks_present: 10, ...over }) as LibraryV2ArtistSummary;

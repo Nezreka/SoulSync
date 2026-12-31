@@ -7,6 +7,8 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../../settings-store';
 
 import { Card, Chips, NumberField, Row, Select, Switch } from '../../ui';
@@ -40,6 +42,7 @@ export function useChanged(store: SettingsStore, section: string, ...keys: strin
 }
 
 export function MusicBehaviour({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { values } = useValues(store);
   const timeout = useNumber(store, values.searchTimeout, (raw) =>
     store.set('download_source', 'source_search_timeout', toInt(raw, 0)),
@@ -61,17 +64,24 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
   return (
     <>
       <Card
-        title="Download behaviour"
-        hint="Preview source, how many at once, and how long a search may take"
+        title={t('settings.page.headings.downloadBehaviour', {
+          defaultValue: 'Download behaviour',
+        })}
+        hint={t('settings.downloads.behaviour.behaviourHint', {
+          defaultValue: 'Preview source, how many at once, and how long a search may take',
+        })}
       >
         <Row
           field
-          label="Stream and preview source"
+          label={t('settings.downloads.behaviour.streamSourceLabel', {
+            defaultValue: 'Stream and preview source',
+          })}
           htmlFor="stream-source"
           changed={ds('stream_source')}
-          help={
-            'Where audio plays from when you preview a track. YouTube is instant and needs no setup. "Active Download Source" uses your first download source (Tidal, Qobuz and so on); if that is Soulseek, YouTube is used. "Deezer 30s Preview" plays Deezer\'s 30 second clip straight away, no Deezer account needed, and falls back to YouTube for songs Deezer has no clip for. With queue auto-download off, missing queue songs play their clip instead of being skipped.'
-          }
+          help={t('settings.downloads.behaviour.streamSourceHelp', {
+            defaultValue:
+              'Where audio plays from when you preview a track. YouTube is instant and needs no setup. "Active Download Source" uses your first download source (Tidal, Qobuz and so on); if that is Soulseek, YouTube is used. "Deezer 30s Preview" plays Deezer\'s 30 second clip straight away, no Deezer account needed, and falls back to YouTube for songs Deezer has no clip for. With queue auto-download off, missing queue songs play their clip instead of being skipped.',
+          })}
         >
           <Select
             id="stream-source"
@@ -81,11 +91,39 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
+          label={t('settings.downloads.behaviour.playFromServicesLabel', {
+            defaultValue: "Play songs you don't own from your music services",
+          })}
+          htmlFor="play-from-own-login"
+          changed={ds('play_from_own_login')}
+          help={t('settings.downloads.behaviour.playFromServicesHelp', {
+            defaultValue:
+              "In the player, a song you don't own (in a playlist or mix, on an album's or artist's page) plays whole from the Qobuz, Tidal or Deezer account this server is signed in to. Off: it plays from YouTube.",
+          })}
+          more={t('settings.downloads.behaviour.playFromServicesMore', {
+            defaultValue:
+              "They're asked in that order. It plays from YouTube too when none of them has the song, and while a login is downloading or playing for someone else. A second login only for playing (Sources, in each one's sheet) never waits for a download. Other people use your login only when you share your connected accounts (System, Security). Kids' profiles never do.",
+          })}
+        >
+          <Switch
+            id="play-from-own-login"
+            checked={values.playFromLogin}
+            onChange={(event) =>
+              store.set('download_source', 'play_from_own_login', event.target.checked)
+            }
+          />
+        </Row>
+        <Row
           field
-          label="Concurrent downloads"
+          label={t('settings.downloads.behaviour.concurrentLabel', {
+            defaultValue: 'Concurrent downloads',
+          })}
           htmlFor="max-concurrent-downloads"
           changed={ds('max_concurrent')}
-          help="How many downloads run at once in a batch. Soulseek album downloads always use 1 worker because of per-user upload limits. Higher values speed up large playlists and wishlists. Takes effect after a restart, since the workers are created at startup."
+          help={t('settings.downloads.behaviour.concurrentHelp', {
+            defaultValue:
+              'How many downloads run at once in a batch. Soulseek album downloads always use 1 worker because of per-user upload limits. Higher values speed up large playlists and wishlists. Takes effect after a restart, since the workers are created at startup.',
+          })}
         >
           <Select
             id="max-concurrent-downloads"
@@ -98,21 +136,26 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           field
-          label="Source search timeout"
+          label={t('settings.downloads.behaviour.searchTimeoutLabel', {
+            defaultValue: 'Source search timeout',
+          })}
           htmlFor="source-search-timeout"
           changed={ds('source_search_timeout')}
-          help={
-            <>
-              How long to wait on a streaming source&apos;s search (HiFi, Qobuz, Deezer, and the
-              stream preview search).
-            </>
-          }
+          help={t('settings.downloads.behaviour.searchTimeoutHelp', {
+            defaultValue:
+              "How long to wait on a streaming source's search (HiFi, Qobuz, Deezer, and the stream preview search).",
+          })}
           more={
             <>
-              <strong>0 or blank uses each source&apos;s own default</strong>: HiFi and Qobuz 15
-              seconds, Deezer 10. Raise it if a slow connection makes searches give up too early;
-              lower fails over to the next source faster. Kept between 5 and 120. Soulseek is not
-              affected: it has its own search timeout in its settings.
+              <strong>
+                {t('settings.downloads.behaviour.searchTimeoutMoreStrong', {
+                  defaultValue: "0 or blank uses each source's own default",
+                })}
+              </strong>
+              {t('settings.downloads.behaviour.searchTimeoutMoreRest', {
+                defaultValue:
+                  ': HiFi and Qobuz 15 seconds, Deezer 10. Raise it if a slow connection makes searches give up too early; lower fails over to the next source faster. Kept between 5 and 120. Soulseek is not affected: it has its own search timeout in its settings.',
+              })}
             </>
           }
         >
@@ -122,24 +165,41 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
             max="120"
             step="1"
             placeholder="0"
-            unit="seconds"
+            unit={t('settings.downloads.behaviour.unitSeconds', { defaultValue: 'seconds' })}
             value={timeout.value}
             onChange={(event) => timeout.onChange(event.target.value)}
           />
         </Row>
       </Card>
 
-      <Card title="Retry logic" hint="What happens when a download is rejected">
+      <Card
+        title={t('settings.page.headings.retryLogic', { defaultValue: 'Retry logic' })}
+        hint={t('settings.downloads.behaviour.retryHint', {
+          defaultValue: 'What happens when a download is rejected',
+        })}
+      >
         <Row
-          label="Retry next-best candidate on mismatch"
+          label={t('settings.downloads.behaviour.retryNextLabel', {
+            defaultValue: 'Retry next-best candidate on mismatch',
+          })}
           htmlFor="retry-next-candidate"
           changed={ppc('retry_next_candidate_on_mismatch')}
-          help="When a downloaded file is rejected, try the next-best candidate instead of failing the track."
+          help={t('settings.downloads.behaviour.retryNextHelp', {
+            defaultValue:
+              'When a downloaded file is rejected, try the next-best candidate instead of failing the track.',
+          })}
           more={
             <>
-              A file is rejected on an AcoustID mismatch, a wrong version, or a duration or
-              integrity failure, whatever post-processing is set to. <strong>Off</strong> means
-              quarantine it and fail the track at once.
+              {t('settings.downloads.behaviour.retryNextMoreLead', {
+                defaultValue:
+                  'A file is rejected on an AcoustID mismatch, a wrong version, or a duration or integrity failure, whatever post-processing is set to. ',
+              })}
+              <strong>
+                {t('settings.downloads.behaviour.retryNextMoreOff', { defaultValue: 'Off' })}
+              </strong>
+              {t('settings.downloads.behaviour.retryNextMoreRest', {
+                defaultValue: ' means quarantine it and fail the track at once.',
+              })}
             </>
           }
         >
@@ -150,15 +210,29 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Exhaustive retry (separate budget per source)"
+          label={t('settings.downloads.behaviour.retryExhaustiveLabel', {
+            defaultValue: 'Exhaustive retry (separate budget per source)',
+          })}
           htmlFor="retry-exhaustive"
           changed={ppc('retry_exhaustive')}
-          help="Give every source (Soulseek, then HiFi, Tidal and so on) its own retry budget."
+          help={t('settings.downloads.behaviour.retryExhaustiveHelp', {
+            defaultValue:
+              'Give every source (Soulseek, then HiFi, Tidal and so on) its own retry budget.',
+          })}
           more={
             <>
-              Each source spends <em>queries × retries per query</em> attempts before the track
-              moves on. Across two sources that can mean many downloads, so use it for tracks that
-              are hard to match (CJK artist names, for one). Needs the option above.
+              {t('settings.downloads.behaviour.retryExhaustiveMoreLead', {
+                defaultValue: 'Each source spends ',
+              })}
+              <em>
+                {t('settings.downloads.behaviour.retryExhaustiveMoreFormula', {
+                  defaultValue: 'queries × retries per query',
+                })}
+              </em>
+              {t('settings.downloads.behaviour.retryExhaustiveMoreRest', {
+                defaultValue:
+                  ' attempts before the track moves on. Across two sources that can mean many downloads, so use it for tracks that are hard to match (CJK artist names, for one). Needs the option above.',
+              })}
             </>
           }
         >
@@ -173,14 +247,27 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           field
           id="retries-per-query-row"
           hidden={!values.retryExhaustive}
-          label="Retries per query (per source)"
+          label={t('settings.downloads.behaviour.retriesPerQueryLabel', {
+            defaultValue: 'Retries per query (per source)',
+          })}
           htmlFor="retries-per-query"
           changed={ppc('retries_per_query')}
-          help="How many candidates to try per search query, per source."
+          help={t('settings.downloads.behaviour.retriesPerQueryHelp', {
+            defaultValue: 'How many candidates to try per search query, per source.',
+          })}
           more={
             <>
-              The budget per source is <em>number of search queries × this value</em>. Only used
-              when Exhaustive retry is on.
+              {t('settings.downloads.behaviour.retriesPerQueryMoreLead', {
+                defaultValue: 'The budget per source is ',
+              })}
+              <em>
+                {t('settings.downloads.behaviour.retriesPerQueryMoreFormula', {
+                  defaultValue: 'number of search queries × this value',
+                })}
+              </em>
+              {t('settings.downloads.behaviour.retriesPerQueryMoreRest', {
+                defaultValue: '. Only used when Exhaustive retry is on.',
+              })}
             </>
           }
         >
@@ -194,17 +281,45 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Accept best version mismatch as last resort"
+          label={t('settings.downloads.behaviour.acceptMismatchLabel', {
+            defaultValue: 'Accept best version mismatch as last resort',
+          })}
           htmlFor="accept-version-mismatch-fallback"
           changed={ppc('accept_version_mismatch_fallback')}
-          help="When every candidate failed the same version mismatch, take the best one instead of leaving the track missing."
+          help={t('settings.downloads.behaviour.acceptMismatchHelp', {
+            defaultValue:
+              'When every candidate failed the same version mismatch, take the best one instead of leaving the track missing.',
+          })}
           more={
             <>
-              Applies once retries are used up and <em>every</em> candidate failed the{' '}
-              <strong>same</strong> version mismatch (only an instrumental exists, say): the first
-              one tried is accepted. Only AcoustID is bypassed. Integrity, duration and bit-depth
-              checks still run, so cut-off or plainly wrong files are never let through.{' '}
-              <strong>Off</strong> leaves such tracks failed.
+              {t('settings.downloads.behaviour.acceptMismatchMoreLead', {
+                defaultValue: 'Applies once retries are used up and ',
+              })}
+              <em>
+                {t('settings.downloads.behaviour.acceptMismatchMoreEvery', {
+                  defaultValue: 'every',
+                })}
+              </em>
+              {t('settings.downloads.behaviour.acceptMismatchMoreB', {
+                defaultValue: ' candidate failed the ',
+              })}
+              <strong>
+                {t('settings.downloads.behaviour.acceptMismatchMoreSame', {
+                  defaultValue: 'same',
+                })}
+              </strong>
+              {t('settings.downloads.behaviour.acceptMismatchMoreC', {
+                defaultValue:
+                  ' version mismatch (only an instrumental exists, say): the first one tried is accepted. Only AcoustID is bypassed. Integrity, duration and bit-depth checks still run, so cut-off or plainly wrong files are never let through. ',
+              })}
+              <strong>
+                {t('settings.downloads.behaviour.acceptMismatchMoreOff', {
+                  defaultValue: 'Off',
+                })}
+              </strong>
+              {t('settings.downloads.behaviour.acceptMismatchMoreD', {
+                defaultValue: ' leaves such tracks failed.',
+              })}
             </>
           }
         >
@@ -219,11 +334,19 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           field
           id="version-mismatch-min-count-row"
           hidden={!values.versionFallback}
-          label="Minimum matching mismatches before accepting"
+          label={t('settings.downloads.behaviour.minCountLabel', {
+            defaultValue: 'Minimum matching mismatches before accepting',
+          })}
           htmlFor="version-mismatch-min-count"
           changed={ppc('version_mismatch_min_count')}
-          help="How many quarantined candidates must have failed the same version mismatch first."
-          more="Higher means more proof that no correct version exists. Only used when the option above is on."
+          help={t('settings.downloads.behaviour.minCountHelp', {
+            defaultValue:
+              'How many quarantined candidates must have failed the same version mismatch first.',
+          })}
+          more={t('settings.downloads.behaviour.minCountMore', {
+            defaultValue:
+              'Higher means more proof that no correct version exists. Only used when the option above is on.',
+          })}
         >
           <NumberField
             id="version-mismatch-min-count"
@@ -235,17 +358,19 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Clear near-misses once the track downloads"
+          label={t('settings.downloads.behaviour.clearNearMissesLabel', {
+            defaultValue: 'Clear near-misses once the track downloads',
+          })}
           htmlFor="clear-near-misses-on-success"
           changed={ppc('clear_near_misses_on_success')}
-          help="When a rejected file is followed by one that imports fine, the rejected files leave Review on their own."
-          more={
-            <>
-              They go to the Downloads recycle bin, so you can restore one to Review. Automatic
-              quality upgrades never send anything to Review either way: if nothing verifies, the
-              file you already have stays.
-            </>
-          }
+          help={t('settings.downloads.behaviour.clearNearMissesHelp', {
+            defaultValue:
+              'When a rejected file is followed by one that imports fine, the rejected files leave Review on their own.',
+          })}
+          more={t('settings.downloads.behaviour.clearNearMissesMore', {
+            defaultValue:
+              'They go to the Downloads recycle bin, so you can restore one to Review. Automatic quality upgrades never send anything to Review either way: if nothing verifies, the file you already have stays.',
+          })}
         >
           <Switch
             id="clear-near-misses-on-success"
@@ -255,13 +380,21 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           field
-          label="Auto-reject Review items older than"
+          label={t('settings.downloads.behaviour.autoRejectLabel', {
+            defaultValue: 'Auto-reject Review items older than',
+          })}
           htmlFor="review-auto-reject-days"
           changed={ppc('review_auto_reject_days')}
-          help="Quarantined files nobody looked at after this many days move to the Downloads recycle bin, where you can still restore them."
+          help={t('settings.downloads.behaviour.autoRejectHelp', {
+            defaultValue:
+              'Quarantined files nobody looked at after this many days move to the Downloads recycle bin, where you can still restore them.',
+          })}
           more={
             <>
-              <strong>0</strong> keeps them until you decide.
+              <strong>0</strong>
+              {t('settings.downloads.behaviour.autoRejectMoreRest', {
+                defaultValue: ' keeps them until you decide.',
+              })}
             </>
           }
         >
@@ -270,32 +403,46 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
             min="0"
             max="365"
             step="1"
-            unit="days"
+            unit={t('settings.downloads.behaviour.unitDays', { defaultValue: 'days' })}
             value={rejectDays.value}
             onChange={(event) => rejectDays.onChange(event.target.value)}
           />
         </Row>
       </Card>
 
-      <Card title="Album publishing" hint="When album downloads appear in your library">
+      <Card
+        title={t('settings.page.headings.albumPublishing', { defaultValue: 'Album publishing' })}
+        hint={t('settings.downloads.behaviour.albumPublishingHint', {
+          defaultValue: 'When album downloads appear in your library',
+        })}
+      >
         <Row
-          label="Publish albums only when complete"
+          label={t('settings.downloads.behaviour.atomicPublishLabel', {
+            defaultValue: 'Publish albums only when complete',
+          })}
           htmlFor="album-atomic-publish"
           changed={ad('atomic_publish')}
-          help="Off by default: tracks appear in your library as they finish. On: an album's tracks are held back and moved in together once the whole album is done."
+          help={t('settings.downloads.behaviour.atomicPublishHelp', {
+            defaultValue:
+              "Off by default: tracks appear in your library as they finish. On: an album's tracks are held back and moved in together once the whole album is done.",
+          })}
           more={
             <>
-              With this on, Plex, Jellyfin or Navidrome never shows a half-loaded album. If a batch
-              stalls or fails, its tracks stay in staging (never your library) and the failed tracks
-              stay retryable on your Wishlist. The staging area is SoulSync&apos;s own working
-              folder, <code>storage/album_bundle_staging/&lt;batch id&gt;</code>. It is{' '}
-              <strong>not</strong> the Staging path set under Library, which is a different folder
-              for a different job. It is emptied when the batch finishes. If a crash leaves one
-              behind, the next start moves anything still holding audio into the Downloads recycle
-              bin (labelled &ldquo;Stalled album download&rdquo;) and deletes nothing, so a stalled
-              album can be recovered. Only full-album and Wishlist album downloads are affected;
-              single tracks and album top-ups are not. Tracks stay on your Wishlist until the album
-              is published, so an interrupted album can always be retried.
+              {t('settings.downloads.behaviour.atomicPublishMoreLead', {
+                defaultValue:
+                  "With this on, Plex, Jellyfin or Navidrome never shows a half-loaded album. If a batch stalls or fails, its tracks stay in staging (never your library) and the failed tracks stay retryable on your Wishlist. The staging area is SoulSync's own working folder, ",
+              })}
+              <code>storage/album_bundle_staging/&lt;batch id&gt;</code>
+              {t('settings.downloads.behaviour.atomicPublishMoreItIs', {
+                defaultValue: '. It is ',
+              })}
+              <strong>
+                {t('settings.downloads.behaviour.atomicPublishMoreNot', { defaultValue: 'not' })}
+              </strong>
+              {t('settings.downloads.behaviour.atomicPublishMoreRest', {
+                defaultValue:
+                  ' the Staging path set under Library, which is a different folder for a different job. It is emptied when the batch finishes. If a crash leaves one behind, the next start moves anything still holding audio into the Downloads recycle bin (labelled “Stalled album download”) and deletes nothing, so a stalled album can be recovered. Only full-album and Wishlist album downloads are affected; single tracks and album top-ups are not. Tracks stay on your Wishlist until the album is published, so an interrupted album can always be retried.',
+              })}
             </>
           }
         >
@@ -308,18 +455,27 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Recover interrupted albums on startup"
+          label={t('settings.downloads.behaviour.atomicRecoverLabel', {
+            defaultValue: 'Recover interrupted albums on startup',
+          })}
           htmlFor="album-atomic-recover"
           changed={ad('atomic_recover_orphans')}
-          help="On by default, and only matters when album publishing above is on."
+          help={t('settings.downloads.behaviour.atomicRecoverHelp', {
+            defaultValue: 'On by default, and only matters when album publishing above is on.',
+          })}
           more={
             <>
-              If SoulSync restarts or crashes part-way through an album, the tracks it had finished
-              are left in the private staging folder, where no media server can see them. On the
-              next start SoulSync moves those finished tracks into your library, and the tracks it
-              never got to are still on your Wishlist, so the album fills itself in. Turn this{' '}
-              <strong>off</strong> to keep strict quarantine: the interrupted album stays hidden
-              until you deal with it by hand. Files are never deleted either way.
+              {t('settings.downloads.behaviour.atomicRecoverMoreLead', {
+                defaultValue:
+                  'If SoulSync restarts or crashes part-way through an album, the tracks it had finished are left in the private staging folder, where no media server can see them. On the next start SoulSync moves those finished tracks into your library, and the tracks it never got to are still on your Wishlist, so the album fills itself in. Turn this ',
+              })}
+              <strong>
+                {t('settings.downloads.behaviour.atomicRecoverMoreOff', { defaultValue: 'off' })}
+              </strong>
+              {t('settings.downloads.behaviour.atomicRecoverMoreRest', {
+                defaultValue:
+                  ' to keep strict quarantine: the interrupted album stays hidden until you deal with it by hand. Files are never deleted either way.',
+              })}
             </>
           }
         >
@@ -341,6 +497,7 @@ export function MusicBehaviour({ store }: { store: SettingsStore }) {
 /** the slow-download rule (#2502): a job under the floor, or with an ETA past
  *  the limit, for half an hour straight goes to the next release. 0 = off */
 function SlowDownloadRows() {
+  const { t } = useTranslation();
   const { config } = useVideoDownloads();
   const saveFloor = useCommit<HTMLInputElement>(() => void videoDownloads.save());
   const saveEta = useCommit<HTMLInputElement>(() => void videoDownloads.save());
@@ -350,14 +507,22 @@ function SlowDownloadRows() {
       <Row
         field
         id="video-slow-floor-group"
-        label="Give up on downloads slower than"
+        label={t('settings.downloads.behaviour.slowFloorLabel', {
+          defaultValue: 'Give up on downloads slower than',
+        })}
         htmlFor="video-slow-floor"
-        help="A torrent or usenet job under this speed for half an hour straight goes to the next release. 0 turns it off."
-        more="The stall check only catches a download that stops. This catches one that keeps crawling. It counts as a failed release, so the 5-in-2-days limit above still applies."
+        help={t('settings.downloads.behaviour.slowFloorHelp', {
+          defaultValue:
+            'A torrent or usenet job under this speed for half an hour straight goes to the next release. 0 turns it off.',
+        })}
+        more={t('settings.downloads.behaviour.slowFloorMore', {
+          defaultValue:
+            'The stall check only catches a download that stops. This catches one that keeps crawling. It counts as a failed release, so the 5-in-2-days limit above still applies.',
+        })}
       >
         <NumberField
           id="video-slow-floor"
-          unit="KB/s"
+          unit={t('settings.downloads.behaviour.unitKbPerSec', { defaultValue: 'KB/s' })}
           min="0"
           step="1"
           placeholder="0"
@@ -369,13 +534,18 @@ function SlowDownloadRows() {
       <Row
         field
         id="video-slow-eta-group"
-        label="Or that would take longer than"
+        label={t('settings.downloads.behaviour.slowEtaLabel', {
+          defaultValue: 'Or that would take longer than',
+        })}
         htmlFor="video-slow-eta"
-        help="A job whose time left stays past this for half an hour goes to the next release. 0 turns it off."
+        help={t('settings.downloads.behaviour.slowEtaHelp', {
+          defaultValue:
+            'A job whose time left stays past this for half an hour goes to the next release. 0 turns it off.',
+        })}
       >
         <NumberField
           id="video-slow-eta"
-          unit="hours"
+          unit={t('settings.downloads.behaviour.unitHours', { defaultValue: 'hours' })}
           min="0"
           step="1"
           placeholder="0"
@@ -391,34 +561,161 @@ function SlowDownloadRows() {
 /** the countries a search can ask a title's local name in (#2367): where
  *  private trackers name releases their own way */
 const TITLE_COUNTRIES: Array<{ key: string; label: string }> = [
-  { key: 'FR', label: 'France' },
-  { key: 'BE', label: 'Belgium' },
-  { key: 'CA', label: 'Canada' },
-  { key: 'DE', label: 'Germany' },
-  { key: 'AT', label: 'Austria' },
-  { key: 'CH', label: 'Switzerland' },
-  { key: 'IT', label: 'Italy' },
-  { key: 'ES', label: 'Spain' },
-  { key: 'MX', label: 'Mexico' },
-  { key: 'BR', label: 'Brazil' },
-  { key: 'PT', label: 'Portugal' },
-  { key: 'NL', label: 'Netherlands' },
-  { key: 'SE', label: 'Sweden' },
-  { key: 'DK', label: 'Denmark' },
-  { key: 'NO', label: 'Norway' },
-  { key: 'FI', label: 'Finland' },
-  { key: 'PL', label: 'Poland' },
-  { key: 'CZ', label: 'Czechia' },
-  { key: 'HU', label: 'Hungary' },
-  { key: 'RU', label: 'Russia' },
-  { key: 'TR', label: 'Turkey' },
-  { key: 'JP', label: 'Japan' },
-  { key: 'KR', label: 'South Korea' },
-  { key: 'CN', label: 'China' },
+  {
+    key: 'FR',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryFrance', { defaultValue: 'France' });
+    },
+  },
+  {
+    key: 'BE',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryBelgium', { defaultValue: 'Belgium' });
+    },
+  },
+  {
+    key: 'CA',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryCanada', { defaultValue: 'Canada' });
+    },
+  },
+  {
+    key: 'DE',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryGermany', { defaultValue: 'Germany' });
+    },
+  },
+  {
+    key: 'AT',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryAustria', { defaultValue: 'Austria' });
+    },
+  },
+  {
+    key: 'CH',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countrySwitzerland', {
+        defaultValue: 'Switzerland',
+      });
+    },
+  },
+  {
+    key: 'IT',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryItaly', { defaultValue: 'Italy' });
+    },
+  },
+  {
+    key: 'ES',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countrySpain', { defaultValue: 'Spain' });
+    },
+  },
+  {
+    key: 'MX',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryMexico', { defaultValue: 'Mexico' });
+    },
+  },
+  {
+    key: 'BR',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryBrazil', { defaultValue: 'Brazil' });
+    },
+  },
+  {
+    key: 'PT',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryPortugal', { defaultValue: 'Portugal' });
+    },
+  },
+  {
+    key: 'NL',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryNetherlands', {
+        defaultValue: 'Netherlands',
+      });
+    },
+  },
+  {
+    key: 'SE',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countrySweden', { defaultValue: 'Sweden' });
+    },
+  },
+  {
+    key: 'DK',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryDenmark', { defaultValue: 'Denmark' });
+    },
+  },
+  {
+    key: 'NO',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryNorway', { defaultValue: 'Norway' });
+    },
+  },
+  {
+    key: 'FI',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryFinland', { defaultValue: 'Finland' });
+    },
+  },
+  {
+    key: 'PL',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryPoland', { defaultValue: 'Poland' });
+    },
+  },
+  {
+    key: 'CZ',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryCzechia', { defaultValue: 'Czechia' });
+    },
+  },
+  {
+    key: 'HU',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryHungary', { defaultValue: 'Hungary' });
+    },
+  },
+  {
+    key: 'RU',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryRussia', { defaultValue: 'Russia' });
+    },
+  },
+  {
+    key: 'TR',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryTurkey', { defaultValue: 'Turkey' });
+    },
+  },
+  {
+    key: 'JP',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryJapan', { defaultValue: 'Japan' });
+    },
+  },
+  {
+    key: 'KR',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countrySouthKorea', {
+        defaultValue: 'South Korea',
+      });
+    },
+  },
+  {
+    key: 'CN',
+    get label() {
+      return i18nT('settings.downloads.behaviour.countryChina', { defaultValue: 'China' });
+    },
+  },
 ];
 const MAX_TITLE_COUNTRIES = 3;
 
 function AltTitleCountries() {
+  const { t } = useTranslation();
   const { config } = useVideoDownloads();
   const picked = Array.isArray(config?.alt_title_countries)
     ? (config.alt_title_countries as string[])
@@ -432,13 +729,23 @@ function AltTitleCountries() {
     <Row
       stack
       id="video-alt-title-countries-group"
-      label="Also search under the title used in"
-      help="Searches ask for a movie or show under the name these countries know it by too, from TMDB."
-      more="How to Train Your Dragon is “Dragons” in France, and French trackers name the releases that way. Up to three countries; each adds a couple of searches per title."
+      label={t('settings.downloads.behaviour.altTitleLabel', {
+        defaultValue: 'Also search under the title used in',
+      })}
+      help={t('settings.downloads.behaviour.altTitleHelp', {
+        defaultValue:
+          'Searches ask for a movie or show under the name these countries know it by too, from TMDB.',
+      })}
+      more={t('settings.downloads.behaviour.altTitleMore', {
+        defaultValue:
+          'How to Train Your Dragon is “Dragons” in France, and French trackers name the releases that way. Up to three countries; each adds a couple of searches per title.',
+      })}
     >
       <Chips
         id="video-alt-title-countries"
-        label="Countries whose titles are searched"
+        label={t('settings.downloads.behaviour.altTitleChipsLabel', {
+          defaultValue: 'Countries whose titles are searched',
+        })}
         itemAttr="data-alt-title-country"
         options={TITLE_COUNTRIES}
         value={picked}
@@ -451,18 +758,34 @@ function AltTitleCountries() {
 /** the video side's rules: what happens when a download fails, the specials,
  *  and the YouTube follow count (each saves at once, or when its field is left) */
 export function VideoBehaviour() {
+  const { t } = useTranslation();
   const { config } = useVideoDownloads();
   // the config loads with whichever page shows it first (once a page)
   useEffect(() => void videoDownloads.load(), []);
   return (
     <>
-      <Card title="When a download fails" hint="Movies and TV. Saves at once.">
+      <Card
+        title={t('settings.downloads.behaviour.whenFailTitle', {
+          defaultValue: 'When a download fails',
+        })}
+        hint={t('settings.downloads.behaviour.videoSaveHint', {
+          defaultValue: 'Movies and TV. Saves at once.',
+        })}
+      >
         <Row
           id="video-redownload-failed-group"
-          label="When a video download fails, grab the next best release"
+          label={t('settings.downloads.behaviour.redownloadLabel', {
+            defaultValue: 'When a video download fails, grab the next best release',
+          })}
           htmlFor="video-redownload-failed"
-          help="A failed or stalled release is blocklisted and the next one your quality profile ranks is grabbed right away."
-          more="This covers torrents and usenet. It stops after 5 failed releases of the same title in 2 days, and you get the failed notification when nothing else could be taken."
+          help={t('settings.downloads.behaviour.redownloadHelp', {
+            defaultValue:
+              'A failed or stalled release is blocklisted and the next one your quality profile ranks is grabbed right away.',
+          })}
+          more={t('settings.downloads.behaviour.redownloadMore', {
+            defaultValue:
+              'This covers torrents and usenet. It stops after 5 failed releases of the same title in 2 days, and you get the failed notification when nothing else could be taken.',
+          })}
         >
           <Switch
             id="video-redownload-failed"
@@ -474,10 +797,18 @@ export function VideoBehaviour() {
         </Row>
         <Row
           id="video-block-unsafe-group"
-          label="Refuse releases that hold programs or shortcuts"
+          label={t('settings.downloads.behaviour.blockUnsafeLabel', {
+            defaultValue: 'Refuse releases that hold programs or shortcuts',
+          })}
           htmlFor="video-block-unsafe"
-          help="A torrent with an .exe, .lnk, .zipx or another program or shortcut in it is refused before it downloads, blocklisted, and the next release is grabbed."
-          more="That's malware dressed as a release. SoulSync only ever imports video files, so it never reached your library, but it used to download whole first. A full Blu-ray or DVD disc image is refused too, as a disc (its players aren't malware), since it can't be imported. The file list is read from the .torrent; a magnet has none yet, so it goes through as before."
+          help={t('settings.downloads.behaviour.blockUnsafeHelp', {
+            defaultValue:
+              'A torrent with an .exe, .lnk, .zipx or another program or shortcut in it is refused before it downloads, blocklisted, and the next release is grabbed.',
+          })}
+          more={t('settings.downloads.behaviour.blockUnsafeMore', {
+            defaultValue:
+              "That's malware dressed as a release. SoulSync only ever imports video files, so it never reached your library, but it used to download whole first. A full Blu-ray or DVD disc image is refused too, as a disc (its players aren't malware), since it can't be imported. The file list is read from the .torrent; a magnet has none yet, so it goes through as before.",
+          })}
         >
           <Switch
             id="video-block-unsafe"
@@ -489,10 +820,20 @@ export function VideoBehaviour() {
         </Row>
         <SlowDownloadRows />
       </Card>
-      <Card title="Searching" hint="Movies and TV. Saves at once.">
+      <Card
+        title={t('settings.downloads.behaviour.searchingTitle', { defaultValue: 'Searching' })}
+        hint={t('settings.downloads.behaviour.videoSaveHint', {
+          defaultValue: 'Movies and TV. Saves at once.',
+        })}
+      >
         <AltTitleCountries />
       </Card>
-      <Card title="Monitoring" hint="What is hunted. Saves at once.">
+      <Card
+        title={t('settings.downloads.behaviour.monitoringTitle', { defaultValue: 'Monitoring' })}
+        hint={t('settings.downloads.behaviour.monitoringHint', {
+          defaultValue: 'What is hunted. Saves at once.',
+        })}
+      >
         <MonitorSpecialsRow />
       </Card>
       <YoutubeFollowCount />

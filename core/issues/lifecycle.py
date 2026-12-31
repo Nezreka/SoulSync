@@ -11,6 +11,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from core.issues.messages import text as _message
+
 STATUSES = ("open", "in_progress", "resolved", "dismissed")
 CLOSED_STATUSES = ("resolved", "dismissed")
 PRIORITIES = ("low", "normal", "high")
@@ -24,6 +26,11 @@ OWNER_FIELDS = ("title", "description")
 ADMIN_FIELDS = ("title", "description", "status", "priority", "category", "admin_response")
 
 
+def _err(key: str, fallback: str, **params: Any) -> str:
+    """A rule's refusal in the request's language (English in a worker or a test)."""
+    return _message("issues.server.errors." + key, fallback, **params)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -33,7 +40,7 @@ def clean_new_issue(body: Dict[str, Any], *, is_admin: bool) -> Tuple[Optional[D
     a reporter can't pick priority, that's the admin's call."""
     title = str(body.get("title") or "").strip()[:TITLE_MAX]
     if not title:
-        return None, "title is required"
+        return None, _err("titleRequired", "title is required")
     description = str(body.get("description") or "").strip()[:DESCRIPTION_MAX]
     priority = body.get("priority") if is_admin else "normal"
     if priority not in PRIORITIES:
@@ -52,12 +59,12 @@ def clean_update(body: Dict[str, Any], *, is_admin: bool, is_owner: bool,
     """
     body = body or {}
     if not isinstance(body, dict) or not body:
-        return None, "nothing to update", 400
+        return None, _err("nothingToUpdate", "nothing to update"), 400
     if not is_admin:
         if not is_owner:
-            return None, "not found", 404
+            return None, _err("notFound", "not found"), 404
         if any(k not in OWNER_FIELDS for k in body):
-            return None, "only the title and description can be changed", 403
+            return None, _err("ownerFieldsOnly", "only the title and description can be changed"), 403
     out: Dict[str, Any] = {}
     for key, value in body.items():
         if key not in ADMIN_FIELDS:
@@ -65,7 +72,7 @@ def clean_update(body: Dict[str, Any], *, is_admin: bool, is_owner: bool,
         if key == "title":
             v = str(value or "").strip()[:TITLE_MAX]
             if not v:
-                return None, "title can't be empty", 400
+                return None, _err("titleEmpty", "title can't be empty"), 400
             out[key] = v
         elif key == "description":
             out[key] = str(value or "").strip()[:DESCRIPTION_MAX]
@@ -73,18 +80,20 @@ def clean_update(body: Dict[str, Any], *, is_admin: bool, is_owner: bool,
             out[key] = (str(value).strip()[:RESPONSE_MAX] or None) if value is not None else None
         elif key == "status":
             if value not in STATUSES:
-                return None, f"status must be one of: {', '.join(STATUSES)}", 400
+                return None, _err("badStatus", f"status must be one of: {', '.join(STATUSES)}",
+                                  values=", ".join(STATUSES)), 400
             out[key] = value
         elif key == "priority":
             if value not in PRIORITIES:
-                return None, f"priority must be one of: {', '.join(PRIORITIES)}", 400
+                return None, _err("badPriority", f"priority must be one of: {', '.join(PRIORITIES)}",
+                                  values=", ".join(PRIORITIES)), 400
             out[key] = value
         elif key == "category":
             if categories is not None and value not in categories:
-                return None, "unknown category", 400
+                return None, _err("unknownCategory", "unknown category"), 400
             out[key] = value
     if not out:
-        return None, "nothing to update", 400
+        return None, _err("nothingToUpdate", "nothing to update"), 400
     if "status" in out:
         if out["status"] in CLOSED_STATUSES:
             out["resolved_by"] = actor_id

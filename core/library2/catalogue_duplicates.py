@@ -12,8 +12,9 @@ import unicodedata
 from core.library2 import ADMIN_PROFILE_ID
 from core.library2.catalogue_identity import wishlist_rows
 from core.library2.dedup_repair import _release_ids
-from core.library2.duplicate_relationship import _normalized_title, conflicting_recording_id, durations_compatible
+from core.library2.duplicate_relationship import _normalized_title, conflicting_recording_id
 from core.library2.provider_ids import provider_only, source_ids_from_values
+from core.matching.recording_length import durations_compatible
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.catalogue_duplicates")

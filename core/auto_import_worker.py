@@ -93,6 +93,7 @@ class _ActiveImport:
     track_index: int = 0
     track_total: int = 0
     track_name: str = ''
+    files: tuple = ()        # what it works on: those can't be removed meanwhile
 
 
 def _same_artist(source_name: Any, tag_name: Any) -> bool:
@@ -403,6 +404,7 @@ class AutoImportWorker:
                     folder_hash=candidate.folder_hash,
                     folder_name=candidate.name,
                     status=status,
+                    files=tuple(candidate.audio_files or ()),
                 )
                 self._active_imports[candidate.folder_hash] = entry
             else:
@@ -425,6 +427,11 @@ class AutoImportWorker:
     def _unregister_active(self, folder_hash: str) -> None:
         with self._active_lock:
             self._active_imports.pop(folder_hash, None)
+
+    def files_in_work(self) -> List[str]:
+        """every file an import is on right now, or has in its queue"""
+        with self._active_lock:
+            return [f for entry in self._active_imports.values() for f in entry.files]
 
     def _snapshot_active(self) -> List[Dict[str, Any]]:
         """Coherent list snapshot for the UI poller. Order is insertion
@@ -1379,6 +1386,10 @@ class AutoImportWorker:
                 m.get('file') for m in data.get('matches') or []
                 if isinstance(m, dict) and m.get('import_status') == 'skipped_owned' and m.get('file')
             )
+            # and what a clean-up of the finished folder left there (#3159)
+            cleanup = data.get('cleanup')
+            if isinstance(cleanup, dict):
+                leftovers.update(k.get('file') for k in cleanup.get('kept') or [] if isinstance(k, dict))
         except (ValueError, TypeError, AttributeError):
             return False
         return bool(leftovers) and current <= leftovers

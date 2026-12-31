@@ -305,7 +305,8 @@ describe('a page that cannot load', () => {
        function root() { return globalThis.__host.querySelector('.vd-page'); }
        function setText(sel, t) { var n = q(sel); if (n) n.textContent = t || ''; }
        function showLoading() {}
-       function renderOverview(t) { q('[data-vd-overview]').textContent = t; }`,
+       function renderOverview(t) { q('[data-vd-overview]').textContent = t; }
+       ${extractFunction('loadErrorText', SRC)}`,
     );
     show('playlist', 'gone', 'https://www.youtube.com/playlist?list=PL1');
     expect(host.querySelector('.vd-page')?.classList.contains('vd-page--error')).toBe(true);

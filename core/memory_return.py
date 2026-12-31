@@ -51,6 +51,13 @@ def _glibc() -> Optional[object]:
         return None
 
 
+def give_back() -> bool:
+    """what's free goes back to the system now. for a process that does one
+    thing at a time; the server's own turn comes with ``start``"""
+    lib = _glibc()
+    return bool(lib is not None and lib.malloc_trim(0))
+
+
 def heaps(env=os.environ) -> Optional[int]:
     """how many heaps to keep to. 0: somebody chose already. None: off"""
     try:

@@ -25,7 +25,7 @@ import { FindingsSurface } from './findings-surface';
 import { triageBuckets } from './operations-studio';
 import { ToolsPage } from './tools-page';
 import { VideoFindingDetail } from './video-finding-detail';
-import { HeldRemovals, videoScanProgressText } from './video-tool-cards';
+import { HeldRemovals, heldRemovalText, videoScanProgressText } from './video-tool-cards';
 
 const fetchMock = vi.fn();
 const toastSpy = vi.fn();
@@ -277,6 +277,45 @@ describe('the video tools tab', () => {
     ).toBe('3 movies, 246 kept for you to review');
   });
 
+  it('held removals agree with the count: one show is "wasn\'t … was kept"', () => {
+    expect(
+      heldRemovalText({
+        key: 'shows:plex',
+        table: 'shows',
+        server_source: 'plex',
+        count: 1,
+        existing: 2,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("1 show wasn't in Plex's answer and was kept");
+    expect(
+      heldRemovalText({
+        key: 'shows:plex',
+        table: 'shows',
+        server_source: 'plex',
+        count: 5,
+        existing: 6,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("5 shows weren't in Plex's answer and were kept");
+    expect(
+      heldRemovalText({
+        key: 'movies:jellyfin',
+        table: 'movies',
+        server_source: 'jellyfin',
+        count: 1,
+        existing: 2,
+        reason: '',
+        at: '',
+        titles: [],
+      }),
+    ).toBe("1 movie wasn't in Jellyfin's answer and was kept");
+  });
+
   it('#2488: a held removal is shown, confirmed, and only then removed', async () => {
     const hold = {
       key: 'movies:plex',
@@ -307,6 +346,64 @@ describe('the video tools tab', () => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/held/confirm'))).toBe(
         true,
       ),
+    );
+  });
+
+  it('counts anime apart in what a scan read, while an anime library is usable', () => {
+    expect(
+      videoScanProgressText({ state: 'done', media_type: 'all', movies: 3, shows: 2, anime: 4 }),
+    ).toEqual({ phase: 'Complete', details: '3 movies, 2 shows, 4 anime', percent: 100 });
+    expect(
+      videoScanProgressText({
+        state: 'scanning',
+        media_type: 'show',
+        shows: 2,
+        episodes: 20,
+        anime: 4,
+        anime_episodes: 48,
+        percent: 50,
+      }).details,
+    ).toBe('2 shows, 20 episodes, 4 anime, 48 anime episodes · 50%');
+  });
+
+  it('the library scan card counts anime apart, and only while an anime library is usable', async () => {
+    const card = async (library: Record<string, number>) => {
+      routes({
+        '/api/video/dashboard': { library, server: 'plex' },
+        '/api/video/scan/status': { state: 'idle' },
+      });
+      const { container, unmount } = render(<ToolsPage media="video" isAdmin={false} />);
+      await flush();
+      const text =
+        (container.querySelector('#video-library-scan-card') as HTMLElement).textContent || '';
+      unmount();
+      return text;
+    };
+    const split = await card({
+      movies: 475,
+      shows: 94,
+      episodes: 3340,
+      anime: 41,
+      anime_episodes: 1239,
+    });
+    expect(split).toContain('94Shows');
+    expect(split).toContain('41Anime');
+    expect(split).toContain('1,239Anime episodes');
+    const plain = await card({ movies: 475, shows: 135, episodes: 4579 });
+    expect(plain).toContain('135Shows');
+    expect(plain).not.toContain('Anime');
+  });
+
+  it("the maintenance hero's library size keeps anime episodes in", async () => {
+    routes({
+      '/api/video/dashboard': {
+        library: { movies: 2, shows: 1, episodes: 10, anime: 1, anime_episodes: 5 },
+      },
+    });
+    const { container } = render(<ToolsPage media="video" />);
+    await flush();
+    await waitFor(() =>
+      expect(container.textContent).toContain('2 movies · 10 episodes · 5 anime episodes'),
     );
   });
 });

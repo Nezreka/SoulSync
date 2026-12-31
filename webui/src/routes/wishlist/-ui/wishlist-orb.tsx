@@ -58,8 +58,6 @@ export function WishlistOrb({
       data={{ artist: group.name }}
       tooltipSub={trackCountLabel(group.total)}
       onToggle={onToggleExpand}
-      onOpen={() => window._navigateToArtistFromWishlist?.(group.name)}
-      openTitle="View artist"
     />
   );
 }

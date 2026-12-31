@@ -5,6 +5,7 @@ import threading
 from typing import Dict, Optional, Any, List
 from functools import wraps
 from core.http_error_status import http_error_status
+from core.lookup_failures import REFUSED, report_lookup_failure
 from utils.logging_config import get_logger
 
 logger = get_logger("genius_client")
@@ -80,6 +81,14 @@ def rate_limited(func):
     return wrapper
 
 
+def as_record(song: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """a song with the names ``core.library2.ours`` reads"""
+    if not song:
+        return None
+    artists = [song.get('primary_artist'), *(song.get('featured_artists') or [])]
+    return {**song, 'artists': [artist for artist in artists if artist]}
+
+
 class GeniusClient:
     """Client for interacting with the Genius API (metadata + lyrics scraping)"""
 
@@ -103,6 +112,7 @@ class GeniusClient:
         """Make an authenticated request to the Genius API"""
         if not self.access_token:
             logger.warning("Genius access token not configured")
+            report_lookup_failure(REFUSED)
             return None
 
         headers = {
@@ -166,42 +176,6 @@ class GeniusClient:
 
         hits = data.get('hits', [])
         return [h for h in hits if h.get('type') == 'song']
-
-    @rate_limited
-    def search_song(self, artist_name: str, track_title: str) -> Optional[Dict[str, Any]]:
-        """
-        Search for a specific song by artist and title.
-        Returns the best matching song result.
-
-        Returns:
-            Song dict with: id, title, artist_names, url, song_art_image_url,
-            primary_artist (id, name, url, image_url), album (id, name, url)
-        """
-        query = f"{artist_name} {track_title}"
-        hits = self.search(query, per_page=5)
-
-        if not hits:
-            logger.debug(f"No results for: {query}")
-            return None
-
-        # Try to find best match by checking artist name
-        artist_lower = artist_name.lower().strip()
-        title_lower = track_title.lower().strip()
-
-        for hit in hits:
-            result = hit.get('result', {})
-            result_artist = (result.get('artist_names') or '').lower()
-            result_title = (result.get('title') or '').lower()
-
-            # Check if artist and title match reasonably
-            if artist_lower in result_artist or result_artist in artist_lower:
-                if title_lower in result_title or result_title in title_lower:
-                    logger.debug(f"Found song match: {result.get('title')} by {result.get('artist_names')}")
-                    return result
-
-        # No confident match — let the worker mark as not_found and retry later
-        logger.debug(f"No song match found in search results for: {artist_name} - {track_title}")
-        return None
 
     # ── Song Methods ──
 
@@ -394,29 +368,6 @@ class GeniusClient:
         except Exception as e:
             logger.error(f"Error scraping lyrics from {song_url}: {e}")
             return None
-
-    def search_and_get_lyrics(self, artist_name: str, track_title: str) -> Optional[str]:
-        """
-        Convenience method: search for a song and scrape its lyrics.
-
-        Returns:
-            Lyrics text or None
-        """
-        song = self.search_song(artist_name, track_title)
-        if not song:
-            return None
-
-        url = song.get('url')
-        if not url:
-            return None
-
-        # Check if lyrics are available
-        lyrics_state = song.get('lyrics_state', '')
-        if lyrics_state == 'unreleased':
-            logger.debug(f"Lyrics unreleased for: {artist_name} - {track_title}")
-            return None
-
-        return self.get_lyrics(url)
 
     # ── Utility Methods ──
 

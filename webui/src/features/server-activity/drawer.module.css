@@ -78,7 +78,7 @@
   width: 8px;
   height: 8px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a30);
+  background: var(--line-a30);
   transition:
     background var(--dur-slow) var(--ease-standard),
     box-shadow var(--dur-slow) var(--ease-standard);

@@ -1,0 +1,182 @@
+/* the first day's card, right under the hero: the ways to start. the whole tile
+   is the button (its label stretches over it), the words stay selectable text */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 26px;
+  border: 1px solid rgba(var(--accent-rgb), 0.22);
+  border-radius: var(--radius-sheet);
+  background: linear-gradient(160deg, rgba(var(--accent-rgb), 0.1), var(--elev-a02) 55%);
+  color: var(--text-1);
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.titles {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.titles h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.titles p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.tour {
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tour:hover {
+  border-color: var(--line-a24);
+}
+
+.close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.close:hover {
+  color: var(--text-1);
+  background: var(--elev-a05);
+}
+
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.way {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+}
+
+.way:hover {
+  border-color: var(--line-a24);
+  background: var(--elev-a05);
+}
+
+.icon {
+  display: flex;
+  color: var(--accent-ink);
+}
+
+.way h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.way p {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.go,
+.primary {
+  align-self: flex-start;
+  min-height: 36px;
+  margin-top: 4px;
+  padding: 0 16px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary {
+  border-color: transparent;
+  background: rgb(var(--accent-rgb));
+  color: rgb(var(--on-accent-rgb));
+}
+
+.go::after,
+.primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+}
+
+.go:focus-visible,
+.primary:focus-visible,
+.tour:focus-visible,
+.close:focus-visible {
+  outline: 2px solid rgb(var(--accent-rgb));
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 18px 16px;
+  }
+
+  .head {
+    flex-wrap: wrap;
+  }
+
+  /* the words and the X share the first row, the tour gets its own */
+  .titles {
+    flex-basis: calc(100% - 56px);
+  }
+
+  .tour {
+    order: 3;
+  }
+
+  .close {
+    width: 44px;
+    height: 44px;
+  }
+
+  .way {
+    padding: 16px;
+  }
+}

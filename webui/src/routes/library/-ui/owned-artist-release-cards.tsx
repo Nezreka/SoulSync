@@ -1,6 +1,8 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { DiscographyRelease } from '../../artist-detail/-artist-detail.types';
 
 import { libraryV2AlbumQueryOptions } from '../-library-v2.api';
@@ -72,9 +74,20 @@ async function fetchReleaseTracks(release: DiscographyRelease, artist: OpenRelea
   const response = await fetch(
     `/api/album/${encodeURIComponent(String(album.id))}/tracks?${params}`,
   );
-  if (!response.ok) throw new Error(`Failed to load album tracks: ${response.status}`);
+  if (!response.ok)
+    throw new Error(
+      i18nT('library.artistReleases.tracksLoadFailed', {
+        defaultValue: 'Failed to load album tracks: {{status}}',
+        status: response.status,
+      }),
+    );
   const data = await response.json();
-  if (!data.success || !data.tracks?.length) throw new Error('No tracks found for this release');
+  if (!data.success || !data.tracks?.length)
+    throw new Error(
+      i18nT('library.artistReleases.noTracks', {
+        defaultValue: 'No tracks found for this release',
+      }),
+    );
   return { album, data };
 }
 
@@ -85,7 +98,9 @@ export async function openProviderRelease(card: ReleaseCardTarget, artistInfo: R
   const artist = asArtist(artistInfo, card);
   const virtualId = releaseVirtualPlaylistId(artist, releaseToAlbumData(release));
   if (window.reopenActiveDownloadModal?.(virtualId, { runningOnly: true })) return;
-  window.showLoadingOverlay?.('Loading album...');
+  window.showLoadingOverlay?.(
+    i18nT('library.artistReleases.loadingAlbum', { defaultValue: 'Loading album...' }),
+  );
   try {
     const { album: cardAlbum, data } = await fetchReleaseTracks(release, artist);
     const album = lockSectionType(reconcileAlbumWithTracksResponse(cardAlbum, data), release);
@@ -99,7 +114,13 @@ export async function openProviderRelease(card: ReleaseCardTarget, artistInfo: R
     );
     window.registerArtistDownload?.(artist, album, virtualId, album.album_type);
   } catch (error) {
-    window.showToast?.(`Error opening album: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('library.artistReleases.openAlbumFailed', {
+        defaultValue: 'Error opening album: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   } finally {
     window.hideLoadingOverlay?.();
   }
@@ -110,13 +131,17 @@ export async function playProviderRelease(card: ReleaseCardTarget, artistInfo: R
   if (!card.providerId) return;
   const release = asRelease(card);
   const artist = asArtist(artistInfo, card);
-  window.showLoadingOverlay?.('Loading album...');
+  window.showLoadingOverlay?.(
+    i18nT('library.artistReleases.loadingAlbum', { defaultValue: 'Loading album...' }),
+  );
   try {
     const { album, data } = await fetchReleaseTracks(release, artist);
+    // stays english: it goes on to the server (docs/i18n.md)
+    const unknownTrack = 'Unknown Track';
     const tracks = (data.tracks as Record<string, unknown>[]).map((track) => ({
       ...track,
-      title: track.title || track.name || 'Unknown Track',
-      name: track.name || track.title || 'Unknown Track',
+      title: track.title || track.name || unknownTrack,
+      name: track.name || track.title || unknownTrack,
       artist: track.artist || track.artist_name || artist.name,
       artists:
         Array.isArray(track.artists) && track.artists.length
@@ -140,10 +165,19 @@ export async function playProviderRelease(card: ReleaseCardTarget, artistInfo: R
       // a failed lookup is not fatal, the player downloads what it lacks
     }
     window.hideLoadingOverlay?.();
-    await window.playTrackList?.(playable, String(album.name || 'Album'));
+    const albumName = String(
+      album.name || i18nT('library.artistReleases.albumFallback', { defaultValue: 'Album' }),
+    );
+    await window.playTrackList?.(playable, albumName);
   } catch (error) {
     window.hideLoadingOverlay?.();
-    window.showToast?.(`Error playing album: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('library.artistReleases.playAlbumFailed', {
+        defaultValue: 'Error playing album: {{message}}',
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
 }
 
@@ -158,12 +192,27 @@ export async function playCatalogueRelease(
     const album = await queryClient.fetchQuery(libraryV2AlbumQueryOptions(albumId));
     const rows = queueableRows(albumQueueRows(album, artistName));
     if (!rows.length) {
-      window.showToast?.('Nothing on this release is on disk yet', 'info');
+      window.showToast?.(
+        i18nT('library.artistReleases.nothingOnDisk', {
+          defaultValue: 'Nothing on this release is on disk yet',
+        }),
+        'info',
+      );
       return;
     }
-    await window.playTrackList?.(rows, title || 'Album');
+    await window.playTrackList?.(
+      rows,
+      title || i18nT('library.artistReleases.albumFallback', { defaultValue: 'Album' }),
+    );
   } catch (error) {
-    window.showToast?.(`Could not play ${title}: ${(error as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('library.artistReleases.playFailed', {
+        defaultValue: 'Could not play {{title}}: {{message}}',
+        title,
+        message: (error as Error).message,
+      }),
+      'error',
+    );
   }
 }
 
@@ -174,18 +223,23 @@ export function ReleaseCardExtras({
   card: ReleaseCardTarget;
   artist: ReleaseCardArtist;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
   const canPlay = card.albumId ? card.ownedTracks > 0 : Boolean(card.providerId);
   const mbUrl = card.musicbrainzId ? `https://musicbrainz.org/release/${card.musicbrainzId}` : null;
+  const playTitle = t('library.artistReleases.playNamed', {
+    defaultValue: 'Play {{name}}',
+    name: card.title || t('library.artistReleases.albumLower', { defaultValue: 'album' }),
+  });
   return (
     <>
       {canPlay ? (
         <button
           type="button"
           className="release-card-play-btn"
-          aria-label={`Play ${card.title || 'album'}`}
-          title={`Play ${card.title || 'album'}`}
+          aria-label={playTitle}
+          title={playTitle}
           disabled={pending}
           onClick={(e) => {
             e.stopPropagation();
@@ -202,7 +256,9 @@ export function ReleaseCardExtras({
       {mbUrl ? (
         <div
           className="mb-card-icon"
-          title="View on MusicBrainz"
+          title={t('library.artistReleases.viewOnMusicBrainz', {
+            defaultValue: 'View on MusicBrainz',
+          })}
           role="link"
           onClick={(e) => {
             e.stopPropagation();

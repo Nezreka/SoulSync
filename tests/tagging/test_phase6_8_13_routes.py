@@ -3,6 +3,7 @@ Make it perfect), and Phase 13 (Managed library onboarding preset)."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 
@@ -190,3 +191,97 @@ def test_phase13_managed_library_preset_routes(tmp_path, monkeypatch):
     assert "repair.jobs.replaygain_filler.enabled" in res["skipped"]
     assert cfg.get("metadata_enhancement.single_to_album") is True
     assert cfg.get("repair.jobs.replaygain_filler.enabled") is None
+
+
+def test_managed_library_preset_switches_repair_jobs_through_the_worker(monkeypatch):
+    class _MemCfg(dict):
+        def set(self, key, value):
+            self[key] = value
+
+    class _Worker:
+        def __init__(self):
+            self.calls = []
+
+        def set_job_enabled(self, job_id, enabled):
+            self.calls.append((job_id, enabled))
+
+    cfg = _MemCfg()
+    worker = _Worker()
+    monkeypatch.setattr("core.metadata.common.get_config_manager", lambda: cfg)
+
+    app = Flask(__name__)
+    register_library_v2_routes(
+        app, get_database=lambda: None, config_get=lambda k, d=None: cfg.get(k, d),
+        repair_worker_getter=lambda: worker,
+    )
+
+    res = app.test_client().post(
+        "/api/library/v2/presets/managed-library",
+        json={"exclude_keys": ["repair.jobs.replaygain_filler.enabled"]},
+    )
+
+    assert res.status_code == 200
+    # only the repair jobs, and not the one left out
+    assert worker.calls == [
+        ("album_tag_consistency", True),
+        ("album_release_year_repair", True),
+        ("metadata_gap_filler", True),
+        ("artist_nfo_backfill", True),
+        ("missing_lyrics", True),
+        ("missing_cover_art", True),
+    ]
+
+
+def test_a_job_the_preset_turns_on_is_scheduled_and_stays_on(tmp_path, monkeypatch):
+    """#3035: the preset wrote only the setting. The job's automation stayed
+    off, so it never ran, and the next start turned the setting off again."""
+    from core.automation.migrate_repair_jobs import ensure_repair_job_automations
+    from core.repair_worker import RepairWorker
+    from database.music_database import MusicDatabase
+
+    class _Cfg(dict):
+        def set(self, key, value):
+            self[key] = value
+
+    class _Engine:
+        def __init__(self):
+            self.armed = set()
+
+        def schedule_automation(self, automation_id):
+            self.armed.add(automation_id)
+
+        def cancel_automation(self, automation_id):
+            self.armed.discard(automation_id)
+
+    cfg, engine = _Cfg(), _Engine()
+    monkeypatch.setattr("core.metadata.common.get_config_manager", lambda: cfg)
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    ensure_repair_job_automations(engine, db, cfg)
+    engine.armed.clear()
+    worker = RepairWorker(db)
+    worker._config_manager = cfg
+    worker._automation_engine = engine
+    app = Flask(__name__)
+    register_library_v2_routes(
+        app, get_database=lambda: db, config_get=cfg.get, repair_worker_getter=lambda: worker
+    )
+
+    res = app.test_client().post(
+        "/api/library/v2/presets/managed-library",
+        json={
+            "exclude_keys": ["repair.jobs.replaygain_filler.enabled"],
+            "overrides": {"repair.jobs.missing_lyrics.enabled": False},
+        },
+    )
+    assert res.status_code == 200
+
+    rows = {json.loads(a["action_config"])["job_id"]: a for a in db.get_automations(1)
+            if a["action_type"] == "run_repair_job"}
+    assert rows["metadata_gap_filler"]["enabled"]
+    assert rows["metadata_gap_filler"]["id"] in engine.armed
+    assert not rows["missing_lyrics"]["enabled"]
+    assert not rows["replaygain_filler"]["enabled"]
+
+    ensure_repair_job_automations(engine, db, cfg)  # the next start
+    assert cfg["repair.jobs.metadata_gap_filler.enabled"] is True
+    assert cfg["repair.jobs.missing_lyrics.enabled"] is False

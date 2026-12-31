@@ -11,6 +11,8 @@ Backfill semantics match the legacy workers exactly: a provider's image, style o
 genre list fills an empty column and never overwrites one. Last.fm's artwork is a
 fallback, not an authority, and a worker that started overwriting a picture the
 user or a better source chose would be a regression.
+
+The rules are in docs/library-v2-data-flow.md, "What a writer stores".
 """
 
 from __future__ import annotations
@@ -41,7 +43,10 @@ def _columns(conn, table: str) -> set:
 
 def _lock_guard(column: str, available: set) -> str:
     """Keep a provider write off genres the cleanup locked. a locked row
-    emptied to [] looks like a gap to backfill (review 5 W2-WF-1)."""
+    emptied to [] looks like a gap to backfill (review 5 W2-WF-1). and off a
+    picture somebody chose."""
+    if column == "image_url" and "art_locked" in available:
+        return " AND COALESCE(art_locked,0)=0"
     if column == "genres" and "genres_locked" in available:
         return " AND COALESCE(genres_locked,0)=0"
     return ""
@@ -91,6 +96,8 @@ def _merge_json(conn, table: str, entity_id: int, column: str,
     if isinstance(value, dict):
         bucket = current.get(key)
         bucket = dict(bucket) if isinstance(bucket, dict) else {}
+        if value.get("provider_entity_id", bucket.get("provider_entity_id")) != bucket.get("provider_entity_id"):
+            bucket = {}  # what was said of another match
         bucket.update(value)
         merged = {**current, key: bucket}
     else:
@@ -177,6 +184,11 @@ def write_provider_enrichment(
             from core.library2.provider_credits import materialize_artist_credits
             materialize_artist_credits(conn, entity_id)
 
+    if entity == "track" and cleaned.get("artists"):
+        from core.library2.worker_support import heard_of_artist
+        heard_of_artist(conn, entity_id, key, cleaned["artists"])
+
+    from core.library2.field_history import note_source, refused
     if columns:
         available = _columns(conn, table)
         unknown = set(columns) - available
@@ -184,7 +196,7 @@ def write_provider_enrichment(
             raise ValueError(
                 f"{table} has no column(s) {sorted(unknown)} to write")
         for column, value in columns.items():
-            if value not in (None, ""):
+            if value not in (None, "") and not refused(conn, entity, entity_id, column, value):
                 conn.execute(
                     f"UPDATE {table} SET {column}=? WHERE id=?{_lock_guard(column, available)}",
                     (value, entity_id))
@@ -204,7 +216,12 @@ def write_provider_enrichment(
             for column, value in backfill.items():
                 # G02-3: a year of 0 is 3.6.1's "unknown"; its workers filled it
                 unknown_year = column == "year" and str(row[column]).strip() in ("0", "0.0")
-                if value not in (None, "") and (_is_empty(row[column]) or unknown_year):
+                better = False
+                if column == "image_url" and entity == "artist" and value not in (None, ""):
+                    from core.library2.artist_pictures import takes_picture
+                    better = takes_picture(row[column], key, fills=True)
+                if value not in (None, "") and (_is_empty(row[column]) or unknown_year or better) \
+                        and not refused(conn, entity, entity_id, column, value):
                     if column == "genres" and entity in ("artist", "album"):
                         # #2487: one spelling per genre, and who filled them
                         from core.library2.genre_source import genres_for_write, record_source
@@ -220,6 +237,7 @@ def write_provider_enrichment(
                         f"UPDATE {table} SET {column}=? WHERE id=?{_lock_guard(column, available)}",
                         (value, entity_id))
 
+    note_source(conn, key)
     conn.execute(
         f"UPDATE {table} SET updated_at=CURRENT_TIMESTAMP WHERE id=?", (entity_id,))
 

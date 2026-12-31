@@ -29,6 +29,7 @@ vi.mock('../-player.api', () => ({
       ],
     }),
   }),
+  playerSettingsQuery: () => empty('settings'),
   playlistsQuery: () => empty('playlists'),
   podcastSubsQuery: () => empty('pods'),
   songsQuery: () => empty('songs'),

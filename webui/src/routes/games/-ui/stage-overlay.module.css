@@ -77,7 +77,7 @@
 
 .bars i {
   width: 4px;
-  background: var(--elev-a12);
+  background: var(--line-a12);
 }
 
 .bars i:nth-child(1) {

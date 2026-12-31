@@ -19,8 +19,11 @@ import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.player import timings
+from core import sides
 from core.player.guide import assembly as A
 from core.player.guide import channels as C
 from core.player.guide.schedule import GuideClock, programs_in_window
@@ -30,8 +33,14 @@ logger = get_logger("player.guide")
 
 INPUTS_TTL = 300.0
 KEEP_BUILDS = 24
+# a guide nobody opened for this long is let go: each profile's is its own, and
+# on a big library that's tens of MB (#2936). a daily viewer never waits for one
+IDLE_SECONDS = 48 * 3600.0
 # the inputs read side by side (in-process requests, mostly waiting on the db)
 FETCH_WORKERS = 6
+# Multiple profiles can open the guide at once. Share the input workers
+# across builds, leaving request threads and the database pool room.
+_input_pool = ThreadPoolExecutor(max_workers=FETCH_WORKERS, thread_name_prefix="guide-input")
 _lock = threading.Lock()
 
 # an input that fails to load: the guide is built without it (a profile that
@@ -43,6 +52,28 @@ class InputsUnreadable(RuntimeError):
     """the catalog could not be read: no guide rather than an empty one"""
 
 
+# only these parts of an answer decide whether the guide changed. premieres say
+# what time it is, so their bytes are new on every read, and a playlist's card
+# has a cover and an edit date no channel shows
+_ASKED: Dict[str, Callable[[dict], Any]] = {
+    "/api/player/guide/premieres": lambda a: a.get("premieres"),
+    "/api/player/playlists": lambda a: [(p.get("id"), p.get("name")) for p in A.first_playlists(a.get("yours") or [])],
+}
+
+
+class WireInput(dict):
+    """Keep a digest of the authorized bytes without re-encoding large JSON arrays."""
+
+    def __init__(self, value: dict, raw: bytes):
+        super().__init__(value)
+        self.revision = hashlib.sha256(raw).hexdigest()
+
+
+def _isolated_read(fetch: Fetch, path: str):
+    # The worker can serve a different profile on its next request.
+    return Context().run(fetch, path)
+
+
 def _fetch_all(fetch: Fetch, paths: List[str]) -> List[Optional[Any]]:
     """the reads side by side, answers in the order asked. each is an
     in-process request with its own test client, so they run on worker
@@ -51,9 +82,7 @@ def _fetch_all(fetch: Fetch, paths: List[str]) -> List[Optional[Any]]:
     if len(paths) <= 1:
         return [fetch(p) for p in paths]
     # a read that raises fails the build, as it did one after another
-    with ThreadPoolExecutor(max_workers=min(FETCH_WORKERS, len(paths)),
-                            thread_name_prefix="guide-input") as pool:
-        return list(pool.map(fetch, paths))
+    return list(_input_pool.map(_isolated_read, [fetch] * len(paths), paths))
 
 
 def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
@@ -61,15 +90,30 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     is the one input the guide cannot do without: unreadable (signed out,
     an error), the build fails and the apps schedule the guide themselves,
     where an empty build would have been kept and shown as no channels"""
+    revisions = []
+
+    def read(paths):
+        answers = dict(zip(paths, _fetch_all(fetch, paths), strict=True))
+        for path, answer in answers.items():
+            # A missing response must invalidate the previous profile view.
+            part = _ASKED.get(path)
+            revisions.append((path, None if answer is None else _fingerprint(part(answer) if part else answer)))
+        return answers
+
     first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
              "/api/player/commercials/config?guide=1", "/api/player/guide/premieres",
              "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels",
              "/api/player/guide/seasons"]
+    music_on = not sides.is_off("music")
+    paths = [p for p in first if music_on or p not in ("/api/player/playlists", "/api/player/music-channels")]
+    answers = read(paths)
     (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made,
-     music_channels, seasons) = _fetch_all(fetch, first)
+     music_channels, seasons) = (answers.get(p) for p in first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
-    music_ok = playlists_wire is not None
+    # music turned off for the server (#3051): its reads still answer, and the
+    # guide went on having channels of it
+    music_ok = music_on and playlists_wire is not None
     out: Dict[str, Any] = {
         "catalog_wire": wire if wire.get("success", True) else {},
         "clock": wire.get("clock"),
@@ -99,16 +143,21 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         picked = A.first_playlists((playlists_wire or {}).get("yours") or [])
         second += [f"/api/player/playlists/{p['id']}" for p in picked]
         out["music_channels"] = (music_channels or {}).get("channels") or []
+        if (music_channels or {}).get("busy"):
+            out["music_pending"] = True
         clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
         pool_path = A.music_pool_path(A.js_date_string(time.time() * 1000, clock.zone))
         second.append(pool_path)
     second += [f"/api/video/detail/show/{sid}" for sid in shows]
     second += [f"/api/player/guide/people/{pid}" for pid in person_ids]
-    answers = dict(zip(second, _fetch_all(fetch, second), strict=True))
+    answers = read(second)
 
     for p in picked:
         detail = answers.get(f"/api/player/playlists/{p['id']}") or {}
-        songs = ((detail.get("playlist") or {}).get("songs")) or []
+        # The guide retains these inputs for previews. Exclude image URLs,
+        # edit keys and other metadata that never reaches a channel.
+        songs = [{field: song.get(field) for field in ("track_id", "title", "artist", "duration_ms", "album_id")}
+                 for song in ((detail.get("playlist") or {}).get("songs") or [])]
         out["playlists"].append({"id": p["id"], "name": p.get("name"), "songs": songs})
     if pool_path:
         out["music_pool"] = (answers.get(pool_path) or {}).get("songs") or []
@@ -122,7 +171,7 @@ def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
         titles = answers.get(f"/api/player/guide/people/{pid}")
         if titles:
             out["people"][pid] = titles
-    return out
+    return WireInput(out, json.dumps(revisions).encode())
 
 
 def build(inputs: Dict[str, Any], now_ms: Optional[float] = None) -> Dict[str, Any]:
@@ -243,7 +292,9 @@ def favorites_now(built: Dict[str, Any], favorites: List[str], now_ms: float,
     return {**got, "total": len(out), "now": int(now_ms), "channels": out}
 
 
-def _fingerprint(inputs: Dict[str, Any]) -> str:
+def _fingerprint(inputs: Any) -> str:
+    if isinstance(inputs, WireInput):
+        return inputs.revision
     return hashlib.sha1(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -259,17 +310,24 @@ def carry_days(previous: Optional[Dict[str, Any]], built: Dict[str, Any]) -> int
     """sign the new build's channels and hand over the previous build's
     scheduled days for every channel that didn't change (a five-minute
     refresh whose inputs moved, someone watched a film, rebuilt every
-    channel's day from nothing before). returns how many were kept"""
+    channel's day from nothing before). a channel kept also keeps the pool it
+    had: the days point at its items, so the new one would be a second copy.
+    returns how many were kept"""
     sigs = {c["id"]: _channel_sig(c) for c in built["channels"]}
     built["sigs"] = sigs
     if not previous or previous.get("clock_raw") != built.get("clock_raw"):
         return 0
     old_sigs = previous.get("sigs") or {}
     old_days = previous.get("days") or {}
+    old_pools = {c["id"]: c["pool"] for c in previous.get("channels") or []}
     kept = 0
-    for cid, sig in sigs.items():
+    for c in built["channels"]:
+        cid = c["id"]
+        if old_sigs.get(cid) != sigs[cid]:
+            continue
+        c["pool"] = old_pools.get(cid, c["pool"])
         days = old_days.get(cid)
-        if days and old_sigs.get(cid) == sig:
+        if days:
             built["days"][cid] = days
             kept += 1
     return kept
@@ -327,6 +385,24 @@ def stale(who: Optional[str] = None) -> None:
                 st["again"] = True
 
 
+def cache_counts() -> Dict[str, int]:
+    """Cheap process-local counts to compare with memory across idle periods."""
+    with _lock:
+        guides = [st["built"] for st in _state.values() if st.get("built")]
+        return {"guides": len(guides),
+                "channels": sum(len(g.get("channels", ())) for g in guides),
+                "schedule_days": sum(len(days) for g in guides for days in list(g.get("days", {}).values())),
+                "scheduled_channels": sum(len(g.get("days", ())) for g in guides),
+                "building": sum(_alive(st) for st in _state.values())}
+
+
+def _let_go(now: float) -> None:
+    """drop the guides nobody opened for a while (the caller holds the lock)"""
+    for who in [k for k, st in _state.items()
+                if now - st.get("used", now) > IDLE_SECONDS and not _alive(st)]:
+        del _state[who]
+
+
 def _alive(st: Dict[str, Any]) -> bool:
     return st["thread"] is not None and st["thread"].is_alive()
 
@@ -357,6 +433,8 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
     with _lock:
         st = _state.setdefault(who, {"built": None, "at": 0.0, "fingerprint": None,
                                      "thread": None, "error": None})
+        st["used"] = time.time()
+        _let_go(st["used"])
         current = _current(st)
         if current and time.time() - st["at"] < INPUTS_TTL:
             return st["built"]
@@ -423,27 +501,36 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
 def _build_once(who: str, fetch: Fetch, now_ms: Optional[float]) -> Optional[Dict[str, Any]]:
     """read the inputs and build when they changed: the new build, or None
     when the last one still stands"""
+    started = timings.perf_counter()
     inputs = gather_inputs(fetch)
+    timings.record("guide_inputs", started)
+    hashing = timings.perf_counter()
     fingerprint = _fingerprint(inputs) + "|" + time.strftime("%Y-%m-%d")
+    timings.record("guide_fingerprint", hashing)
+    # Retry a transient channel timeout on the next visit after 30 seconds.
+    # Never reuse channels from a profile that may have lost access.
+    age = max(0, INPUTS_TTL - 30) if inputs.get("music_pending") else 0
     with _lock:
         st = _state.get(who)
         if st is None:
             return None
         if st["built"] is not None and st["fingerprint"] == fingerprint:
-            st["at"] = time.time()
+            st["at"] = time.time() - age
             return None
-    started = time.monotonic()
+    scheduling = timings.perf_counter()
     built = build(inputs, now_ms)
     with _lock:
         previous = _state[who]["built"] if who in _state else None
     kept = carry_days(previous, built)
+    timings.record("guide_schedule", scheduling)
+    timings.record("guide_build", started)
     logger.info("guide built for %s: %d channels in %.1fs (%d schedules kept)", who,
-                len(built["channels"]), time.monotonic() - started, kept)
+                len(built["channels"]), timings.perf_counter() - started, kept)
     with _lock:
         st = _state.get(who)
         if st is None:
             return None
-        st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None,
+        st.update(built=built, at=time.time() - age, fingerprint=fingerprint, error=None,
                   inputs=inputs, catalog=None)
         while len(_state) > KEEP_BUILDS:
             _state.pop(next(iter(_state)))

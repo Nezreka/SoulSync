@@ -9,7 +9,8 @@ import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { useFeatureOn } from '@/platform/features';
+import { t as i18nT, useTranslation } from '@/i18n';
+import { useFeatureOn, useSideOff } from '@/platform/features';
 import { usePermMode } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
@@ -71,11 +72,20 @@ const WANTED_TRACKS = 'wishlist-tracks';
 
 type NebulaSort = 'busiest' | 'failing' | 'name';
 
-const NEBULA_SORTS: { key: NebulaSort; label: string }[] = [
-  { key: 'busiest', label: 'Busiest first' },
-  { key: 'failing', label: 'Failing first' },
-  { key: 'name', label: 'A–Z' },
-];
+/** built at render: the labels follow the active language */
+function nebulaSorts(): { key: NebulaSort; label: string }[] {
+  return [
+    {
+      key: 'busiest',
+      label: i18nT('wishlist.page.nebulaSort.busiest', { defaultValue: 'Busiest first' }),
+    },
+    {
+      key: 'failing',
+      label: i18nT('wishlist.common.failingFirst', { defaultValue: 'Failing first' }),
+    },
+    { key: 'name', label: i18nT('wishlist.common.sortAZ', { defaultValue: 'A–Z' }) },
+  ];
+}
 
 const RING_CIRCUMFERENCE = 2 * Math.PI * 26;
 
@@ -122,16 +132,19 @@ export function WishlistPage() {
 }
 
 function MusicWishlistPage() {
+  const { t } = useTranslation();
   // the retry profile is install-wide, so only an admin changes it
   const { profileId, isAdmin } = useProfile();
   const search = Route.useSearch();
-  const media = search.media;
+  // music off for the whole server (#3051): the audiobooks are what's left
+  const musicOff = useSideOff('music');
+  const media = musicOff ? 'audiobooks' : search.media;
   const navigate = useNavigate({ from: Route.fullPath });
   const queryClient = useQueryClient();
 
   // audiobooks switched off (#1909): one list, so no tab row at all
   const audiobooksOn = useFeatureOn('audiobooks');
-  const showMediaTabs = audiobooksOn || media === 'audiobooks';
+  const showMediaTabs = !musicOff && (audiobooksOn || media === 'audiobooks');
   const [abReloadKey, setAbReloadKey] = useState(0);
   const [exporting, setExporting] = useState(false);
   // The audiobook search box lives in WishlistAudiobooks; the audio plays listed
@@ -412,7 +425,16 @@ function MusicWishlistPage() {
     lastRun.current = null;
     if (finished && finished.total > 0) {
       window.showToast?.(
-        `Wishlist run done: ${finished.done} downloaded${finished.failed ? `, ${finished.failed} failed` : ''}`,
+        finished.failed
+          ? i18nT('wishlist.page.runDoneFailedToast', {
+              defaultValue: 'Wishlist run done: {{done}} downloaded, {{failed}} failed',
+              done: finished.done,
+              failed: finished.failed,
+            })
+          : i18nT('wishlist.page.runDoneToast', {
+              defaultValue: 'Wishlist run done: {{done}} downloaded',
+              done: finished.done,
+            }),
         finished.failed ? 'warning' : 'success',
       );
     }
@@ -422,29 +444,57 @@ function MusicWishlistPage() {
     mutationFn: (scope: WishlistRunScope) => startWishlistDownload(scope, lidarrWholeAlbum),
     onSuccess: (result) => {
       if (result.alreadyRunning) {
-        window.showToast?.('The wishlist is already downloading', 'info');
+        window.showToast?.(
+          i18nT('wishlist.page.alreadyDownloading', {
+            defaultValue: 'The wishlist is already downloading',
+          }),
+          'info',
+        );
         return;
       }
       if (result.batchId) setStartedBatchId(result.batchId);
     },
-    onError: (error: Error) => window.showToast?.(`Could not start: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('wishlist.page.couldNotStart', {
+          defaultValue: 'Could not start: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const stopRun = useMutation({
     mutationFn: (batchId: string) => stopWishlistRun(batchId),
     onSuccess: () => {
       setStartedBatchId(null);
-      window.showToast?.('Stopped. Downloads already running will finish.', 'success');
+      window.showToast?.(
+        i18nT('wishlist.page.stoppedToast', {
+          defaultValue: 'Stopped. Downloads already running will finish.',
+        }),
+        'success',
+      );
     },
-    onError: (error: Error) => window.showToast?.(`Could not stop: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('wishlist.page.couldNotStop', {
+          defaultValue: 'Could not stop: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const onStopRun = async () => {
     if (!runBatchId) return;
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Stop downloading?',
-      message: 'Nothing new will start. Tracks already downloading will finish.',
-      confirmText: 'Stop',
+      title: i18nT('wishlist.page.stopDownloadConfirmTitle', {
+        defaultValue: 'Stop downloading?',
+      }),
+      message: i18nT('wishlist.page.stopDownloadConfirmMessage', {
+        defaultValue: 'Nothing new will start. Tracks already downloading will finish.',
+      }),
+      confirmText: i18nT('wishlist.page.stop', { defaultValue: 'Stop' }),
       destructive: true,
     });
     if (confirmed === false) return;
@@ -468,14 +518,32 @@ function MusicWishlistPage() {
       const results = response.results ?? [];
       const okCount = results.filter((r) => r.ok).length;
       const allOk = results.length > 0 && okCount === results.length;
+      const actionLabels: Record<string, string> = {
+        grab: i18nT('wishlist.common.grab', { defaultValue: 'Grab' }),
+        skip: i18nT('wishlist.page.bulkAction.skip', { defaultValue: 'Skip' }),
+        retry: i18nT('wishlist.page.bulkAction.retry', { defaultValue: 'Retry' }),
+      };
+      const actionLabel = actionLabels[action] ?? `${action[0].toUpperCase()}${action.slice(1)}`;
       window.showToast?.(
-        `${action[0].toUpperCase()}${action.slice(1)}: ${okCount}/${ids.length} succeeded`,
+        i18nT('wishlist.page.bulkResultToast', {
+          defaultValue: '{{action}}: {{ok}}/{{total}} succeeded',
+          action: actionLabel,
+          ok: okCount,
+          total: ids.length,
+        }),
         allOk ? 'success' : 'warning',
       );
       void refresh();
       window.updateWishlistCount?.();
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('wishlist.page.errorToast', {
+          defaultValue: 'Error: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   // The retry profile select lives in the hero stats. A custom ladder stays
@@ -488,20 +556,35 @@ function MusicWishlistPage() {
   const retryProfileMutation = useMutation({
     mutationFn: (name: string) => setWishlistRetryProfile(name),
     onSuccess: (response) => {
-      window.showToast?.(`Retry profile: ${response.profile?.label ?? 'updated'}`, 'success');
+      window.showToast?.(
+        i18nT('wishlist.page.retryProfileToast', {
+          defaultValue: 'Retry profile: {{label}}',
+          label:
+            response.profile?.label ??
+            i18nT('wishlist.page.retryProfileUpdated', { defaultValue: 'updated' }),
+        }),
+        'success',
+      );
       void queryClient.invalidateQueries({
         queryKey: [...WISHLIST_QUERY_KEY, 'retry-profile'],
       });
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('wishlist.page.errorToast', {
+          defaultValue: 'Error: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   /** every removal here: gone from the page now, sent when its Undo is over */
-  const removeTracks = (ids: string[], what: string, send: () => Promise<unknown>) => {
+  const removeTracks = (ids: string[], message: string, send: () => Promise<unknown>) => {
     removeWithUndo({
       scope: WANTED_TRACKS,
       ids,
-      message: `Removed ${what} from the wishlist`,
+      message,
       commit: async () => {
         try {
           await send();
@@ -514,7 +597,13 @@ function MusicWishlistPage() {
   };
 
   const onRemoveTrack = (trackId: string) =>
-    removeTracks([trackId], 'the track', () => removeWishlistTrack(trackId));
+    removeTracks(
+      [trackId],
+      i18nT('wishlist.page.removedTrackToast', {
+        defaultValue: 'Removed the track from the wishlist',
+      }),
+      () => removeWishlistTrack(trackId),
+    );
 
   const onRemoveAlbum = (albumName: string, artistName: string) => {
     const albums =
@@ -523,7 +612,10 @@ function MusicWishlistPage() {
         ?.albums.filter((album) => album.name === albumName) ?? [];
     removeTracks(
       albums.flatMap((album) => album.tracks.map((track) => track.id)),
-      `"${albumName}"`,
+      i18nT('wishlist.page.removedAlbumToast', {
+        defaultValue: 'Removed "{{album}}" from the wishlist',
+        album: albumName,
+      }),
       () => removeWishlistAlbum(albumName, artistName),
     );
   };
@@ -543,9 +635,16 @@ function MusicWishlistPage() {
     try {
       const response = await bulkAction.mutateAsync({ action: 'grab', ids });
       const sent = (response.results ?? []).filter((result) => result.ok).length;
-      return `Sent ${sent} of ${trackCountLabel(ids.length)} from the music search to downloads.`;
+      return i18nT('wishlist.page.sentToDownloadsToast', {
+        count: ids.length,
+        defaultValue_one: 'Sent {{sent}} of {{count}} track from the music search to downloads.',
+        defaultValue_other: 'Sent {{sent}} of {{count}} tracks from the music search to downloads.',
+        sent,
+      });
     } catch {
-      return 'Could not send the audio plays to downloads.';
+      return i18nT('wishlist.page.couldNotSendRouted', {
+        defaultValue: 'Could not send the audio plays to downloads.',
+      });
     }
   };
 
@@ -573,14 +672,29 @@ function MusicWishlistPage() {
     onSuccess: (started, ids) => {
       window.showToast?.(
         started > 0
-          ? `Searching for ${trackCountLabel(started)} again`
-          : `${trackCountLabel(ids.length)} will be tried in the next wishlist run`,
+          ? i18nT('wishlist.page.retryingToast', {
+              count: started,
+              defaultValue_one: 'Searching for {{count}} track again',
+              defaultValue_other: 'Searching for {{count}} tracks again',
+            })
+          : i18nT('wishlist.page.nextRunToast', {
+              count: ids.length,
+              defaultValue_one: '{{count}} track will be tried in the next wishlist run',
+              defaultValue_other: '{{count}} tracks will be tried in the next wishlist run',
+            }),
         started > 0 ? 'success' : 'info',
       );
       void refresh();
       window.updateWishlistCount?.();
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('wishlist.page.errorToast', {
+          defaultValue: 'Error: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
   const onRetryIds = (ids: string[]) => {
     if (ids.length > 0) retryNow.mutate(ids);
@@ -595,27 +709,55 @@ function MusicWishlistPage() {
       gate a manual remove does. */
   const onRemoveArtist = (group: WishlistArtistGroup) => {
     const ids = groupTrackIds(group);
-    removeTracks(ids, `${trackCountLabel(group.total)} by "${group.name}"`, async () => {
-      const response = await bulkWishlistActionChunked('skip', ids);
-      const gone = (response.results ?? []).filter((result) => result.ok).length;
-      if (gone < ids.length) throw new Error(`${ids.length - gone} of ${ids.length} tracks stayed`);
-    });
+    removeTracks(
+      ids,
+      i18nT('wishlist.page.removedArtistToast', {
+        count: group.total,
+        defaultValue_one: 'Removed {{count}} track by "{{artist}}" from the wishlist',
+        defaultValue_other: 'Removed {{count}} tracks by "{{artist}}" from the wishlist',
+        artist: group.name,
+      }),
+      async () => {
+        const response = await bulkWishlistActionChunked('skip', ids);
+        const gone = (response.results ?? []).filter((result) => result.ok).length;
+        if (gone < ids.length)
+          throw new Error(
+            i18nT('wishlist.page.removeIncompleteError', {
+              defaultValue: '{{left}} of {{total}} tracks stayed',
+              left: ids.length - gone,
+              total: ids.length,
+            }),
+          );
+      },
+    );
   };
 
   const onClearAudiobooks = async () => {
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Clear Audiobook Wishlist',
-      message: 'Remove all audiobooks from your wishlist? This cannot be undone.',
-      confirmText: 'Clear All',
+      title: i18nT('wishlist.page.clearAudiobookTitle', {
+        defaultValue: 'Clear Audiobook Wishlist',
+      }),
+      message: i18nT('wishlist.page.clearAudiobookMessage', {
+        defaultValue: 'Remove all audiobooks from your wishlist? This cannot be undone.',
+      }),
+      confirmText: i18nT('wishlist.common.clearAllButton', { defaultValue: 'Clear All' }),
       destructive: true,
     });
     if (confirmed === false) return;
     const ok = await clearAudiobookWishlist();
     if (ok) {
-      window.showToast?.('Audiobook wishlist cleared', 'success');
+      window.showToast?.(
+        i18nT('wishlist.page.audiobookWishlistCleared', {
+          defaultValue: 'Audiobook wishlist cleared',
+        }),
+        'success',
+      );
       setAbReloadKey((k) => k + 1);
     } else {
-      window.showToast?.('Failed to clear wishlist', 'error');
+      window.showToast?.(
+        i18nT('wishlist.page.clearFailed', { defaultValue: 'Failed to clear wishlist' }),
+        'error',
+      );
     }
   };
 
@@ -625,14 +767,18 @@ function MusicWishlistPage() {
   // video side keeps between movies, shows and channels: they share a page and
   // nothing else. the switch sits in the header of whichever list is showing
   const mediaTabs = showMediaTabs ? (
-    <div className="wlp-media-tabs" role="tablist" aria-label="Wishlist media type">
+    <div
+      className="wlp-media-tabs"
+      role="tablist"
+      aria-label={t('wishlist.page.mediaTypeAria', { defaultValue: 'Wishlist media type' })}
+    >
       <button
         type="button"
         role="tab"
         aria-selected={media === 'music'}
         onClick={() => void navigate({ search: (prev) => ({ ...prev, media: 'music' }) })}
       >
-        Music
+        {t('wishlist.page.musicTab', { defaultValue: 'Music' })}
       </button>
       <button
         type="button"
@@ -640,7 +786,7 @@ function MusicWishlistPage() {
         aria-selected={media === 'audiobooks'}
         onClick={() => void navigate({ search: (prev) => ({ ...prev, media: 'audiobooks' }) })}
       >
-        Audiobooks
+        {t('wishlist.page.audiobooksTab', { defaultValue: 'Audiobooks' })}
       </button>
     </div>
   ) : null;
@@ -662,11 +808,26 @@ function MusicWishlistPage() {
               onQueryChange={setAbQuery}
             />
             {routedGroups.length > 0 && (visibleRoutedGroups.length > 0 || !abQuery.trim()) && (
-              <section className="wlp-routed" aria-label="Music releases filed as audiobooks">
-                <h2 className="wlp-routed-title">Audio plays from the music search</h2>
+              <section
+                className="wlp-routed"
+                aria-label={t('wishlist.page.routedAria', {
+                  defaultValue: 'Music releases filed as audiobooks',
+                })}
+              >
+                <h2 className="wlp-routed-title">
+                  {t('wishlist.page.routedTitle', {
+                    defaultValue: 'Audio plays from the music search',
+                  })}
+                </h2>
                 <p className="wlp-routed-note">
-                  Wanted through the music search, but filed in your audiobook library because the
-                  artist is set to <strong>Treat as audiobook</strong>.
+                  {t('wishlist.page.routedNoteLead', {
+                    defaultValue:
+                      'Wanted through the music search, but filed in your audiobook library because the artist is set to',
+                  })}{' '}
+                  <strong>
+                    {t('wishlist.page.routedNoteStrong', { defaultValue: 'Treat as audiobook' })}
+                  </strong>
+                  .
                 </p>
                 <WishlistList
                   groups={visibleRoutedGroups}
@@ -705,17 +866,23 @@ function MusicWishlistPage() {
                   </div>
                   <div className="wlp-nextrun-meta">
                     <span className="wlp-nextrun-label">
-                      {processing ? 'Auto-run working' : 'Next auto-run'}
+                      {processing
+                        ? t('wishlist.page.autoRunWorking', { defaultValue: 'Auto-run working' })
+                        : t('wishlist.page.nextAutoRun', { defaultValue: 'Next auto-run' })}
                     </span>
                     {/* downloads.js writes "Albums/EPs in 22m 57s" in here every second */}
                     <span className="wlp-nextrun-time" id="wishlist-next-auto-timer">
-                      {currentCycle === 'albums' ? 'Albums/EPs' : 'Singles'}
+                      {currentCycle === 'albums'
+                        ? t('wishlist.page.albumsEps', { defaultValue: 'Albums/EPs' })
+                        : t('wishlist.common.singles', { defaultValue: 'Singles' })}
                     </span>
                   </div>
                 </div>
               </div>
               <div className="pgf-head-main">
-                <h1 className="pgf-title">Wishlist</h1>
+                <h1 className="pgf-title">
+                  {t('wishlist.common.wishlist', { defaultValue: 'Wishlist' })}
+                </h1>
                 {/* the numbers are the status line; an empty wishlist says what
                   the page is for instead */}
                 {total > 0 ? (
@@ -724,34 +891,53 @@ function MusicWishlistPage() {
                       <span className="wlp-stat-value wishlist-page-count">
                         {trackCountLabel(total)}
                       </span>
-                      <span className="wlp-stat-label">Wanted</span>
+                      <span className="wlp-stat-label">
+                        {t('wishlist.common.wanted', { defaultValue: 'Wanted' })}
+                      </span>
                     </div>
                     <div className="wlp-stat">
                       <span className="wlp-stat-value" id="wishlist-stat-albums">
                         {albumCount}
                       </span>
-                      <span className="wlp-stat-label">Album Tracks</span>
+                      <span className="wlp-stat-label">
+                        {t('wishlist.page.statAlbumTracks', {
+                          count: albumCount,
+                          defaultValue: 'Album Tracks',
+                        })}
+                      </span>
                     </div>
                     <div className="wlp-stat">
                       <span className="wlp-stat-value" id="wishlist-stat-singles">
                         {singleCount}
                       </span>
-                      <span className="wlp-stat-label">Singles</span>
+                      <span className="wlp-stat-label">
+                        {t('wishlist.page.statSingles', {
+                          count: singleCount,
+                          defaultValue: 'Singles',
+                        })}
+                      </span>
                     </div>
                     {failingTotal > 0 && (
                       <div className="wlp-stat">
                         <span className="wlp-stat-value wlp-stat-value--warn">{failingTotal}</span>
-                        <span className="wlp-stat-label">Failing</span>
+                        <span className="wlp-stat-label">
+                          {t('wishlist.page.failing', { defaultValue: 'Failing' })}
+                        </span>
                       </div>
                     )}
                     <div className="wlp-stat">
                       <span className="wlp-stat-value">
                         <select
                           className="wlp-retry-select"
-                          aria-label="Retry profile"
+                          aria-label={t('wishlist.page.retryProfileAria', {
+                            defaultValue: 'Retry profile',
+                          })}
                           title={
                             retryProfileData?.profile?.description ||
-                            'How long repeatedly-failing tracks wait between scheduled retries'
+                            t('wishlist.page.retryProfileHint', {
+                              defaultValue:
+                                'How long repeatedly-failing tracks wait between scheduled retries',
+                            })
                           }
                           value={retryProfileData?.profile?.name ?? 'standard'}
                           disabled={
@@ -764,23 +950,31 @@ function MusicWishlistPage() {
                           {retryProfileOptions.map((p) => (
                             <option key={p.name} value={p.name} disabled={p.name === 'custom'}>
                               {p.label}
-                              {p.name === 'custom' ? ' (API only)' : ''}
+                              {p.name === 'custom'
+                                ? ` ${t('wishlist.page.apiOnly', { defaultValue: '(API only)' })}`
+                                : ''}
                             </option>
                           ))}
                           {activeIsCustom && (
                             <option value="custom" disabled>
-                              {retryProfileData?.profile?.label ?? 'Custom'} (API only)
+                              {retryProfileData?.profile?.label ??
+                                t('wishlist.page.customProfile', { defaultValue: 'Custom' })}{' '}
+                              {t('wishlist.page.apiOnly', { defaultValue: '(API only)' })}
                             </option>
                           )}
                         </select>
                       </span>
-                      <span className="wlp-stat-label">Retry Profile</span>
+                      <span className="wlp-stat-label">
+                        {t('wishlist.page.retryProfileLabel', { defaultValue: 'Retry Profile' })}
+                      </span>
                     </div>
                   </div>
                 ) : (
                   <p className="pgf-status">
-                    Everything you&apos;re hunting down. The automation works this list around the
-                    clock.
+                    {t('wishlist.page.emptyHeroNote', {
+                      defaultValue:
+                        "Everything you're hunting down. The automation works this list around the clock.",
+                    })}
                   </p>
                 )}
               </div>
@@ -793,10 +987,16 @@ function MusicWishlistPage() {
                 </span>
                 <span className="wlp-triage-text">
                   <strong>
-                    {failingTotal} {failingTotal === 1 ? 'track keeps' : 'tracks keep'} failing.
+                    {t('wishlist.page.triageStrong', {
+                      count: failingTotal,
+                      defaultValue_one: '{{count}} track keeps failing.',
+                      defaultValue_other: '{{count}} tracks keep failing.',
+                    })}
                   </strong>{' '}
-                  They are tried less and less often. Search for them again now, or review
-                  what&apos;s wrong.
+                  {t('wishlist.page.triageBody', {
+                    defaultValue:
+                      "They are tried less and less often. Search for them again now, or review what's wrong.",
+                  })}
                 </span>
                 <div className="wlp-triage-actions">
                   <button
@@ -805,10 +1005,11 @@ function MusicWishlistPage() {
                     disabled={busy}
                     onClick={() => onRetryIds(failingIds)}
                   >
-                    <span aria-hidden="true">↻ </span>Retry all now
+                    <span aria-hidden="true">↻ </span>
+                    {t('wishlist.page.retryAllNow', { defaultValue: 'Retry all now' })}
                   </button>
                   <button type="button" className="wlp-btn wlp-btn--sm" onClick={showFailing}>
-                    Review
+                    {t('wishlist.page.reviewButton', { defaultValue: 'Review' })}
                   </button>
                 </div>
               </div>
@@ -818,35 +1019,60 @@ function MusicWishlistPage() {
               albumsQuery.isError || singlesQuery.isError ? (
                 <div className="wlp-triage" role="alert">
                   <span className="wlp-triage-text">
-                    <strong>Some of your wishlist didn’t load.</strong> Showing {tracksLoaded} of{' '}
-                    {tracksExpected} tracks.
+                    <strong>
+                      {t('wishlist.page.partialLoadTitle', {
+                        defaultValue: 'Some of your wishlist didn’t load.',
+                      })}
+                    </strong>{' '}
+                    {t('wishlist.page.partialLoadBody', {
+                      defaultValue: 'Showing {{loaded}} of {{total}} tracks.',
+                      loaded: tracksLoaded,
+                      total: tracksExpected,
+                    })}
                   </span>
                   <div className="wlp-triage-actions">
                     <button type="button" className="wlp-btn wlp-btn--sm" onClick={retryList}>
-                      Try again
+                      {t('wishlist.common.tryAgain', { defaultValue: 'Try again' })}
                     </button>
                   </div>
                 </div>
               ) : (
                 <p className="pgf-status" role="status" aria-live="polite">
-                  Loading {tracksLoaded} of {tracksExpected} tracks…
+                  {t('wishlist.page.loadingProgress', {
+                    defaultValue: 'Loading {{loaded}} of {{total}} tracks…',
+                    loaded: tracksLoaded,
+                    total: tracksExpected,
+                  })}
                 </p>
               )
             ) : null}
 
             {listState === 'loading' ? (
               <div className="wlp-empty" role="status" aria-live="polite">
-                <h3>Loading your wishlist…</h3>
-                <p>A big wishlist takes a moment.</p>
+                <h3>
+                  {t('wishlist.page.loadingTitle', { defaultValue: 'Loading your wishlist…' })}
+                </h3>
+                <p>
+                  {t('wishlist.page.loadingBody', {
+                    defaultValue: 'A big wishlist takes a moment.',
+                  })}
+                </p>
               </div>
             ) : listState === 'failed' ? (
               <div className="wlp-empty" role="alert">
-                <h3>Your wishlist didn’t load</h3>
+                <h3>
+                  {t('wishlist.page.loadFailedTitle', {
+                    defaultValue: 'Your wishlist didn’t load',
+                  })}
+                </h3>
                 <p>
-                  The server didn’t answer in time or had a problem. Nothing was lost; try again.
+                  {t('wishlist.page.loadFailedBody', {
+                    defaultValue:
+                      'The server didn’t answer in time or had a problem. Nothing was lost; try again.',
+                  })}
                 </p>
                 <button type="button" className="wlp-btn" onClick={retryList}>
-                  Try again
+                  {t('wishlist.common.tryAgain', { defaultValue: 'Try again' })}
                 </button>
               </div>
             ) : listState === 'empty' ? (
@@ -865,10 +1091,12 @@ function MusicWishlistPage() {
                     <circle cx="18" cy="16" r="3" />
                   </svg>
                 </div>
-                <h3>Your wishlist is empty</h3>
+                <h3>{t('wishlist.page.emptyTitle', { defaultValue: 'Your wishlist is empty' })}</h3>
                 <p>
-                  Failed downloads and tracks from watchlist scans will appear here automatically —
-                  then the hunt begins.
+                  {t('wishlist.page.emptyBody', {
+                    defaultValue:
+                      'Failed downloads and tracks from watchlist scans will appear here automatically — then the hunt begins.',
+                  })}
                 </p>
               </div>
             ) : (
@@ -877,46 +1105,57 @@ function MusicWishlistPage() {
                   <div
                     className="pgf-pills wlp-segmented"
                     role="tablist"
-                    aria-label="Wishlist view"
+                    aria-label={t('wishlist.page.viewAria', { defaultValue: 'Wishlist view' })}
                   >
                     <button
                       type="button"
                       className="pgf-pill"
                       role="tab"
                       aria-selected={view === 'nebula'}
-                      title="The orbital view"
+                      title={t('wishlist.page.nebulaTitle', { defaultValue: 'The orbital view' })}
                       onClick={() => pickView('nebula')}
                     >
-                      <span aria-hidden="true">✦ </span>Nebula
+                      <span aria-hidden="true">✦ </span>
+                      {t('wishlist.page.viewNebula', { defaultValue: 'Nebula' })}
                     </button>
                     <button
                       type="button"
                       className="pgf-pill"
                       role="tab"
                       aria-selected={view === 'list'}
-                      title="Dense list with retry status — sortable"
+                      title={t('wishlist.page.listTitle', {
+                        defaultValue: 'Dense list with retry status — sortable',
+                      })}
                       onClick={() => pickView('list')}
                     >
-                      <span aria-hidden="true">☰ </span>List
+                      <span aria-hidden="true">☰ </span>
+                      {t('wishlist.page.viewList', { defaultValue: 'List' })}
                     </button>
                   </div>
                   <button
                     type="button"
                     className={`pgf-pill wlp-chip wlp-chip--warn${search.failing ? ' active' : ''}`}
-                    title="Show only artists with tracks that keep failing to download"
+                    title={t('wishlist.page.failingChipTitle', {
+                      defaultValue: 'Show only artists with tracks that keep failing to download',
+                    })}
                     aria-pressed={search.failing}
                     onClick={() =>
                       void navigate({ search: (prev) => ({ ...prev, failing: !prev.failing }) })
                     }
                   >
-                    <span aria-hidden="true">⚠ </span>Failing
+                    <span aria-hidden="true">⚠ </span>
+                    {t('wishlist.page.failing', { defaultValue: 'Failing' })}
                     {failingTotal > 0 && <span className="wlp-count">{failingTotal}</span>}
                   </button>
                   <div className="wlp-search">
                     <input
                       type="text"
-                      placeholder="Filter wishlist…"
-                      aria-label="Filter wishlist"
+                      placeholder={t('wishlist.common.filterWishlistPlaceholder', {
+                        defaultValue: 'Filter wishlist…',
+                      })}
+                      aria-label={t('wishlist.common.filterWishlist', {
+                        defaultValue: 'Filter wishlist',
+                      })}
                       value={search.q}
                       onChange={(event) =>
                         void navigate({
@@ -928,13 +1167,15 @@ function MusicWishlistPage() {
                   </div>
                   {view === 'nebula' && (
                     <label className="wlp-sort">
-                      Sort
+                      {t('wishlist.common.sort', { defaultValue: 'Sort' })}
                       <select
-                        aria-label="Sort nebula"
+                        aria-label={t('wishlist.page.sortNebulaAria', {
+                          defaultValue: 'Sort nebula',
+                        })}
                         value={nebulaSort}
                         onChange={(event) => setNebulaSort(event.target.value as NebulaSort)}
                       >
-                        {NEBULA_SORTS.map((s) => (
+                        {nebulaSorts().map((s) => (
                           <option key={s.key} value={s.key}>
                             {s.label}
                           </option>
@@ -950,26 +1191,32 @@ function MusicWishlistPage() {
                     items={[
                       {
                         key: 'ignored',
-                        label: 'Ignored',
-                        title:
-                          'Tracks you removed or cancelled — auto-skipped until they expire. Un-ignore to allow auto-download again.',
+                        label: t('wishlist.page.menuIgnored', { defaultValue: 'Ignored' }),
+                        title: t('wishlist.page.menuIgnoredTitle', {
+                          defaultValue:
+                            'Tracks you removed or cancelled — auto-skipped until they expire. Un-ignore to allow auto-download again.',
+                        }),
                         onSelect: () => window.openWishlistIgnoreModal?.(),
                       },
                       {
                         key: 'cleanup',
-                        label: 'Cleanup',
-                        title: 'Drop wanted tracks you already own',
+                        label: t('wishlist.page.menuCleanup', { defaultValue: 'Cleanup' }),
+                        title: t('wishlist.page.menuCleanupTitle', {
+                          defaultValue: 'Drop wanted tracks you already own',
+                        }),
                         onSelect: () => window.cleanupWishlistOverview?.(),
                       },
                       {
                         key: 'export',
-                        label: 'Export…',
-                        title: 'Save the wishlist as CSV or JSON',
+                        label: t('wishlist.common.exportEllipsis', { defaultValue: 'Export…' }),
+                        title: t('wishlist.common.exportHint', {
+                          defaultValue: 'Save the wishlist as CSV or JSON',
+                        }),
                         onSelect: () => setExporting(true),
                       },
                       {
                         key: 'clear',
-                        label: 'Clear All',
+                        label: t('wishlist.common.clearAllButton', { defaultValue: 'Clear All' }),
                         danger: true,
                         onSelect: () => window.clearEntireWishlist?.(),
                       },
@@ -978,8 +1225,12 @@ function MusicWishlistPage() {
                       <button
                         type="button"
                         className="wlp-btn wlp-more"
-                        title="Ignored, cleanup, export, clear all"
-                        aria-label="More wishlist actions"
+                        title={t('wishlist.page.moreMenuTitle', {
+                          defaultValue: 'Ignored, cleanup, export, clear all',
+                        })}
+                        aria-label={t('wishlist.common.moreActions', {
+                          defaultValue: 'More wishlist actions',
+                        })}
                         {...props}
                         ref={props.ref as (el: HTMLButtonElement | null) => void}
                       >
@@ -987,39 +1238,56 @@ function MusicWishlistPage() {
                       </button>
                     )}
                   />
-                  <div className="wlp-split" role="group" aria-label="Download the wishlist">
+                  <div
+                    className="wlp-split"
+                    role="group"
+                    aria-label={t('wishlist.page.downloadGroupAria', {
+                      defaultValue: 'Download the wishlist',
+                    })}
+                  >
                     <button
                       type="button"
                       className="wlp-btn wlp-btn--primary wlp-split-main"
                       disabled={processing || startRun.isPending || total === 0}
-                      title="Download every wanted track now"
+                      title={t('wishlist.page.downloadAllTitle', {
+                        defaultValue: 'Download every wanted track now',
+                      })}
                       onClick={() => startRun.mutate('all')}
                     >
                       <span aria-hidden="true">⬇ </span>
                       {processing
-                        ? 'Downloading…'
+                        ? t('wishlist.page.downloadingEllipsis', { defaultValue: 'Downloading…' })
                         : startRun.isPending
-                          ? 'Starting…'
-                          : 'Download now'}
+                          ? t('wishlist.page.startingEllipsis', { defaultValue: 'Starting…' })
+                          : t('wishlist.common.downloadNow', { defaultValue: 'Download now' })}
                     </button>
                     <ActionMenu
                       className="wlp-menu"
                       items={[
                         {
                           key: 'all',
-                          label: `Everything (${total})`,
+                          label: t('wishlist.page.downloadAllScope', {
+                            defaultValue: 'Everything ({{total}})',
+                            total,
+                          }),
                           disabled: total === 0,
                           onSelect: () => startRun.mutate('all'),
                         },
                         {
                           key: 'albums',
-                          label: `Albums & EPs only (${albumCount})`,
+                          label: t('wishlist.page.downloadAlbumsScope', {
+                            defaultValue: 'Albums & EPs only ({{count}})',
+                            count: albumCount,
+                          }),
                           disabled: albumCount === 0,
                           onSelect: () => startRun.mutate('albums'),
                         },
                         {
                           key: 'singles',
-                          label: `Singles only (${singleCount})`,
+                          label: t('wishlist.page.downloadSinglesScope', {
+                            defaultValue: 'Singles only ({{count}})',
+                            count: singleCount,
+                          }),
                           disabled: singleCount === 0,
                           onSelect: () => startRun.mutate('singles'),
                         },
@@ -1028,7 +1296,9 @@ function MusicWishlistPage() {
                         <button
                           type="button"
                           className="wlp-btn wlp-btn--primary wlp-split-more"
-                          aria-label="Choose what to download"
+                          aria-label={t('wishlist.page.chooseDownloadScopeAria', {
+                            defaultValue: 'Choose what to download',
+                          })}
                           disabled={processing || startRun.isPending}
                           {...props}
                           ref={props.ref as (el: HTMLButtonElement | null) => void}
@@ -1043,7 +1313,10 @@ function MusicWishlistPage() {
                 {processing ? (
                   <div className="wlp-run" role="status" aria-live="polite">
                     <div className="wlp-run-head">
-                      <span className="wlp-run-label">{run?.label ?? 'Starting…'}</span>
+                      <span className="wlp-run-label">
+                        {run?.label ??
+                          t('wishlist.page.startingEllipsis', { defaultValue: 'Starting…' })}
+                      </span>
                       <span className="wlp-run-actions">
                         <button
                           type="button"
@@ -1051,7 +1324,7 @@ function MusicWishlistPage() {
                           // the old modal, opened on the run that's already going
                           onClick={() => void window._nebulaDownload?.()}
                         >
-                          View details
+                          {t('wishlist.page.viewDetails', { defaultValue: 'View details' })}
                         </button>
                         <button
                           type="button"
@@ -1059,7 +1332,9 @@ function MusicWishlistPage() {
                           disabled={!runBatchId || stopRun.isPending}
                           onClick={() => void onStopRun()}
                         >
-                          {stopRun.isPending ? 'Stopping…' : 'Stop'}
+                          {stopRun.isPending
+                            ? t('wishlist.page.stoppingEllipsis', { defaultValue: 'Stopping…' })
+                            : t('wishlist.page.stop', { defaultValue: 'Stop' })}
                         </button>
                       </span>
                     </div>
@@ -1094,7 +1369,10 @@ function MusicWishlistPage() {
                       >
                         {nebulaGroups.length === 0 ? (
                           <div className="wl-nebula-empty">
-                            Nothing matches — clear the filter to see the whole hunt.
+                            {t('wishlist.page.nebulaEmpty', {
+                              defaultValue:
+                                'Nothing matches — clear the filter to see the whole hunt.',
+                            })}
                           </div>
                         ) : (
                           nebulaZones.map((zone) => (
@@ -1109,9 +1387,16 @@ function MusicWishlistPage() {
                                   ? {
                                       label:
                                         zone.stuckIds.length === 1
-                                          ? 'Retry now'
-                                          : `Retry all ${zone.stuckIds.length}`,
-                                      title: 'Search for these again now',
+                                          ? t('wishlist.common.retryNow', {
+                                              defaultValue: 'Retry now',
+                                            })
+                                          : t('wishlist.page.retryAll', {
+                                              defaultValue: 'Retry all {{count}}',
+                                              count: zone.stuckIds.length,
+                                            }),
+                                      title: t('wishlist.common.searchAgainNow', {
+                                        defaultValue: 'Search for these again now',
+                                      }),
                                       disabled: busy,
                                       onClick: () => onRetryIds(zone.stuckIds),
                                     }

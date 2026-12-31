@@ -125,12 +125,18 @@ def _intent_fields(
     # its album artist is (#2300)
     album_artist = _first_artist(album) or _first_artist(album_context)
     album_artist_name = _text(album_artist.get("name"))
+    album_artist_id = _text(album_artist.get("id"))
+    # an album's id is no artist's (#3172)
+    from core.imports.context import is_the_albums_id
+    if is_the_albums_id(artist_id, album, album_context.get("id")):
+        artist_id = ""
+    if is_the_albums_id(album_artist_id, album, album_context.get("id")):
+        album_artist_id = ""
     return {
         "artist_name": artist_name,
         "track_title": track_title,
         "album_artist_name": album_artist_name or None,
-        "album_artist_provider_id": (
-            _text(album_artist.get("id")) or None) if album_artist_name else None,
+        "album_artist_provider_id": (album_artist_id or None) if album_artist_name else None,
         "album_title": album_title,
         "album_type": album_type,
         "artist_provider_id": artist_id or None,

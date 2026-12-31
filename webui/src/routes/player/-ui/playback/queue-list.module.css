@@ -1,0 +1,203 @@
+/* what's next, as rows (queue-list.tsx): the bar's queue and the full screen's */
+
+.list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* where the songs you picked end and the ones like them begin */
+.label {
+  padding: calc(var(--u) * 0.8) calc(var(--u) * 0.6) calc(var(--u) * 0.3);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.2);
+  padding: 0 calc(var(--u) * 0.2);
+  border-radius: var(--radius-md);
+}
+
+.row:hover,
+.row:focus-within {
+  background: var(--elev-a06);
+}
+
+.row[data-drag='true'] {
+  opacity: 0.45;
+}
+
+.row[data-held='true'] {
+  background: var(--elev-a12);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* the row's ring says it: not a second one around the grip */
+.row[data-held='true'] .grip {
+  outline: none;
+  box-shadow: none;
+}
+
+/* where a dragged row lands */
+.row[data-line]::after {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  content: '';
+}
+
+.row[data-line='above']::after {
+  top: -1px;
+}
+
+.row[data-line='below']::after {
+  bottom: -1px;
+}
+
+.grip,
+.out {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--u) * 1.8);
+  height: calc(var(--u) * 2.4);
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--pl-text-3);
+}
+
+.grip {
+  cursor: grab;
+  touch-action: none;
+}
+
+.row[data-drag='true'] .grip {
+  cursor: grabbing;
+}
+
+.out {
+  cursor: pointer;
+  opacity: 0;
+}
+
+.row:hover .out,
+.row:focus-within .out {
+  opacity: 1;
+}
+
+.grip:hover,
+.out:hover {
+  color: var(--pl-text);
+}
+
+.grip svg,
+.out svg {
+  width: calc(var(--u) * 1.05);
+  height: calc(var(--u) * 1.05);
+}
+
+/* a finger has no hover: the remove button was there but invisible */
+@media (hover: none) {
+  .out {
+    opacity: 1;
+  }
+
+  .grip,
+  .out {
+    width: calc(var(--u) * 2.4);
+    height: calc(var(--u) * 2.8);
+  }
+}
+
+.play {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: calc(var(--u) * 0.7);
+  min-width: 0;
+  padding: calc(var(--u) * 0.35) 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.play img,
+.thumb {
+  flex: none;
+  width: calc(var(--u) * 2.6);
+  height: calc(var(--u) * 2.6);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a06);
+  object-fit: cover;
+}
+
+.text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name,
+.sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.name {
+  font-size: calc(var(--u) * 0.92);
+  font-weight: 600;
+}
+
+.sub,
+.time {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.78);
+}
+
+.time {
+  font-variant-numeric: tabular-nums;
+}
+
+.action,
+.more {
+  padding: calc(var(--u) * 0.28) calc(var(--u) * 0.78);
+  border: 1px solid var(--line-a15);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.76);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.action:hover,
+.more:hover {
+  border-color: var(--line-a25);
+  color: var(--pl-text);
+}
+
+.more {
+  margin: calc(var(--u) * 0.6);
+}

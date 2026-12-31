@@ -8,6 +8,8 @@
  * a port, not a reinterpretation.
  */
 
+import { t as i18nT } from '@/i18n';
+
 /** a release name's language tags, read server side by release_parse. */
 export interface VdlReleaseLangs {
   /** audio language codes, 'fr', 'de' … (none = the original audio) */
@@ -131,10 +133,30 @@ export interface VdlSearchCtx {
 /* ── filters ───────────────────────────────────────────────────────────── */
 
 export const VDL_FILTERS = [
-  { value: 'all', label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'failed', label: 'Failed' },
+  {
+    value: 'all',
+    get label(): string {
+      return i18nT('downloads.types.filterAll', { defaultValue: 'All' });
+    },
+  },
+  {
+    value: 'active',
+    get label(): string {
+      return i18nT('downloads.types.filterActive', { defaultValue: 'Active' });
+    },
+  },
+  {
+    value: 'completed',
+    get label(): string {
+      return i18nT('downloads.types.filterCompleted', { defaultValue: 'Completed' });
+    },
+  },
+  {
+    value: 'failed',
+    get label(): string {
+      return i18nT('downloads.types.filterFailed', { defaultValue: 'Failed' });
+    },
+  },
 ] as const;
 
 export type VdlFilter = (typeof VDL_FILTERS)[number]['value'];

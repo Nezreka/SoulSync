@@ -3,9 +3,24 @@ api tests."""
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 from core.subsonic import library as L
+
+
+@pytest.fixture(autouse=True)
+def _the_servers_own_setup():
+    """a test here points the whole module at its own database (_make_app).
+    whatever runs after it, in the real app, has the server's back"""
+    S = sys.modules.get("api.subsonic")
+    kept = (S.get_database, S.config_manager, dict(S._hooks)) if S is not None else None
+    yield
+    if kept is not None:
+        S.get_database, S.config_manager = kept[:2]
+        S._hooks.clear()
+        S._hooks.update(kept[2])
 
 
 class Seed:

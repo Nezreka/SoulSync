@@ -57,6 +57,8 @@ def _no_kept_gpu_decode_failures(monkeypatch):
     monkeypatch.setattr(hwaccel, "gpu_id", lambda key, device="": "test-gpu")
     monkeypatch.setattr(hwaccel, "_decode_loaded", False)
     monkeypatch.setattr(hwaccel, "_decode_broken", {})
+    monkeypatch.setattr(hwaccel, "SECOND_LOOKS", False)
+    monkeypatch.setattr(hwaccel, "_looked", {})
     monkeypatch.setattr(hwaccel, "_tonemap", {})
     monkeypatch.setattr(hwaccel, "try_tonemap_encode", lambda ff, enc: (False, "stubbed in tests"))
     monkeypatch.setattr(hwaccel, "_gpu_ids", {})

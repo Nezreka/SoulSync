@@ -4,13 +4,16 @@
  * Only classic card-state painting remains delegated to auto-sync.js.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 
 import type { MirroredPipelineState } from '../-sync.pipeline';
 
 import { useAutoSync, useAutoSyncActions } from '../-sync.use-autosync';
 import { useMirroredPipeline } from '../-sync.use-pipeline';
-import { AutoSyncModal } from './autosync-modal';
+
+const AutoSyncModal = lazy(() =>
+  import('./autosync-modal').then((m) => ({ default: m.AutoSyncModal })),
+);
 
 const noop = () => {};
 
@@ -62,24 +65,26 @@ export function AutoSyncHost() {
 
   if (!open) return null;
   return (
-    <AutoSyncModal
-      state={autoSync.state}
-      loading={autoSync.loading}
-      loadError={autoSync.loadError}
-      now={autoSync.now}
-      historyFilter={autoSync.historyFilter}
-      onHistoryFilterChange={autoSync.setHistoryFilter}
-      onLoadMoreHistory={autoSync.loadMoreHistory}
-      onRefresh={autoSync.refresh}
-      onClose={() => setOpen(false)}
-      boardActions={boardActions}
-      weeklyActions={weeklyActions}
-      onBulkSchedule={autoSync.bulkSchedule}
-      onBulkUnschedule={autoSync.bulkUnschedule}
-      // the vanilla mirrored modal, still alive for exactly this kind of caller
-      onOpenDetails={(playlistId) => void window.openMirroredPlaylistModal?.(playlistId)}
-      onRunAgain={(playlistId) => autoSync.runNow(playlistId)}
-      onDraggingChange={autoSync.setDragging}
-    />
+    <Suspense fallback={null}>
+      <AutoSyncModal
+        state={autoSync.state}
+        loading={autoSync.loading}
+        loadError={autoSync.loadError}
+        now={autoSync.now}
+        historyFilter={autoSync.historyFilter}
+        onHistoryFilterChange={autoSync.setHistoryFilter}
+        onLoadMoreHistory={autoSync.loadMoreHistory}
+        onRefresh={autoSync.refresh}
+        onClose={() => setOpen(false)}
+        boardActions={boardActions}
+        weeklyActions={weeklyActions}
+        onBulkSchedule={autoSync.bulkSchedule}
+        onBulkUnschedule={autoSync.bulkUnschedule}
+        // the vanilla mirrored modal, still alive for exactly this kind of caller
+        onOpenDetails={(playlistId) => void window.openMirroredPlaylistModal?.(playlistId)}
+        onRunAgain={(playlistId) => autoSync.runNow(playlistId)}
+        onDraggingChange={autoSync.setDragging}
+      />
+    </Suspense>
   );
 }

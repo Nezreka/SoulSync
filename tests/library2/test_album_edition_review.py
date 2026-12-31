@@ -167,8 +167,9 @@ def test_changed_owned_tracks_require_new_edition_review(imported_conn, legacy_d
     imported_conn.execute("UPDATE lib2_track_files SET file_state='deleted' WHERE path='/m/02.flac'")
     imported_conn.commit()
     result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
-    assert not result['success']
-    assert not result.get('stale')  # a rescan files the album again
+    # it can never be applied as it stands: closed, and a rescan files the
+    # album again (#3038)
+    assert not result['success'] and result['stale']
     assert imported_conn.execute('SELECT canonical_album_id FROM lib2_albums WHERE id=?', (album,)).fetchone()[0] is None
 
 
@@ -296,3 +297,23 @@ def test_one_run_shares_the_artists_album_lists(imported_conn, legacy_db, monkey
     context = JobContext(db=legacy_db, config_manager=Config(), transfer_folder='')
     AlbumEditionReviewJob().scan(context)
     assert len(used) > 1 and used[0] is not None and len({id(u) for u in used}) == 1
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE lib2_albums SET external_ids='{}' WHERE id=?",
+    "UPDATE lib2_albums SET canonical_source='spotify', canonical_album_id='deluxe' WHERE id=?",
+    "UPDATE lib2_albums SET canonical_locked=1 WHERE id=?",
+])
+def test_a_review_of_an_album_that_changed_since_closes_3038(imported_conn, legacy_db, change):
+    """an itunes id removed after the scan: "Release identity changed" on
+    every Fix All until the job ran again"""
+    from core.library2.edition_review import propose_album_edition, apply_edition_proposal
+
+    album = album_and_files(imported_conn)
+    proposal = propose_album_edition(legacy_db, Config(), album, mode='best_fit',
+                                    source_order=('spotify', 'deezer'), fetch_tracklist=catalogue,
+                                    fetch_alternates=lambda *a, **kw: [])
+    imported_conn.execute(change, (album,))
+    imported_conn.commit()
+    result = apply_edition_proposal(legacy_db, f'lib2:{album}', proposal)
+    assert result['success'] is False and result['stale'] is True, result

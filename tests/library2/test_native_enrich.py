@@ -1270,7 +1270,7 @@ def identity_provider_io(monkeypatch):
     monkeypatch.setattr(NE, 'default_artwork_fetcher', lambda *a, **kw: None)
 
 
-def test_musicbrainz_artist_enrichment_asks_match_artist_not_the_name_gate(
+def test_musicbrainz_artist_enrichment_asks_the_artist_rule_not_the_name_gate(
     imported_conn, monkeypatch, identity_provider_io,
 ):
     """The Enrich button could not reach a cross-script artist at all.
@@ -1286,16 +1286,10 @@ def test_musicbrainz_artist_enrichment_asks_match_artist_not_the_name_gate(
     that id.
     """
     aid = _insert_native_artist(imported_conn, "Sawano Hiroyuki")
-    asked = {}
-
-    class _Service:
-        def match_artist(self, name, owned_titles=None):
-            asked["name"] = name
-            asked["owned_titles"] = list(owned_titles or [])
-            return {"mbid": "mbid-sawano", "name": "澤野弘之", "confidence": 80}
-
-    monkeypatch.setattr("core.musicbrainz_service.get_musicbrainz_service",
-                        lambda: _Service())
+    record = {"id": "mbid-sawano", "name": "澤野弘之", "score": 100,
+              "aliases": [{"name": "Hiroyuki Sawano", "sort-name": "Sawano, Hiroyuki"}]}
+    decoy = {"id": "mbid-nzk", "name": "SawanoHiroyuki[nZk]", "score": 90}
+    _musicbrainz_finds(monkeypatch, decoy, record)
 
     result = NE.enrich_native_entity_for_service(
         imported_conn, "artist", aid, "musicbrainz",
@@ -1305,24 +1299,29 @@ def test_musicbrainz_artist_enrichment_asks_match_artist_not_the_name_gate(
 
     assert result["success"] is True
     assert result["provider_id"] == "mbid-sawano"
-    assert asked["name"] == "Sawano Hiroyuki"
     row = imported_conn.execute(
         "SELECT musicbrainz_id FROM lib2_artists WHERE id=?", (aid,)).fetchone()
     assert row["musicbrainz_id"] == "mbid-sawano"
 
 
-def test_musicbrainz_artist_enrichment_falls_through_when_no_match(
-    imported_conn, monkeypatch, identity_provider_io,
-):
-    """No answer from `match_artist` is not a reason to skip the generic path."""
-    aid = _insert_native_artist(imported_conn, "Some Artist")
+def _musicbrainz_finds(monkeypatch, *records):
+    from core.musicbrainz_service import MusicBrainzService
 
     class _Service:
-        def match_artist(self, name, owned_titles=None):
-            return None
+        artists_found = staticmethod(lambda _name: list(records))
+        answers_to = staticmethod(MusicBrainzService.answers_to)
+        releases_of = staticmethod(lambda _mbid, _known: ([], True))
 
-    monkeypatch.setattr("core.musicbrainz_service.get_musicbrainz_service",
-                        lambda: _Service())
+    monkeypatch.setattr("core.musicbrainz_service.get_musicbrainz_service", lambda: _Service())
+
+
+def test_musicbrainz_artist_enrichment_has_no_second_way_round(
+    imported_conn, monkeypatch, identity_provider_io,
+):
+    """Nobody is an answer. The search by likeness used to be asked next, and
+    took what the check had just turned down."""
+    aid = _insert_native_artist(imported_conn, "Some Artist")
+    _musicbrainz_finds(monkeypatch, {"id": "mbid-close", "name": "Some Artists", "score": 100})
 
     result = NE.enrich_native_entity_for_service(
         imported_conn, "artist", aid, "musicbrainz",
@@ -1331,7 +1330,7 @@ def test_musicbrainz_artist_enrichment_falls_through_when_no_match(
             "provider": "musicbrainz"}],
     )
 
-    assert result["provider_id"] == "MB-FROM-SEARCH"
+    assert result["success"] is False and result["reason"] == "not_found"
 
 
 def test_musicbrainz_album_enrichment_is_untouched(imported_conn, monkeypatch, identity_provider_io):

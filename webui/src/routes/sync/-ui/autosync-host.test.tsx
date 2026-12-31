@@ -5,7 +5,7 @@
  * over so every entry point opens the react one.
  */
 
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AutoSyncHost } from './autosync-host';
@@ -29,7 +29,7 @@ afterEach(() => {
 });
 
 describe('AutoSyncHost', () => {
-  it('takes over the vanilla opener and opens the react manager', () => {
+  it('takes over the vanilla opener and opens the react manager', async () => {
     const vanilla = vi.fn();
     window.openAutoSyncScheduleModal = vanilla;
     const { container } = render(<AutoSyncHost />);
@@ -40,8 +40,11 @@ describe('AutoSyncHost', () => {
       void window.openAutoSyncScheduleModal?.();
     });
     expect(vanilla).not.toHaveBeenCalled();
-    // the react modal, the one with the drag glow, not auto-sync.js's
-    expect(container.querySelector('#auto-sync-schedule-modal .auto-sync-modal')).not.toBeNull();
+    // the react modal, the one with the drag glow, not auto-sync.js's. its
+    // file comes with the first opening
+    await waitFor(() =>
+      expect(container.querySelector('#auto-sync-schedule-modal .auto-sync-modal')).not.toBeNull(),
+    );
     expect(container.querySelector('.auto-sync-eyebrow')).toBeNull();
 
     fireEvent.click(container.querySelector('.auto-sync-close') as HTMLElement);

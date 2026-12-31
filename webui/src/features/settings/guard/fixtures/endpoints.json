@@ -107,6 +107,27 @@
     "friends": [],
     "codes": []
   },
+  "/api/plugins": {
+    "success": true,
+    "safe_mode": false,
+    "needs_pin": false,
+    "safe_mode_forced": false,
+    "dev_key_until": 0,
+    "plugins": []
+  },
+  "/api/workers": {
+    "success": true,
+    "enabled": true,
+    "analysis_on": true,
+    "loudness_enabled": true,
+    "markers_enabled": true,
+    "thumbnails_enabled": true,
+    "workers": []
+  },
+  "/api/workers/claims": {
+    "success": true,
+    "claims": []
+  },
   "/api/devices/remote-access": {
     "success": true,
     "verdict": {
@@ -371,7 +392,8 @@
       {
         "id": "caa"
       }
-    ]
+    ],
+    "artists": ["spotify", "deezer", "audiodb"]
   },
   "/api/giveback": {
     "acoustid": {
@@ -419,6 +441,24 @@
     "pool_key_set": true,
     "pool_url": "https://pool",
     "success": true
+  },
+  "/api/metasync/hear": {
+    "success": true,
+    "compute_enabled": true,
+    "asks_first": false,
+    "network_ask_enabled": false,
+    "node_configured": true,
+    "node_error": null,
+    "answering_enabled": true,
+    "estimated_bytes": 204800000,
+    "library_tracks": 1000,
+    "node_status": {
+      "tracks": 10,
+      "landmarks": 1000,
+      "bytes_used": 2048000,
+      "data_dir": "/data",
+      "answering_enabled": true
+    }
   },
   "/api/metasync/status": {
     "status": {
@@ -3978,6 +4018,16 @@
     },
     "success": true
   },
+  "/api/requests/acquisition": {
+    "may_change": true,
+    "modes": {
+      "audiobook": "auto",
+      "movie": "auto",
+      "music": "auto",
+      "tv": "auto"
+    },
+    "success": true
+  },
   "/api/requests/music/counts": {
     "pending": 2,
     "success": true
@@ -4037,6 +4087,8 @@
     }
   },
   "/api/video/downloads/config": {
+    "anime_4k_enabled": false,
+    "anime_4k_path": "",
     "anime_path": "",
     "download_mode": "hybrid",
     "download_path": "/downloads",

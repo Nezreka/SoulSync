@@ -1,10 +1,13 @@
+import type { TFunction } from 'i18next';
+
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import clsx from 'clsx';
-import { type DragEvent, useEffect, useRef, useState } from 'react';
+import { type DragEvent, Fragment, useEffect, useRef, useState } from 'react';
 
 import { Button, Select, TextInput } from '@/components/form/form';
 import { Notice } from '@/components/primitives';
+import { t as i18nT, useTranslation } from '@/i18n';
 import { browserSafeImageUrl } from '@/platform/artwork-thumb';
 
 import type {
@@ -41,7 +44,14 @@ import {
   getUnmatchedStagingFiles,
   IMPORT_PLACEHOLDER_IMAGE,
 } from '../-import.helpers';
-import { describeFile, describeItemFiles, formatBitrate, siblingRelease } from '../-import.inbox';
+import {
+  describeFile,
+  describeItemFiles,
+  formatBitrate,
+  itemTitle,
+  ownTagsFiles,
+  siblingRelease,
+} from '../-import.inbox';
 import styles from './import-page.module.css';
 import { fallbackImage, getErrorMessage, useImportQueueActions } from './import-shared';
 
@@ -54,26 +64,51 @@ import { fallbackImage, getErrorMessage, useImportQueueActions } from './import-
  * the left.
  */
 export function Matcher({ itemKey }: { itemKey: string }) {
+  const { t } = useTranslation();
   const inbox = useQuery(importInboxQueryOptions());
   const item = inbox.data?.items?.find((row) => row.key === itemKey);
 
   if (inbox.isLoading) {
-    return <div className={styles.centered}>Loading…</div>;
+    return (
+      <div className={styles.centered}>
+        {t('import.matcher.loading', { defaultValue: 'Loading…' })}
+      </div>
+    );
   }
   if (!item || !item.in_staging) {
     return (
       <div className={styles.empty}>
-        <div className={styles.emptyTitle}>This item is no longer in the import folder</div>
-        <div>It was imported, moved, or the folder was re-read.</div>
+        <div className={styles.emptyTitle}>
+          {t('import.matcher.gone.title', {
+            defaultValue: 'This item is no longer in the import folder',
+          })}
+        </div>
+        <div>
+          {t('import.matcher.gone.hint', {
+            defaultValue: 'It was imported, moved, or the folder was re-read.',
+          })}
+        </div>
         <div style={{ marginTop: 12 }}>
           <Link to="/import" className={styles.matcherBack}>
-            ← Back to the inbox
+            {t('import.matcher.gone.back', { defaultValue: '← Back to the inbox' })}
           </Link>
         </div>
       </div>
     );
   }
-  return item.kind === 'single' ? <SingleMatcher item={item} /> : <AlbumMatcher item={item} />;
+  return <MatcherFor key={item.key} item={item} />;
+}
+
+/** one file can be looked up as a song or as a part of its release, whichever
+ * the catalogue has (#3183) */
+function MatcherFor({ item }: { item: ImportInboxItem }) {
+  const [as, setAs] = useState(item.kind);
+  const oneFile = item.files.length === 1;
+  return as === 'single' ? (
+    <SingleMatcher item={item} onOther={item.kind === 'album' ? () => setAs('album') : undefined} />
+  ) : (
+    <AlbumMatcher item={item} onOther={oneFile ? () => setAs('single') : undefined} />
+  );
 }
 
 /** the inbox's file shape, as the album match helpers expect it */
@@ -94,17 +129,26 @@ function toStagingFile(file: ImportInboxFile): ImportStagingFile {
   };
 }
 
-function albumMetaLine(album: {
-  total_tracks?: number | null;
-  release_date?: string | null;
-  format?: string | null;
-  country?: string | null;
-  label?: string | null;
-  disambiguation?: string | null;
-}): string {
+function albumMetaLine(
+  album: {
+    total_tracks?: number | null;
+    release_date?: string | null;
+    format?: string | null;
+    country?: string | null;
+    label?: string | null;
+    disambiguation?: string | null;
+  },
+  t: TFunction = i18nT,
+): string {
   return [
     album.release_date?.substring(0, 4),
-    album.total_tracks ? `${album.total_tracks} tracks` : '',
+    album.total_tracks
+      ? t('import.matcher.albumTracks', {
+          count: album.total_tracks,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        })
+      : '',
     album.format,
     album.country,
     album.label,
@@ -116,7 +160,8 @@ function albumMetaLine(album: {
 
 // ── album mode ──────────────────────────────────────────────────────
 
-function AlbumMatcher({ item }: { item: ImportInboxItem }) {
+function AlbumMatcher({ item, onOther }: { item: ImportInboxItem; onOther?: () => void }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { addQueueJob } = useImportQueueActions();
   const queryClient = useQueryClient();
@@ -158,14 +203,27 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
       if (!res.artist) {
         setFingerprintNote(
           res.recognised
-            ? 'Recognised the tracks but not the artist'
-            : 'AcoustID did not recognise these files',
+            ? t('import.matcher.fingerprint.noArtist', {
+                defaultValue: 'Recognised the tracks but not the artist',
+              })
+            : t('import.matcher.fingerprint.notRecognised', {
+                defaultValue: 'AcoustID did not recognise these files',
+              }),
         );
         return;
       }
       const titles = (res.results ?? []).map((r) => r.title).filter(Boolean);
       setFingerprintNote(
-        `Sounds like ${res.artist}${titles.length ? ` (${titles.slice(0, 2).join(', ')})` : ''}`,
+        titles.length
+          ? t('import.matcher.fingerprint.soundsLikeTitles', {
+              artist: res.artist,
+              titles: titles.slice(0, 2).join(', '),
+              defaultValue: 'Sounds like {{artist}} ({{titles}})',
+            })
+          : t('import.matcher.fingerprint.soundsLike', {
+              artist: res.artist,
+              defaultValue: 'Sounds like {{artist}}',
+            }),
       );
       const guess = `${res.artist} ${item.name && item.name !== item.folder_name ? item.name : item.folder_name}`;
       setQuery(guess);
@@ -235,6 +293,9 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
   // release in mind, open with that one so the user starts from its answer.
   // Waits for the source list: the picker opens on the saved default (#2203).
   const booted = useRef(false);
+  // until that is through nothing else is offered: the files' own tags stood
+  // there for a moment, with their import button, where the release opens
+  const [opening, setOpening] = useState(true);
   const sourcesSettled = sources.isSuccess || sources.isError;
   useEffect(() => {
     if (booted.current || !sourcesSettled) return;
@@ -253,6 +314,7 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
       if (sibling) setCandidates((current) => [sibling, ...current]);
       const first = known ?? sibling ?? (item.status === 'needs_review' ? found[0] : undefined);
       if (first) void pick(first);
+      setOpening(false);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourcesSettled]);
@@ -261,11 +323,22 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
     setSavingDefault(true);
     try {
       const res = await saveImportDefaultSearchSource(sourceOverride);
-      if (!res.success) throw new Error(res.error || 'Could not save the default source');
+      if (!res.success)
+        throw new Error(
+          res.error ||
+            t('import.matcher.couldNotSaveDefault', {
+              defaultValue: 'Could not save the default source',
+            }),
+        );
       queryClient.setQueryData(importSearchSourcesQueryOptions().queryKey, (current) =>
         current ? { ...current, default_source: sourceOverride } : current,
       );
-      window.showToast?.('Import searches start on this source now', 'success');
+      window.showToast?.(
+        t('import.matcher.defaultSaved', {
+          defaultValue: 'Import searches start on this source now',
+        }),
+        'success',
+      );
     } catch (error) {
       window.showToast?.(getErrorMessage(error), 'error');
     } finally {
@@ -338,7 +411,12 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
     addQueueJob({
       type: 'album',
       label: album.name,
-      sublabel: `${album.artist} · ${effective.length} tracks`,
+      sublabel: t('import.matcher.queueLabel', {
+        artist: album.artist,
+        count: effective.length,
+        defaultValue_one: '{{artist}} · {{count}} track',
+        defaultValue_other: '{{artist}} · {{count}} tracks',
+      }),
       imageUrl: album.image_url,
       items: effective,
       albumData: album,
@@ -346,33 +424,67 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
     });
     void navigate({ to: '/import', search: { filter: 'all' } });
   };
+  const importOwnTags = () => {
+    addQueueJob({
+      type: 'singles',
+      label: itemTitle(item),
+      sublabel: item.artist,
+      imageUrl: null,
+      items: ownTagsFiles(item),
+      historyId: item.history_id,
+    });
+    void navigate({ to: '/import', search: { filter: 'all' } });
+  };
+  const dropRelease = () => {
+    setSelected(null);
+    setMatch(null);
+    setMatchError(null);
+    setOverrides({});
+    setHeldChip(null);
+  };
 
   return (
     <>
       <MatcherHeader item={item} />
       <div className={styles.matcher} id="import-matcher">
-        <aside className={styles.pane} aria-label="Release">
+        <aside
+          className={styles.pane}
+          aria-label={t('import.matcher.releaseAria', { defaultValue: 'Release' })}
+        >
           {match?.album ? (
             <ReleaseHero album={match.album} lookupSource={lookupSource} />
           ) : selected ? (
             <ReleaseHero album={selected} lookupSource={lookupSource} />
           ) : (
-            <div className={styles.heroMeta}>Pick a release, or search for one.</div>
+            <div className={styles.heroMeta}>
+              {t('import.matcher.pickRelease', {
+                defaultValue: 'Pick a release, or search for one.',
+              })}
+            </div>
           )}
 
           <div>
             <div className={styles.paneTitle} style={{ marginBottom: 8 }}>
-              {linkResult ? 'From the link' : selected ? 'Other candidates' : 'Candidates'}
+              {linkResult
+                ? t('import.matcher.fromLink', { defaultValue: 'From the link' })
+                : selected
+                  ? t('import.matcher.otherCandidates', { defaultValue: 'Other candidates' })
+                  : t('import.matcher.candidates', { defaultValue: 'Candidates' })}
             </div>
             {searching ? (
-              <div className={styles.searchHint}>Searching…</div>
+              <div className={styles.searchHint}>
+                {t('import.matcher.searching', { defaultValue: 'Searching…' })}
+              </div>
             ) : searchError ? (
               <Notice tone="danger" role="alert">
                 {searchError}
               </Notice>
             ) : candidates.length === 0 ? (
               <div className={styles.searchHint} id="import-page-album-search-empty">
-                {linkResult?.message || 'No releases found. Try another search.'}
+                {linkResult?.message ||
+                  t('import.matcher.noReleases', {
+                    defaultValue: 'No releases found. Try another search.',
+                  })}
               </div>
             ) : (
               <div className={styles.candidates}>
@@ -400,9 +512,9 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                     <span className={styles.candidateBody}>
                       <span className={styles.candidateTitle}>{album.name}</span>
                       <span className={styles.candidateMeta}>
-                        {[album.artist, albumMetaLine(album)].filter(Boolean).join(' · ')}
-                        {getImportSourceBadgeText(album.source, lookupSource)
-                          ? ` · ${getImportSourceBadgeText(album.source, lookupSource)}`
+                        {[album.artist, albumMetaLine(album, t)].filter(Boolean).join(' · ')}
+                        {getImportSourceBadgeText(album.source, lookupSource, t)
+                          ? ` · ${getImportSourceBadgeText(album.source, lookupSource, t)}`
                           : ''}
                       </span>
                     </span>
@@ -414,13 +526,17 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
 
           <div>
             <div className={styles.paneTitle} style={{ marginBottom: 8 }}>
-              Search
+              {t('import.matcher.search', { defaultValue: 'Search' })}
             </div>
             <div className={styles.searchRow}>
               <TextInput
                 id="import-page-album-search-input"
-                placeholder="Artist and album, or a release link"
-                aria-label="Artist and album, or a release link"
+                placeholder={t('import.matcher.searchPlaceholder', {
+                  defaultValue: 'Artist and album, or a release link',
+                })}
+                aria-label={t('import.matcher.searchPlaceholder', {
+                  defaultValue: 'Artist and album, or a release link',
+                })}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onKeyDown={(event) => {
@@ -432,7 +548,7 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                 disabled={searching}
                 onClick={() => void search(query, sourceOverride)}
               >
-                Search
+                {t('import.matcher.search', { defaultValue: 'Search' })}
               </Button>
             </div>
             <div className={styles.fingerprintRow}>
@@ -440,12 +556,22 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                 variant="ghost"
                 size="sm"
                 id="import-page-fingerprint"
-                title="Fingerprint the first files with AcoustID and search from what they are"
+                title={t('import.matcher.fpTitleAlbum', {
+                  defaultValue:
+                    'Fingerprint the first files with AcoustID and search from what they are',
+                })}
                 disabled={fingerprinting}
                 onClick={() => void fingerprint()}
               >
-                {fingerprinting ? 'Listening…' : 'Identify by fingerprint'}
+                {fingerprinting
+                  ? t('import.matcher.listening', { defaultValue: 'Listening…' })
+                  : t('import.matcher.byFingerprint', { defaultValue: 'Identify by fingerprint' })}
               </Button>
+              {onOther ? (
+                <Button variant="ghost" size="sm" onClick={onOther}>
+                  {t('import.matcher.asSong', { defaultValue: 'Search for the song instead' })}
+                </Button>
+              ) : null}
               {fingerprintNote ? (
                 <span className={styles.searchHint}>{fingerprintNote}</span>
               ) : null}
@@ -455,11 +581,13 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                 <Select
                   id="import-page-album-search-source"
                   size="sm"
-                  aria-label="Search source"
+                  aria-label={t('import.matcher.sourceAria', { defaultValue: 'Search source' })}
                   value={sourceOverride}
                   onChange={(event) => setSourceOverride(event.target.value)}
                 >
-                  <option value="">Any source</option>
+                  <option value="">
+                    {t('import.matcher.anySource', { defaultValue: 'Any source' })}
+                  </option>
                   {sources.data!.sources!.map((source) => (
                     <option key={source.source} value={source.source}>
                       {source.label}
@@ -471,11 +599,13 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                     variant="ghost"
                     size="sm"
                     id="import-page-album-search-make-default"
-                    title="Every import search starts on this source"
+                    title={t('import.matcher.makeDefaultHint', {
+                      defaultValue: 'Every import search starts on this source',
+                    })}
                     disabled={savingDefault}
                     onClick={() => void saveDefaultSource()}
                   >
-                    Make default
+                    {t('import.matcher.makeDefault', { defaultValue: 'Make default' })}
                   </Button>
                 ) : null}
               </div>
@@ -483,27 +613,33 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
           </div>
         </aside>
 
-        <section className={styles.pane} aria-label="Tracks">
+        <section
+          className={styles.pane}
+          aria-label={t('import.matcher.tracksAria', { defaultValue: 'Tracks' })}
+        >
           {matching ? (
-            <div className={styles.centered}>Matching files to the tracklist…</div>
+            <div className={styles.centered}>
+              {t('import.matcher.matching', { defaultValue: 'Matching files to the tracklist…' })}
+            </div>
+          ) : opening ? (
+            <div className={styles.centered}>
+              {t('import.matcher.searching', { defaultValue: 'Searching…' })}
+            </div>
           ) : matchError ? (
             <Notice tone="danger" role="alert">
               {matchError}
             </Notice>
           ) : !match?.album ? (
-            <div className={styles.centered}>
-              <div className={styles.emptyTitle}>{describeItemFiles(item)}</div>
-              Pick a release on the left to line the files up against its tracklist.
-            </div>
+            <OwnTags item={item} onImport={importOwnTags} />
           ) : (
             <>
               <div className={styles.tracks} id="import-page-match-list">
                 <div className={styles.trackHead}>
                   <span>#</span>
-                  <span>Track</span>
-                  <span>Len</span>
-                  <span>File</span>
-                  <span>Match</span>
+                  <span>{t('import.matcher.col.track', { defaultValue: 'Track' })}</span>
+                  <span>{t('import.matcher.col.len', { defaultValue: 'Len' })}</span>
+                  <span>{t('import.matcher.col.file', { defaultValue: 'File' })}</span>
+                  <span>{t('import.matcher.col.match', { defaultValue: 'Match' })}</span>
                   <span />
                 </div>
                 {matches.map((row, index) => (
@@ -530,12 +666,20 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                 <div className={styles.poolTitle}>
                   <span>
                     {unmatched.length === 0
-                      ? 'Every file has a track'
-                      : `${unmatched.length} ${unmatched.length === 1 ? 'file' : 'files'} without a track`}
+                      ? t('import.matcher.pool.allMatched', {
+                          defaultValue: 'Every file has a track',
+                        })
+                      : t('import.matcher.pool.unmatched', {
+                          count: unmatched.length,
+                          defaultValue_one: '{{count}} file without a track',
+                          defaultValue_other: '{{count}} files without a track',
+                        })}
                   </span>
                   {unmatched.length > 0 ? (
                     <span className={styles.poolHint}>
-                      drag onto a track, or tap a file then a track
+                      {t('import.matcher.pool.hint', {
+                        defaultValue: 'drag onto a track, or tap a file then a track',
+                      })}
                     </span>
                   ) : null}
                 </div>
@@ -555,7 +699,7 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
                         }}
                       >
                         <span>{file.filename}</span>
-                        <small>{describeFile(item.files[index])}</small>
+                        <small>{describeFile(item.files[index], t)}</small>
                       </button>
                     ))}
                   </div>
@@ -572,32 +716,69 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
 
               <div className={styles.matcherFooter}>
                 <span className={styles.footerNote}>
-                  <strong>{effective.length}</strong> of {matches.length} tracks matched
+                  <strong>{effective.length}</strong>{' '}
+                  {t('import.matcher.footer.matchedTail', {
+                    count: matches.length,
+                    defaultValue_one: 'of {{count}} track matched',
+                    defaultValue_other: 'of {{count}} tracks matched',
+                  })}
                   {leftOver > 0 ? (
                     <>
                       {' '}
-                      · {leftOver} {leftOver === 1 ? 'file stays' : 'files stay'} in the import
-                      folder
+                      ·{' '}
+                      {t('import.matcher.footer.leftOver', {
+                        count: leftOver,
+                        defaultValue_one: '{{count}} file stays in the import folder',
+                        defaultValue_other: '{{count}} files stay in the import folder',
+                      })}
                     </>
                   ) : null}
                   {ownedCount > 0 && willSkip === 0 && willUpgrade === 0 ? (
-                    <> · {ownedCount} already in your library (kept or replaced by quality)</>
+                    <>
+                      {' '}
+                      ·{' '}
+                      {t('import.matcher.footer.ownedCount', {
+                        n: ownedCount,
+                        defaultValue: '{{n}} already in your library (kept or replaced by quality)',
+                      })}
+                    </>
                   ) : null}
-                  {willSkip > 0 ? <> · {willSkip} will skip (already owned)</> : null}
+                  {willSkip > 0 ? (
+                    <>
+                      {' '}
+                      ·{' '}
+                      {t('import.matcher.footer.willSkip', {
+                        n: willSkip,
+                        defaultValue: '{{n}} will skip (already owned)',
+                      })}
+                    </>
+                  ) : null}
                   {willUpgrade > 0 ? (
                     <>
                       {' '}
-                      · {willUpgrade} upgrade{willUpgrade === 1 ? '' : 's'}
+                      ·{' '}
+                      {t('import.matcher.footer.upgrades', {
+                        count: willUpgrade,
+                        defaultValue_one: '{{count}} upgrade',
+                        defaultValue_other: '{{count}} upgrades',
+                      })}
                     </>
                   ) : null}
                 </span>
+                <Button variant="ghost" onClick={dropRelease}>
+                  {t('import.matcher.ownTags.instead', { defaultValue: 'Use their own tags' })}
+                </Button>
                 <Button
                   variant="primary"
                   id="import-page-album-process-btn"
                   disabled={effective.length === 0}
                   onClick={runImport}
                 >
-                  Import {effective.length} {effective.length === 1 ? 'track' : 'tracks'}
+                  {t('import.matcher.importTracks', {
+                    count: effective.length,
+                    defaultValue_one: 'Import {{count}} track',
+                    defaultValue_other: 'Import {{count}} tracks',
+                  })}
                 </Button>
               </div>
             </>
@@ -608,19 +789,82 @@ function AlbumMatcher({ item }: { item: ImportInboxItem }) {
   );
 }
 
+/** no release picked: the files with the tags they carry, and a way to take them
+ * in like that. a release no catalogue has could not be imported at all (#3183) */
+function OwnTags({ item, onImport }: { item: ImportInboxItem; onImport: () => void }) {
+  const { t } = useTranslation();
+  const untitled = item.files.filter((file) => !file.title).length;
+  return (
+    <>
+      <div className={styles.searchHint}>
+        {t('import.matcher.pickReleaseHint', {
+          defaultValue: 'Pick a release on the left to line the files up against its tracklist.',
+        })}
+      </div>
+      <div className={styles.fileTable} id="import-own-tags">
+        {item.files.map((file, index) => (
+          <Fragment key={file.full_path}>
+            <span className={styles.fileNum}>{file.track_number || index + 1}</span>
+            <span className={styles.fileName} title={file.full_path}>
+              {file.title || file.filename}
+              <small>{[file.artist, file.album].filter(Boolean).join(' · ')}</small>
+            </span>
+            <span className={styles.fileFacts}>{describeFile(file, t)}</span>
+          </Fragment>
+        ))}
+      </div>
+      <div className={styles.matcherFooter}>
+        <span className={styles.footerNote}>
+          {t('import.matcher.ownTags.note', {
+            count: item.files.length,
+            defaultValue_one: 'No release picked: imported from its own tags',
+            defaultValue_other: 'No release picked: imported from their own tags',
+          })}
+          {untitled > 0
+            ? ` · ${t('import.matcher.ownTags.untitled', {
+                count: untitled,
+                defaultValue_one: '{{count}} without a title goes by its file name',
+                defaultValue_other: '{{count}} without a title go by their file names',
+              })}`
+            : null}
+        </span>
+        <Button
+          variant="primary"
+          id="import-page-own-tags-btn"
+          disabled={item.files.length === 0}
+          onClick={onImport}
+        >
+          {t('import.matcher.ownTags.import', {
+            count: item.files.length,
+            defaultValue_one: 'Import {{count}} file',
+            defaultValue_other: 'Import {{count}} files',
+          })}
+        </Button>
+      </div>
+    </>
+  );
+}
+
 function MatcherHeader({ item }: { item: ImportInboxItem }) {
+  const { t } = useTranslation();
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
       <Link to="/import" className={styles.matcherBack}>
-        ← Inbox
+        {t('import.matcher.back', { defaultValue: '← Inbox' })}
       </Link>
       <span className={styles.heroMeta}>
-        <code>{item.rel_path || item.folder_name}</code> · {describeItemFiles(item)}
+        <code>{item.rel_path || item.folder_name}</code> · {describeItemFiles(item, t)}
       </span>
       <span style={{ fontSize: 12, opacity: 0.7, flexBasis: '100%' }}>
-        Matches each inbox file to a catalogue release — importing moves them into your library.
+        {t('import.matcher.header.lede', {
+          defaultValue:
+            'Matches each inbox file to a catalogue release — importing moves them into your library.',
+        })}
         <br />
-        Saved as: new library tracks (files moved into place). Affects next sync: yes.
+        {t('import.matcher.header.savedAs', {
+          defaultValue:
+            'Saved as: new library tracks (files moved into place). Affects next sync: yes.',
+        })}
       </span>
     </div>
   );
@@ -633,8 +877,10 @@ function ReleaseHero({
   album: ImportAlbumResult | NonNullable<ImportAlbumMatchPayload['album']>;
   lookupSource: string | null;
 }) {
+  const { t } = useTranslation();
   const badge =
-    getImportSourceBadgeText(album.source, lookupSource) || getImportSourceLabel(album.source);
+    getImportSourceBadgeText(album.source, lookupSource, t) ||
+    getImportSourceLabel(album.source, t);
   return (
     <div className={styles.hero} id="import-page-album-hero">
       <img
@@ -646,7 +892,7 @@ function ReleaseHero({
       <div className={styles.heroInfo}>
         <div className={styles.heroTitle}>{album.name}</div>
         <div className={styles.heroArtist}>{album.artist}</div>
-        <div className={styles.heroMeta}>{albumMetaLine(album)}</div>
+        <div className={styles.heroMeta}>{albumMetaLine(album, t)}</div>
         {badge ? (
           <div>
             <span className={styles.sourceBadge}>{badge}</span>
@@ -661,11 +907,18 @@ function ReleaseHero({
  * pre-check (core/imports/library_check.py). Shown in the review table so
  * the decision is visible BEFORE anything is imported. */
 function LibraryStatusBadge({ status }: { status: ImportLibraryStatus }) {
+  const { t } = useTranslation();
   if (status.decision === 'skip_owned') {
     return (
-      <span className={styles.inLibrary} title={`${status.reason} — this track will be skipped`}>
+      <span
+        className={styles.inLibrary}
+        title={t('import.matcher.badge.skipTitle', {
+          reason: status.reason,
+          defaultValue: '{{reason}} — this track will be skipped',
+        })}
+      >
         {' '}
-        will skip · already owned
+        {t('import.matcher.badge.skip', { defaultValue: 'will skip · already owned' })}
       </span>
     );
   }
@@ -673,10 +926,13 @@ function LibraryStatusBadge({ status }: { status: ImportLibraryStatus }) {
     return (
       <span
         className={styles.inLibrary}
-        title={`${status.reason} — the better file will replace the library copy`}
+        title={t('import.matcher.badge.upgradeTitle', {
+          reason: status.reason,
+          defaultValue: '{{reason}} — the better file will replace the library copy',
+        })}
       >
         {' '}
-        upgrade available
+        {t('import.matcher.badge.upgrade', { defaultValue: 'upgrade available' })}
       </span>
     );
   }
@@ -711,7 +967,8 @@ function TrackRow({
   onTap: () => void;
   onUnassign: () => void;
 }) {
-  const info = getTrackDisplayInfo(match, index);
+  const { t } = useTranslation();
+  const info = getTrackDisplayInfo(match, index, t);
   const { file, confidence } = getDisplayedMatchFile(match, index, stagingFiles, overrides);
   const percent = Math.round(confidence * 100);
   const trackLen = info.track.duration_ms ?? 0;
@@ -763,10 +1020,15 @@ function TrackRow({
                   <span
                     className={styles.inLibrary}
                     title={
-                      owned.file_path ? `In your library: ${owned.file_path}` : 'In your library'
+                      owned.file_path
+                        ? t('import.matcher.track.inLibraryPath', {
+                            path: owned.file_path,
+                            defaultValue: 'In your library: {{path}}',
+                          })
+                        : t('import.matcher.track.inLibrary', { defaultValue: 'In your library' })
                     }
                   >
-                    in library
+                    {t('import.matcher.track.inLibraryShort', { defaultValue: 'in library' })}
                     {owned.format
                       ? ` · ${String(owned.format).replace('.', '').toUpperCase()}`
                       : ''}
@@ -793,7 +1055,11 @@ function TrackRow({
                 fileLen ? (
                   <span key="len" className={lengthOff ? styles.warn : undefined}>
                     {formatDuration(fileLen)}
-                    {lengthOff ? ' (length differs)' : ''}
+                    {lengthOff
+                      ? t('import.matcher.track.lengthDiffers', {
+                          defaultValue: ' (length differs)',
+                        })
+                      : ''}
                   </span>
                 ) : null,
                 formatBitrate(file.bitrate),
@@ -808,7 +1074,11 @@ function TrackRow({
             </span>
           </>
         ) : (
-          <span className={styles.trackSlot}>{canReceive ? 'tap to place here' : 'no file'}</span>
+          <span className={styles.trackSlot}>
+            {canReceive
+              ? t('import.matcher.track.tapToPlace', { defaultValue: 'tap to place here' })
+              : t('import.matcher.track.noFile', { defaultValue: 'no file' })}
+          </span>
         )}
       </span>
       <span className={styles.trackConf}>
@@ -830,8 +1100,13 @@ function TrackRow({
           <button
             type="button"
             className={styles.unassign}
-            title="Take this file off the track"
-            aria-label={`Unassign ${file.filename}`}
+            title={t('import.matcher.track.unassignTitle', {
+              defaultValue: 'Take this file off the track',
+            })}
+            aria-label={t('import.matcher.track.unassignAria', {
+              name: file.filename,
+              defaultValue: 'Unassign {{name}}',
+            })}
             onClick={(event) => {
               event.stopPropagation();
               onUnassign();
@@ -859,17 +1134,24 @@ function PreviewBlock({
   open: boolean;
   onToggle: () => void;
 }) {
-  const changed = tracks.filter((t) => t.changed.length > 0).length;
+  const { t } = useTranslation();
+  const changed = tracks.filter((track) => track.changed.length > 0).length;
   const first = tracks[0]?.destination ?? null;
   const folder = first ? first.replace(/[\\/][^\\/]*$/, '') : null;
   const FIELDS: { key: keyof ImportPreviewTrack['after']; label: string }[] = [
-    { key: 'title', label: 'title' },
-    { key: 'artist', label: 'artist' },
-    { key: 'albumartist', label: 'album artist' },
-    { key: 'album', label: 'album' },
-    { key: 'track_number', label: 'track' },
-    { key: 'disc_number', label: 'disc' },
-    { key: 'year', label: 'year' },
+    { key: 'title', label: t('import.matcher.preview.fieldTitle', { defaultValue: 'title' }) },
+    { key: 'artist', label: t('import.matcher.preview.fieldArtist', { defaultValue: 'artist' }) },
+    {
+      key: 'albumartist',
+      label: t('import.matcher.preview.fieldAlbumArtist', { defaultValue: 'album artist' }),
+    },
+    { key: 'album', label: t('import.matcher.preview.fieldAlbum', { defaultValue: 'album' }) },
+    {
+      key: 'track_number',
+      label: t('import.matcher.preview.fieldTrack', { defaultValue: 'track' }),
+    },
+    { key: 'disc_number', label: t('import.matcher.preview.fieldDisc', { defaultValue: 'disc' }) },
+    { key: 'year', label: t('import.matcher.preview.fieldYear', { defaultValue: 'year' }) },
   ];
   return (
     <div className={styles.preview} id="import-page-preview">
@@ -877,39 +1159,54 @@ function PreviewBlock({
         <span className={styles.footerNote}>
           {folder ? (
             <>
-              Lands in <code className={styles.previewDest}>{folder}</code>
+              {t('import.matcher.preview.landsIn', { defaultValue: 'Lands in' })}{' '}
+              <code className={styles.previewDest}>{folder}</code>
             </>
           ) : (
-            'Destination unknown'
+            t('import.matcher.preview.destUnknown', { defaultValue: 'Destination unknown' })
           )}
           {changed > 0
-            ? ` · tags change on ${changed} ${changed === 1 ? 'file' : 'files'}`
-            : ' · tags already match'}
+            ? ` · ${t('import.matcher.preview.tagsChange', {
+                count: changed,
+                defaultValue_one: 'tags change on {{count}} file',
+                defaultValue_other: 'tags change on {{count}} files',
+              })}`
+            : ` · ${t('import.matcher.preview.tagsMatch', { defaultValue: 'tags already match' })}`}
         </span>
         <Button variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
-          {open ? 'Hide details' : 'Show details'}
+          {open
+            ? t('import.matcher.preview.hideDetails', { defaultValue: 'Hide details' })
+            : t('import.matcher.preview.showDetails', { defaultValue: 'Show details' })}
         </Button>
       </div>
       {open ? (
         <div className={styles.previewRows}>
-          {tracks.map((t) => (
-            <div key={t.full_path} className={styles.previewRow}>
-              <span className={styles.trackNum}>{t.after.track_number ?? ''}</span>
+          {tracks.map((track) => (
+            <div key={track.full_path} className={styles.previewRow}>
+              <span className={styles.trackNum}>{track.after.track_number ?? ''}</span>
               <span>
-                <span className={styles.previewDest} title={t.destination ?? t.path_error ?? ''}>
-                  {t.destination ? (
-                    t.destination.split(/[\\/]/).pop()
+                <span
+                  className={styles.previewDest}
+                  title={track.destination ?? track.path_error ?? ''}
+                >
+                  {track.destination ? (
+                    track.destination.split(/[\\/]/).pop()
                   ) : (
-                    <span className={styles.warn}>{t.path_error || 'no destination'}</span>
+                    <span className={styles.warn}>
+                      {track.path_error ||
+                        t('import.matcher.preview.noDestination', {
+                          defaultValue: 'no destination',
+                        })}
+                    </span>
                   )}
                 </span>
-                {t.changed.length > 0 ? (
+                {track.changed.length > 0 ? (
                   <span className={styles.previewDiff}>
-                    {FIELDS.filter((f) => t.changed.includes(f.key)).map((f) => (
+                    {FIELDS.filter((f) => track.changed.includes(f.key)).map((f) => (
                       <span key={f.key}>
                         <b>{f.label}</b>{' '}
-                        {t.before[f.key] ? <del>{String(t.before[f.key])}</del> : null}{' '}
-                        <ins>{String(t.after[f.key] ?? '')}</ins>
+                        {track.before[f.key] ? <del>{String(track.before[f.key])}</del> : null}{' '}
+                        <ins>{String(track.after[f.key] ?? '')}</ins>
                       </span>
                     ))}
                   </span>
@@ -925,7 +1222,8 @@ function PreviewBlock({
 
 // ── single mode ─────────────────────────────────────────────────────
 
-function SingleMatcher({ item }: { item: ImportInboxItem }) {
+function SingleMatcher({ item, onOther }: { item: ImportInboxItem; onOther?: () => void }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const { addQueueJob } = useImportQueueActions();
   const file = item.files[0];
@@ -948,11 +1246,20 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
     try {
       const res = await fingerprintImportFiles([file.full_path]);
       if (!res.title && !res.artist) {
-        setFingerprintNote('AcoustID did not recognise this file');
+        setFingerprintNote(
+          t('import.matcher.fingerprint.notRecognisedOne', {
+            defaultValue: 'AcoustID did not recognise this file',
+          }),
+        );
         return;
       }
       const guess = [res.artist, res.title].filter(Boolean).join(' - ');
-      setFingerprintNote(`Sounds like ${guess}`);
+      setFingerprintNote(
+        t('import.matcher.fingerprint.soundsLikeGuess', {
+          guess,
+          defaultValue: 'Sounds like {{guess}}',
+        }),
+      );
       setQuery(guess);
       await search(guess);
     } catch (err) {
@@ -1003,11 +1310,18 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
     <>
       <MatcherHeader item={item} />
       <div className={styles.matcher} id="import-matcher">
-        <aside className={styles.pane} aria-label="Track">
-          <div className={styles.paneTitle}>Which track is this?</div>
+        <aside
+          className={styles.pane}
+          aria-label={t('import.matcher.single.trackAria', { defaultValue: 'Track' })}
+        >
+          <div className={styles.paneTitle}>
+            {t('import.matcher.single.which', { defaultValue: 'Which track is this?' })}
+          </div>
           <div className={styles.searchRow}>
             <TextInput
-              placeholder="Artist - title"
+              placeholder={t('import.matcher.single.placeholder', {
+                defaultValue: 'Artist - title',
+              })}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
@@ -1015,29 +1329,44 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
               }}
             />
             <Button variant="secondary" disabled={searching} onClick={() => void search(query)}>
-              Search
+              {t('import.matcher.search', { defaultValue: 'Search' })}
             </Button>
           </div>
           <div className={styles.fingerprintRow}>
             <Button
               variant="ghost"
               size="sm"
-              title="Fingerprint the file with AcoustID and search from what it is"
+              title={t('import.matcher.fpTitleSingle', {
+                defaultValue: 'Fingerprint the file with AcoustID and search from what it is',
+              })}
               disabled={fingerprinting}
               onClick={() => void fingerprint()}
             >
-              {fingerprinting ? 'Listening…' : 'Identify by fingerprint'}
+              {fingerprinting
+                ? t('import.matcher.listening', { defaultValue: 'Listening…' })
+                : t('import.matcher.byFingerprint', { defaultValue: 'Identify by fingerprint' })}
             </Button>
+            {onOther ? (
+              <Button variant="ghost" size="sm" onClick={onOther}>
+                {t('import.matcher.asRelease', { defaultValue: 'Search for the release instead' })}
+              </Button>
+            ) : null}
             {fingerprintNote ? <span className={styles.searchHint}>{fingerprintNote}</span> : null}
           </div>
           {searching ? (
-            <div className={styles.searchHint}>Searching…</div>
+            <div className={styles.searchHint}>
+              {t('import.matcher.searching', { defaultValue: 'Searching…' })}
+            </div>
           ) : error ? (
             <Notice tone="danger" role="alert">
               {error}
             </Notice>
           ) : results.length === 0 ? (
-            <div className={styles.searchHint}>No tracks found. Try another search.</div>
+            <div className={styles.searchHint}>
+              {t('import.matcher.single.noTracks', {
+                defaultValue: 'No tracks found. Try another search.',
+              })}
+            </div>
           ) : (
             <div className={styles.candidates}>
               {results.map((track, index) => (
@@ -1068,7 +1397,7 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
                       {[
                         track.album,
                         formatDuration(track.duration_ms),
-                        getImportSourceLabel(track.source),
+                        getImportSourceLabel(track.source, t),
                       ]
                         .filter(Boolean)
                         .join(' · ')}
@@ -1081,8 +1410,13 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
           )}
         </aside>
 
-        <section className={styles.pane} aria-label="File">
-          <div className={styles.paneTitle}>The file</div>
+        <section
+          className={styles.pane}
+          aria-label={t('import.matcher.single.fileAria', { defaultValue: 'File' })}
+        >
+          <div className={styles.paneTitle}>
+            {t('import.matcher.single.fileTitle', { defaultValue: 'The file' })}
+          </div>
           {file ? (
             <div className={styles.hero}>
               <div className={styles.heroInfo}>
@@ -1091,8 +1425,13 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
                 <div className={styles.heroMeta}>
                   <code>{file.rel_path}</code>
                   <br />
-                  {describeFile(file)}
-                  {file.album ? ` · album tag: ${file.album}` : ''}
+                  {describeFile(file, t)}
+                  {file.album
+                    ? ` · ${t('import.matcher.single.albumTag', {
+                        album: file.album,
+                        defaultValue: 'album tag: {{album}}',
+                      })}`
+                    : ''}
                 </div>
               </div>
             </div>
@@ -1101,19 +1440,25 @@ function SingleMatcher({ item }: { item: ImportInboxItem }) {
             <span className={styles.footerNote}>
               {chosen ? (
                 <>
-                  Tagged as <strong>{chosen.name}</strong> by {chosen.artist}
+                  {t('import.matcher.single.taggedAs', { defaultValue: 'Tagged as' })}{' '}
+                  <strong>{chosen.name}</strong>{' '}
+                  {t('import.matcher.single.byArtist', { defaultValue: 'by' })} {chosen.artist}
                   {chosen.duration_ms &&
                   file?.duration_ms &&
                   Math.abs(chosen.duration_ms - file.duration_ms) > LENGTH_TOLERANCE_MS
-                    ? ' · length differs from the file'
+                    ? ` · ${t('import.matcher.single.lengthDiffers', {
+                        defaultValue: 'length differs from the file',
+                      })}`
                     : ''}
                 </>
               ) : (
-                'No track picked: imported from its own tags'
+                t('import.matcher.single.noTrackPicked', {
+                  defaultValue: 'No track picked: imported from its own tags',
+                })
               )}
             </span>
             <Button variant="primary" id="import-page-singles-process-btn" onClick={runImport}>
-              Import
+              {t('import.matcher.single.import', { defaultValue: 'Import' })}
             </Button>
           </div>
         </section>

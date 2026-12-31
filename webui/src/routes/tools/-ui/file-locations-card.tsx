@@ -11,6 +11,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { FileLocationGroup, FileLocationRun, FileLocationState } from '../-file-locations.api';
 
 import {
@@ -32,37 +34,90 @@ function toast(message: string, type = 'info') {
 const isRunning = (state: FileLocationState) => state.status === 'running';
 const groupKey = (g: Pick<FileLocationGroup, 'old_root' | 'new_root'>) =>
   `${g.old_root}\u0000${g.new_root}`;
-const files = (n: number) => `${n.toLocaleString()} file${n === 1 ? '' : 's'}`;
+const files = (n: number) =>
+  i18nT('tools.fileLocations.files', {
+    count: n,
+    formatted: n.toLocaleString(),
+    defaultValue_one: '{{formatted}} file',
+    defaultValue_other: '{{formatted}} files',
+  });
 
 function phaseText(state: FileLocationState | null): string {
-  if (!state) return 'Ready to check';
+  if (!state) return i18nT('tools.fileLocations.phase.ready', { defaultValue: 'Ready to check' });
   if (state.status === 'running') {
-    if (state.action === 'undo') return 'Putting records back…';
-    return state.action === 'apply' ? 'Updating file locations…' : 'Checking file locations…';
+    if (state.action === 'undo') {
+      return i18nT('tools.fileLocations.phase.puttingBack', {
+        defaultValue: 'Putting records back…',
+      });
+    }
+    return state.action === 'apply'
+      ? i18nT('tools.fileLocations.phase.updating', {
+          defaultValue: 'Updating file locations…',
+        })
+      : i18nT('tools.fileLocations.phase.checking', {
+          defaultValue: 'Checking file locations…',
+        });
   }
-  if (state.status === 'error') return `Failed: ${state.error || 'unknown error'}`;
+  if (state.status === 'error') {
+    const error =
+      state.error || i18nT('tools.fileLocations.unknownError', { defaultValue: 'unknown error' });
+    return i18nT('tools.fileLocations.phase.failed', {
+      defaultValue: 'Failed: {{error}}',
+      error,
+    });
+  }
   if (state.status === 'done' && state.result) {
     if (state.action === 'undo') {
-      return `Undone: ${files(state.result.restored ?? 0)} put back`;
+      return i18nT('tools.fileLocations.phase.undone', {
+        defaultValue: 'Undone: {{files}} put back',
+        files: files(state.result.restored ?? 0),
+      });
     }
     if (state.action === 'apply') {
-      return `${state.result.stopped ? 'Stopped' : 'Done'}: ${files(state.result.repointed)} updated`;
+      const status = state.result.stopped
+        ? i18nT('tools.fileLocations.phase.stopped', { defaultValue: 'Stopped' })
+        : i18nT('tools.fileLocations.phase.done', { defaultValue: 'Done' });
+      return i18nT('tools.fileLocations.phase.updated', {
+        defaultValue: '{{status}}: {{files}} updated',
+        status,
+        files: files(state.result.repointed),
+      });
     }
     const n = state.preview?.counts.repoint ?? 0;
-    return n ? `${files(n)} can be updated` : 'Every file is where its record says';
+    return n
+      ? i18nT('tools.fileLocations.phase.canBeUpdated', {
+          defaultValue: '{{files}} can be updated',
+          files: files(n),
+        })
+      : i18nT('tools.fileLocations.phase.allInPlace', {
+          defaultValue: 'Every file is where its record says',
+        });
   }
-  return 'Ready to check';
+  return i18nT('tools.fileLocations.phase.ready', { defaultValue: 'Ready to check' });
 }
 
 function runLabel(run: FileLocationRun): string {
   const when = (run.finished_at || run.started_at || '').slice(0, 16).replace('T', ' ');
   const who =
-    run.kind === 'scan' ? 'library scan' : run.kind === 'watch' ? 'folder watch' : 'Tools';
-  const what = run.status === 'undone' ? 'undone' : files(run.repointed);
-  return `${when} · ${who} · ${what}`;
+    run.kind === 'scan'
+      ? i18nT('tools.fileLocations.runLabel.whoScan', { defaultValue: 'library scan' })
+      : run.kind === 'watch'
+        ? i18nT('tools.fileLocations.runLabel.whoWatch', { defaultValue: 'folder watch' })
+        : i18nT('tools.fileLocations.runLabel.whoTools', { defaultValue: 'Tools' });
+  const what =
+    run.status === 'undone'
+      ? i18nT('tools.fileLocations.runLabel.undone', { defaultValue: 'undone' })
+      : files(run.repointed);
+  return i18nT('tools.fileLocations.runLabel.line', {
+    defaultValue: '{{when}} · {{who}} · {{what}}',
+    when,
+    who,
+    what,
+  });
 }
 
 export function FileLocationsCard() {
+  const { t } = useTranslation();
   // every folder pair is ticked until the user unticks it
   const [unticked, setUnticked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -91,7 +146,13 @@ export function FileLocationsCard() {
       try {
         const result = await action();
         if (!result.ok) {
-          toast(`Error: ${result.error}`, 'error');
+          toast(
+            i18nT('tools.fileLocations.toast.error', {
+              defaultValue: 'Error: {{error}}',
+              error: String(result.error),
+            }),
+            'error',
+          );
           return;
         }
         toast(started, 'success');
@@ -104,7 +165,11 @@ export function FileLocationsCard() {
     [poll],
   );
 
-  const onCheck = () => void start(startFileLocationPreview, 'Checking file locations');
+  const onCheck = () =>
+    void start(
+      startFileLocationPreview,
+      i18nT('tools.fileLocations.toast.checking', { defaultValue: 'Checking file locations' }),
+    );
 
   const picked = (preview?.groups ?? []).filter((g) => !unticked.has(groupKey(g)));
   const pickedCount = picked.reduce((sum, g) => sum + g.count, 0);
@@ -112,29 +177,41 @@ export function FileLocationsCard() {
   const onApply = async () => {
     if (!picked.length) return;
     const ok = await window.showConfirmDialog?.({
-      title: 'Update File Locations',
-      message:
-        `Point ${files(pickedCount)} at where they are now?\n\n` +
-        picked.map((g) => `${g.old_root} → ${g.new_root}`).join('\n') +
-        '\n\nOnly the library records change. No file is moved, and the run can be undone here.',
-      confirmText: 'Update',
+      title: i18nT('tools.fileLocations.confirm.applyTitle', {
+        defaultValue: 'Update File Locations',
+      }),
+      message: i18nT('tools.fileLocations.confirm.applyMessage', {
+        defaultValue:
+          'Point {{files}} at where they are now?\n\n{{list}}\n\nOnly the library records change. No file is moved, and the run can be undone here.',
+        files: files(pickedCount),
+        list: picked.map((g) => `${g.old_root} → ${g.new_root}`).join('\n'),
+      }),
+      confirmText: i18nT('tools.fileLocations.confirm.applyConfirm', { defaultValue: 'Update' }),
     });
     if (!ok) return;
     await start(
       () =>
         startFileLocationApply(picked.map(({ old_root, new_root }) => ({ old_root, new_root }))),
-      'Updating file locations',
+      i18nT('tools.fileLocations.toast.updating', { defaultValue: 'Updating file locations' }),
     );
   };
 
   const onUndo = async (run: FileLocationRun) => {
     const ok = await window.showConfirmDialog?.({
-      title: 'Undo File Locations',
-      message: `Put the ${files(run.repointed)} from this run back to the locations they had before?`,
-      confirmText: 'Undo',
+      title: i18nT('tools.fileLocations.confirm.undoTitle', {
+        defaultValue: 'Undo File Locations',
+      }),
+      message: i18nT('tools.fileLocations.confirm.undoMessage', {
+        defaultValue: 'Put the {{files}} from this run back to the locations they had before?',
+        files: files(run.repointed),
+      }),
+      confirmText: i18nT('common.action.undo', { defaultValue: 'Undo' }),
     });
     if (!ok) return;
-    await start(() => undoFileLocationRun(run.id), 'Undoing');
+    await start(
+      () => undoFileLocationRun(run.id),
+      i18nT('tools.fileLocations.toast.undoing', { defaultValue: 'Undoing' }),
+    );
   };
 
   const toggle = (key: string) =>
@@ -161,29 +238,44 @@ export function FileLocationsCard() {
     <ToolCard
       id="file-locations-card"
       icon="transfer"
-      title="Update File Locations"
-      info={
-        <>
-          Moved your music library folder? This points the library&rsquo;s records at where the
-          files are now, so the old folder stops showing up. Only a file found in one place, the
-          same size, under a library folder, is updated. Files are never moved, and every run can be
-          undone.
-        </>
-      }
+      title={t('tools.fileLocations.title', { defaultValue: 'Update File Locations' })}
+      info={t('tools.fileLocations.info', {
+        defaultValue:
+          'Moved your music library folder? This points the library’s records at where the files are now, so the old folder stops showing up. Only a file found in one place, the same size, under a library folder, is updated. Files are never moved, and every run can be undone.',
+      })}
       stats={[
-        { label: 'Can Update:', value: preview ? (preview.counts.repoint ?? 0) : '—' },
-        { label: 'Left Alone:', value: leftAloneCount ?? '—' },
-        { label: 'Last Run:', value: lastRun ? lastRun.repointed : 'Never' },
+        {
+          label: t('tools.fileLocations.stats.canUpdate', { defaultValue: 'Can Update:' }),
+          value: preview ? (preview.counts.repoint ?? 0) : '—',
+        },
+        {
+          label: t('tools.fileLocations.stats.leftAlone', { defaultValue: 'Left Alone:' }),
+          value: leftAloneCount ?? '—',
+        },
+        {
+          label: t('tools.fileLocations.stats.lastRun', { defaultValue: 'Last Run:' }),
+          value: lastRun
+            ? lastRun.repointed
+            : t('tools.fileLocations.stats.never', { defaultValue: 'Never' }),
+        },
       ]}
       controls={
         <>
           {running ? (
-            <button type="button" onClick={() => void start(stopFileLocationJob, 'Stopping')}>
-              Stop
+            <button
+              type="button"
+              onClick={() =>
+                void start(
+                  stopFileLocationJob,
+                  t('tools.fileLocations.toast.stopping', { defaultValue: 'Stopping' }),
+                )
+              }
+            >
+              {t('tools.fileLocations.button.stop', { defaultValue: 'Stop' })}
             </button>
           ) : (
             <button type="button" id="file-locations-check" disabled={busy} onClick={onCheck}>
-              Check Locations
+              {t('tools.fileLocations.button.check', { defaultValue: 'Check Locations' })}
             </button>
           )}
           {preview && preview.groups.length > 0 && !running ? (
@@ -193,7 +285,10 @@ export function FileLocationsCard() {
               disabled={busy || !picked.length}
               onClick={() => void onApply()}
             >
-              Update {files(pickedCount)}
+              {t('tools.fileLocations.button.update', {
+                defaultValue: 'Update {{files}}',
+                files: files(pickedCount),
+              })}
             </button>
           ) : null}
         </>
@@ -203,7 +298,12 @@ export function FileLocationsCard() {
           phase={phaseText(state)}
           details={
             running || state?.result
-              ? `${checked.toLocaleString()} / ${total.toLocaleString()} records`
+              ? t('tools.fileLocations.progress.records', {
+                  count: total,
+                  checked: checked.toLocaleString(),
+                  total: total.toLocaleString(),
+                  defaultValue: '{{checked}} / {{total}} records',
+                })
               : ''
           }
           percent={percent}
@@ -214,7 +314,12 @@ export function FileLocationsCard() {
       }
     >
       {preview && preview.groups.length > 0 ? (
-        <ul className={styles.groups} aria-label="Folders that moved">
+        <ul
+          className={styles.groups}
+          aria-label={t('tools.fileLocations.aria.movedFolders', {
+            defaultValue: 'Folders that moved',
+          })}
+        >
           {preview.groups.map((group) => {
             const key = groupKey(group);
             const example = group.examples?.[0];
@@ -230,11 +335,16 @@ export function FileLocationsCard() {
                   <span>
                     <strong>{files(group.count)}</strong>
                     <span className={styles.roots}>
-                      {group.old_root || '(no folder)'} → {group.new_root}
+                      {group.old_root ||
+                        t('tools.fileLocations.noFolder', { defaultValue: '(no folder)' })}{' '}
+                      → {group.new_root}
                     </span>
                     {example ? (
                       <span className={styles.example} title={`${example.old}\n${example.new}`}>
-                        e.g. {example.new}
+                        {t('tools.fileLocations.example', {
+                          defaultValue: 'e.g. {{example}}',
+                          example: example.new,
+                        })}
                       </span>
                     ) : null}
                   </span>
@@ -244,17 +354,28 @@ export function FileLocationsCard() {
           })}
           {preview.other_groups > 0 ? (
             <li className={styles.note}>
-              and {files(preview.other_groups)} in other folders: update these first, then check
-              again
+              {t('tools.fileLocations.otherGroups', {
+                defaultValue:
+                  'and {{files}} in other folders: update these first, then check again',
+                files: files(preview.other_groups),
+              })}
             </li>
           ) : null}
         </ul>
       ) : null}
       {leftAlone.length > 0 ? (
-        <p className={styles.note}>Left alone: {leftAlone.join(' · ')}</p>
+        <p className={styles.note}>
+          {t('tools.fileLocations.leftAlone', {
+            defaultValue: 'Left alone: {{list}}',
+            list: leftAlone.join(' · '),
+          })}
+        </p>
       ) : null}
       {runs.length > 0 ? (
-        <ul className={styles.runs} aria-label="Recent runs">
+        <ul
+          className={styles.runs}
+          aria-label={t('tools.fileLocations.aria.recentRuns', { defaultValue: 'Recent runs' })}
+        >
           {runs.map((run) => (
             <li key={run.id} className={styles.run}>
               <span>{runLabel(run)}</span>
@@ -265,7 +386,7 @@ export function FileLocationsCard() {
                   disabled={running || busy}
                   onClick={() => void onUndo(run)}
                 >
-                  Undo
+                  {t('common.action.undo', { defaultValue: 'Undo' })}
                 </button>
               ) : null}
             </li>

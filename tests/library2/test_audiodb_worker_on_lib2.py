@@ -75,18 +75,6 @@ class TestTheQueue:
         worker._mark_status('track', 1, 'matched')
         assert worker._get_next_item() is None
 
-    def test_an_album_carries_its_artists_audiodb_id(self, worker):
-        """_verify_artist_id compares the result against the parent artist's
-        stored id, so the item has to bring it along."""
-        worker._update_artist(1, {'idArtist': '111'})
-        worker._mark_status('artist', 1, 'matched')
-
-        item = worker._get_next_item()
-
-        assert item['type'] == 'album'
-        assert item['artist'] == 'Massive Attack'
-        assert item['artist_audiodb_id'] == '111'
-
     def test_a_stale_error_comes_back(self, worker):
         """Issue #553: transient outages are marked rather than left NULL, and
         without this retry path those rows would stay errored forever."""
@@ -186,49 +174,23 @@ class TestWritingAlbumsAndTracks:
         assert row['mood'] == 'Brooding'
 
 
-class TestTheArtistIdCorrection:
-    def test_a_more_specific_match_corrects_the_parent(self, worker):
-        worker._update_artist(1, {'idArtist': '111'})
-
-        assert worker._verify_artist_id(
-            {'type': 'album', 'id': 1, 'name': 'Mezzanine',
-             'artist': 'Massive Attack', 'artist_audiodb_id': '111'},
-            {'idArtist': '999', 'strArtist': 'Massive Attack'}) is True
-
-        assert json.loads(
-            _row(worker, 'lib2_artists')['external_ids'])['audiodb'] == '999'
-
-    def test_a_collaboration_does_not_stamp_the_wrong_id(self, worker):
-        """A track our library credits to one artist but which lives on another
-        artist's album would otherwise overwrite our artist's id."""
-        worker._update_artist(1, {'idArtist': '111'})
-
-        worker._verify_artist_id(
-            {'type': 'track', 'id': 1, 'name': 'Angel',
-             'artist': 'Massive Attack', 'artist_audiodb_id': '111'},
-            {'idArtist': '999', 'strArtist': 'Some Other Band'})
-
-        assert json.loads(
-            _row(worker, 'lib2_artists')['external_ids'])['audiodb'] == '111'
-
-    def test_the_correction_finds_the_parent_through_the_album(self, worker):
-        """A track's parent artist is two joins away in lib2 — track → album →
-        primary artist — where legacy carried tracks.artist_id directly."""
-        worker._update_artist(1, {'idArtist': '111'})
-
-        worker._verify_artist_id(
-            {'type': 'track', 'id': 1, 'name': 'Angel',
-             'artist': 'Massive Attack', 'artist_audiodb_id': '111'},
-            {'idArtist': '999', 'strArtist': 'Massive Attack'})
-
-        assert json.loads(
-            _row(worker, 'lib2_artists')['external_ids'])['audiodb'] == '999'
-
-
 def test_a_stored_id_is_reused_instead_of_searching(worker):
     worker._update_artist(1, {'idArtist': '111'})
 
-    assert worker._get_existing_id('artist', 1) == '111'
+    class _Client:
+        asked = []
+
+        def lookup_artist_by_id(self, its_id):
+            self.asked.append(its_id)
+            return {'idArtist': its_id, 'strArtist': 'Massive Attack', 'strMood': 'Brooding'}
+
+        def search_artist(self, _name):
+            raise AssertionError('searched for one that is there')
+
+    worker.client = _Client()
+    worker._process_item({'type': 'artist', 'id': 1, 'name': 'Massive Attack'})
+
+    assert worker.client.asked == ['111'] and _row(worker, 'lib2_artists')['mood'] == 'Brooding'
 
 
 def test_the_worker_holds_no_legacy_sql_at_all():
@@ -243,14 +205,7 @@ def test_the_worker_holds_no_legacy_sql_at_all():
 
 def test_the_duplicate_id_gate_reads_lib2_not_the_legacy_twin(worker):
     """The 'one id smeared across many artists' guard has to look where the
-    artists are.
-
-    Every other migrated worker calls ``worker_support.accept_artist_match``,
-    which asks ``lib2_artists``. AudioDB kept the legacy helper
-    (``worker_utils.accept_artist_match`` -> ``SELECT name FROM artists``), and a
-    V2-native artist has no legacy twin — so the gate saw an empty table and
-    waved through exactly the collision it exists to stop.
-    """
+    artists are: a V2-native one has no legacy twin."""
     with closing(worker.db._get_connection()) as conn:
         conn.execute(
             "INSERT INTO lib2_artists(id, name, sort_name, external_ids) "
@@ -261,6 +216,9 @@ def test_the_duplicate_id_gate_reads_lib2_not_the_legacy_twin(worker):
     class _Client:
         def search_artist(self, name):
             return {'strArtist': 'Massive Attack', 'idArtist': '111'}
+
+        def lookup_artist_by_id(self, its_id):
+            raise AssertionError('read the page of another artist')
 
     worker.client = _Client()
     worker._process_item({'type': 'artist', 'id': 1, 'name': 'Massive Attack'})

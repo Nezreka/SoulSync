@@ -184,7 +184,11 @@ describe('a long plex user list (#2323)', () => {
     const css = (await import('./people.module.css')).default as Record<string, string>;
     expect(css.scrollRows).toBeTruthy();
     const src = (await import('./plex-import.tsx?raw')).default as string;
-    expect(src).toContain('aria-label="Plex users"');
-    expect(src).toMatch(/css\.scrollRows\}`\} aria-label="Plex users"/);
+    // the words live in the catalog now: the key and its English default stay
+    expect(src).toContain('settings.people.plex.usersAria');
+    expect(src).toContain("defaultValue: 'Plex users'");
+    expect(src).toMatch(
+      /css\.scrollRows\}`\}\s*aria-label=\{t\('settings\.people\.plex\.usersAria', \{ defaultValue: 'Plex users' \}\)/,
+    );
   });
 });

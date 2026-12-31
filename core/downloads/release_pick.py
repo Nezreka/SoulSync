@@ -431,10 +431,10 @@ def _album_year(group: List[Any], folder: Optional[Path]) -> str:
 
 def _title_fit(title: Any, wanted: Any) -> Tuple[int, float]:
     """how well a file's title names the track: exact first, then closest"""
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
 
     have, want = _text(title), _text(wanted)
-    return (0 if have and have == want else 1, -SequenceMatcher(None, have, want).ratio())
+    return (0 if have and have == want else 1, -sequence_ratio(have, want))
 
 
 def _rank(path: str) -> Tuple[int, int]:

@@ -18,6 +18,7 @@ import secrets
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from core.player.party_bell import rings
 from core.player.progress import ProgressError, clean_item_id, clean_item_type, clean_meta
 
 PARTIES_TABLE = "player_watch_parties"
@@ -185,6 +186,11 @@ def _music_now(conn: Any, row: Any, now: float) -> Any:
     return listening.catch_up(conn, row, now)
 
 
+def _is_jukebox(conn: Any, party_id: str) -> bool:
+    from core.player import listening
+    return listening.is_jukebox(conn, party_id)
+
+
 def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include_messages: bool,
                    music_rev: Optional[int] = None) -> Dict[str, Any]:
     (
@@ -267,7 +273,9 @@ def _hydrate_party(conn: Any, row: tuple, viewer_id: int, now: float, *, include
         "host_profile_id": int(host_id),
         "is_host": is_host,
         "is_member": is_member,
-        "can_control": is_host or control_mode == "everyone" or (effective_status in ("lobby", "scheduled") and majority_ready),
+        # a guest by link is a number below zero (party_links.py): they never steer
+        "can_control": int(viewer_id) > 0 and (is_host or control_mode == "everyone" or (
+            effective_status in ("lobby", "scheduled") and majority_ready)),
         "majority_ready": majority_ready,
         "title": title,
         "item_type": item_type,
@@ -468,6 +476,7 @@ def get_party(
         return _hydrate_party(conn, row, int(viewer_id), t, include_messages=True, music_rev=music_rev)
 
 
+@rings
 def join_party(
     db: Any,
     party_id: str,
@@ -519,6 +528,7 @@ def join_party(
         return _hydrate_party(conn, _music_now(conn, full, t), int(profile_id), t, include_messages=True)
 
 
+@rings
 def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float] = None) -> bool:
     ensure_schema(db)
     t = time.time() if now is None else float(now)
@@ -533,8 +543,9 @@ def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float]
                 "VALUES (?, ?, 'system', 'Left the room', ?)",
                 (str(party_id), int(profile_id), t),
             )
+            # guests by link don't hold a room, and never host one
             remaining = conn.execute(
-                f"SELECT profile_id FROM {MEMBERS_TABLE} WHERE party_id = ? ORDER BY joined_at ASC",
+                f"SELECT profile_id FROM {MEMBERS_TABLE} WHERE party_id = ? AND profile_id > 0 ORDER BY joined_at ASC",
                 (str(party_id),),
             ).fetchall()
             if not remaining:
@@ -544,10 +555,14 @@ def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float]
                 )
             else:
                 p_row = conn.execute(
-                    f"SELECT host_profile_id FROM {PARTIES_TABLE} WHERE id = ?",
+                    f"SELECT host_profile_id, item_type FROM {PARTIES_TABLE} WHERE id = ?",
                     (str(party_id),),
                 ).fetchone()
-                if p_row and int(p_row[0]) == int(profile_id):
+                if p_row and int(p_row[0]) == int(profile_id) and p_row[1] == "track" and _is_jukebox(conn, party_id):
+                    # a jukebox goes with the one player it had
+                    conn.execute(f"UPDATE {PARTIES_TABLE} SET status = 'ended', updated_at = ? WHERE id = ?",
+                                 (t, str(party_id)))
+                elif p_row and int(p_row[0]) == int(profile_id):
                     new_host_id = int(remaining[0][0])
                     conn.execute(
                         f"UPDATE {PARTIES_TABLE} SET host_profile_id = ?, updated_at = ? WHERE id = ?",
@@ -559,6 +574,7 @@ def leave_party(db: Any, party_id: str, profile_id: int, *, now: Optional[float]
         return cur.rowcount > 0
 
 
+@rings
 def update_state(
     db: Any,
     party_id: str,
@@ -767,6 +783,7 @@ def _position(value: Any) -> float:
     return out
 
 
+@rings
 def post_message(
     db: Any,
     party_id: str,
@@ -822,6 +839,7 @@ def post_message(
         }
 
 
+@rings
 def delete_party(db: Any, party_id: str, profile_id: int, *, is_admin: bool = False) -> bool:
     ensure_schema(db)
     t = time.time()

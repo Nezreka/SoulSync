@@ -4,8 +4,9 @@
  * full screen, or tucked into the bar).
  */
 
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 
+import { joinPage } from '@/features/playback/one-at-a-time';
 import { visiting } from '@/platform/share-visit';
 
 import type { PlayOptions, PlayerState } from '../../-engine/engine';
@@ -24,7 +25,10 @@ export function getEngine(): PlayerEngine {
   if (!engine) {
     engine = new PlayerEngine(browserDeps());
     // one music queue across your devices, and one playing tab per browser
-    if (!visiting()) installQueueSync(engine);
+    if (!visiting()) {
+      installQueueSync(engine);
+      joinPage(engine);
+    }
     // the page going away or out of sight: save where we are now
     const save = () => engine?.saveNow();
     document.addEventListener('visibilitychange', () => document.hidden && save());
@@ -33,9 +37,25 @@ export function getEngine(): PlayerEngine {
   return engine;
 }
 
-export function usePlayer(): PlayerState {
+type NowPlaying = Pick<PlayerState, 'item' | 'status'>;
+
+// Track lists need the active song and pause state. Position and buffering
+// updates must leave the snapshot identical, even with thousands of rows.
+export function nowPlayingSnapshot(read: () => NowPlaying) {
+  let last: NowPlaying | undefined;
+  return () => {
+    const { item, status } = read();
+    if (!last || last.item !== item || last.status !== status) last = { item, status };
+    return last;
+  };
+}
+
+export function usePlayer(): PlayerState;
+export function usePlayer(view: 'now-playing'): NowPlaying;
+export function usePlayer(view?: 'now-playing'): NowPlaying {
   const e = getEngine();
-  return useSyncExternalStore(e.subscribe, e.getState, e.getState);
+  const read = useMemo(() => (view ? nowPlayingSnapshot(e.getState) : e.getState), [e, view]);
+  return useSyncExternalStore(e.subscribe, read, read);
 }
 
 // ── the video view: full screen, or in the bar ─────────────────────────

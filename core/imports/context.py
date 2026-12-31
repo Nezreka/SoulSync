@@ -117,6 +117,21 @@ def is_real_provider_album_id(value: Any) -> bool:
     return True
 
 
+def is_the_albums_id(artist_id: Any, album: Any, *others: Any) -> bool:
+    """an artist's id that is really the album's. the search page sent the
+    album's when the source gave the artist none (#3172), and a wish or a
+    download from then still says so. ``others``: more ids of the album"""
+    if not is_real_provider_album_id(artist_id):
+        return False
+    album = album if isinstance(album, dict) else {}
+    held = [*others, *(album.get(key) for key in (
+        "id", "musicbrainz_release_id", "release_group_id", "musicbrainz_release_group_id"))]
+    for ids in (album.get("provider_ids"), album.get("external_ids")):
+        held.extend(ids.values() if isinstance(ids, dict) else ())
+    wanted = str(artist_id).strip().casefold()
+    return any(wanted == str(value).strip().casefold() for value in held if value)
+
+
 def extract_artist_name(artist: Any) -> str:
     if isinstance(artist, dict):
         return str(artist.get("name", "") or "")
@@ -430,7 +445,8 @@ def get_provider_source_ids(context: Optional[Dict[str, Any]]) -> Dict[str, str]
     ids = {key: provider_id(value) for key, value in get_import_source_ids(context).items()}
     # a compilation's "Various Artists" id is nobody's: not a tag, not a
     # library artist's id, not a lookup (#2229)
-    if is_various_artists_id(ids.get("artist_id"), get_import_source(context)):
+    if is_various_artists_id(ids.get("artist_id"), get_import_source(context)) or is_the_albums_id(
+            ids.get("artist_id"), get_import_context_album(context), ids.get("album_id")):
         ids["artist_id"] = ""
     return ids
 

@@ -30,18 +30,20 @@ import { StartOverIcon } from './playback/icons';
 import { usePlayCard } from './playback/play-card';
 import s from './player.module.css';
 import { usePreview } from './preview';
+import { useStage } from './stage';
 
 // ── links ──────────────────────────────────────────────────────────────
 
 /**
  * a router link to a player path built at runtime (cards carry their href as
- * data). every href the player makes starts with /player.
+ * data). every href the player makes starts with /player, and on the manager's
+ * Social page some of them have a page there (stage.tsx).
  */
 export function PlayerLink({
   href,
   ...props
 }: Omit<ComponentProps<typeof Link>, 'to'> & { href: string }) {
-  return <Link {...props} to={href as '/player'} />;
+  return <Link {...props} to={useStage().href(href) as '/player'} />;
 }
 
 // ── artwork ────────────────────────────────────────────────────────────
@@ -257,6 +259,19 @@ export function Card({
         {card.chip ? (
           <span className={s.cardChip} title={`Also in ${card.chip}`}>
             {card.chip}
+          </span>
+        ) : null}
+        {card.from ? (
+          <span
+            className={s.cardFrom}
+            data-away={card.from.away || undefined}
+            title={
+              card.from.away
+                ? `${card.from.name} isn't answering right now`
+                : `Plays from ${card.from.name}`
+            }
+          >
+            {card.from.name}
           </span>
         ) : null}
         {caption ? (
@@ -1016,12 +1031,23 @@ export function Tabs<T extends string>({
   label,
 }: {
   value: T;
-  options: { value: T; label: string }[];
+  /** ``count``: something new in there */
+  options: { value: T; label: string; count?: number }[];
   onChange: (value: T) => void;
   label: string;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // on a phone the row is wider than the screen: the picked one is in it
+  useEffect(() => {
+    const row = bar.current;
+    const picked = row?.querySelector('[aria-selected="true"]');
+    if (!row || !picked) return;
+    const [r, p] = [row.getBoundingClientRect(), picked.getBoundingClientRect()];
+    if (p.right > r.right) row.scrollLeft += p.right - r.right;
+    else if (p.left < r.left) row.scrollLeft -= r.left - p.left;
+  }, [value]);
   return (
-    <div className={s.tabs} role="tablist" aria-label={label}>
+    <div className={s.tabs} role="tablist" aria-label={label} ref={bar}>
       {options.map((option) => (
         <button
           key={option.value}
@@ -1033,6 +1059,11 @@ export function Tabs<T extends string>({
           data-nav
         >
           {option.label}
+          {option.count ? (
+            <span className={`${s.navBadge} ${s.tabBadge}`} aria-label={`${option.count} new`}>
+              {option.count > 99 ? '99+' : option.count}
+            </span>
+          ) : null}
         </button>
       ))}
     </div>

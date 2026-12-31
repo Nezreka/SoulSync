@@ -158,5 +158,7 @@ dependency.
   the extra field.
 - The node's claim builder picks up `network_fields` in its own
   follow-up; until then the bit is emitted and recorded, ready.
-- The detail-page jump-start and the combined search tab build on
-  this depot next; they are not part of this step.
+- An album's or an artist's page shows the genres and the label the
+  depot has where the library has none, marked "from MetaSync". That
+  is only shown, nothing is saved from it. The depot isn't searched:
+  it only holds what your own library asked about.

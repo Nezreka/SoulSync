@@ -95,13 +95,27 @@ export const lastChange = channel<Undoable | null>(null);
 export type PageCommand = 'history' | 'move' | 'rename';
 
 const commands = new Set<(what: PageCommand) => void>();
+// the menu is there before the title's files are read, and nobody listens until
+// they are: a click in between did nothing. it waits for them
+let waiting: PageCommand | null = null;
 
 export function sendCommand(what: PageCommand): void {
+  waiting = commands.size ? null : what;
   for (const listener of Array.from(commands)) listener(what);
+}
+
+/** the page moved on: what was asked of that title is not for the next one */
+export function forgetCommand(): void {
+  waiting = null;
 }
 
 export function onCommand(listener: (what: PageCommand) => void): () => void {
   commands.add(listener);
+  if (waiting) {
+    const what = waiting;
+    waiting = null;
+    listener(what);
+  }
   return () => {
     commands.delete(listener);
   };

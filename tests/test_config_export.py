@@ -176,3 +176,41 @@ def test_endpoints_and_ui_are_wired():
     assert "config-migration.js" in html
     # copy + save + credentials toggle + import all present
     assert "cfgx-copy" in js and "cfgx-save" in js and "cfgx-secrets" in js and "/api/config/import" in js
+
+
+def test_a_file_to_share_has_nobodys_keys_in_it():
+    """only what the config keeps encrypted was masked: the video side's plex
+    token and metadata keys, and the spotify sign in, went out as they are"""
+    from core.settings import ConfigManager
+    cm = object.__new__(ConfigManager)
+    cm.config_data = {
+        "spotify": {"client_id": "REAL", "token_info": {"access_token": "REAL", "refresh_token": "REAL"}},
+        "concerts": {"ticketmaster_api_key": "REAL", "enabled": True},
+        "api_keys": [{"key_hash": "REAL", "label": "phone"}],
+        "acoustid": {"link": {"url": "https://acoustid.org/link?token=REALREALREAL"}},
+        "library": {"music_paths": ["/music"]},
+        "player": {"modes": [{"key": "best", "on": True}]},
+    }
+    vdb = _VDB()
+    vdb.store = {"video_plex_token": '"REAL"', "tmdb_api_key": '"REAL"', "video_plex_url": '"http://plex:32400"',
+                 "seerr": '{"url": "http://seerr", "api_key": "REAL"}',
+                 "notify_connections": '[{"type": "ntfy", "topic": "x", "token": "REAL"}]',
+                 "quality_profile": '{"tiers": [{"key": "remux", "on": true}]}'}
+    b = build_bundle(cm, vdb, include_secrets=False, exported_at="T")
+    assert "REAL" not in json.dumps(b)
+    assert b["music"]["spotify"] == {"client_id": cm.REDACTED_SENTINEL, "token_info": cm.REDACTED_SENTINEL}
+    assert b["music"]["concerts"] == {"enabled": True} and b["music"]["library"] == {"music_paths": ["/music"]}
+    assert b["music"]["player"]["modes"] == [{"key": "best", "on": True}]
+    assert b["video"] == {"video_plex_url": "http://plex:32400",
+                          "quality_profile": {"tiers": [{"key": "remux", "on": True}]}}
+    # and with the keys everything is in it
+    whole = json.dumps(build_bundle(cm, vdb, include_secrets=True, exported_at="T"))
+    assert whole.count('"REAL') == 9 and "token=REAL" in whole
+
+
+def test_an_import_doesnt_touch_the_keys_that_stayed_out():
+    b = build_bundle(_CM(), _VDB(), include_secrets=False, exported_at="T")
+    vdb = _VDB()
+    vdb.store["tmdb_api_key"] = '"MINE"'
+    apply_bundle(_CM(), vdb, b)
+    assert vdb.store["tmdb_api_key"] == '"MINE"'

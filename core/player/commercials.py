@@ -50,6 +50,9 @@ SEARCH_PAGES = 6
 ROTATE_EVERY_SEC = 7 * 86400
 ROTATE_SHARE = 0.1
 ROTATE_PAGES = 20
+# the guide plans its days ahead, with the spots of that moment. one that goes
+# out stays playable this long, so no planned break finds its spot deleted
+RETIRED_FOR_SEC = 4 * 86400
 HTTP_TIMEOUT = 15
 
 _ARCHIVE_QUERIES: Dict[str, str] = {
@@ -105,6 +108,8 @@ class CommercialClip:
     year: Optional[int] = None
     size_bytes: int = 0
     added_at: float = 0.0
+    # when it went out of the set: no new break gets it, the planned ones still play it
+    retired_at: float = 0.0
 
     def public(self) -> Dict[str, Any]:
         return {
@@ -192,6 +197,7 @@ def _load_locked() -> None:
                         year=int(clip_year) if clip_year else None,
                         size_bytes=int(p.stat().st_size),
                         added_at=float(row.get("added_at") or 0.0),
+                        retired_at=float(row.get("retired_at") or 0.0),
                     )
                     _clips_cache[clip.id] = clip
         except Exception:  # noqa: BLE001
@@ -285,7 +291,8 @@ def _parse_duration_sec(raw: Any) -> Optional[int]:
 
 def _era_bytes(era: str) -> int:
     with _lock:
-        return sum(c.size_bytes for c in _clips_cache.values() if c.era == era and c.source == "archive")
+        return sum(c.size_bytes for c in _clips_cache.values()
+                   if c.era == era and c.source == "archive" and not c.retired_at)
 
 
 def _search_docs(era: str, page: int) -> list:
@@ -433,42 +440,56 @@ def _targets(era: str) -> List[str]:
     return [era] if era in _ARCHIVE_QUERIES and era != "mix" else ["80s", "90s", "mix"]
 
 
-def _trim_era(era: str, keep_bytes: int) -> int:
-    """drop an era's oldest fetched spots until it fits ``keep_bytes``"""
-    removed = 0
+def _retire_era(era: str, keep_bytes: int, now: float) -> int:
+    """take an era's oldest fetched spots out of the set until it fits ``keep_bytes``"""
+    out = 0
     with _lock:
-        arch = sorted([c for c in _clips_cache.values() if c.era == era and c.source == "archive"],
+        arch = sorted([c for c in _clips_cache.values()
+                       if c.era == era and c.source == "archive" and not c.retired_at],
                       key=lambda c: c.added_at)
         total = sum(c.size_bytes for c in arch)
         while total > keep_bytes and len(arch) > 4:
-            victim = arch.pop(0)
-            _clips_cache.pop(victim.id, None)
-            total -= victim.size_bytes
-            removed += 1
+            oldest = arch.pop(0)
+            oldest.retired_at = now
+            total -= oldest.size_bytes
+            out += 1
+        if out:
+            _save_manifest_locked()
+    return out
+
+
+def _drop_retired(now: float) -> int:
+    """delete the spots no planned break can still have"""
+    with _lock:
+        _load_locked()
+        done = [c for c in _clips_cache.values() if c.retired_at and now - c.retired_at >= RETIRED_FOR_SEC]
+        for clip in done:
+            _clips_cache.pop(clip.id, None)
             try:
-                Path(victim.path).unlink(missing_ok=True)
+                Path(clip.path).unlink(missing_ok=True)
             except OSError:
                 pass
-        if removed:
+        if done:
             _save_manifest_locked()
-    return removed
+    return len(done)
 
 
 def maybe_rotate(era: str = "mix", *, now: Optional[float] = None) -> bool:
     """once a week: fetch a tenth of the space in spots never had before; the
-    next day, drop the oldest to make room. the guide reads the config at the
-    start of each day, before it freezes the day's breaks, and that calls
-    this, so a spot a frozen day plays is never deleted under it. True when a
-    rotation started"""
+    next day the oldest go out of the set, and their files a few days later.
+    the guide has planned the coming day by then, so deleting them at once
+    left holes in it. the guide reads the config for every build, and that
+    calls this. True when a rotation started"""
     global _warming
     now = time.time() if now is None else now
     if not _server_enabled():
         return False
+    _drop_retired(now)
     state = _rotation()
     today = _dt.date.fromtimestamp(now).isoformat()
     if state.get("trim_after") and today > state["trim_after"]:
         for t in _targets(era):
-            _trim_era(t, FILL_BYTES // len(_targets(era)))
+            _retire_era(t, FILL_BYTES // len(_targets(era)), now)
         state["trim_after"] = None
         _save_rotation(state)
     if not state["last"]:
@@ -498,7 +519,7 @@ def maybe_rotate(era: str = "mix", *, now: Optional[float] = None) -> bool:
                 _download_archive_era(t, fill_bytes=_era_bytes(t) + fresh, pages=ROTATE_PAGES, skip=seen)
             with _lock:
                 state["seen"] = seen | {c.archive_id for c in _clips_cache.values()}
-            # the old ones go tomorrow, before tomorrow's breaks are made
+            # the old ones go out tomorrow
             state["trim_after"] = today
             _save_rotation(state)
             logger.info("commercials: rotated in a fresh set of spots")
@@ -541,7 +562,7 @@ def warm_async(era: str = "mix", *, enabled: Optional[bool] = None) -> bool:
         # so say so instead of flashing "fetching" for a job that ends at once
         share = FILL_BYTES // len(targets)
         if all(sum(c.size_bytes for c in _clips_cache.values()
-                   if c.era == t and c.source == "archive") >= share for t in targets):
+                   if c.era == t and c.source == "archive" and not c.retired_at) >= share for t in targets):
             return False
         _warming = True
         _last_error = None
@@ -573,15 +594,17 @@ def status() -> Dict[str, Any]:
         cached_count = 0
         total_bytes = 0
         for c in _clips_cache.values():
-            by_era[c.era] = by_era.get(c.era, 0) + 1
             total_bytes += c.size_bytes
+            if c.retired_at:
+                continue
+            by_era[c.era] = by_era.get(c.era, 0) + 1
             if c.source == "local":
                 local_count += 1
             else:
                 cached_count += 1
         return {
-            "ready": len(_clips_cache) > 0,
-            "total_count": len(_clips_cache),
+            "ready": cached_count + local_count > 0,
+            "total_count": cached_count + local_count,
             "cached_count": cached_count,
             "local_count": local_count,
             "cache_mb": round(total_bytes / (1024 * 1024), 1),
@@ -620,7 +643,7 @@ def list_clips_sorted() -> List[Dict[str, Any]]:
     with _lock:
         _load_locked()
         _scan_local_locked()
-        valid = [c for c in _clips_cache.values() if Path(c.path).is_file()]
+        valid = [c for c in _clips_cache.values() if not c.retired_at and Path(c.path).is_file()]
     valid.sort(key=lambda c: c.id)
     return [c.public() for c in valid]
 
@@ -690,7 +713,7 @@ def pick_break(
     with _lock:
         _load_locked()
         _scan_local_locked()
-        all_valid = [c for c in _clips_cache.values() if Path(c.path).is_file()]
+        all_valid = [c for c in _clips_cache.values() if not c.retired_at and Path(c.path).is_file()]
 
     if not all_valid:
         warm_async(resolved_era)

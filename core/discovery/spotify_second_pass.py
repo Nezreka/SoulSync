@@ -27,6 +27,7 @@ import re
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterable, Optional
 
+from core.matching.recording_length import same_length
 from utils.logging_config import get_logger
 
 logger = get_logger("discovery.spotify_second_pass")
@@ -39,7 +40,6 @@ _SPOTIFY_ID_RE = re.compile(r"[A-Za-z0-9]{22}")
 # a primary-source candidate the release agrees on still has to look like the
 # song. 0.7 is the bar the pipeline worker already uses for a plain match.
 CORROBORATED_MIN_CONFIDENCE = 0.7
-DURATION_TOLERANCE_MS = 3000
 
 # what a matched album keeps. the free client's album carries the whole
 # tracklist, copyright text and more, none of which belongs in extra_data.
@@ -197,8 +197,7 @@ def _corroborated(
 
     backed = []
     for r in results:
-        length = int(getattr(r, "duration_ms", 0) or 0)
-        if not length or abs(length - sp_duration) > DURATION_TOLERANCE_MS:
+        if not same_length(getattr(r, "duration_ms", 0), sp_duration):
             continue
         on_album = _on_album(primary_client, r, sp_album)
         if on_album is not None:

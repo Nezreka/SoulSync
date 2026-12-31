@@ -184,6 +184,8 @@ Movies and TV shows are separate, so a profile can have just one. A TV-only prof
 
 - **Music side**
 - **Use music apps**: listen from music apps paired in Settings > Devices. On for admins and members, off on the Kids template (see [Devices](#docs/devices))
+- **Friends on other servers**: a profile other SoulSync servers can see, and friends there. On for admins and members, off on the Kids template and for a profile that hides explicit music (see [Friends on Other Servers](#docs/player-social))
+- **Use plugins**: what the plugins of this server add. On for admins and members, off on the Kids template and for guests (see [Plugins](#docs/set-plugins))
 - **Music requests**: **Auto-approve**, **Require approval** or **Requests off**. With Require approval, what they add becomes a request (see [Requests](#docs/prof-requests)).
 - **Hide explicit music**: albums and tracks marked explicit are left out
 - **Allowed quality profiles** and **Default quality profile**: the music quality profiles they can pick
@@ -224,7 +226,7 @@ Every browser or phone signed in as a profile is tracked. **Where you are signed
             body: `
 Quality is set per kind of title, in the Movies and TV shows categories:
 
-- **Allowed quality profiles**: the quality profiles they may pick. Only profiles marked for that kind (or for both) are offered. Mark a profile **Used for** Movies, TV or Both under Settings > Quality.
+- **Allowed quality profiles**: the quality profiles they may pick. Only profiles marked for that kind (or for both) are offered. Mark a profile **Used for** Movies, TV, Anime or Both under Settings > Quality. Anime asks are offered Anime, TV and Both profiles; a TV show never gets an Anime one.
 - **Default quality profile**: what a request gets when they don't pick
 - **Needs my OK**: profiles that always come to you first, even for someone who downloads right away. In the global policy, **4K always asks** covers every 4K profile, later ones too.
 
@@ -310,6 +312,10 @@ The **Activity** part records profile changes as plain sentences: who was added 
 ## Sign out everywhere
 
 On your own profile the menu says **Sign out other devices**; on someone else's (admin only) it says **Sign out everywhere**. Every other browser and phone signed in as that profile goes back to the profile picker.
+
+## What your browser keeps
+
+The player's home, Discover and the library keep what they showed last in your browser, so the next visit starts with it instead of an empty page. SoulSync asks the server for all of it again right away. It belongs to the profile that's signed in: signing out, another profile or changed permissions clear it, and a guest's browser keeps nothing.
 `
         },
         {
@@ -492,7 +498,7 @@ Admins **approve** (or approve all), optionally with a reply, or **decline** wit
 
 ## Picking the release yourself
 
-By default an approval downloads the best match on its own. **Approval settings**, at the top of the Requests page (admins), sets it for **Music**, **Movies**, **TV** and **Audiobooks** separately: **Download automatically** or **I pick the release**. Nothing changes until you switch one.
+By default an approval downloads the best match on its own. **Approval settings**, at the top of the Requests page (admins), sets it for **Music**, **Movies**, **TV**, **Anime** (once the anime folder is set) and **Audiobooks** separately: **Download automatically** or **I pick the release**. Nothing changes until you switch one. Anime starts on TV's choice and keeps its own once you save it.
 
 With **I pick the release**, an approved request waits on the **Pick a release** tab. Nothing automatic touches it: not the wishlist runs, not retries, not scheduled searches. The tab lists who asked, what kind it is and when you approved it, and **Pick release** opens the same picker you'd use anywhere else: Interactive Search for a track (one per track of an album), the release list for a book, manual search for a movie, an episode or a season of a show. Pick one and it downloads, imports and lands for whoever asked like any other request. If a pick fails, the request stays on the tab to pick again. **Download automatically instead**, in its menu, hands it back.
 
@@ -574,15 +580,17 @@ Only here for the music? An admin finds **Music only** at the top of the same wi
 
 Whoever runs the server can set it from outside too: \`SOULSYNC_MUSIC_ONLY=1\` in the environment (Docker compose has a line for it) keeps it on. The switch then only shows that, and setup doesn't ask what you'll use SoulSync for.
 
-Want music and podcasts? Turn **Music only** on, then podcasts back on under its own switch.
+Want music and podcasts? Turn **Music only** on, then **Podcasts** back on above it.
 
 ## Turning a side off for the whole server
 
-SoulSync stays one app, and a side you don't use doesn't load at all. Once **every** profile has Movies & TV, Audiobooks, Podcasts or Games hidden, an admin sees **Turn it off for the whole server** under it. On, that side is off: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded: the side's pages and api answer from a small stand-in until it's turned on, and turning it on loads it right then.
+SoulSync stays one app, and a side you don't use doesn't load at all. An admin finds **For the whole server** at the top of the same window, with a switch each for Music, Movies & TV, Games, Audiobooks and Podcasts. It asks first when someone else still uses it. One of them always stays on. Off is off for everyone: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded: the side's pages and api answer from a small stand-in until it's turned on, and turning it on loads it right then.
 
 Nothing breaks: a link or bookmark into it (\`/video-library\`, \`/games\`, a player page) opens a short page that says it's turned off, with a **Turn it back on** button for admins, and counts on the dashboard and the apps' shelves just come back empty. Its rows leave everyone's home in the web player, the apps and Roku, its tools leave the MCP list, and player setup skips its steps. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders. Turn it back on and its home rows come back where each person had them, on or off as they were, even if they rearranged home in between.
 
-Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: while the side is off it's gone from everyone's menu, whatever they picked for themselves, and a saved link into it says it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+**Music** goes off the same way. The library scan and folder watch, the watchlist and wishlist runs, playlist sync, the metadata workers and every music automation stop, and its pages say it's turned off. A scan or download that's already going finishes. What the other sides need stays: sign-in and profiles, settings, the downloads page, your Soulseek, torrent and usenet clients, and the player. With Podcasts or Audiobooks on, the Audio menu stays with just those in it, and without them it goes too. There's no **Free up space** for it, because its database holds the profiles and settings of the whole server. An older phone, TV or Roku app still shows its Music pages, it just can't start anything there.
+
+Switch it back on and it starts within seconds, no restart, and everyone's own choices are as they were. That switch is the only way back: while the side is off it's gone from everyone's menu, whatever they picked for themselves, and a saved link into it says it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
 
 ## Free up space
 
@@ -700,6 +708,21 @@ Link your SoulSync with a friend's, in **Settings > Devices > Friend servers**. 
 
 The card shows up once this server is connected to \`connect.ssync.net\`. Only admins see it.
 
+### A friend's music in your library
+
+Open **Sharing** on a friend that shares music and tick **Show their music in our library**. The artists, albums and songs you don't have then stand among your own in the player's Music, in search and in shuffle, each marked with the friend's name.
+
+- **They play straight from the friend's server.** Nothing is copied. The play counts in your history here.
+- **Your own copy always comes first.** A song you have isn't listed a second time, and plays from your files.
+- **Whose music** at the top of the Artists, Albums and Songs lists picks everyone's, only yours or one friend's.
+- An artist you both have shows the friend's albums in a row of their own on the artist's page.
+- A playlist song you don't have plays from a friend who does.
+- **When a friend is away**, their songs stay in the lists and look faded. Playing one then looks for it online, if you play songs you don't have.
+- What a friend shows you goes to nobody else: a friend of yours never sees another friend's music.
+- Untick it, or unlink the friend, and their music is out of your lists right away.
+
+The list is read in the background, which takes a few minutes for a big library, and is looked at again every few hours. Music apps show it too: each friend is a music folder of its own there.
+
 ### Copies from a friend
 
 When a friend lets you keep copies, an admin visiting them gets **Copy to our server** on their movies, episodes, seasons, albums and songs. The copy is named, tagged and filed by your own SoulSync, like any download.
@@ -708,6 +731,20 @@ When a friend lets you keep copies, an admin visiting them gets **Copy to our se
 - **It comes in slowly on purpose.** A movie takes about as long as it plays, a song about a quarter of that, so copying never uses more of your friend's upload than watching would. The friend sets one speed for all copies together, and people streaming from them come first.
 - **Search a friend for your wishlist:** tick **Search ... for what's on the wishlist** in **Sharing > Copies from ...**. They're asked last, after your own sources. To ask them sooner, add **Friend servers** to the order in **Settings > Downloads > Sources**. Your wishlist never leaves your server: SoulSync keeps a list of what they have and looks through it here.
 - If a friend's server goes away part way, the copy waits and carries on from where it stopped.
+
+## Workers
+
+A spare computer at home can do the heavy work for your server: song analysis (bpm, key, waveform, how a song sounds), loudness, intros and credits, preview thumbnails, and the fingerprints for Hear. Set it up in **Settings > Devices > Workers**.
+
+1. Run **Processync** on the other computer and point it at your SoulSync. It shows a short code.
+2. The computer appears under **Asking to pair**. Compare the fingerprint with the one on its screen, then press **Approve**.
+3. Switch the worker on. It starts switched off.
+
+- A worker borrows a song or a film, works it out and hands the result back. It keeps nothing of your library, and its key opens nothing else here.
+- It keeps going while somebody watches or listens. The server's own background work stops for that, which is why the two together get through a big library sooner.
+- They never take the same file, and each kind of work has its own switch.
+- **Let workers take jobs** stops all of them at once. With **Song analysis** off in **Settings > System**, they rest as well.
+- **Revoke** ends a worker for good. To use that computer again, pair it again.
 
 ## Remote access certificates
 
@@ -807,6 +844,7 @@ The app shows up under **Paired devices**. **Unpair** it and it stops at once; s
 - **Play counts** are the profile's own when it has a listening history of its own, the server's otherwise. Compilations stay one album: each song names its performer and the album's artist.
 - **Radio** in the app (similar songs, instant mix) is the same radio SoulSync's own player has.
 - **Plays** are recorded in SoulSync for that profile, the same as the web player: they feed Listening stats and mixes, and are scrobbled when the profile scrobbles. A **private session** keeps them out. What is playing now goes to Last.fm and ListenBrainz too. A finished listen of a song you don't own yet (played from search) counts the same way.
+- **A friend's music**, when it's switched on in **Sharing**: in the lists and in search, and as a music folder of its own to pick. Songs can be starred and put in playlists, albums and artists can't.
 - **Show missing album tracks** (under **Show unowned songs and stream on the fly**): an album's tracks you don't have show in it too, in their place, and play on the fly. A song you already have as a single or on another release stays out, so nothing streams that's already on disk. Starring or replaying one gets it for that album (an admin's star wants that exact track, like its heart on the album page).
 - **Show artists and albums you don't have** (also under on the fly, off by default): search lists artists and albums from Deezer after yours, an artist you don't have opens with their releases, top songs and picture, an album you don't have plays on the fly (a song you own plays from your copy), and your own artists' pages list the releases you don't have too. Opening one never downloads anything or touches your library or Watchlist. Starring one makes it a favourite, nothing more.
 - The play queue is kept per app, so you can pick up where you left off.

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum } from '../-artist-detail.enhanced';
 import type { ReorganizePreviewTrack } from '../-artist-detail.reorganize';
 
@@ -21,9 +23,6 @@ import {
  * Rename / Organize uses, so there is no source or metadata mode to pick.
  */
 
-const TEMPLATE_HINT =
-  'File and folder names follow your organization template, built from the library’s own metadata. Tags are left alone.';
-
 function ModalShell({
   title,
   onClose,
@@ -35,6 +34,7 @@ function ModalShell({
   children: React.ReactNode;
   footer: React.ReactNode;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className="modal-overlay"
@@ -59,7 +59,7 @@ function ModalShell({
             type="button"
             onClick={onClose}
           >
-            Cancel
+            {t('artist.reorganizeModal.cancel', { defaultValue: 'Cancel' })}
           </button>
           {footer}
         </div>
@@ -69,6 +69,7 @@ function ModalShell({
 }
 
 export function ReorganizeModal({ album, onClose }: { album: EnhancedAlbum; onClose: () => void }) {
+  const { t } = useTranslation();
   const [preview, setPreview] = useState<{
     loading?: boolean;
     error?: string;
@@ -83,7 +84,12 @@ export function ReorganizeModal({ album, onClose }: { album: EnhancedAlbum; onCl
       if (result.error) setPreview({ error: result.error });
       else setPreview({ tracks: result.tracks });
     } catch (error) {
-      setPreview({ error: `Error: ${(error as Error).message}` });
+      setPreview({
+        error: t('artist.reorganizeModal.error', {
+          defaultValue: 'Error: {{error}}',
+          error: (error as Error).message,
+        }),
+      });
     }
   };
 
@@ -100,14 +106,23 @@ export function ReorganizeModal({ album, onClose }: { album: EnhancedAlbum; onCl
       // waiting for the next poll tick.
       void refreshReorganizeQueue();
     } catch (error) {
-      window.showToast?.(`Reorganize failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.reorganizeModal.failed', {
+          defaultValue: 'Reorganize failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
       setApplying(false);
     }
   };
 
   return (
     <ModalShell
-      title={`Reorganize: ${album.title || 'Album'}`}
+      title={t('artist.reorganizeModal.title', {
+        defaultValue: 'Reorganize: {{album}}',
+        album: album.title || t('artist.reorganizeModal.albumFallback', { defaultValue: 'Album' }),
+      })}
       onClose={onClose}
       footer={
         <button
@@ -117,38 +132,56 @@ export function ReorganizeModal({ album, onClose }: { album: EnhancedAlbum; onCl
           disabled={!canApply}
           onClick={() => void apply()}
         >
-          {applying ? 'Queueing...' : 'Apply'}
+          {applying
+            ? t('artist.reorganizeModal.queueing', { defaultValue: 'Queueing...' })
+            : t('artist.reorganizeModal.apply', { defaultValue: 'Apply' })}
         </button>
       }
     >
       <div className="reorganize-content">
         <div className="reorganize-template-hint">
-          {TEMPLATE_HINT} Only files whose name actually changes are touched. Tip: renaming can
-          reset play counts / date-added on your media server.
+          {t('artist.reorganizeModal.templateHint', {
+            defaultValue:
+              'File and folder names follow your organization template, built from the library’s own metadata. Tags are left alone.',
+          })}{' '}
+          {t('artist.reorganizeModal.touchesNote', {
+            defaultValue:
+              'Only files whose name actually changes are touched. Tip: renaming can reset play counts / date-added on your media server.',
+          })}
         </div>
 
         <div className="reorganize-preview-section">
           <div className="reorganize-preview-header">
-            <label className="reorganize-label">Preview</label>
+            <label className="reorganize-label">
+              {t('artist.reorganizeModal.preview', { defaultValue: 'Preview' })}
+            </label>
             <button
               className="reorganize-preview-btn"
               type="button"
               onClick={() => void loadPreview()}
             >
-              Generate Preview
+              {t('artist.reorganizeModal.generatePreview', { defaultValue: 'Generate Preview' })}
             </button>
           </div>
           <div id="reorganize-preview-body" className="reorganize-preview-body">
             {!preview ? (
               <div className="reorganize-preview-hint">
-                Click "Generate Preview" to see how files will be reorganized.
+                {t('artist.reorganizeModal.previewHint', {
+                  defaultValue: 'Click "Generate Preview" to see how files will be reorganized.',
+                })}
               </div>
             ) : preview.loading ? (
-              <div className="reorganize-preview-loading">Loading preview...</div>
+              <div className="reorganize-preview-loading">
+                {t('artist.reorganizeModal.previewLoading', {
+                  defaultValue: 'Loading preview...',
+                })}
+              </div>
             ) : preview.error ? (
               <div className="reorganize-preview-error">{preview.error}</div>
             ) : (preview.tracks ?? []).length === 0 ? (
-              <div className="reorganize-preview-hint">No tracks found.</div>
+              <div className="reorganize-preview-hint">
+                {t('artist.reorganizeModal.noTracks', { defaultValue: 'No tracks found.' })}
+              </div>
             ) : (
               <>
                 <div className="reorganize-preview-summary">
@@ -169,26 +202,33 @@ export function ReorganizeModal({ album, onClose }: { album: EnhancedAlbum; onCl
 }
 
 function PreviewTable({ tracks }: { tracks: ReorganizePreviewTrack[] }) {
+  const { t } = useTranslation();
   return (
     <table className="reorganize-preview-table">
       <thead>
         <tr>
           <th>#</th>
-          <th>Title</th>
-          <th>Current Path</th>
+          <th>{t('artist.reorganizeModal.columnTitle', { defaultValue: 'Title' })}</th>
+          <th>{t('artist.reorganizeModal.columnCurrentPath', { defaultValue: 'Current Path' })}</th>
           <th />
-          <th>New Path</th>
+          <th>{t('artist.reorganizeModal.columnNewPath', { defaultValue: 'New Path' })}</th>
         </tr>
       </thead>
       <tbody>
-        {tracks.map((t, index) => {
-          const view = classifyPreviewTrack(t);
+        {tracks.map((track, index) => {
+          const view = classifyPreviewTrack(track);
           return (
             <tr className={view.rowClass} key={index}>
-              <td>{t.track_number || ''}</td>
-              <td>{t.title}</td>
+              <td>{track.track_number || ''}</td>
+              <td>{track.title}</td>
               <td className="reorganize-path">
-                {view.currentMissing ? <em>File not found</em> : t.current_path}
+                {view.currentMissing ? (
+                  <em>
+                    {t('artist.reorganizeModal.fileNotFound', { defaultValue: 'File not found' })}
+                  </em>
+                ) : (
+                  track.current_path
+                )}
               </td>
               <td className="reorganize-arrow">{view.arrow}</td>
               <td className="reorganize-path">
@@ -197,7 +237,12 @@ function PreviewTable({ tracks }: { tracks: ReorganizePreviewTrack[] }) {
                 ) : view.newCell.kind === 'path' ? (
                   <>
                     {view.newCell.text}
-                    {view.newCell.collision ? <em> (collision)</em> : null}
+                    {view.newCell.collision ? (
+                      <em>
+                        {' '}
+                        {t('artist.reorganizeModal.collision', { defaultValue: '(collision)' })}
+                      </em>
+                    ) : null}
                   </>
                 ) : null}
               </td>
@@ -220,12 +265,20 @@ export function ReorganizeAllModal({
   artistName: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queueAll = async () => {
     const total = albums.length;
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Reorganize All Albums',
-      message: `This will queue ${total} album${total !== 1 ? 's' : ''} for ${artistName} using your configured download template. Files will be moved and renamed. This cannot be undone.`,
-      confirmText: 'Queue All',
+      title: t('artist.reorganizeModal.allConfirmTitle', { defaultValue: 'Reorganize All Albums' }),
+      message: t('artist.reorganizeModal.allConfirmMessage', {
+        count: total,
+        artist: artistName,
+        defaultValue_one:
+          'This will queue {{count}} album for {{artist}} using your configured download template. Files will be moved and renamed. This cannot be undone.',
+        defaultValue_other:
+          'This will queue {{count}} albums for {{artist}} using your configured download template. Files will be moved and renamed. This cannot be undone.',
+      }),
+      confirmText: t('artist.reorganizeModal.confirmQueueAll', { defaultValue: 'Queue All' }),
       destructive: false,
     });
     if (!confirmed) return;
@@ -235,13 +288,22 @@ export function ReorganizeAllModal({
       window.showToast?.(message, tone);
       void refreshReorganizeQueue();
     } catch (error) {
-      window.showToast?.(`Reorganize-all failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.reorganizeModal.allFailed', {
+          defaultValue: 'Reorganize-all failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
   return (
     <ModalShell
-      title={`Reorganize All Albums — ${artistName}`}
+      title={t('artist.reorganizeModal.allTitle', {
+        defaultValue: 'Reorganize All Albums — {{artist}}',
+        artist: artistName,
+      })}
       onClose={onClose}
       footer={
         <button
@@ -250,15 +312,24 @@ export function ReorganizeAllModal({
           type="button"
           onClick={() => void queueAll()}
         >
-          Reorganize All
+          {t('artist.reorganizeModal.reorganizeAll', { defaultValue: 'Reorganize All' })}
         </button>
       }
     >
       <div className="reorganize-content">
-        <div className="reorganize-template-hint">{TEMPLATE_HINT}</div>
+        <div className="reorganize-template-hint">
+          {t('artist.reorganizeModal.templateHint', {
+            defaultValue:
+              'File and folder names follow your organization template, built from the library’s own metadata. Tags are left alone.',
+          })}
+        </div>
         <div style={{ marginTop: 14 }}>
           <label className="reorganize-label">
-            {albums.length} album{albums.length !== 1 ? 's' : ''} will be reorganized:
+            {t('artist.reorganizeModal.willReorganize', {
+              count: albums.length,
+              defaultValue_one: '{{count}} album will be reorganized:',
+              defaultValue_other: '{{count}} albums will be reorganized:',
+            })}
           </label>
           <div
             style={{
@@ -282,7 +353,10 @@ export function ReorganizeAllModal({
               >
                 {String(a.title || '')}{' '}
                 <span style={{ color: 'var(--white-a30)' }}>
-                  ({a.tracks ? a.tracks.length : '?'} tracks)
+                  {t('artist.reorganizeModal.albumTracksCount', {
+                    defaultValue: '({{n}} tracks)',
+                    n: a.tracks ? a.tracks.length : '?',
+                  })}
                 </span>
               </div>
             ))}

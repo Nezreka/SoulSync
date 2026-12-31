@@ -15,6 +15,7 @@ import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   ActionToast,
@@ -164,7 +165,11 @@ export async function fetchSongsToPlay(search: LibrarySearch): Promise<LibrarySo
       searchParams: { ...songsParams(search, PLAY_ALL_LIMIT, 1), owned_only: '1' },
     }),
   );
-  if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
+  if (payload.success === false)
+    throw new Error(
+      payload.error ||
+        i18nT('library.songsLogic.loadFailed', { defaultValue: 'Failed to load songs' }),
+    );
   return payload.songs ?? [];
 }
 
@@ -183,7 +188,11 @@ export async function fetchSelectedSongs(
         searchParams: { ...songsParams(search, PLAY_ALL_LIMIT, page), owned_only: '1' },
       }),
     );
-    if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
+    if (payload.success === false)
+      throw new Error(
+        payload.error ||
+          i18nT('library.songsLogic.loadFailed', { defaultValue: 'Failed to load songs' }),
+      );
     for (const song of payload.songs ?? []) {
       if (ids.has(String(song.id))) found.set(String(song.id), song);
     }
@@ -196,7 +205,11 @@ export async function fetchSongCopies(trackId: string | number): Promise<Library
   const payload = await readJson<{ success?: boolean; error?: string; copies?: LibrarySong[] }>(
     apiClient.get(`library/v2/songs/${Number.parseInt(String(trackId), 10)}/copies`),
   );
-  if (payload.success === false) throw new Error(payload.error || "Couldn't load the copies");
+  if (payload.success === false)
+    throw new Error(
+      payload.error ||
+        i18nT('library.songsLogic.loadCopiesFailed', { defaultValue: "Couldn't load the copies" }),
+    );
   return payload.copies ?? [];
 }
 
@@ -221,7 +234,13 @@ export async function fetchMatchingSongIds(
     total?: number;
     capped?: boolean;
   }>(apiClient.get('library/v2/songs/ids', { searchParams: songFilters(search) }));
-  if (payload.success === false) throw new Error(payload.error || "Couldn't load matching songs");
+  if (payload.success === false)
+    throw new Error(
+      payload.error ||
+        i18nT('library.songsLogic.loadMatchingFailed', {
+          defaultValue: "Couldn't load matching songs",
+        }),
+    );
   return {
     ids: payload.ids ?? [],
     total: payload.total ?? 0,
@@ -256,7 +275,13 @@ export async function bulkDeleteSongsRequest(
       },
     }),
   );
-  if (payload.success === false) throw new Error(payload.error || "Couldn't delete selected songs");
+  if (payload.success === false)
+    throw new Error(
+      payload.error ||
+        i18nT('library.songsLogic.deleteSelectedFailed', {
+          defaultValue: "Couldn't delete selected songs",
+        }),
+    );
   return payload;
 }
 
@@ -273,7 +298,11 @@ export function readSongsResponse(payload: LibrarySongsResponse | undefined): {
   /** the count stopped at the server's cap, so it reads "N+" */
   capped: boolean;
 } {
-  if (payload?.success === false) throw new Error(payload.error || 'Failed to load songs');
+  if (payload?.success === false)
+    throw new Error(
+      payload.error ||
+        i18nT('library.songsLogic.loadFailed', { defaultValue: 'Failed to load songs' }),
+    );
   const p = payload?.pagination;
   return {
     songs: payload?.songs ?? [],
@@ -295,8 +324,15 @@ export function songMeta(song: LibrarySong): string {
   if (song.track_number) {
     bits.push(
       song.disc_number && song.disc_number > 1
-        ? `disc ${song.disc_number}, track ${song.track_number}`
-        : `track ${song.track_number}`,
+        ? i18nT('library.songsLogic.discTrack', {
+            disc: song.disc_number,
+            track: song.track_number,
+            defaultValue: 'disc {{disc}}, track {{track}}',
+          })
+        : i18nT('library.songsLogic.trackNumber', {
+            track: song.track_number,
+            defaultValue: 'track {{track}}',
+          }),
     );
   }
   return bits.join(' · ');
@@ -321,6 +357,7 @@ export function songPlaylistTrack(song: LibrarySong): UserPlaylistTrack | null {
  *  media server (see -library-v2.play.ts). The file path plays this copy.
  *  media-player.js's npMapLibrarySong is the same for the songs it fetches. */
 export function songQueueTrack(song: LibrarySong) {
+  // names made up here stay english: they go on to the server (docs/i18n.md)
   const title = song.title || 'Unknown Track';
   const artist = song.artist_name || 'Unknown Artist';
   return {
@@ -407,14 +444,25 @@ export async function deleteLibraryTrackRequest(
 ): Promise<ActionToast> {
   const albumId = Number(song.album_id);
   if (song.file_id == null && song.file_ids.length > 1)
-    throw new Error('This song has several copies: open its copies to pick the one to remove');
+    throw new Error(
+      i18nT('library.songsLogic.multipleCopies', {
+        defaultValue: 'This song has several copies: open its copies to pick the one to remove',
+      }),
+    );
   const fileIds = song.file_id != null ? [song.file_id] : song.file_ids;
-  if (!fileIds.length) throw new Error('No file to remove');
+  if (!fileIds.length)
+    throw new Error(
+      i18nT('library.songsLogic.noFileToRemove', { defaultValue: 'No file to remove' }),
+    );
   const operation =
     choice === 'delete_file'
       ? await fetchLibraryV2FileDeletePreview('albums', albumId, fileIds).then((preview) => {
           if (preview.unsafe_count > 0)
-            throw new Error('The file is outside your library folders or not reachable');
+            throw new Error(
+              i18nT('library.songsLogic.fileUnreachable', {
+                defaultValue: 'The file is outside your library folders or not reachable',
+              }),
+            );
           return deleteLibraryV2Files('albums', albumId, preview.preview_token, fileIds);
         })
       : await removeLibraryV2FileRecords('albums', albumId, fileIds);
@@ -423,7 +471,9 @@ export async function deleteLibraryTrackRequest(
     return {
       // the delete stopped at the disk, so the file's row stays and the
       // track is still in the library: say that, not that it was removed
-      message: "Couldn't delete the file, so the track is still in your library",
+      message: i18nT('library.songsLogic.deleteFileFailed', {
+        defaultValue: "Couldn't delete the file, so the track is still in your library",
+      }),
       tone: 'warning',
       extra: failed.error || undefined,
     };
@@ -431,8 +481,12 @@ export async function deleteLibraryTrackRequest(
   return {
     message:
       choice === 'delete_file'
-        ? 'Track deleted from library and disk'
-        : 'Track removed from library',
+        ? i18nT('library.songsLogic.deletedFromDisk', {
+            defaultValue: 'Track deleted from library and disk',
+          })
+        : i18nT('library.songsLogic.removedFromLibrary', {
+            defaultValue: 'Track removed from library',
+          }),
     tone: 'success',
   };
 }

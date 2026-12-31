@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import OrderedDict
+from collections.abc import MutableSet
 from functools import wraps
 from typing import Any, Dict, Optional
 
@@ -35,9 +37,58 @@ class _BatchRegistry(dict):
         super().__setitem__(key, value)
 
 
+class _BoundedIdSet(MutableSet):
+    """Thread-safe set with a FIFO cap so long-running processes don't grow
+    ``processed_download_ids`` without bound."""
+
+    def __init__(self, maxsize: int) -> None:
+        self._maxsize = max(1, int(maxsize))
+        self._items: "OrderedDict[Any, None]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __contains__(self, value: object) -> bool:
+        with self._lock:
+            return value in self._items
+
+    def __iter__(self):
+        with self._lock:
+            return iter(list(self._items))
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+    def add(self, value: Any) -> None:
+        with self._lock:
+            if value in self._items:
+                self._items.move_to_end(value)
+                return
+            self._items[value] = None
+            while len(self._items) > self._maxsize:
+                self._items.popitem(last=False)
+
+    def update(self, values) -> None:
+        for value in values:
+            self.add(value)
+
+    def discard(self, value: Any) -> None:
+        with self._lock:
+            self._items.pop(value, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+    @classmethod
+    def _from_iterable(cls, it):
+        return set(it)
+
+
+MAX_PROCESSED_DOWNLOAD_IDS = 10_000
+
 download_batches: Dict[str, Dict[str, Any]] = _BatchRegistry()
 batch_locks: Dict[str, threading.Lock] = {}
-processed_download_ids = set()
+processed_download_ids: MutableSet = _BoundedIdSet(MAX_PROCESSED_DOWNLOAD_IDS)
 post_process_locks: Dict[str, threading.Lock] = {}
 post_process_locks_lock = threading.Lock()
 

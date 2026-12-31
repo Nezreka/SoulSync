@@ -56,7 +56,7 @@ function SpecialPicker({
     }
   };
   return (
-    <span data-special-picker="" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
+    <span data-special-picker="" className={s.specialPicker}>
       <select
         aria-label={`Which special is ${extra.name}`}
         value={choice}

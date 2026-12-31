@@ -171,6 +171,21 @@ def test_docker_hint_on_a_folder_that_cant_be_written(tmp_path):
     assert "PUID" in f["detail"] and f["docs"] == "gs-docker"
 
 
+def test_downloads_that_come_in_as_another_user_warn(tmp_path, monkeypatch):
+    """the folder itself is writable, the album folders slskd makes in it aren't (#3058)"""
+    from core.onboarding import paths as P
+    cfg = _folders(tmp_path)
+    health.configure(config_get=_config(cfg), is_docker=lambda: True, mounts=lambda: [], writable=lambda p: True)
+    monkeypatch.setattr(P, "check_paths", lambda paths, **_k: {
+        key: {"state": "ok", "path": path, "resolved": path,
+              "stuck": {"count": 12, "owner": "1001:1001", "example": "x"}} for key, path in paths.items()})
+    found = _by_id(health.check_paths())
+    f = found["paths.download.locked"]
+    assert_shape(f)
+    assert f["severity"] == "warning" and "1001:1001" in f["detail"] and "PUID" in f["detail"]
+    assert "paths.transfer.locked" not in found
+
+
 def test_download_inside_transfer_warns(tmp_path):
     cfg = _folders(tmp_path)
     inner = tmp_path / "Transfer" / "incoming"
@@ -291,6 +306,9 @@ def test_workers(tmp_path):
 def test_review_queue():
     health.configure(review_counts=lambda: {"quarantine": 3, "unverified": 1})
     [f] = health.check_review_queue()
+    assert f["fix"][0]["path"] == "/active-downloads?open=review"
+    health.configure(review_counts=lambda: {"quarantine": 3, "unverified": 0})
+    assert health.check_review_queue()[0]["fix"][0]["path"] == "/active-downloads?open=quarantine"
     assert_shape(f)
     assert f["severity"] == "warning" and f["title"] == "4 downloads are waiting for you"
     health.configure(review_counts=lambda: {"quarantine": 0, "unverified": 0})

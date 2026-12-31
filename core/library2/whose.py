@@ -18,22 +18,35 @@ A song is the library's when it names its artist, or has the isrc of the file
 and its length. The row's own isrc says nothing about a song on disk: it may
 have come with another match.
 
+And it has to be the recording on disk (``its_recording``): the artist's own
+remix, live take or instrumental has all the right names, and one re-tag wrote
+the titles and lengths of those over hundreds of songs. A source's song
+that names a version neither the file nor its album does is another recording,
+and so is one of another length once a second source has the file's.
+
 It is somebody else's (``OTHER``) when it says who it is by and all of it says
 no. In between is ``NAMED``, for albums: it names somebody else and the songs
 can't be compared, or only a guest of the album's songs is on it. That keeps a
 new match off and never takes an old one away. ``UNKNOWN``: nothing to go by
 yet, or its songs would tell and weren't asked for.
+
+The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
 
 from __future__ import annotations
 
 import json
+import re
+import sqlite3
 from typing import Any, Dict, FrozenSet, Iterable, List, Mapping, NamedTuple, Optional, Tuple
+
+from core.matching.recording_length import SAME_RECORDING_MS, same_length
+from utils.logging_config import get_logger
+
+logger = get_logger("library2.whose")
 
 SAME, OTHER, NAMED, UNKNOWN = "same", "other", "named", "unknown"
 
-#: two sources give one recording lengths this far apart at most (ms)
-LENGTH = 3000
 #: a lone title track has to be this close. its title is why the release was
 #: found, and a cover of it is often about as long
 TITLE_TRACK_LENGTH = 1000
@@ -69,9 +82,19 @@ class HeldSong(NamedTuple):
     #: its files' isrc, the row's own only while there is no file
     codes: FrozenSet[str]
     length: int
+    #: what its file says it is called. empty while there is no file: then
+    #: nothing is known that a source could contradict
+    title: str = ""
+    #: the words of its album's title and kind. "(Live)" on a live album is
+    #: the album's word, not another recording
+    album_words: FrozenSet[str] = frozenset()
+    #: a source has this song at this length. without one the file itself may
+    #: be the odd one out: three services with 2:48 for a file of 2:58 are not
+    #: three wrong matches
+    vouched: bool = False
 
 
-def _json(raw: Any) -> Dict[str, Any]:
+def json_object(raw: Any) -> Dict[str, Any]:
     try:
         value = json.loads(raw) if isinstance(raw, str) and raw else raw
     except (TypeError, ValueError):
@@ -104,7 +127,7 @@ def _artist(conn: Any, row: Iterable[Any]) -> Tuple[List[Any], Ids]:
     artist_id, name, aliases, spotify_id, musicbrainz_id, external_ids = row
     if artist_id is None or is_various_artists_name(name):
         return [], {}
-    ids: Dict[str, set] = {str(service): {str(value)} for service, value in _json(external_ids).items() if value}
+    ids: Dict[str, set] = {str(service): {str(value)} for service, value in json_object(external_ids).items() if value}
     for service, value in (("spotify", spotify_id), ("musicbrainz", musicbrainz_id)):
         if value:
             ids.setdefault(service, set()).add(str(value))
@@ -130,7 +153,7 @@ def held_album(conn: Any, album_id: Any) -> Optional[HeldAlbum]:
             " WHERE t.album_id=? AND COALESCE(f.file_state,'active')='active' ORDER BY t.id, f.id",
             (album_id,)):
         # the file first: what the row says can be the other release's
-        tags = _json(raw)
+        tags = json_object(raw)
         songs.setdefault(int(track_id), Song(
             dedup_title_key(song), number(tags.get("duration_ms")) or number(length),
             (number(tags.get("disc_number")) or number(disc) or 1,
@@ -144,21 +167,128 @@ def held_song(conn: Any, track_id: Any) -> Optional[HeldSong]:
     """the library's side of a song, None when there is no such song"""
     from core.library2.tag_cache import plausible_isrc
     song = conn.execute(
-        f"SELECT t.track_artist, t.isrc, t.duration, {_ARTIST} FROM lib2_tracks t"
+        "SELECT t.track_artist, t.isrc, t.duration, t.enrichment, t.title, al.title, al.album_type,"
+        f"      al.secondary_types, {_ARTIST}"
+        "  FROM lib2_tracks t"
         "  JOIN lib2_albums al ON al.id=t.album_id"
         "  LEFT JOIN lib2_artists ar ON ar.id=al.primary_artist_id WHERE t.id=?", (track_id,)).fetchone()
     if song is None:
         return None
-    track_artist, code, length, *artist = tuple(song)
+    track_artist, code, length, claims, title, *album = tuple(song)[:8]
+    artist = tuple(song)[8:]
     names, ids = _artist(conn, artist)
-    files = [_json(raw) for (raw,) in conn.execute(
+    files = [json_object(raw) for (raw,) in conn.execute(
         "SELECT tags_json FROM lib2_track_files WHERE track_id=? AND COALESCE(file_state,'active')='active'"
         " ORDER BY COALESCE(is_primary,0) DESC, id", (track_id,))]
     names += [track_artist, *(tags.get(key) for tags in files for key in ("artist", "albumartist"))]
     codes = {plausible_isrc(value) for value in ([tags.get("isrc") for tags in files] if files else [code])}
-    return HeldSong(real_names(names), ids, frozenset(codes - {None}),
+    held = HeldSong(real_names(names), ids, frozenset(codes - {None}),
                     next((number(tags.get("duration_ms")) for tags in files if tags.get("duration_ms")), 0)
-                    or number(length))
+                    or number(length),
+                    next((str(tags["title"]) for tags in files if tags.get("title")), str(title or ""))
+                    if files else "", _album_words(*album))
+    return held._replace(vouched=any(vouches(held, claim) for claim in json_object(claims).values()))
+
+
+def vouches(song: HeldSong, claim: Any) -> bool:
+    """does what a source said about its match (``enrichment``) confirm the
+    file's length? only a match that is the recording on disk does. the plain
+    song says nothing about the length of its remix, nor the other way round"""
+    return isinstance(claim, dict) and its_recording(
+        song, claim.get("title"), None, claim.get("duration_ms")) is True
+
+
+def _album_words(title: Any, *kinds: Any) -> FrozenSet[str]:
+    from core.matching.album_context_title import album_context_markers
+    words = {word.removesuffix("s") for text in (title, *kinds) for word in re.findall(r"\w+", str(text or "").casefold())}
+    return frozenset(words | ({"live"} if album_context_markers(str(title or "")) else set()))
+
+
+def _names_a_version(song: HeldSong, title: str) -> bool:
+    """does ``title`` say it is a version that neither the file nor its album
+    speaks of? "(Instrumental)" of a song the file calls by its plain name"""
+    from core.text.title_match import recording_version_markers
+    known = song.album_words | {word.removesuffix("s") for word in re.findall(r"\w+", song.title.casefold())}
+    return any(marker.removesuffix("s") not in known
+               for marker in recording_version_markers(title) - recording_version_markers(song.title))
+
+
+def its_recording(song: HeldSong, title: Any, code: Any = None, length: Any = 0) -> Optional[bool]:
+    """is a source's song the recording that is on disk? None when that can't
+    be told, which is not a no: nothing on disk, nothing to compare, the file's
+    own isrc with another length, or a length that nobody else confirms.
+
+    a plain title for a file that names its version tells nothing either:
+    MusicBrainz leaves the "(Live)" off the songs of a live album"""
+    if not song.title:
+        return None
+    title = str(title or "")
+    near = same_length(length, song.length)
+    another = _names_a_version(song, title)
+    if code and code in song.codes and not (another and near is False):
+        return True if near is not False else None
+    if another or near is False:
+        return False if another or song.vouched else None
+    from core.text.title_match import another_version
+    return True if near and not another_version(song.title, title or song.title) else None
+
+
+def cached(conn: Any, question: str, about: tuple) -> List[Any]:
+    """rows of the caches of what the sources answered. a catalogue on its own
+    has none"""
+    try:
+        return conn.execute(question, about).fetchall()
+    except sqlite3.OperationalError as exc:
+        logger.debug("no answers cached: %s", exc)
+        return []
+
+
+def cached_answer(conn: Any, service: str, its_id: str) -> Dict[str, Any]:
+    """what the cache of a source's answers holds for a song's id"""
+    if service == "musicbrainz":
+        rows = cached(conn, "SELECT metadata_json FROM musicbrainz_cache WHERE entity_type='recording'"
+                            " AND musicbrainz_id=? AND metadata_json IS NOT NULL LIMIT 1", (its_id,))
+        found = json_object(rows[0][0]) if rows else {}
+        artists = [part.get("artist") for part in found.get("artist-credit") or () if isinstance(part, dict)]
+        return {"title": found.get("title"), "duration_ms": found.get("length"),
+                "artists": [{"id": one.get("id"), "name": one.get("name")} for one in artists if one]}
+    return next(({"title": title, "duration_ms": length, "isrc": isrc, "artists": [{"id": artist_id, "name": name}]}
+                 for title, length, isrc, artist_id, name in cached(
+                     conn, "SELECT name, duration_ms, isrc, artist_id, artist_name FROM metadata_cache_entities"
+                           " WHERE source=? AND entity_type='track' AND entity_id=? LIMIT 1", (service, its_id))), {})
+
+
+def answers(conn: Any, track_id: int) -> Dict[str, Any]:
+    """what each source says its match for a song is: its answer on the song
+    (``enrichment``), else the one in the cache. a match found by name leaves
+    nothing but its id on the song, and would never be looked at"""
+    from core.library2.worker_support import stored_provider_ids
+    claims, ids = map(json_object, conn.execute(
+        "SELECT enrichment, external_ids FROM lib2_tracks WHERE id=?", (track_id,)).fetchone())
+    stored = stored_provider_ids(conn, "track", track_id)
+    for service in {*ids, "musicbrainz"}:
+        its_id, claim = stored(service), claims.get(service)
+        if its_id and not (isinstance(claim, dict) and (claim.get("title") or claim.get("duration_ms"))):
+            claims[service] = {**cached_answer(conn, service, its_id), "provider_entity_id": its_id}
+    return claims
+
+
+def length_at_sources(conn: Any, track_id: int, length: Any) -> int:
+    """how long the song is at the sources it is matched to: of what they say
+    the one nearest to ``length``, 0 when none says. The matches were picked by
+    the file's length, so this speaks against a file, never for it"""
+    from core.library2.version_words import names_another_version
+    from core.library2.worker_support import stored_provider_ids
+    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
+    if row is None:
+        return 0
+    stored = stored_provider_ids(conn, "track", track_id)
+    lengths = [number(claim["duration_ms"]) for service, claim in answers(conn, track_id).items()
+               if isinstance(claim, dict) and number(claim.get("duration_ms"))
+               and str(claim.get("provider_entity_id") or "") == str(
+                   stored(service) or "none")
+               and not names_another_version(row[0], claim.get("title"))]
+    return min(lengths, key=lambda one: abs(one - number(length)), default=0)
 
 
 def _credits(artists: Iterable[Any]) -> Tuple[List[Tuple[str, str]], bool]:
@@ -222,12 +352,11 @@ def _holds_the_songs(album: HeldAlbum, tracks: List[Mapping[str, Any]], *, title
         return None
     apart = [min((abs(song.length - length) for length in by_title.get(song.title_key, ())
                   if song.length and length), default=None) for song in songs]
-    fits = [(song, off) for song, off in zip(songs, apart, strict=True) if off is not None and off <= LENGTH]
+    fits = [(song, off) for song, off in zip(songs, apart, strict=True) if off is not None and off <= SAME_RECORDING_MS]
     if len(fits) * 2 >= len(songs) and (len(fits) > 1 or any(
             off <= title_track or not _title_track(song, album.title_key) for song, off in fits)):
         return True
-    in_place = sum(1 for song in songs if song.length and song.place[1] and by_place.get(song.place)
-                   and abs(song.length - by_place[song.place]) <= LENGTH)
+    in_place = sum(1 for song in songs if song.place[1] and same_length(song.length, by_place.get(song.place)))
     if in_place >= 3 and in_place * 2 >= len(songs):
         return True
     unsure = sum(1 for song, off in zip(songs, apart, strict=True) if off is None and song.title_key in by_title)
@@ -257,7 +386,7 @@ def whose_album(album: HeldAlbum, service: str, artists: Iterable[Any] = (),
         own = False if any(name for name, _id in credits) else None
     if own:
         return SAME
-    songs = _holds_the_songs(album, tracks, title_track=LENGTH if own is None else TITLE_TRACK_LENGTH)
+    songs = _holds_the_songs(album, tracks, title_track=SAME_RECORDING_MS if own is None else TITLE_TRACK_LENGTH)
     if songs:
         return SAME
     guest = _named(album.guests, credits, conn) if album.guests else own
@@ -273,9 +402,11 @@ def whose_album(album: HeldAlbum, service: str, artists: Iterable[Any] = (),
 
 
 def whose_song(song: HeldSong, service: str, artists: Iterable[Any] = (), code: Any = None,
-               length: Any = 0, conn: Any = None) -> str:
+               length: Any = 0, conn: Any = None, title: Any = None) -> str:
     """``artists``: who the source credits it to. ``code``: its isrc.
-    ``length`` in ms"""
+    ``length`` in ms. ``title``: what the source calls it"""
+    if its_recording(song, title, code, length) is False:
+        return OTHER
     credits, _various = _credits(artists)
     ours = song.ids.get(str(service or "").lower(), frozenset())
     if any(artist_id in ours for _name, artist_id in credits):
@@ -283,8 +414,7 @@ def whose_song(song: HeldSong, service: str, artists: Iterable[Any] = (), code: 
     named = _named(song.names, credits, conn) if song.names else None
     if named:
         return SAME
-    length = number(length)
-    near = abs(length - song.length) <= LENGTH if length and song.length else None
+    near = same_length(length, song.length)
     if code and code in song.codes and near is not False:
         return SAME
     if named is None:
@@ -292,5 +422,6 @@ def whose_song(song: HeldSong, service: str, artists: Iterable[Any] = (), code: 
     return OTHER
 
 
-__all__ = ["HeldAlbum", "HeldSong", "LENGTH", "NAMED", "OTHER", "SAME", "Song", "UNKNOWN",
-           "held_album", "held_song", "number", "real_names", "whose_album", "whose_song"]
+__all__ = ["HeldAlbum", "HeldSong", "NAMED", "OTHER", "SAME", "Song", "UNKNOWN",
+           "held_album", "held_song", "its_recording", "json_object", "number", "real_names",
+           "vouches", "whose_album", "whose_song"]

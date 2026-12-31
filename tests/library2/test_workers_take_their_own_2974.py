@@ -297,11 +297,12 @@ def test_a_strangers_album_gives_its_songs_to_nobody(library, service):
     assert stored(library, service, "album") == (None, None) and stored(library, service, "track") == (None, None)
 
 
-def test_tidal_is_asked_by_the_files_isrc_before_it_searches(library):
-    source = Source("tidal", STRANGER)
+@pytest.mark.parametrize("service", ["tidal", "deezer"], indirect=False)
+def test_the_files_isrc_is_asked_for_before_a_search(library, service):
+    source = Source(service, STRANGER)
     source.tracks_by_isrc = lambda code: [source._song(OWN, OWN[2][0])] if code == ISRC else []
     look_up(library, source, "track")
-    assert stored(library, "tidal", "track") == ("21", "matched") and not source.asked
+    assert stored(library, service, "track") == ("21", "matched") and not source.asked
 
 
 @pytest.mark.parametrize("service", ["tidal", "qobuz"], indirect=False)

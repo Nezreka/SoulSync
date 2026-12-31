@@ -38,6 +38,7 @@ from flask import Blueprint, jsonify, request
 
 from core.downloads import history as _downloads_history
 from core.metadata.cache import get_metadata_cache
+from core.playlists import account_lists
 from core.playlists.itunes_link import fetch_itunes_link
 from core.profile_context import admin_only, get_current_profile_id
 from core.spotify_client import _is_globally_rate_limited as _spotify_rate_limited
@@ -1056,7 +1057,9 @@ def deezer_download_test():
         # An empty/redaction-sentinel value means "test the SAVED token" — the
         # settings field round-trips a mask for a saved-but-untouched secret, so
         # testing it must use the stored ARL, not the mask (#870).
-        arl = config_manager.resolve_secret('deezer_download.arl', data.get('arl'))
+        # login 'play': the second one, only for playing (core/player/own_services.py)
+        key = 'deezer_download.play_arl' if data.get('login') == 'play' else 'deezer_download.arl'
+        arl = config_manager.resolve_secret(key, data.get('arl'))
         if not arl:
             return jsonify({'success': False, 'error': 'No ARL token provided'})
 
@@ -1105,6 +1108,15 @@ def deezer_download_test():
     except Exception as e:
         logger.error(f"Deezer download test failed: {e}")
         return jsonify({'success': False, 'error': str(e)})
+
+
+@bp.route('/api/deezer-download/play-login', methods=['DELETE'])
+@admin_only
+def deezer_play_login_remove():
+    """Forget the second login, the one that only plays. an emptied field
+    keeps a saved token, so it takes a button of its own."""
+    config_manager.clear_secret('deezer_download.play_arl')
+    return jsonify({'success': True})
 
 
 @bp.route('/api/deezer-download/test-search', methods=['GET'])
@@ -1210,12 +1222,48 @@ def _get_tidal_download_client():
         raise RuntimeError("Tidal download client not available — ensure tidalapi is installed")
     return tidal
 
+# the second login of a service, only for playing (core/player/own_services.py).
+# tidal's stays between "here's your code" and "it was approved"
+_tidal_play: dict = {}
+
+
+def _for_playing():
+    """does this request mean the login that's only for playing"""
+    body = request.get_json(silent=True) if request.method == 'POST' else None
+    return 'play' in (request.args.get('login'), (body or {}).get('login'))
+
+
+def _qobuz_login():
+    if not _for_playing():
+        return download_orchestrator.client("qobuz")
+    from core.player.own_services import QobuzPlayClient
+    return QobuzPlayClient()
+
+
+def _tidal_login():
+    if not _for_playing():
+        return _get_tidal_download_client()
+    from core.player.own_services import TidalPlayClient
+    if 'client' not in _tidal_play:
+        _tidal_play['client'] = TidalPlayClient()
+    return _tidal_play['client']
+
+
+@bp.route('/api/tidal/download/play-login', methods=['DELETE'])
+@admin_only
+def tidal_play_login_remove():
+    """Forget the second login, the one that only plays."""
+    config_manager.set('tidal_download.play_session', {})
+    _tidal_play.clear()
+    return jsonify({'success': True})
+
+
 @bp.route('/api/tidal/download/auth/start', methods=['POST'])
 @admin_only
 def tidal_download_auth_start():
     """Start Tidal device-code OAuth flow for download client."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         result = tidal_dl.start_device_auth()
         if result:
             return jsonify({"success": True, **result})
@@ -1230,7 +1278,7 @@ def tidal_download_auth_start():
 def tidal_download_auth_check():
     """Check status of Tidal device-code OAuth flow."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         result = tidal_dl.check_device_auth()
         return jsonify(result)
     except Exception as e:
@@ -1242,7 +1290,7 @@ def tidal_download_auth_check():
 def tidal_download_auth_status():
     """Check if Tidal download client is authenticated."""
     try:
-        tidal_dl = _get_tidal_download_client()
+        tidal_dl = _tidal_login()
         authenticated = tidal_dl.is_authenticated()
         return jsonify({"authenticated": authenticated})
     except Exception as e:
@@ -1281,7 +1329,7 @@ def qobuz_auth_login():
         if not email or not password:
             return jsonify({"success": False, "error": "Email and password required"}), 400
 
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         result = qobuz.login(email, password)
 
         if result['status'] == 'success':
@@ -1305,7 +1353,7 @@ def qobuz_auth_token():
         if not token:
             return jsonify({"success": False, "error": "Auth token required"}), 400
 
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         result = qobuz.login_with_token(token)
 
         if result['status'] == 'success':
@@ -1323,7 +1371,7 @@ def qobuz_auth_token():
 def qobuz_auth_status():
     """Check if Qobuz client is authenticated."""
     try:
-        qobuz = download_orchestrator.client("qobuz")
+        qobuz = _qobuz_login()
         authenticated = qobuz.is_authenticated()
         user_info = {}
         if authenticated and qobuz.user_info:
@@ -1341,7 +1389,7 @@ def qobuz_auth_status():
 def qobuz_auth_logout():
     """Logout from Qobuz."""
     try:
-        download_orchestrator.client("qobuz").logout()
+        _qobuz_login().logout()
         _sync_qobuz_credentials_to_worker()
         return jsonify({"success": True})
     except Exception as e:
@@ -1383,93 +1431,80 @@ def get_tidal_playlists():
     _blocked = refusal_for_request("tidal", own_connected=client is not _tidal_client())
     if _blocked:
         return jsonify(_blocked), 401
-    if not client or not client.is_authenticated():
+    if not client:
         return jsonify({"error": "Tidal not authenticated."}), 401
     try:
-        # Use same method as sync.py - this already includes all track data
-        playlists = client.get_user_playlists_metadata_only()
-
-        playlist_data = []
-        for p in playlists:
-            # Get track count from metadata (set during listing) or actual tracks
-            track_count = getattr(p, 'track_count', 0) or (len(p.tracks) if hasattr(p, 'tracks') and p.tracks else 0)
-
-            playlist_dict = {
+        def _row(p):
+            tracks = getattr(p, 'tracks', None) or []
+            return {
                 "id": p.id,
                 "name": p.name,
                 "owner": getattr(p, 'owner', 'Unknown'),
-                "track_count": track_count,
+                # from the listing, or counted when it brought the songs along
+                "track_count": getattr(p, 'track_count', 0) or len(tracks),
                 "image_url": getattr(p, 'image_url', None),
                 "description": getattr(p, 'description', ''),
-                "tracks": []  # Add tracks data like sync.py
-            }
-
-            # Include full track data if available (like sync.py has)
-            if hasattr(p, 'tracks') and p.tracks:
-                playlist_dict['tracks'] = [{
+                "tracks": [{
                     'id': t.id,
                     'name': t.name,
                     'artists': t.artists or [],
                     'album': getattr(t, 'album', 'Unknown Album'),
                     'duration_ms': getattr(t, 'duration_ms', 0),
                     'track_number': getattr(t, 'track_number', 0)
-                } for t in p.tracks]
+                } for t in tracks],
+            }
 
-            playlist_data.append(playlist_dict)
-
-        # Append virtual "Favorite Tracks" playlist at the END (mirrors
-        # Spotify's "Liked Songs" treatment — count-only here, full
-        # track fetch deferred to the per-playlist detail endpoint).
-        # When the saved Tidal token doesn't have `collection.read`
-        # scope (existing tokens predate the scope expansion), the
-        # endpoint returns 401 — we still surface the entry but with
-        # a `needs_reconnect` flag + a reconnect-hint name so the user
-        # has something visible to act on instead of a silently missing
-        # row.
-        try:
+        # the virtual "Favorite Tracks" goes at the end, like spotify's "Liked
+        # Songs": only its count here, the songs when it's opened. a sign-in
+        # from before `collection.read` was asked for can't read it; the entry
+        # is shown then too and says to connect again
+        def _favorites():
             from core.tidal_client import (
                 COLLECTION_PLAYLIST_ID,
                 COLLECTION_PLAYLIST_NAME,
                 COLLECTION_PLAYLIST_DESCRIPTION,
             )
-            collection_count = client.get_collection_tracks_count()
-            needs_reconnect = client.collection_needs_reconnect()
-
+            try:
+                count = client.get_collection_tracks_count()
+                needs_reconnect = client.collection_needs_reconnect()
+            except Exception as e:
+                logger.error(f"Failed to add Tidal Favorite Tracks playlist: {e}")
+                return None
+            entry = {
+                "id": COLLECTION_PLAYLIST_ID,
+                "name": COLLECTION_PLAYLIST_NAME,
+                "owner": "You",
+                "track_count": count,
+                "image_url": None,
+                "description": COLLECTION_PLAYLIST_DESCRIPTION,
+                "tracks": [],
+            }
             if needs_reconnect:
-                playlist_data.append({
-                    "id": COLLECTION_PLAYLIST_ID,
+                return [{
+                    **entry,
                     "name": f"{COLLECTION_PLAYLIST_NAME} (reconnect Tidal to enable)",
-                    "owner": "You",
                     "track_count": 0,
-                    "image_url": None,
                     "description": "Reconnect Tidal in Settings → Connections to grant the new collection.read scope.",
                     "needs_reconnect": True,
-                    "tracks": [],
-                })
-                logger.info(
-                    "Tidal Favorite Tracks: token missing `collection.read` scope — surfacing reconnect hint."
-                )
-            elif collection_count > 0:
-                playlist_data.append({
-                    "id": COLLECTION_PLAYLIST_ID,
-                    "name": COLLECTION_PLAYLIST_NAME,
-                    "owner": "You",
-                    "track_count": collection_count,
-                    "image_url": None,
-                    "description": COLLECTION_PLAYLIST_DESCRIPTION,
-                    "tracks": [],
-                })
-                logger.info(
-                    f"Added virtual '{COLLECTION_PLAYLIST_NAME}' playlist with {collection_count} tracks (count only)"
-                )
-        except Exception as collection_error:
-            logger.error(f"Failed to add Tidal Favorite Tracks playlist: {collection_error}")
-            # Don't fail the entire request if Favorite Tracks fails
+                }]
+            return [entry] if count > 0 else []
 
-        logger.info(f"Loaded {len(playlist_data)} Tidal playlists with track data")
-        return jsonify(playlist_data)
+        rows, stale = account_lists.fetch_or_last(
+            _kept_lists_db(), "tidal", client.account_mark(),
+            client.get_user_playlists_metadata_only, _row, _favorites)
+        logger.info(f"Loaded {len(rows)} Tidal playlists")
+        return jsonify(account_lists.body(rows, stale))
+    except account_lists.ListUnavailable as e:
+        answer, code = account_lists.refused(e)
+        return jsonify(answer), code
     except Exception as e:
         return jsonify({"error": str(e)}), 500
+
+
+def _kept_lists_db():
+    from database.music_database import get_database
+    return get_database()
+
 
 # a big tidal playlist takes minutes to page through (1s between pages). the
 # sync page's background crawl, the modal opening it and start identifying
@@ -2499,7 +2534,15 @@ def get_deezer_arl_playlists():
         if not deezer_dl or not deezer_dl.is_authenticated():
             return jsonify({'error': 'Deezer ARL not authenticated. Configure your ARL token in Settings > Downloads.'}), 401
 
-        playlists = deezer_dl.get_user_playlists()
+        rows, stale = account_lists.fetch_or_last(
+            _kept_lists_db(), "deezer", deezer_dl.account_mark(), deezer_dl.get_user_playlists,
+            lambda p: {
+                'id': p['id'],
+                'name': p['name'],
+                'owner': p.get('owner', ''),
+                'track_count': p.get('track_count', 0),
+                'image_url': p.get('image_url', ''),
+            })
 
         # Real sync status, same file every other source reads. This was a
         # hardcoded 'Never Synced' literal — the field was added "to match
@@ -2521,22 +2564,17 @@ def get_deezer_arl_playlists():
         # Deezer card actually renders — deezerArlStatusClass only distinguishes
         # 'Synced' from never, with no 'Needs Sync' arm.
         sync_statuses = _load_sync_status_file()
-        playlist_data = []
-        for p in playlists:
+        for p in rows:
             status_info = (sync_statuses.get(f"deezer_arl_{p['id']}")
                            or sync_statuses.get(f"deezer_{p['id']}")
                            or {})
-            playlist_data.append({
-                'id': p['id'],
-                'name': p['name'],
-                'owner': p.get('owner', ''),
-                'track_count': p.get('track_count', 0),
-                'image_url': p.get('image_url', ''),
-                'sync_status': _format_playlist_sync_status(status_info, None),
-            })
+            p['sync_status'] = _format_playlist_sync_status(status_info, None)
 
-        logger.info(f"Loaded {len(playlist_data)} Deezer user playlists via ARL")
-        return jsonify(playlist_data)
+        logger.info(f"Loaded {len(rows)} Deezer user playlists via ARL")
+        return jsonify(account_lists.body(rows, stale))
+    except account_lists.ListUnavailable as e:
+        answer, code = account_lists.refused(e)
+        return jsonify(answer), code
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
@@ -3175,11 +3213,26 @@ def get_qobuz_playlists():
         return jsonify({"error": "Qobuz not authenticated."}), 401
 
     try:
-        playlists = qobuz.get_user_playlists()
+        def _favorites():
+            # count only here, like tidal's. the songs come when it's opened
+            try:
+                count = qobuz.get_user_favorite_tracks_count()
+            except Exception as e:
+                logger.error(f"Failed to add Qobuz Favorite Tracks playlist: {e}")
+                return None
+            return [{
+                "id": qobuz.QOBUZ_FAVORITES_ID,
+                "name": qobuz.QOBUZ_FAVORITES_NAME,
+                "owner": "You",
+                "track_count": count,
+                "image_url": None,
+                "description": qobuz.QOBUZ_FAVORITES_DESCRIPTION,
+                "tracks": [],
+            }] if count > 0 else []
 
-        playlist_data = []
-        for p in playlists:
-            playlist_data.append({
+        rows, stale = account_lists.fetch_or_last(
+            _kept_lists_db(), "qobuz", qobuz.account_mark(), qobuz.get_user_playlists,
+            lambda p: {
                 "id": p['id'],
                 "name": p['name'],
                 "owner": "You",
@@ -3187,32 +3240,12 @@ def get_qobuz_playlists():
                 "image_url": p.get('image_url') or None,
                 "description": p.get('description', ''),
                 "tracks": []
-            })
-
-        # Append virtual "Favorite Tracks" entry at the END (mirrors
-        # Tidal's COLLECTION_PLAYLIST_ID pattern — count only here, full
-        # fetch deferred to the per-playlist detail endpoint).
-        try:
-            from core.qobuz_client import QobuzClient as _QobuzClientTypeRef
-            favorites_count = qobuz.get_user_favorite_tracks_count()
-            if favorites_count > 0:
-                playlist_data.append({
-                    "id": qobuz.QOBUZ_FAVORITES_ID,
-                    "name": qobuz.QOBUZ_FAVORITES_NAME,
-                    "owner": "You",
-                    "track_count": favorites_count,
-                    "image_url": None,
-                    "description": qobuz.QOBUZ_FAVORITES_DESCRIPTION,
-                    "tracks": [],
-                })
-                logger.info(
-                    f"Added virtual '{qobuz.QOBUZ_FAVORITES_NAME}' playlist with {favorites_count} tracks (count only)"
-                )
-        except Exception as favorites_error:
-            logger.error(f"Failed to add Qobuz Favorite Tracks playlist: {favorites_error}")
-
-        logger.info(f"Loaded {len(playlist_data)} Qobuz playlists")
-        return jsonify(playlist_data)
+            }, _favorites)
+        logger.info(f"Loaded {len(rows)} Qobuz playlists")
+        return jsonify(account_lists.body(rows, stale))
+    except account_lists.ListUnavailable as e:
+        answer, code = account_lists.refused(e)
+        return jsonify(answer), code
     except Exception as e:
         logger.error(f"Error loading Qobuz playlists: {e}")
         return jsonify({"error": str(e)}), 500

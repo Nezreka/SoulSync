@@ -1,4 +1,8 @@
+import type { TFunction } from 'i18next';
+
 import { useState } from 'react';
+
+import { useTranslation } from '@/i18n';
 
 import type { RateSample } from '../-adl.helpers';
 import type { AdlBatch, AdlBatchHistoryEntry, AdlDownload } from '../-adl.types';
@@ -89,6 +93,7 @@ function BucketFold({
   open: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
@@ -100,7 +105,12 @@ function BucketFold({
         {DlIcon.fold}
       </span>
       {count} {noun}
-      {!open && preview ? <span className="dlc-fold-preview"> · next: {preview}</span> : null}
+      {!open && preview ? (
+        <span className="dlc-fold-preview">
+          {' · '}
+          {t('downloads.groups.nextPreview', { defaultValue: 'next: {{title}}', title: preview })}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -133,6 +143,7 @@ function BucketedRows({
   openBuckets: ReadonlySet<string>;
   onToggleBucket: (key: string) => void;
 }) {
+  const { t } = useTranslation();
   const inFlight = rows.filter((dl) => statusClass(dl.status) === 'active');
   const broken = rows.filter((dl) => ['failed', 'cancelled'].includes(statusClass(dl.status)));
   const queued = sortByBatchPosition(rows.filter((dl) => statusClass(dl.status) === 'queued'));
@@ -158,7 +169,11 @@ function BucketedRows({
         <>
           <BucketFold
             count={queued.length}
-            noun="queued"
+            noun={t('downloads.groups.queuedNoun', {
+              count: queued.length,
+              defaultValue_one: 'queued',
+              defaultValue_other: 'queued',
+            })}
             preview={queued[0]?.title}
             open={openBuckets.has('queued')}
             onToggle={() => onToggleBucket('queued')}
@@ -170,7 +185,11 @@ function BucketedRows({
         <>
           <BucketFold
             count={done.length}
-            noun="done"
+            noun={t('downloads.groups.doneNoun', {
+              count: done.length,
+              defaultValue_one: 'done',
+              defaultValue_other: 'done',
+            })}
             open={openBuckets.has('done')}
             onToggle={() => onToggleBucket('done')}
           />
@@ -182,18 +201,23 @@ function BucketedRows({
 }
 
 /** "Audiobook" / "From wishlist" / "Album · from Discover". */
-function groupEyebrow(batch: AdlBatch, isAlbum: boolean): string {
+function groupEyebrow(batch: AdlBatch, isAlbum: boolean, t: TFunction): string {
   const kind =
     batch.batch_type === 'audiobook' || batch.playlist_id === 'audiobooks'
-      ? 'Audiobook'
+      ? t('downloads.groups.kindAudiobook', { defaultValue: 'Audiobook' })
       : batch.batch_type === 'music_video'
-        ? 'Music videos'
+        ? t('downloads.groups.kindMusicVideos', { defaultValue: 'Music videos' })
         : batch.batch_type === 'client_match'
-          ? 'Client import'
+          ? t('downloads.groups.kindClientImport', { defaultValue: 'Client import' })
           : batch.album_bundle || isAlbum
-            ? 'Album'
-            : 'Tracks';
-  const from = batch.source_page ? `from ${batch.source_page.replace(/_/g, ' ')}` : '';
+            ? t('downloads.groups.kindAlbum', { defaultValue: 'Album' })
+            : t('downloads.groups.kindTracks', { defaultValue: 'Tracks' });
+  const from = batch.source_page
+    ? t('downloads.groups.fromSource', {
+        defaultValue: 'from {{source}}',
+        source: batch.source_page.replace(/_/g, ' '),
+      })
+    : '';
   return [kind, from].filter(Boolean).join(' · ');
 }
 
@@ -252,6 +276,7 @@ export function AdlGroup({
   onDownloadNext,
   onDownloadBatchNext,
 }: AdlGroupProps) {
+  const { t } = useTranslation();
   const terminal = isTerminalPhase(batch.phase);
   const [openOverride, setOpenOverride] = useState<boolean | null>(null);
   const open = openOverride ?? !terminal;
@@ -297,19 +322,30 @@ export function AdlGroup({
       ? [
           {
             key: 'next',
-            label: 'Download this batch next',
+            label: t('downloads.groups.menuDownloadNext', {
+              defaultValue: 'Download this batch next',
+            }),
             onSelect: () => void onDownloadBatchNext(batch),
           },
         ]
       : []),
     {
       key: 'filter',
-      label: filtered ? 'Show all downloads' : 'Show only this batch',
+      label: filtered
+        ? t('downloads.groups.menuShowAll', { defaultValue: 'Show all downloads' })
+        : t('downloads.groups.menuShowOnly', { defaultValue: 'Show only this batch' }),
       onSelect: onFilter,
     },
     // a finished batch has nothing left to cancel
     ...(!terminal
-      ? [{ key: 'cancel', label: 'Cancel batch', danger: true, onSelect: onCancel }]
+      ? [
+          {
+            key: 'cancel',
+            label: t('downloads.groups.menuCancelBatch', { defaultValue: 'Cancel batch' }),
+            danger: true,
+            onSelect: onCancel,
+          },
+        ]
       : []),
   ];
 
@@ -350,8 +386,11 @@ export function AdlGroup({
           ) : null}
         </div>
         <div className="dlc-main">
-          <div className="dlc-eyebrow">{groupEyebrow(batch, Boolean(album))}</div>
-          <div className="dlc-gtitle">{batch.batch_name || 'Download'}</div>
+          <div className="dlc-eyebrow">{groupEyebrow(batch, Boolean(album), t)}</div>
+          <div className="dlc-gtitle">
+            {batch.batch_name ||
+              t('downloads.groups.downloadFallback', { defaultValue: 'Download' })}
+          </div>
           <div className="dlc-gsub">
             {artist && artist !== batch.batch_name ? (
               // the photo already sits on the cover's corner, so just the name here
@@ -363,15 +402,31 @@ export function AdlGroup({
               ) : null}
               {phase.text}
             </span>
-            {batch.failed ? <span className="dlc-gbad">{batch.failed} failed</span> : null}
+            {batch.failed ? (
+              <span className="dlc-gbad">
+                {t('downloads.groups.failedCount', {
+                  count: batch.failed,
+                  defaultValue_one: '{{count}} failed',
+                  defaultValue_other: '{{count}} failed',
+                })}
+              </span>
+            ) : null}
             {eta ? <span>{eta}</span> : null}
           </div>
         </div>
         <div className="dlc-gside">
-          <DlButton title="Open the download window for this batch" onClick={onOpenModal}>
-            Open
+          <DlButton
+            title={t('downloads.groups.openTitle', {
+              defaultValue: 'Open the download window for this batch',
+            })}
+            onClick={onOpenModal}
+          >
+            {t('downloads.groups.openButton', { defaultValue: 'Open' })}
           </DlButton>
-          <DlMore items={menu} label="Batch actions" />
+          <DlMore
+            items={menu}
+            label={t('downloads.groups.batchActions', { defaultValue: 'Batch actions' })}
+          />
           <span
             className={`dlc-icon-btn dlc-chev${open ? ' dlc-chev-open' : ''}`}
             aria-hidden="true"
@@ -421,16 +476,28 @@ export function AdlGroup({
           )}
           {rows.length === 0 && batch.phase === 'album_downloading' ? (
             <div className="dlc-note">
-              Downloading one release first. Track matching starts after staging.
+              {t('downloads.groups.noteStaging', {
+                defaultValue: 'Downloading one release first. Track matching starts after staging.',
+              })}
             </div>
           ) : null}
           {rows.length === 0 && batch.phase !== 'album_downloading' ? (
             <div className="dlc-note">
-              {trimmed > 0 ? 'No tracks match the current filter.' : 'No tracks loaded.'}
+              {trimmed > 0
+                ? t('downloads.groups.noteNoMatch', {
+                    defaultValue: 'No tracks match the current filter.',
+                  })
+                : t('downloads.groups.noteNoTracks', { defaultValue: 'No tracks loaded.' })}
             </div>
           ) : null}
           {rows.length > 0 && trimmed > 0 ? (
-            <div className="dlc-note">{trimmed} more hidden by the current filter.</div>
+            <div className="dlc-note">
+              {t('downloads.groups.noteHiddenByFilter', {
+                count: trimmed,
+                defaultValue_one: '{{count}} more hidden by the current filter.',
+                defaultValue_other: '{{count}} more hidden by the current filter.',
+              })}
+            </div>
           ) : null}
         </div>
       ) : null}
@@ -445,12 +512,26 @@ export const EARLIER_FOLD = 12;
 const EARLIER_OPEN_MAX = 3;
 
 /** "12 done" / "10 done · 2 failed" for one folded album line. */
-function earlierAlbumSummary(rows: AdlDownload[]): string {
+function earlierAlbumSummary(rows: AdlDownload[], t: TFunction): string {
   const done = rows.filter((dl) => statusClass(dl.status) === 'completed').length;
   const failed = rows.length - done;
   const parts: string[] = [];
-  if (done) parts.push(`${done} done`);
-  if (failed) parts.push(`${failed} failed`);
+  if (done)
+    parts.push(
+      t('downloads.groups.doneCount', {
+        count: done,
+        defaultValue_one: '{{count}} done',
+        defaultValue_other: '{{count}} done',
+      }),
+    );
+  if (failed)
+    parts.push(
+      t('downloads.groups.failedCount', {
+        count: failed,
+        defaultValue_one: '{{count}} failed',
+        defaultValue_other: '{{count}} failed',
+      }),
+    );
   return parts.join(' · ');
 }
 
@@ -480,6 +561,7 @@ function EarlierAlbum({
   onCancelRow: (dl: AdlDownload) => void | Promise<void>;
   onRemoveRow?: (dl: AdlDownload) => void | Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(item.rows.length <= EARLIER_OPEN_MAX);
   const podcast = item.rows.every((dl) => dl.event_type === 'podcast');
   const art = item.rows.find((dl) => dl.artwork)?.artwork;
@@ -496,7 +578,11 @@ function EarlierAlbum({
         </span>
         {art ? <img className="dlc-sub-art" src={art} alt="" /> : null}
         <span className="dlc-sub-text">
-          {podcast ? <span className="dlc-eyebrow">Podcast</span> : null}
+          {podcast ? (
+            <span className="dlc-eyebrow">
+              {t('downloads.groups.podcastEyebrow', { defaultValue: 'Podcast' })}
+            </span>
+          ) : null}
           <span className="dlc-sub-name">{item.name}</span>
           {item.artist ? (
             <span className="dlc-sub-artist">
@@ -505,7 +591,7 @@ function EarlierAlbum({
             </span>
           ) : null}
         </span>
-        <span className="dlc-sub-summary">{earlierAlbumSummary(item.rows)}</span>
+        <span className="dlc-sub-summary">{earlierAlbumSummary(item.rows, t)}</span>
       </button>
       {open
         ? item.rows.map((dl) => (
@@ -539,6 +625,7 @@ export function AdlEarlierGroup({
   onCancelRow: (dl: AdlDownload) => void | Promise<void>;
   onRemoveRow?: (dl: AdlDownload) => void | Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [showAll, setShowAll] = useState(false);
   if (rows.length === 0) return null;
 
@@ -624,7 +711,12 @@ export function AdlEarlierGroup({
       ))}
       {hidden > 0 || showAll ? (
         <button type="button" className="dlc-more-link" onClick={() => setShowAll((v) => !v)}>
-          {showAll ? 'Show fewer' : `Show ${hidden} more`}
+          {showAll
+            ? t('downloads.groups.showFewer', { defaultValue: 'Show fewer' })
+            : t('downloads.groups.showMore', {
+                defaultValue: 'Show {{number}} more',
+                number: hidden,
+              })}
         </button>
       ) : null}
     </div>
@@ -641,6 +733,7 @@ export function AdlRecentHistory({
   history: AdlBatchHistoryEntry[];
   onOpenFullHistory: () => void;
 }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   // The whole section is hidden until there is something to show.
   if (history.length === 0) return null;
@@ -652,18 +745,20 @@ export function AdlRecentHistory({
       id="adl-batch-history-section"
     >
       <div className="adl-batch-history-header" onClick={() => setExpanded((open) => !open)}>
-        <span>Recent History</span>
+        <span>{t('downloads.groups.recentHistory', { defaultValue: 'Recent History' })}</span>
         <div className="adl-batch-history-header-actions">
           <button
             type="button"
             className="library-history-btn"
-            title="View full download + import history"
+            title={t('downloads.groups.fullHistoryTitle', {
+              defaultValue: 'View full download + import history',
+            })}
             onClick={(event) => {
               event.stopPropagation();
               onOpenFullHistory();
             }}
           >
-            Download History
+            {t('downloads.groups.downloadHistory', { defaultValue: 'Download History' })}
           </button>
           <svg
             className="adl-batch-history-chevron"
@@ -690,7 +785,8 @@ export function AdlRecentHistory({
                 style={{ background: `rgba(${historyDotColor(entry.source_page)}, 0.6)` }}
               />
               <div className="adl-batch-history-name">
-                {entry.playlist_name || 'Unknown'}{' '}
+                {entry.playlist_name ||
+                  t('downloads.groups.unknownName', { defaultValue: 'Unknown' })}{' '}
                 {entry.source_page ? (
                   <span className="adl-group-source">{entry.source_page}</span>
                 ) : null}
@@ -698,7 +794,14 @@ export function AdlRecentHistory({
               <div className="adl-batch-history-stats">
                 {downloaded}/{total}
                 {failed > 0 ? (
-                  <span style={{ color: 'var(--danger)' }}> {failed} failed</span>
+                  <span style={{ color: 'var(--danger)' }}>
+                    {' '}
+                    {t('downloads.groups.failedCount', {
+                      count: failed,
+                      defaultValue_one: '{{count}} failed',
+                      defaultValue_other: '{{count}} failed',
+                    })}
+                  </span>
                 ) : null}
               </div>
               <div className="adl-batch-history-date">{historyAgo(entry.completed_at, now)}</div>
@@ -712,6 +815,7 @@ export function AdlRecentHistory({
 
 /** The nothing-at-all empty state, with somewhere to go. */
 export function AdlDownloadsEmpty({ onNavigate }: { onNavigate: (page: string) => void }) {
+  const { t } = useTranslation();
   return (
     <div className="adl-empty adl-empty-hero" id="adl-empty">
       <div className="adl-empty-icon">
@@ -728,13 +832,19 @@ export function AdlDownloadsEmpty({ onNavigate }: { onNavigate: (page: string) =
           <line x1="12" y1="15" x2="12" y2="3" />
         </svg>
       </div>
-      <div className="adl-empty-title">Nothing downloading</div>
-      <div className="adl-empty-sub">Start something from one of these and it lands here.</div>
+      <div className="adl-empty-title">
+        {t('downloads.groups.emptyTitle', { defaultValue: 'Nothing downloading' })}
+      </div>
+      <div className="adl-empty-sub">
+        {t('downloads.groups.emptySub', {
+          defaultValue: 'Start something from one of these and it lands here.',
+        })}
+      </div>
       <div className="adl-empty-links">
         {[
-          ['search', 'Search'],
-          ['sync', 'Playlists'],
-          ['wishlist', 'Wishlist'],
+          ['search', t('common.action.search', { defaultValue: 'Search' })],
+          ['sync', t('downloads.groups.emptyPlaylists', { defaultValue: 'Playlists' })],
+          ['wishlist', t('downloads.groups.emptyWishlist', { defaultValue: 'Wishlist' })],
         ].map(([page, name]) => (
           <a
             key={page}

@@ -6,8 +6,12 @@ the files, its artists beside its own. ``hand_back_album`` takes off what is
 the stranger's, lets the next best source fill the gaps and puts the album back
 into the queue, so the right release gets looked for. ``hand_back_song`` does
 it for a song: an isrc and a copyright come with a match too.
+``hand_back_artist`` does it for the page of a namesake (``whose_artist``),
+which brought a picture, genres and a discography.
 
 Neither commits. What somebody chose by hand stays: ask ``chosen_by_hand``.
+
+The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
 
 from __future__ import annotations
@@ -75,11 +79,32 @@ def whose_list(conn: Any, album_id: Any, service: str, tracks: Iterable[Mapping[
     return whose_album(held, service, (), tracks, conn)
 
 
+#: (database, kind, row, service) -> the ids taken off it since the start
+_refused: Dict[Tuple[str, str, str, str], Set[str]] = {}
+
+
+def _refused_key(db: Any, entity_type: str, entity_id: Any, service: str) -> Tuple[str, str, str, str]:
+    return str(getattr(db, "database_path", "") or id(db)), entity_type, str(entity_id), service
+
+
+def refused_ids(db: Any, entity_type: str, entity_id: Any, service: str) -> Set[str]:
+    """what was handed back already. a worker that picks by the title alone
+    takes the same stranger again, its songs say no again, and it goes round
+    every few seconds"""
+    return _refused.get(_refused_key(db, entity_type, entity_id, service), set())
+
+
 def hand_back(db: Any, entity_type: str, entity_id: Any, service: str, record: Any = None) -> None:
     """a stored match turned out to be a stranger's ``record``. commits"""
+    from core.library2.worker_support import stored_provider_id
     with closing(db._get_connection()) as conn:
+        its = stored_provider_id(conn, entity_type, entity_id, service)
+        if its:
+            _refused.setdefault(_refused_key(db, entity_type, entity_id, service), set()).add(str(its))
         if entity_type == "album":
             hand_back_album(conn, int(entity_id), [service])
+        elif entity_type == "artist":
+            hand_back_artist(conn, int(entity_id), service)
         else:
             hand_back_song(conn, int(entity_id), service, record)
         conn.commit()
@@ -115,6 +140,24 @@ def another_songs_isrc(conn: Any, track_id: int) -> int:
     return len(matched)
 
 
+#: columns nobody else fills
+_ITS_OWN = {"audiodb": ("style", "mood"), "genius": ("genius_lyrics",)}
+
+
+def _forget_said(conn: Any, track_id: int, service: str) -> None:
+    """what the source said about the song: its text, style and lyrics. only
+    what it said the song IS stays. that tells a title or a length it left
+    behind (``integrity.look_at_song``)"""
+    for column in _ITS_OWN.get(service, ()):
+        _empty(conn, track_id, column)
+    said = _json(conn.execute("SELECT enrichment FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()[0])
+    if isinstance(said.get(service), dict):
+        said[service] = {key: value for key, value in said[service].items()
+                         if key in ("provider_entity_id", "title", "duration_ms", "isrc", "artists")}
+        conn.execute("UPDATE lib2_tracks SET enrichment=? WHERE id=?",
+                     (json.dumps(said, ensure_ascii=False, sort_keys=True, separators=(",", ":")), track_id))
+
+
 def hand_back_song(conn: Any, track_id: int, service: str, record: Any = None) -> None:
     """``record``: what the source says about the song that isn't it. its isrc
     and copyright go too. without one they do when the source went by title"""
@@ -124,6 +167,7 @@ def hand_back_song(conn: Any, track_id: int, service: str, record: Any = None) -
     own = file_isrc(conn, track_id)
     adopt_track_isrc(conn, track_id, own)
     _clear_id(conn, "track", track_id, service)
+    _forget_said(conn, track_id, service)
     code, copyright_ = tuple(conn.execute(
         "SELECT isrc, copyright FROM lib2_tracks WHERE id=?", (track_id,)).fetchone())
     said = field(record, "copyright") if record is not None else None
@@ -238,6 +282,61 @@ def _drop_artist(conn: Any, artist_id: int) -> bool:
         (artist_id,)).fetchone() is None and _drop_if_empty(conn, artist_id)
 
 
+def hand_back_artist(conn: Any, artist_id: int, service: str) -> None:
+    """the page of this source is a namesake's. its picture, genres and words
+    go, and so do the releases only it lists and nobody has. what the source
+    didn't find of the artist on that page is asked for again"""
+    from core.library2.album_facts import cover_source
+    from core.library2.artist_pictures import SOURCES, picture_order
+    artist = conn.execute("SELECT * FROM lib2_artists WHERE id=?", (artist_id,)).fetchone()
+    if artist is None:
+        return
+    everyone = _json(artist["enrichment"])
+    its = everyone.pop(service, None)
+    its = its if isinstance(its, dict) else {}
+
+    def next_best(key: str, names: Iterable[str]) -> tuple:
+        return next(((name, said[key]) for name in names if isinstance(said := everyone.get(name), dict)
+                     and said.get(key)), (None, None))
+
+    changes: Dict[str, Any] = {"enrichment": json.dumps(
+        everyone, ensure_ascii=False, sort_keys=True, separators=(",", ":"))}
+    if artist["image_url"] and not artist["art_locked"] and (
+            cover_source(artist["image_url"]) == service or artist["image_url"] == its.get("image_url")):
+        changes["image_url"] = next_best("image_url", dict.fromkeys((*picture_order(), *SOURCES)))[1]
+    if artist["genres_source"] == service and not artist["genres_locked"]:
+        source, genres = next_best("genres", sorted(everyone))
+        changes["genres"] = json.dumps(genres if isinstance(genres, list) else [], ensure_ascii=False)
+        changes["genres_source"] = source
+    changes.update({column: None for column, key in (("banner_url", "banner_url"), ("style", "style"), ("mood", "mood"),
+                                                     ("label", "label"), ("summary", "summary"), ("summary", "bio"))
+                    if artist[column] and str(artist[column]).strip() == str(its.get(key) or "").strip()})
+    if service == "musicbrainz":
+        changes["aliases"] = "[]"
+    snapshots = conn.execute("DELETE FROM library_provider_snapshots WHERE provider=? AND entity_type='artist'"
+                             " AND entity_id=?", (service, artist_id)).rowcount
+    only_its = [int(row["id"]) for row in conn.execute(
+        "SELECT id, spotify_id, musicbrainz_id, external_ids FROM lib2_albums WHERE primary_artist_id=?"
+        " AND origin='discography' AND COALESCE(monitored,0)=0"
+        " AND NOT EXISTS(SELECT 1 FROM lib2_monitor_rules r WHERE r.entity_type='album'"
+        "      AND r.entity_id=lib2_albums.id AND r.monitored=1)"
+        " AND NOT EXISTS(SELECT 1 FROM lib2_tracks t WHERE t.album_id=lib2_albums.id)", (artist_id,))
+        if {name for name, value in {**_json(row["external_ids"]), "spotify": row["spotify_id"],
+                                     "musicbrainz": row["musicbrainz_id"]}.items() if value} == {service}]
+    conn.executemany("DELETE FROM lib2_album_artists WHERE album_id=?", [(album_id,) for album_id in only_its])
+    conn.executemany("DELETE FROM lib2_albums WHERE id=?", [(album_id,) for album_id in only_its])
+    if snapshots or only_its:
+        changes["discography_synced_at"] = None
+    conn.execute(f"UPDATE lib2_artists SET {', '.join(f'{column}=?' for column in changes)},"
+                 " updated_at=CURRENT_TIMESTAMP WHERE id=?", (*changes.values(), artist_id))
+    _clear_id(conn, "artist", artist_id, service)
+    conn.execute(
+        "DELETE FROM lib2_provider_attempts WHERE service=? AND status IN ('not_found','error') AND ("
+        " entity_type='album' AND entity_id IN (SELECT id FROM lib2_albums WHERE primary_artist_id=?)"
+        " OR entity_type='track' AND entity_id IN (SELECT t.id FROM lib2_tracks t JOIN lib2_albums al"
+        "    ON al.id=t.album_id WHERE al.primary_artist_id=?))", (service, artist_id, artist_id))
+
+
 def _facts(conn: Any, album: Any, services: List[str]) -> None:
     """the album's date, upc, cover ... where they are the stranger's: from
     the next best source now, or empty when no other knows"""
@@ -302,6 +401,7 @@ def _facts(conn: Any, album: Any, services: List[str]) -> None:
         changes.update(dict.fromkeys((
             "canonical_source", "canonical_album_id", "canonical_score", "canonical_resolved_at",
             "canonical_track_count")))
+    changes.update({column: None for service in services for column in _ITS_OWN.get(service, ())})
     changes = {column: value for column, value in changes.items() if column in columns}
     conn.execute(f"UPDATE lib2_albums SET {', '.join(f'{column}=?' for column in changes)},"
                  " updated_at=CURRENT_TIMESTAMP WHERE id=?", (*changes.values(), int(album["id"])))
@@ -322,5 +422,5 @@ def _forget_list(conn: Any, album_id: int, services: List[str]) -> None:
                      " AND entity_id=? AND scope='tracklist'", [(service, album_id) for service in services])
 
 
-__all__ = ["OTHER", "another_songs_isrc", "chosen_by_hand", "hand_back", "hand_back_album", "hand_back_song",
-           "whose_list"]
+__all__ = ["OTHER", "another_songs_isrc", "chosen_by_hand", "hand_back", "hand_back_album", "hand_back_artist", "hand_back_song",
+           "refused_ids", "whose_list"]

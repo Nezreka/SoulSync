@@ -124,6 +124,8 @@ Further down, a **spotlight** puts one new release from the artist you've played
 
 **Top in <your country>** on Discover shows the top ten of the country's most played songs today, and **Full chart** opens all 100 (or \`/charts\`). Songs come from Deezer's own chart for the country (Apple Music's when Deezer has none), albums from Apple Music's most played.
 
+Beside the country (pick **Worldwide** at the top of the list for the whole world, from Deezer) there's a **style**: rap, rock, electronic, jazz and more, for songs and albums. A style worldwide is Deezer's chart of it. For one country nobody lists plays per style, so there it's what sells most on iTunes, and a small country's list can be short. **Add as playlist** is there for the charts Deezer keeps a list of: a country's or the world's, all styles.
+
 The chart page shows the #1 large, 2 to 10 as cards, then the rest as a numbered list (20 at first, **Show all 100** for the rest). Every entry says how it moved since the day before (up, down, **New**, or **Back** for a song returning), its peak, how many of the last 14 days it spent at #1, and a check when it's in your library. The play button on a song starts the chart from there: songs you have play from your library, missing ones only join when the queue's auto-download is on. With it off, play on a missing song plays just that song from **Settings > Downloads > Stream and preview source** (the Deezer 30s clip, YouTube or your download source). Each song (the #1, the cards and every row) also has **add to playlist**, and for a song you don't have **add to wishlist** and **download** (the same download window search uses). Both file it under its real album; a song the chart names no album for (the Apple feed) skips the wishlist and goes through the download window, which matches it first. The star turns to **In wishlist** once it's added. A profile that asks first gets one **Request** instead, and one that can't get music sees neither. A clean (kids) profile plays only songs in your library, and explicit songs drop off the chart for it. The chart is fetched again every 5 hours and kept for 30 days, which is where the movement comes from.
 
 A country nobody has opened yet is fetched the moment you pick it, ahead of any background Deezer work, so it shows in a second or two (when Deezer is too busy, Apple Music's list stands in and Deezer's replaces it a few minutes later). If a chart can't be fetched, the page says so with **Try again**.
@@ -170,7 +172,7 @@ The Blocked Artists window (the Blocked artists button at the top of Discover) a
 
 Each release says where it stands: **Owned**, **Wanted** (it's monitored, so the wishlist gets it, on release day for one that isn't out yet), **Upcoming** or **Missing** (out, and you don't have it). Open one for its cover, date and artist; **Get it when it's out** (or **Want it** for one already out) wants it from there, and **Don't want it** takes that back.
 
-The releases come from your library's catalogue (every library artist's discography) and from MusicBrainz, which is asked once a day about your artists for anything announced or just out, 90 days either way. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. Only your artists' MusicBrainz ids are sent. A release only MusicBrainz knows so far links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
+The releases come from your library's catalogue (every library artist's discography) and from ListenBrainz's list of everything announced or just out, 90 days either way. That list is read once a day in one go, so nothing about your artists is sent for it. Once a week MusicBrainz is asked about your artists too, for the few the list leaves out; only their MusicBrainz ids are sent. Opening the calendar starts that day's check when the last one is a day old, and **Check now** asks straight away. A release your library doesn't list yet links to MusicBrainz; your library adds it when the artist's discography refreshes, and it can be wanted from there.
 
 ## Genre Explorer
 
@@ -206,6 +208,8 @@ SoulSync makes one Ticketmaster search for the whole area (a point and a radius)
 ## ListenBrainz Playlists
 
 If ListenBrainz is configured, the Discover page also shows personalized playlists generated from your listening history: Created For You, Your Playlists, and Collaborative playlists.
+
+**From listeners like you** is among them. ListenBrainz knows which of its listeners share your taste. This playlist holds what those people played most last month, without the songs you've heard already, and says who they are. A song two of them play comes first, and no artist gets more than two places. It's made new with the other ListenBrainz playlists, is in the player's Discover too, and can be synced like any playlist. Only their public pages are read, and they aren't told.
 `
         },
         {
@@ -242,9 +246,10 @@ A recipe built from recent listening or the charts alone needs no seeds.
 
 Every renewal is a new mix. Songs from the last four rest, and the artists of the last one wait until the others have had a turn. An artist you haven't played comes in with one of their best known songs, and a live take or a remix only when there's nothing else.
 
-On a mix card: **New tracks** builds it again now, **Edit mix** reopens the recipe, and there are two ways to keep it:
+On a mix card: **New tracks** builds it again now, **Edit mix** reopens the recipe, and there are three ways to keep it:
 
 - **Keep as a playlist**: one playlist that always has the mix's current songs, so it syncs to your server, downloads what's missing and plays in every app. **Stop renewing the playlist** leaves it with the songs it has.
+- **Playlist outside the library**: the same, but what it downloads stays out of your library until you like a song or press **Add to library** on it. A song the mix dropped is deleted a day later.
 - **Save just these songs**: a copy of today's songs that never changes.
 
 > [!TIP]
@@ -272,7 +277,7 @@ Both can be synced to your media server with live progress tracking.
 Christmas songs usually carry everyday genres (pop, soul, jazz), so they used to turn up in genre mixes and daily mixes all year. SoulSync now knows which songs are holiday music and keeps them to their season.
 
 **What counts as holiday music**
-- a holiday genre or mood from your metadata sources: Christmas, Holiday, Xmas, Navidad, Hanukkah. A genre that only names someone (Billie Holiday) or is the song's own title doesn't count, and an artist's genres only count when holiday music is their main genre
+- a holiday genre or mood on the song or its album: Christmas, Holiday, Xmas, Navidad, Hanukkah. A genre that only names someone (Billie Holiday) or is the song's own title doesn't count. The artist's genres never count: many services tag Mariah Carey or Weezer as Holiday for one Christmas record. For an artist who only makes holiday music, set the artist to On
 - a holiday phrase in the track or album title: Jingle Bells, Silent Night, Feliz Navidad, Noël, Hanukkah, "A Charlie Brown Christmas" and so on. The bare word Holiday never counts (Madonna's and Green Day's Holiday stay everyday songs), and neither does an artist's name: Billie Holiday, Noel Gallagher or someone called Christmas
 - what you set yourself: an artist, album or track has a **Holiday music** picker (Automatic, On, Off) in its settings or edit form. Your choice wins, a track over its album over its artist, and a rescan or a retag never undoes it
 
@@ -295,7 +300,7 @@ It covers daily mixes, genre and decade mixes, discovery playlists, recipe mixes
             title: 'Time Machine',
             lede: 'Browse your discovery pool by decade, from the 1950s to today.',
             body: `
-Browse discovery pool content by **decade** — a **Decades** shelf of mix cards from the 1950s through the 2020s. Each decade pulls top tracks from pool artists active in that era.
+Browse discovery pool content by **decade** — a **Decades** shelf of mix cards from the 1950s through the 2020s. Each decade is up to 50 songs from your discovery pool that you **don't have yet**, so it says nothing about how many you own from those years. The number on a card is how many songs its mix opens with.
 
 > [!TIP]
 > Time Machine is perfect for themed listening — throw on the 70s mix for a dinner party or the 90s mix for a nostalgia trip.
@@ -303,18 +308,30 @@ Browse discovery pool content by **decade** — a **Decades** shelf of mix cards
         },
         {
             id: 'disc-artist-map',
-            title: 'Artist Map',
-            lede: 'Three interactive visualizations of how artists connect to each other.',
+            title: 'Artist Map & Artist Web',
+            lede: 'Your library as a map of who sounds like whom, in six views.',
             body: `
-Three interactive canvas-based visualization modes for exploring artist relationships, accessed from the Discover page:
+![The cards for the Artist Map and the Artist Web on Discover](disc-artist-map.jpg)
 
-- **Watchlist Map** — your watched artists as large nodes with similar artists orbiting around them. Reveals connections you might not have noticed
-- **Genre Map** — browse all artists by genre with a sidebar picker. Ring-packed clusters, no artist cap. Great for exploring genres you don't normally listen to
-- **Artist Explorer** — deep-dive any artist. Ring 1 shows direct similar artists, Ring 2 shows the extended network. Exploring an unknown artist fetches similar artists in real-time and caches them
+The cards under **Artist Map** and **Artist Web** on the Discover page open one full-screen map. Every circle is an artist, the bigger the better known, and a ring marks who's on your Watchlist. Switch between the views at the top:
 
-![The Explore and Build hub with the Artist Map mode panels and Artist Web](disc-artist-map.jpg)
+- **Taste Map**: your library by genre. Artists who sound alike stand close together
+- **Communities**: the scenes in your library, found by who sounds like whom, whatever their genre says
+- **Discovery Web**: the same scenes with the artists you **don't have yet** standing around them, by the ones of yours they sound like
+- **Watchlist**: the artists you watch, with others like them
+- **Genres**: everybody SoulSync knows who plays one genre, in your library or not
+- **Explorer**: one artist in the middle, who sounds like them around, and who those lead on to
 
-**Controls:** mouse wheel to zoom, click to explore, hover for tooltips with genre tags. Keyboard shortcuts: **F** / **0** to fit the view, **S** to focus search, **D** to toggle the perf overlay, **H** to toggle similar artists, **+** / **-** to zoom, **Esc** to close.
+![An artist picked on the Communities map, with who they sound like (made-up artists)](disc-artist-map-open.jpg)
+
+**Click an artist** for their songs in your library, who's closest to them and who else sounds like them. From there you can watch them, start their radio, hear a preview, open their page, or make them the middle of the Explorer. A right-click (hold on a phone) has the same in a menu. **Connect to…** shows who lies between two artists.
+
+At the bottom you pick what the size of a circle means (how well known they are, how much of them you have, how many connections, who joins groups), which lines are drawn, and whether only the ones you watch stay bright.
+
+**Keys:** **S** finds an artist, **F** or **0** shows everything, **+** / **-** zoom, **←** / **→** go from group to group, **?** opens the guide, **Esc** goes one step back.
+
+> [!NOTE]
+> The first time, the map of a big library takes a little to draw and shows how far it is. After that it's kept ready and brought up to date in the background when your library changes.
 `
         },
         {

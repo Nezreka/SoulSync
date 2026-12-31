@@ -133,7 +133,9 @@ def test_the_tally_counts_episodes_not_the_batch():
     # #2749: a live pack replaces the episodes cancelled before it
     assert "const counted = vdlTallyEpisodes(episodes, pack);" in _LIST
     assert "const total = counted.length;" in _LIST
-    assert "${done} of ${total} imported" in _LIST
+    # the words live in the language files
+    assert "t('downloads.vdlList.importedOf'" in _LIST
+    assert "defaultValue: '{{done}} of {{total}} imported'" in _LIST
 
 
 def test_the_bar_shows_the_packs_own_progress_while_it_downloads():

@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { inTitles, titleIdOf } from './browse';
 
 describe('continue watching on a library page', () => {
-  const fourK = [{ id: 12 }, { id: 40 }];
+  const fourK = new Map([
+    [12, {}],
+    [40, {}],
+  ]);
   it('keeps only what is in the library', () => {
     expect(inTitles({ href: '/player/movies/12' }, fourK)).toBe(true);
     expect(inTitles({ href: '/player/movies/99' }, fourK)).toBe(false);

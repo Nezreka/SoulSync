@@ -1,19 +1,26 @@
-**SoulSync 3.7.5 is out** :musical_note:
+**SoulSync 3.8.0 is out** :musical_note:
+It was to be 3.7.6.
 
-**Share and connect.** A one-time link plays a film or an album for someone with no account. Friend servers link two SoulSyncs, inside the limits you set. Listen together, sign in as an account (#2846) and sync your watchlist with Plex, Jellyfin or Emby (#2845).
+**Skins.** 47 looks for Now Playing on the web, 15 of them a whole player, from a 1995 desktop to a stack of hi-fi. Make one and share it on your server.
 
-**Music.** One radio everywhere, sounds of your library, mixes for right now, smart playlists, Endless song and MilkDrop. Songs you don't have play too.
+**Together.** A jukebox everybody picks for, guests by link without an account, a catalog of shared playlists to mirror or copy, friends on other servers, and a friend's music in your own library.
 
-**Playlists on your server.** Changed playlists on Jellyfin went wrong since 3.6.6. They change the way you asked now, on 10.8 to 12, and renamed files keep their place.
+**Music.** Hear names the song around you, also on the lock screen. DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994). Albums say who made them, and a setlist becomes a playlist (#3114).
 
-**One album, one answer.** A song lands on the album it belongs to, whichever way it comes in (#2974). Wrong IDs from before are put right once at the first start, and no file is touched.
+**Films and shows start in your language**, with subtitles when you need them.
 
-**Games.** Your PC, PS5 or PS4 on any screen, a PC in up to 4K with HDR and surround (#2995), a save and a memory card per game, and restarts that keep your place.
+**Anime** is a library of its own, thanks to @PapaBearDoes.
 
-**Video.** Holiday channels, channels you put together yourself, Collection Studio groups and filters (#2942), and packs in another numbering (#2861).
+**On your computer.** An app for Windows, Mac and Linux opens your server, or runs one there without Docker (#3141).
 
-**Lighter.** Music only is one switch (#2973), memory goes back to the system (#2936), and the menu is shorter thanks to @LightD31 (#2933).
+**Your library.** Every change to your metadata is written down and can be taken back, thanks to @nick2000713 (#3056).
 
-**Fixes.** #2838 to #3001. Thanks @rogerr90, @kytmanov, @fenihx, @nick2000713, @DCFrost, @yolo-wuyou, @crossingdawn007, @chaitanya-y20 and @akshaytheflash for PRs, and everyone who reported.
+**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins add news, lights and more (#3138).
 
-Full notes on GitHub.
+**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 s, and the manager rests under the player.
+
+**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you shared one, make new keys.
+
+**Fixes.** #3004 to #3192. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
+
+With app 1.0.33, Roku 0.3.31, MetaSync 0.5.0 and Processync 0.3.2. Full notes on GitHub.

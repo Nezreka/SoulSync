@@ -20,6 +20,7 @@ export type CategoryId =
   | 'general'
   | 'movies'
   | 'tv'
+  | 'anime'
   | 'music'
   | 'books'
   | 'requests'
@@ -47,7 +48,7 @@ export interface CatalogueRow {
   also_in: CategoryId[];
   needs: string[];
   set_row: string | null;
-  media: 'music' | 'movie' | 'tv' | null;
+  media: 'music' | 'movie' | 'tv' | 'anime' | null;
   presentation: boolean;
   stored: boolean;
   legacy: string | null;
@@ -131,6 +132,8 @@ export interface QualityOptions {
   music: QualityOption[];
   movies: QualityOption[];
   tv: QualityOption[];
+  /** anime picks from the show profiles; read as tv's when it's missing */
+  anime?: QualityOption[];
 }
 
 /** the bits of /api/profiles the header and General & account read */

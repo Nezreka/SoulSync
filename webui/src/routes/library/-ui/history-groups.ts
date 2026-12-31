@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { LibraryV2HistoryEntry } from '../-library-v2.api';
 
 export type HistoryGroup = { key: string; entries: LibraryV2HistoryEntry[] };
@@ -69,13 +71,20 @@ export function historyTree(entries: LibraryV2HistoryEntry[]): HistoryNode[] {
     // a download names no album, a scan names both: any event that says will do
     const named = events.find((e) => e.track_title) ?? events.find((e) => e.album_title);
     if (key === 'other') {
-      return { key, title: 'Searches & other activity', subtitle: null, entries: events };
+      return {
+        key,
+        title: i18nT('library.historyGroups.searchesAndOther', {
+          defaultValue: 'Searches & other activity',
+        }),
+        subtitle: null,
+        entries: events,
+      };
     }
     return {
       key,
       title: historySubject(named ?? events[0]!),
       subtitle: key.startsWith('album:')
-        ? 'Whole release'
+        ? i18nT('library.historyGroups.wholeRelease', { defaultValue: 'Whole release' })
         : (events.find((e) => e.album_title)?.album_title ?? null),
       entries: events,
     };
@@ -127,28 +136,64 @@ export function historySteps(entries: LibraryV2HistoryEntry[]): HistoryStep[] {
       (e.event_type === 'downloaded' && e.category === 'imported'),
   );
   const steps: HistoryStep[] = [];
-  if (has(GRABBED)) steps.push({ label: 'Grabbed', tone: 'neutral' });
+  if (has(GRABBED))
+    steps.push({
+      label: i18nT('library.historyGroups.grabbed', { defaultValue: 'Grabbed' }),
+      tone: 'neutral',
+    });
   if (downloaded) {
     steps.push({
-      label: failed ? `Downloaded after ${failed + 1} tries` : 'Downloaded',
+      label: failed
+        ? i18nT('library.historyGroups.downloadedAfterTries', {
+            count: failed + 1,
+            defaultValue_one: 'Downloaded after {{count}} try',
+            defaultValue_other: 'Downloaded after {{count}} tries',
+          })
+        : i18nT('library.historyGroups.downloaded', { defaultValue: 'Downloaded' }),
       tone: 'ok',
     });
   } else if (failed) {
     steps.push({
-      label: failed > 1 ? `Download failed ${failed}×` : 'Download failed',
+      label:
+        failed > 1
+          ? i18nT('library.historyGroups.downloadFailedTimes', {
+              count: failed,
+              defaultValue: 'Download failed {{count}}×',
+            })
+          : i18nT('library.historyGroups.downloadFailed', { defaultValue: 'Download failed' }),
       tone: 'err',
     });
   }
-  if (has(IMPORTED)) steps.push({ label: 'Imported', tone: 'ok' });
-  else if (has(HELD)) steps.push({ label: 'Quarantined', tone: 'err' });
-  if (has(WRITTEN)) steps.push({ label: 'Metadata written', tone: 'ok' });
+  if (has(IMPORTED))
+    steps.push({
+      label: i18nT('library.historyGroups.imported', { defaultValue: 'Imported' }),
+      tone: 'ok',
+    });
+  else if (has(HELD))
+    steps.push({
+      label: i18nT('library.historyGroups.quarantined', { defaultValue: 'Quarantined' }),
+      tone: 'err',
+    });
+  if (has(WRITTEN))
+    steps.push({
+      label: i18nT('library.historyGroups.metadataWritten', { defaultValue: 'Metadata written' }),
+      tone: 'ok',
+    });
   // newest first: the check that stands
   const check = entries.find((e) => CHECKED.has(e.event_type));
   if (check) {
     const label =
       check.event_type === 'acoustic_id_checked'
-        ? `AcoustID ${(check.status ?? 'checked').replaceAll('_', ' ')}`
-        : (check.status ?? check.title ?? 'Checked');
+        ? i18nT('library.historyGroups.acoustIdStatus', {
+            status: (
+              check.status ??
+              i18nT('library.historyGroups.checkedStatus', { defaultValue: 'checked' })
+            ).replaceAll('_', ' '),
+            defaultValue: 'AcoustID {{status}}',
+          })
+        : (check.status ??
+          check.title ??
+          i18nT('library.historyGroups.checkedLabel', { defaultValue: 'Checked' }));
     steps.push({ label, tone: historyTone(label) });
   }
   return steps;
@@ -157,14 +202,30 @@ export function historySteps(entries: LibraryV2HistoryEntry[]): HistoryStep[] {
 export function historyOutcomeSummary(entries: LibraryV2HistoryEntry[]): string {
   // a run of maintenance writes carries no verdict: say what it wrote
   if (!entries.some((entry) => entry.status)) {
-    return entries[0]?.detail || `${entries.length} result not recorded`;
+    return (
+      entries[0]?.detail ||
+      i18nT('library.historyGroups.resultsNotRecorded', {
+        count: entries.length,
+        defaultValue: '{{count}} result not recorded',
+      })
+    );
   }
   const counts = new Map<string, number>();
   for (const entry of entries) {
-    const label = entry.status?.replaceAll('_', ' ') || 'result not recorded';
+    const label =
+      entry.status?.replaceAll('_', ' ') ||
+      i18nT('library.historyGroups.resultNotRecorded', { defaultValue: 'result not recorded' });
     counts.set(label, (counts.get(label) ?? 0) + 1);
   }
-  return [...counts].map(([label, count]) => `${count} ${label}`).join(' · ');
+  return [...counts]
+    .map(([label, count]) =>
+      i18nT('library.historyGroups.countStatus', {
+        count,
+        label,
+        defaultValue: '{{count}} {{label}}',
+      }),
+    )
+    .join(' · ');
 }
 
 export function historySubject(entry: LibraryV2HistoryEntry): string {
@@ -172,9 +233,15 @@ export function historySubject(entry: LibraryV2HistoryEntry): string {
     entry.track_title ||
     entry.album_title ||
     (entry.track_id
-      ? `Track #${entry.track_id}`
+      ? i18nT('library.historyGroups.trackNumber', {
+          id: entry.track_id,
+          defaultValue: 'Track #{{id}}',
+        })
       : entry.album_id
-        ? `Release #${entry.album_id}`
+        ? i18nT('library.historyGroups.releaseNumber', {
+            id: entry.album_id,
+            defaultValue: 'Release #{{id}}',
+          })
         : '—')
   );
 }

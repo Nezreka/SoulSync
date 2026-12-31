@@ -56,7 +56,7 @@ Pulls the charts from your node, matches them, and offers them as playlists. It 
             body: `
 ## Before you start
 
-You need a running SoulSync and somewhere to run MetaSync: the same machine, or another one on your network. MetaSync is a separate install. See the MetaSync repository for its Docker compose example.
+You need a running SoulSync and somewhere to run MetaSync: the same machine, or another one on your network. With our docker-compose.yml it's one command: \`docker compose --profile metasync up -d\`. The dashboard's Finish setting up card then offers to connect it.
 
 ![Step 1 of the MetaSync connection in Settings: the Connect button, not-connected state and the MetaSync URL field](ms-setup.jpg)
 
@@ -64,7 +64,7 @@ You need a running SoulSync and somewhere to run MetaSync: the same machine, or 
 
 ::: steps
 1. **Get a pool key.** Sign in at metasync.ssync.net and create a key. It is shown **once**, so copy it somewhere safe. The portal only stores a hash of it.
-2. **Run MetaSync.** Start the node (Docker, or \`python3 run.py\` on bare metal), open http://localhost:8790, and set an admin password on first run.
+2. **Run MetaSync.** Start the node (\`docker compose --profile metasync up -d\`, or \`python3 run.py\` on bare metal), open http://localhost:8790, and set an admin password on first run.
 3. **Connect it to SoulSync.** In SoulSync go to **Settings → Connections → MetaSync → Connect**. SoulSync looks for the node and shows a pairing code. Approve the code on the MetaSync dashboard and the two programs swap keys automatically. Pasting the keys by hand works too.
 4. **Join the pool.** Paste your pool key into the same MetaSync settings. SoulSync hands it to your node; SoulSync never contacts the pool itself. You can also add the pool on the node's Pools page.
 5. **Approve your node.** The first time your node uses the key, it shows **waiting for approval**. Go back to the portal and approve it, and check that the fingerprint matches the one on your node's dashboard. Only a node you approved can ever use your key.
@@ -86,9 +86,9 @@ Nothing else to set up. The system automation **Refresh MetaSync Charts** runs o
         {
             id: 'ms-shared',
             title: 'What Gets Shared',
-            lede: 'Exactly eight yes/no signals per album or artist per week, keyed by MusicBrainz IDs. Two of them are off unless you switch them on.',
+            lede: 'Exactly nine yes/no signals per album, artist or song per week, keyed by MusicBrainz IDs. Three of them are off unless you switch them on.',
             body: `
-## The eight signals
+## The nine signals
 
 Each weekly report covers the **last full week** (Monday to Monday, UTC) and lists that week's events. It never lists your library or your wishlist.
 
@@ -104,15 +104,17 @@ Each weekly report covers the **last full week** (Monday to Monday, UTC) and lis
 | \`download_grab\` | You re-grabbed, upgraded or gap-filled an album you already had | On |
 | \`download_churn\` | Downloaded 14+ days ago, then removed, confirmed by two weekly checks | **Off**: "Share drop signals" |
 | \`listen_album\` | You played 3+ different songs from this album this week (your 50 most-played at most) | **Off**: "Share listening signals" |
+| \`listen_track\` | You played this song on 2+ different days this week (your 50 most-played at most) | **Off**: "Share track listening signals" |
 
-Each signal is one bit: per album, per week, your install says **yes or nothing**. "Played it 40 times" and "played it 3 times" look exactly the same.
+Each signal is one bit: per album or song, per week, your install says **yes or nothing**. "Played it 40 times" and "played it 3 times" look exactly the same.
 
-## The two switches
+## The three switches
 
-Both live on the MetaSync dashboard and both start **off**:
+They live on the MetaSync dashboard and all start **off**:
 
 - **Share drop signals** reports albums you deleted after downloading. It helps rank **Loved & Kept** by subtracting albums people got rid of.
 - **Share listening signals** feeds **On Repeat**. With it off, MetaSync does not read your listening history at all. With it on, SoulSync gives the node per-album counts for the one week, from the shared listening history only; a profile that keeps its own listening history is never included. The node reduces those counts to the one-bit signal above.
+- **Share track listening signals** is a switch of its own and feeds **Top Tracks**, from the same shared history. A song needs 15 installs before it shows up.
 
 ## Big weeks are held back
 
@@ -161,6 +163,12 @@ Nodes can only send their own signals and read charts. Only the official MetaSyn
 
 Counts under 15 are kept for 3 weeks, used for nothing public, then deleted.
 
+## Friends are different
+
+Everything above is about the anonymous charts. A **profile** for friends on other servers is the opposite: it has a name, and it's there to be seen. That's why it's off until somebody makes one, and why each person decides for their own profile what it shows. MetaSync keeps the name, bio and picture, the top plays if they are shared, and what's playing for up to 5 minutes. Deleting the profile deletes all of it.
+
+**Messages** between friends are sealed on one server and opened on the other. MetaSync sees who writes to whom, when, and roughly how long it is, because it has to deliver it. It can't read it. A delivered one is gone after a day, one nobody picked up after 30. The one exception is a **report**: the messages somebody ticks go along with it so a person can read them, and only those. Closed reports are deleted after 90 days. More under **Player \u2192 Friends on Other Servers**.
+
 ## What MusicBrainz and ListenBrainz see
 
 Only public questions such as "what songs are on album X". Your node asks MusicBrainz which album group an edition belongs to. The composer asks for the track lists of charted albums and how popular each song is. Nothing in those requests comes from you.
@@ -176,6 +184,42 @@ No design hides everything. These are the trade-offs as built:
 
 > [!NOTE]
 > The complete data map, covering every field, every table and every third party, is DATA.md in the MetaSync repository.
+`
+        },
+        {
+            id: 'ms-hear',
+            title: 'Hear: What Is This Song?',
+            lede: 'Hold your phone up to a song and your own library says what it is.',
+            body: `
+SoulSync gives every song in your library a small fingerprint of its sound, and MetaSync keeps them. The app listens for a few seconds, your server compares, and you get the song with a play button. It needs a MetaSync and an app version that have Hear.
+
+## Switching it on
+
+**Settings → Connections → MetaSync** has a card called **Hear**.
+
+- **Fingerprint my library** works through your songs in the background, new ones first, and makes room for whoever is playing something. **So far** says how many are in
+- It takes about 140 KB a song on MetaSync's computer. Up to 50,000 songs (7 GB) it starts by itself once MetaSync is connected. A bigger library waits until you switch it on, and the card says how much room it needs
+- **Ask other servers too** is off. With it on, a song you don't have is also asked of the other SoulSyncs on the network. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song now
+- **Answer other servers** lets MetaSync name a song from your library when somebody else asks
+
+## Without opening the app
+
+From app 1.0.29 on, on Android phones:
+
+- **Identify button on the lock screen**: switch it on in the app under **Settings → Notifications**, or on the Hear page. It's a quiet notification that stays there
+- **Hear in Quick Settings**: the button beside it adds a tile to the panel you swipe down (Android 13 and newer, on older ones you add it yourself with the pencil)
+- the **SoulSync Hear** widget, and **Identify a song** when you hold the app's icon
+
+Each one opens Hear, already listening. On a locked phone it listens and shows the song right there, over the lock screen. Playing or opening the song asks for your PIN or finger first. On Android 14 the Quick Settings tile asks for it before it listens, the button on the lock screen doesn't.
+
+## Keeping the song
+
+- **Like** puts it in your Liked Songs, also from the lock screen
+- **Wishlist** is there when the song isn't in your library. SoulSync looks up the exact recording first and adds it with its album, track number and date. When it isn't sure which recording it is, it says so and adds nothing
+
+## What happens to the sound
+
+It goes from your phone to your own server and is dropped as soon as there's an answer. Nothing about it is saved or logged. A song that leaves your library is taken off MetaSync within a day.
 `
         },
         {

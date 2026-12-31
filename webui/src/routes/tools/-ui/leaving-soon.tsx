@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import {
   deleteLeavingRule,
@@ -39,27 +40,70 @@ function toast(message: string, type = 'info') {
 }
 
 const OP_LABELS: Record<string, string> = {
-  is: 'is',
-  is_not: 'is not',
-  in: 'is one of',
-  not_in: 'is none of',
-  contains: 'contains',
-  gte: 'is at least',
-  lte: 'is at most',
-  between: 'is between',
-  before: 'is before',
-  after: 'is after',
-  in_last_days: 'in the last … days',
-  not_in_last_days: 'not in the last … days',
-  older_than_days: 'more than … days ago',
-  never: 'never',
-  exists: 'is set',
+  get is() {
+    return i18nT('tools.leavingSoon.opLabels.is', { defaultValue: 'is' });
+  },
+  get is_not() {
+    return i18nT('tools.leavingSoon.opLabels.isNot', { defaultValue: 'is not' });
+  },
+  get in() {
+    return i18nT('tools.leavingSoon.opLabels.oneOf', { defaultValue: 'is one of' });
+  },
+  get not_in() {
+    return i18nT('tools.leavingSoon.opLabels.noneOf', { defaultValue: 'is none of' });
+  },
+  get contains() {
+    return i18nT('tools.leavingSoon.opLabels.contains', { defaultValue: 'contains' });
+  },
+  get gte() {
+    return i18nT('tools.leavingSoon.opLabels.atLeast', { defaultValue: 'is at least' });
+  },
+  get lte() {
+    return i18nT('tools.leavingSoon.opLabels.atMost', { defaultValue: 'is at most' });
+  },
+  get between() {
+    return i18nT('tools.leavingSoon.opLabels.between', { defaultValue: 'is between' });
+  },
+  get before() {
+    return i18nT('tools.leavingSoon.opLabels.before', { defaultValue: 'is before' });
+  },
+  get after() {
+    return i18nT('tools.leavingSoon.opLabels.after', { defaultValue: 'is after' });
+  },
+  get in_last_days() {
+    return i18nT('tools.leavingSoon.opLabels.inLastDays', {
+      defaultValue: 'in the last … days',
+    });
+  },
+  get not_in_last_days() {
+    return i18nT('tools.leavingSoon.opLabels.notInLastDays', {
+      defaultValue: 'not in the last … days',
+    });
+  },
+  get older_than_days() {
+    return i18nT('tools.leavingSoon.opLabels.olderThanDays', {
+      defaultValue: 'more than … days ago',
+    });
+  },
+  get never() {
+    return i18nT('tools.leavingSoon.opLabels.never', { defaultValue: 'never' });
+  },
+  get exists() {
+    return i18nT('tools.leavingSoon.opLabels.set', { defaultValue: 'is set' });
+  },
 };
 
 const DAY_OPS = new Set(['in_last_days', 'not_in_last_days', 'older_than_days']);
 const NO_VALUE_OPS = new Set(['never', 'exists']);
 
-const KIND_LABEL: Record<LeavingKind, string> = { movie: 'Movies', show: 'Shows' };
+const KIND_LABEL: Record<LeavingKind, string> = {
+  get movie() {
+    return i18nT('tools.leavingSoon.kindMovies', { defaultValue: 'Movies' });
+  },
+  get show() {
+    return i18nT('tools.leavingSoon.kindShows', { defaultValue: 'Shows' });
+  },
+};
 
 export function blankRule(kind: LeavingKind = 'movie'): LeavingRule {
   return {
@@ -81,15 +125,37 @@ export function historyText(row: LeavingRow): string {
   if (row.status === 'done') {
     const what =
       row.action === 'recycle'
-        ? 'went to the recycle bin'
+        ? i18nT('tools.leavingSoon.historyRecycled', { defaultValue: 'went to the recycle bin' })
         : row.action === 'unmonitor'
-          ? 'stopped being followed'
-          : 'came off the wishlist';
-    return `${what}${when ? ` on ${when}` : ''}`;
+          ? i18nT('tools.leavingSoon.historyUnfollowed', {
+              defaultValue: 'stopped being followed',
+            })
+          : i18nT('tools.leavingSoon.historyWishlist', { defaultValue: 'came off the wishlist' });
+    return when
+      ? i18nT('tools.leavingSoon.historyWithDate', {
+          defaultValue: '{{what}} on {{when}}',
+          what,
+          when,
+        })
+      : what;
   }
-  if (row.status === 'rescued') return `stays: ${row.reason ?? 'came off the list'}`;
-  if (row.status === 'undone') return 'put back, and marked Keep';
-  return `didn't leave: ${row.reason ?? 'it failed'}`;
+  if (row.status === 'rescued') {
+    const reason =
+      row.reason ??
+      i18nT('tools.leavingSoon.historyLeftList', { defaultValue: 'came off the list' });
+    return i18nT('tools.leavingSoon.historyStays', {
+      defaultValue: 'stays: {{reason}}',
+      reason,
+    });
+  }
+  if (row.status === 'undone')
+    return i18nT('tools.leavingSoon.historyUndone', { defaultValue: 'put back, and marked Keep' });
+  const reason =
+    row.reason ?? i18nT('tools.leavingSoon.historyFailed', { defaultValue: 'it failed' });
+  return i18nT('tools.leavingSoon.historyDidntLeave', {
+    defaultValue: "didn't leave: {{reason}}",
+    reason,
+  });
 }
 
 /** a title can be put back when it left, or when its removal stopped part
@@ -120,6 +186,7 @@ function ConditionRow({
   onRemove: () => void;
   index: number;
 }) {
+  const { t } = useTranslation();
   const field = fields.find((f) => f.field === cond.field) ?? fields[0];
   const ops = field?.ops ?? [];
   const op = ops.includes(cond.op) ? cond.op : (ops[0] ?? '');
@@ -133,12 +200,12 @@ function ConditionRow({
     if (field.type === 'bool') {
       input = (
         <select
-          aria-label="Value"
+          aria-label={t('tools.leavingSoon.valueAria', { defaultValue: 'Value' })}
           value={cond.value === false || cond.value === 'false' ? 'false' : 'true'}
           onChange={(e) => onChange({ ...cond, op, value: e.target.value === 'true' })}
         >
-          <option value="true">yes</option>
-          <option value="false">no</option>
+          <option value="true">{t('tools.leavingSoon.yesOption', { defaultValue: 'yes' })}</option>
+          <option value="false">{t('tools.leavingSoon.noOption', { defaultValue: 'no' })}</option>
         </select>
       );
     } else if (field.type === 'library' || (field.options?.length && field.type === 'multi')) {
@@ -147,14 +214,14 @@ function ConditionRow({
         : String(cond.value ?? '');
       input = (
         <select
-          aria-label="Value"
+          aria-label={t('tools.leavingSoon.valueAria', { defaultValue: 'Value' })}
           value={picked}
           onChange={(e) => {
             const raw = e.target.value;
             onChange({ ...cond, op, value: [field.type === 'library' ? Number(raw) : raw] });
           }}
         >
-          <option value="">Pick one</option>
+          <option value="">{t('tools.leavingSoon.pickOne', { defaultValue: 'Pick one' })}</option>
           {(field.options ?? []).map((o) => (
             <option key={optionValue(o)} value={optionValue(o)}>
               {optionLabel(o)}
@@ -166,7 +233,11 @@ function ConditionRow({
       input = (
         <input
           type="number"
-          aria-label={DAY_OPS.has(op) || field.type === 'days' ? 'Days' : 'Value'}
+          aria-label={
+            DAY_OPS.has(op) || field.type === 'days'
+              ? t('tools.leavingSoon.daysAria', { defaultValue: 'Days' })
+              : t('tools.leavingSoon.valueAria', { defaultValue: 'Value' })
+          }
           value={typeof cond.value === 'number' || typeof cond.value === 'string' ? cond.value : ''}
           onChange={(e) =>
             onChange({ ...cond, op, value: e.target.value === '' ? '' : Number(e.target.value) })
@@ -177,7 +248,7 @@ function ConditionRow({
       input = (
         <input
           type="date"
-          aria-label="Date"
+          aria-label={t('tools.leavingSoon.dateAria', { defaultValue: 'Date' })}
           value={typeof cond.value === 'string' ? cond.value : ''}
           onChange={(e) => onChange({ ...cond, op, value: e.target.value })}
         />
@@ -188,8 +259,10 @@ function ConditionRow({
       input = (
         <input
           type="text"
-          aria-label="Value"
-          placeholder={many ? 'comma separated' : ''}
+          aria-label={t('tools.leavingSoon.valueAria', { defaultValue: 'Value' })}
+          placeholder={
+            many ? t('tools.leavingSoon.commaSeparated', { defaultValue: 'comma separated' }) : ''
+          }
           value={text}
           onChange={(e) =>
             onChange({
@@ -211,7 +284,7 @@ function ConditionRow({
     <div className={s.condition} data-condition={cond.field}>
       <select
         id={id}
-        aria-label="Field"
+        aria-label={t('tools.leavingSoon.fieldAria', { defaultValue: 'Field' })}
         value={field?.field ?? ''}
         onChange={(e) => setField(e.target.value)}
       >
@@ -222,7 +295,7 @@ function ConditionRow({
         ))}
       </select>
       <select
-        aria-label="Test"
+        aria-label={t('tools.leavingSoon.testAria', { defaultValue: 'Test' })}
         value={op}
         onChange={(e) => onChange({ ...cond, op: e.target.value })}
       >
@@ -237,24 +310,38 @@ function ConditionRow({
         type="button"
         className={s.quiet}
         onClick={onRemove}
-        aria-label="Remove this condition"
+        aria-label={t('tools.leavingSoon.removeConditionAria', {
+          defaultValue: 'Remove this condition',
+        })}
       >
-        Remove
+        {t('tools.leavingSoon.removeButton', { defaultValue: 'Remove' })}
       </button>
     </div>
   );
 }
 
 function PreviewList({ preview }: { preview: LeavingPreview }) {
+  const { t } = useTranslation();
   const items = preview.new ?? [];
   if (preview.error) return <p className={s.error}>{preview.error}</p>;
   if (!items.length)
-    return <p className={s.muted}>Nothing matches right now. Nothing would change.</p>;
+    return (
+      <p className={s.muted}>
+        {t('tools.leavingSoon.previewEmpty', {
+          defaultValue: 'Nothing matches right now. Nothing would change.',
+        })}
+      </p>
+    );
   return (
     <div className={s.preview}>
       <p className={s.muted}>
-        A dry run: nothing changed. {items.length.toLocaleString()}{' '}
-        {items.length === 1 ? 'title would go' : 'titles would go'} on the list now:
+        {t('tools.leavingSoon.dryRunLead', { defaultValue: 'A dry run: nothing changed.' })}{' '}
+        {t('tools.leavingSoon.dryRunWouldGo', {
+          count: items.length,
+          formatted: items.length.toLocaleString(),
+          defaultValue_one: '{{formatted}} title would go on the list now:',
+          defaultValue_other: '{{formatted}} titles would go on the list now:',
+        })}
       </p>
       <ul className={s.list}>
         {items.slice(0, 60).map((item) => (
@@ -264,13 +351,23 @@ function PreviewList({ preview }: { preview: LeavingPreview }) {
               {item.year ? ` (${item.year})` : ''}
             </span>
             <span className={s.when}>
-              leaves {leavingDate(item.leaves_at)} · {LEAVING_ACTIONS[item.action]}
+              {t('tools.leavingSoon.leavesLine', {
+                defaultValue: 'leaves {{when}} · {{action}}',
+                when: leavingDate(item.leaves_at),
+                action: LEAVING_ACTIONS[item.action],
+              })}
             </span>
           </li>
         ))}
       </ul>
       {items.length > 60 ? (
-        <p className={s.muted}>and {(items.length - 60).toLocaleString()} more</p>
+        <p className={s.muted}>
+          {t('tools.leavingSoon.andMore', {
+            count: items.length - 60,
+            formatted: (items.length - 60).toLocaleString(),
+            defaultValue: 'and {{formatted}} more',
+          })}
+        </p>
       ) : null}
     </div>
   );
@@ -286,6 +383,7 @@ export function RuleDialog({
   /** saved: the caller reloads */
   onClose: (saved: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const [draft, setDraft] = useState<LeavingRule>(rule);
   const [preview, setPreview] = useState<LeavingPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -323,22 +421,32 @@ export function RuleDialog({
         if (!next) onClose(false);
       }}
       className={s.dialog}
-      aria-label={rule.id ? 'Edit a Leaving Soon rule' : 'A new Leaving Soon rule'}
+      aria-label={
+        rule.id
+          ? t('tools.leavingSoon.editRuleAria', { defaultValue: 'Edit a Leaving Soon rule' })
+          : t('tools.leavingSoon.newRuleAria', { defaultValue: 'A new Leaving Soon rule' })
+      }
     >
-      <h3 className={s.dialogTitle}>{rule.id ? 'Edit the rule' : 'A new rule'}</h3>
+      <h3 className={s.dialogTitle}>
+        {rule.id
+          ? t('tools.leavingSoon.editRuleTitle', { defaultValue: 'Edit the rule' })
+          : t('tools.leavingSoon.newRuleTitle', { defaultValue: 'A new rule' })}
+      </h3>
       <label className={s.field} htmlFor="leaving-rule-name">
-        Name
+        {t('tools.leavingSoon.nameLabel', { defaultValue: 'Name' })}
         <input
           id="leaving-rule-name"
           type="text"
           value={draft.name}
-          placeholder="Never watched, after 6 months"
+          placeholder={t('tools.leavingSoon.namePlaceholder', {
+            defaultValue: 'Never watched, after 6 months',
+          })}
           onChange={(e) => setDraft({ ...draft, name: e.target.value })}
         />
       </label>
       <div className={s.row}>
         <label className={s.field} htmlFor="leaving-rule-kind">
-          For
+          {t('tools.leavingSoon.forLabel', { defaultValue: 'For' })}
           <select
             id="leaving-rule-kind"
             value={draft.kind}
@@ -353,12 +461,16 @@ export function RuleDialog({
               setPreview(null);
             }}
           >
-            <option value="movie">Movies</option>
-            <option value="show">Shows</option>
+            <option value="movie">
+              {t('tools.leavingSoon.kindMovies', { defaultValue: 'Movies' })}
+            </option>
+            <option value="show">
+              {t('tools.leavingSoon.kindShows', { defaultValue: 'Shows' })}
+            </option>
           </select>
         </label>
         <label className={s.field} htmlFor="leaving-rule-match">
-          Matches
+          {t('tools.leavingSoon.matchesLabel', { defaultValue: 'Matches' })}
           <select
             id="leaving-rule-match"
             value={draft.definition.match}
@@ -369,8 +481,12 @@ export function RuleDialog({
               })
             }
           >
-            <option value="all">every condition</option>
-            <option value="any">any condition</option>
+            <option value="all">
+              {t('tools.leavingSoon.matchAll', { defaultValue: 'every condition' })}
+            </option>
+            <option value="any">
+              {t('tools.leavingSoon.matchAny', { defaultValue: 'any condition' })}
+            </option>
           </select>
         </label>
       </div>
@@ -395,12 +511,12 @@ export function RuleDialog({
             ])
           }
         >
-          Add a condition
+          {t('tools.leavingSoon.addCondition', { defaultValue: 'Add a condition' })}
         </button>
       </div>
       <div className={s.row}>
         <label className={s.field} htmlFor="leaving-rule-grace">
-          Grace period
+          {t('tools.leavingSoon.graceLabel', { defaultValue: 'Grace period' })}
           <span className={s.inline}>
             <input
               id="leaving-rule-grace"
@@ -410,11 +526,11 @@ export function RuleDialog({
               value={draft.grace_days}
               onChange={(e) => setDraft({ ...draft, grace_days: Number(e.target.value) })}
             />
-            days
+            {t('tools.leavingSoon.daysUnit', { defaultValue: 'days' })}
           </span>
         </label>
         <label className={s.field} htmlFor="leaving-rule-action">
-          Then
+          {t('tools.leavingSoon.thenLabel', { defaultValue: 'Then' })}
           <select
             id="leaving-rule-action"
             value={draft.action}
@@ -435,26 +551,25 @@ export function RuleDialog({
           checked={draft.enabled}
           onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })}
         />
-        This rule is on
+        {t('tools.leavingSoon.ruleOnLabel', { defaultValue: 'This rule is on' })}
       </label>
       <p className={s.muted}>
-        Anyone watching, starting or requesting a title in its grace period keeps it. Locked titles,
-        titles marked Keep and ones someone is part-way through are never picked. A rule limited to
-        one library takes only that library's version. The recycle bin keeps what goes for as long
-        as Settings says (7 days unless you changed it), and Undo puts it back. Taking a show off
-        the wishlist leaves it followed; Stop following is its own action.
+        {t('tools.leavingSoon.ruleHelp', {
+          defaultValue:
+            "Anyone watching, starting or requesting a title in its grace period keeps it. Locked titles, titles marked Keep and ones someone is part-way through are never picked. A rule limited to one library takes only that library's version. The recycle bin keeps what goes for as long as Settings says (7 days unless you changed it), and Undo puts it back. Taking a show off the wishlist leaves it followed; Stop following is its own action.",
+        })}
       </p>
       {error ? <p className={s.error}>{error}</p> : null}
       {preview ? <PreviewList preview={preview} /> : null}
       <div className={s.actions}>
         <button type="button" disabled={busy} onClick={() => void dryRun()}>
-          Preview
+          {t('tools.leavingSoon.previewButton', { defaultValue: 'Preview' })}
         </button>
         <button type="button" className={s.primary} disabled={busy} onClick={() => void save()}>
-          Save
+          {t('common.action.save', { defaultValue: 'Save' })}
         </button>
         <button type="button" className={s.quiet} onClick={() => onClose(false)}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </button>
       </div>
     </DialogFrame>
@@ -462,6 +577,7 @@ export function RuleDialog({
 }
 
 export function LeavingSoonCard() {
+  const { t } = useTranslation();
   const [state, setState] = useState<LeavingSoonState | null>(null);
   const [editing, setEditing] = useState<LeavingRule | null>(null);
   const [preview, setPreview] = useState<LeavingPreview | null>(null);
@@ -491,11 +607,14 @@ export function LeavingSoonCard() {
   const toggle = async (on: boolean) => {
     if (on) {
       const ok = await window.showConfirmDialog?.({
-        title: 'Switch Leaving Soon on?',
-        message:
-          'Rules that are on put titles on the list with their date, and at that date their action happens. ' +
-          'Use Preview first to see exactly which titles. Deletes only ever go to the recycle bin.',
-        confirmText: 'Switch it on',
+        title: t('tools.leavingSoon.confirmEnableTitle', {
+          defaultValue: 'Switch Leaving Soon on?',
+        }),
+        message: t('tools.leavingSoon.confirmEnableMessage', {
+          defaultValue:
+            'Rules that are on put titles on the list with their date, and at that date their action happens. Use Preview first to see exactly which titles. Deletes only ever go to the recycle bin.',
+        }),
+        confirmText: t('tools.leavingSoon.confirmEnableButton', { defaultValue: 'Switch it on' }),
       });
       if (ok === false) return;
     }
@@ -509,9 +628,16 @@ export function LeavingSoonCard() {
   };
   const remove = async (rule: LeavingRule) => {
     const ok = await window.showConfirmDialog?.({
-      title: `Delete "${rule.name}"?`,
-      message: 'Its titles come off the Leaving Soon list. Nothing is deleted.',
-      confirmText: 'Delete the rule',
+      title: t('tools.leavingSoon.confirmDeleteTitle', {
+        defaultValue: 'Delete "{{name}}"?',
+        name: rule.name,
+      }),
+      message: t('tools.leavingSoon.confirmDeleteMessage', {
+        defaultValue: 'Its titles come off the Leaving Soon list. Nothing is deleted.',
+      }),
+      confirmText: t('tools.leavingSoon.confirmDeleteButton', {
+        defaultValue: 'Delete the rule',
+      }),
       destructive: true,
     });
     if (!ok || !rule.id) return;
@@ -531,12 +657,24 @@ export function LeavingSoonCard() {
     try {
       const got = await runLeavingSoon();
       if (got.error) toast(got.error, 'error');
-      else
+      else {
+        const base = t('tools.leavingSoon.toastRun', {
+          defaultValue: '{{added}} added, {{rescued}} kept, {{done}} left',
+          added: got.added ?? 0,
+          rescued: got.rescued ?? 0,
+          done: got.done ?? 0,
+        });
         toast(
-          `${got.added ?? 0} added, ${got.rescued ?? 0} kept, ${got.done ?? 0} left` +
-            (got.failed ? `, ${got.failed} couldn't` : ''),
+          got.failed
+            ? t('tools.leavingSoon.toastRunWithFailed', {
+                defaultValue: "{{base}}, {{failed}} couldn't",
+                base,
+                failed: got.failed,
+              })
+            : base,
           'success',
         );
+      }
     } finally {
       setBusy('');
       load();
@@ -546,7 +684,13 @@ export function LeavingSoonCard() {
     setBusy(`keep:${row.id}`);
     try {
       await keepLeaving(row.id);
-      toast(`${row.title} stays, and no rule will take it`, 'success');
+      toast(
+        t('tools.leavingSoon.toastKeep', {
+          defaultValue: '{{title}} stays, and no rule will take it',
+          title: row.title,
+        }),
+        'success',
+      );
     } finally {
       setBusy('');
       load();
@@ -570,8 +714,11 @@ export function LeavingSoonCard() {
     <ToolCard
       id="video-leaving-soon-card"
       icon="film"
-      title="Leaving Soon"
-      info="Rules put titles nobody watches on a dated list. Everyone gets a grace period to watch them, then each leaves the way its rule says: to the recycle bin, unfollowed, or off the wishlist. Watching, starting or requesting one keeps it."
+      title={t('tools.leavingSoon.cardTitle', { defaultValue: 'Leaving Soon' })}
+      info={t('tools.leavingSoon.cardInfo', {
+        defaultValue:
+          'Rules put titles nobody watches on a dated list. Everyone gets a grace period to watch them, then each leaves the way its rule says: to the recycle bin, unfollowed, or off the wishlist. Watching, starting or requesting one keeps it.',
+      })}
       controls={
         <label className={s.check} htmlFor="video-leaving-soon-enabled">
           <input
@@ -581,61 +728,76 @@ export function LeavingSoonCard() {
             disabled={!state || busy === 'toggle'}
             onChange={(e) => void toggle(e.target.checked)}
           />
-          Leaving Soon is {enabled ? 'on' : 'off'}
+          {enabled
+            ? t('tools.leavingSoon.statusOn', { defaultValue: 'Leaving Soon is on' })
+            : t('tools.leavingSoon.statusOff', { defaultValue: 'Leaving Soon is off' })}
         </label>
       }
     >
       <div className={s.body}>
-        <section aria-label="Rules">
-          <h4 className={s.head}>Rules</h4>
+        <section aria-label={t('tools.leavingSoon.rulesTitle', { defaultValue: 'Rules' })}>
+          <h4 className={s.head}>{t('tools.leavingSoon.rulesTitle', { defaultValue: 'Rules' })}</h4>
           {state?.rules.length ? (
             <ul className={s.list}>
               {state.rules.map((rule) => (
                 <li key={rule.id} data-rule={rule.id}>
                   <span className={s.title}>
                     {rule.name} <span className={s.tag}>{KIND_LABEL[rule.kind]}</span>
-                    {rule.enabled ? null : <span className={s.tag}>off</span>}
+                    {rule.enabled ? null : (
+                      <span className={s.tag}>
+                        {t('tools.leavingSoon.tagOff', { defaultValue: 'off' })}
+                      </span>
+                    )}
                   </span>
                   <span className={s.when}>
-                    {rule.grace_days} days, then {LEAVING_ACTIONS[rule.action].toLowerCase()}
+                    {t('tools.leavingSoon.ruleSummary', {
+                      count: rule.grace_days,
+                      days: rule.grace_days,
+                      action: LEAVING_ACTIONS[rule.action].toLowerCase(),
+                      defaultValue: '{{days}} days, then {{action}}',
+                    })}
                   </span>
                   <span className={s.rowActions}>
                     <button type="button" onClick={() => setEditing(rule)}>
-                      Edit
+                      {t('tools.leavingSoon.editButton', { defaultValue: 'Edit' })}
                     </button>
                     <button type="button" className={s.quiet} onClick={() => void remove(rule)}>
-                      Delete
+                      {t('common.action.delete', { defaultValue: 'Delete' })}
                     </button>
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className={s.muted}>No rules yet.</p>
+            <p className={s.muted}>
+              {t('tools.leavingSoon.noRules', { defaultValue: 'No rules yet.' })}
+            </p>
           )}
           <div className={s.actions}>
             <button type="button" disabled={!state} onClick={() => setEditing(blankRule())}>
-              New rule
+              {t('tools.leavingSoon.newRuleButton', { defaultValue: 'New rule' })}
             </button>
             <button
               type="button"
               disabled={!state || busy === 'preview'}
               onClick={() => void dryRunAll()}
             >
-              Preview
+              {t('tools.leavingSoon.previewButton', { defaultValue: 'Preview' })}
             </button>
             <button
               type="button"
               disabled={!enabled || busy === 'run'}
               onClick={() => void runNow()}
             >
-              Run now
+              {t('tools.leavingSoon.runNowButton', { defaultValue: 'Run now' })}
             </button>
           </div>
           {preview ? <PreviewList preview={preview} /> : null}
         </section>
-        <section aria-label="Leaving">
-          <h4 className={s.head}>Leaving</h4>
+        <section aria-label={t('tools.leavingSoon.leavingTitle', { defaultValue: 'Leaving' })}>
+          <h4 className={s.head}>
+            {t('tools.leavingSoon.leavingTitle', { defaultValue: 'Leaving' })}
+          </h4>
           {pending.length ? (
             <ul className={s.list}>
               {pending.slice(0, 12).map((row) => (
@@ -652,24 +814,36 @@ export function LeavingSoonCard() {
                       type="button"
                       disabled={busy === `keep:${row.id}`}
                       onClick={() => void keep(row)}
-                      title="Keep it for good: no rule takes it again"
+                      title={t('tools.leavingSoon.keepTitle', {
+                        defaultValue: 'Keep it for good: no rule takes it again',
+                      })}
                     >
-                      Keep
+                      {t('tools.leavingSoon.keepButton', { defaultValue: 'Keep' })}
                     </button>
                   </span>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className={s.muted}>Nothing is leaving.</p>
+            <p className={s.muted}>
+              {t('tools.leavingSoon.nothingLeaving', { defaultValue: 'Nothing is leaving.' })}
+            </p>
           )}
           {pending.length > 12 ? (
-            <p className={s.muted}>and {(pending.length - 12).toLocaleString()} more</p>
+            <p className={s.muted}>
+              {t('tools.leavingSoon.andMore', {
+                count: pending.length - 12,
+                formatted: (pending.length - 12).toLocaleString(),
+                defaultValue: 'and {{formatted}} more',
+              })}
+            </p>
           ) : null}
         </section>
         {history.length ? (
-          <section aria-label="Lately">
-            <h4 className={s.head}>Lately</h4>
+          <section aria-label={t('tools.leavingSoon.latelyTitle', { defaultValue: 'Lately' })}>
+            <h4 className={s.head}>
+              {t('tools.leavingSoon.latelyTitle', { defaultValue: 'Lately' })}
+            </h4>
             <ul className={s.list}>
               {history.slice(0, 10).map((row) => (
                 <li key={row.id} data-history={row.id}>
@@ -685,7 +859,7 @@ export function LeavingSoonCard() {
                         disabled={busy === `undo:${row.id}`}
                         onClick={() => void undo(row)}
                       >
-                        Undo
+                        {t('common.action.undo', { defaultValue: 'Undo' })}
                       </button>
                     </span>
                   ) : null}

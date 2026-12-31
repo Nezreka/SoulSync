@@ -43,6 +43,8 @@ export interface VideoLibraryName {
   id: number;
   name: string;
   kind: 'movie' | 'show';
+  /** the Anime or Anime 4K library: the Anime tab's filter, not TV's */
+  anime?: boolean;
 }
 
 export function videoLibraryNamesQueryOptions() {
@@ -207,7 +209,7 @@ export function unfollowYoutubeChannel(youtubeId: string): Promise<{ success?: b
 }
 
 export function clearVideoWishlist(
-  kind: 'movie' | 'show' | 'youtube',
+  kind: 'movie' | 'show' | 'anime' | 'youtube',
 ): Promise<{ success?: boolean; removed?: number }> {
   return readJson(apiClient.post('video/wishlist/clear', { json: { kind } }));
 }
@@ -340,7 +342,9 @@ export interface VideoDestinations {
   error?: string;
 }
 
-export function fetchVideoDestinations(kind: 'movie' | 'show'): Promise<VideoDestinations> {
+/** kind: the tab; while an anime library is usable 'anime' is the Anime tab's
+ *  shows and libraries and 'show' the TV tab's */
+export function fetchVideoDestinations(kind: VideoDestinationKind): Promise<VideoDestinations> {
   return readJson<VideoDestinations>(
     apiClient.get('video/wishlist/destinations', { searchParams: { kind } }),
   );
@@ -355,9 +359,11 @@ export interface VideoReassignResult {
   error?: string;
 }
 
+export type VideoDestinationKind = 'movie' | 'show' | 'anime';
+
 /** file the titles into a library; libraryId 0 hands them back to the rules */
 export function reassignVideoDestinations(
-  kind: 'movie' | 'show',
+  kind: VideoDestinationKind,
   tmdbIds: number[],
   libraryId: number,
   adoptProfile: boolean,

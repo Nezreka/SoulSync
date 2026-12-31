@@ -5,6 +5,8 @@
 #include "../src/opus_red.hpp"
 #include "../src/stereo_mix.hpp"
 
+#include "../src/viewer_queue.hpp"
+#include <future>
 #include <cstdio>
 
 using namespace soulsync_bridge;
@@ -314,7 +316,80 @@ static void sound_knows_what_time_it_is() {
     CHECK(clock.packet(240, 4810) == 960 + 3200 * 48 + 240 + 505 * 48);
 }
 
+static void picture_ownership() {
+    struct Part { const uint8_t *data; int length; Part *next; };
+    const uint8_t data[] = {1, 2, 3, 4};
+    Part first{data, 4, nullptr}, tail{data + 2, 2, nullptr};
+    std::vector<uint8_t> scratch;
+    const auto edit = [](auto &picture) { picture[2] = 7; };
+    int sent = 0;
+    forward_picture(&first, 4, false, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p == data && n == 4);
+        ++sent;
+    });
+    CHECK(scratch.capacity() == 0);
+    forward_picture(&first, 4, true, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p != data && n == 4 && p[2] == 7 && data[2] == 3);
+        ++sent;
+    });
+    first.length = 2;
+    first.next = &tail;
+    forward_picture(&first, 4, false, scratch, edit, [&](const uint8_t *p, size_t n) {
+        CHECK(p != data && n == 4 && std::equal(p, p + n, data));
+        ++sent;
+    });
+    CHECK(sent == 3);
+}
+
+static void console_frame_pacing() {
+    picture_ownership();
+    for (int fps : {30, 60}) {
+        ConsolePictureClock clock;
+        clock.reset(fps);
+        const int period = 90000 / fps;
+        CHECK(clock.at(0, 0) == 0);
+        for (int i = 1; i < 600; ++i) {
+            const int jitter = (i % 2 ? 5000 : -5000);
+            CHECK(clock.at(i * 1000000LL / fps + jitter, 0) == static_cast<uint32_t>(i * period));
+        }
+        CHECK(clock.at(602000000LL / fps, 2) == static_cast<uint32_t>(602 * period));
+        CHECK(clock.at(30000000, 0) == 2700000);
+        clock.reset(fps);
+        CHECK(clock.at(100000, 0) == 0);
+        // Variable cadence and clock drift stay bounded against wall time.
+        for (int i = 1; i < 6000; ++i) {
+            const auto stamp = clock.at(100000 + i * 1001000LL / fps, 0);
+            const auto error = i * 90090LL / fps - stamp;
+            CHECK(error >= -period && error <= period);
+        }
+    }
+    // half the pictures that were agreed on: each is still given its own time
+    for (int fps : {30, 40}) {
+        ConsolePictureClock clock;
+        clock.reset(60);
+        const int64_t gap = 90000 / fps;
+        uint32_t last = 0;
+        for (int i = 0; i < 600; ++i) {
+            const uint32_t at = clock.at(i * 1000000LL / fps, 0);
+            if (i > 60) {
+                CHECK(std::abs(static_cast<int64_t>(at - last) - gap) <= gap / 8);
+                CHECK(std::abs(static_cast<int64_t>(at) - i * gap) <= gap);
+            }
+            last = at;
+        }
+    }
+    PictureClock pc;
+    CHECK(pc.at(7500, 1000) == 7500);
+    CHECK(pc.at(7500, 1017) == 9030);
+    CHECK(pc.at(0, 1033) == 10470);
+    CHECK(pc.at(1500, 1050) == 11970);
+    PictureClock wrap;
+    CHECK(wrap.at(0xfffffff0u, 10) == 0xfffffff0u);
+    CHECK(wrap.at(1484, 27) == 1484);
+}
+
 static void a_stream_that_starts_over_goes_on_in_time() {
+    console_frame_pacing();
     PictureClock clock;
     CHECK(clock.at(5000, 1000) == 5000);
     CHECK(clock.at(6500, 1017) == 6500);
@@ -340,22 +415,42 @@ static void a_network_too_small_is_noticed() {
             if (w.note(s).too_much) return i;
         return 0;
     };
+    for (int mode = 0; mode < 4; ++mode) {
+        NetworkWatch watch;
+        for (int i = 0; i < 25; ++i) {
+            S sample = fine;
+            sample.rtt_ms = i < 5 ? 20 : mode == 0 ? 160 : 20 + (i - 4) * 25;
+            sample.jitter_ms = mode < 2 ? 25 : 0;
+            sample.queue_ms = mode == 2 ? 50 : 0;
+            auto verdict = watch.note(sample);
+            if (i == 7 && (mode == 1 || mode == 2)) {
+                CHECK(verdict.too_much && verdict.got_kbps == 0);
+                break;
+            }
+            CHECK(!verdict.too_much);
+        }
+    }
+    NetworkWatch stable;
+    for (int i = 0; i < 61; ++i) CHECK(!stable.note(fine).stable);
+    CHECK(!stable.note(rough).stable);
+    for (int i = 1; i <= 120; ++i) CHECK(stable.note(fine).stable == (i == 60));
+    stable.start_over();
+    for (int i = 0; i < 90; ++i) CHECK(!stable.note(S{}).stable);
     NetworkWatch w;
     CHECK(after(w, fine) == 0);
-    // nothing to see: three seconds. what got through comes with it
-    CHECK(!w.note(gone).too_much);
+    // nothing to see: two consecutive seconds. what got through comes with it
     CHECK(!w.note(gone).too_much);
     const auto v = w.note(gone);
     CHECK(v.too_much && v.got_kbps == 37000 && v.sent_kbps == 72000);
     // it starts over: the first two seconds of the new one don't count
-    CHECK(after(w, gone) == 5);
+    CHECK(after(w, gone) == 4);
     // losses that only disturb: five seconds
     NetworkWatch r;
     CHECK(after(r, fine) == 0);
     CHECK(after(r, rough) == 5);
     NetworkWatch f;
     CHECK(after(f, fine) == 0);
-    CHECK(after(f, far) == 3);
+    CHECK(after(f, far) == 2);
     // a bad moment now and then is no reason
     NetworkWatch m;
     for (int i = 0; i < 60; ++i) CHECK(!m.note(i % 4 == 0 ? gone : fine).too_much);
@@ -369,16 +464,21 @@ static void a_network_too_small_is_noticed() {
     CHECK(got.too_much && got.got_kbps == 37000);
     // the first bad second is half a good one, and says too much for a small
     // network: the one in the middle counts
+    NetworkWatch fast;
+    CHECK(after(fast, fine) == 0);
+    CHECK(!fast.note({25, 55000, 72000, 0, 0}).too_much);
+    const auto early = fast.note({78, 15000, 70000, 4, 0});
+    CHECK(early.too_much && early.got_kbps == 15000 && early.sent_kbps == 70000);
     NetworkWatch n;
     CHECK(after(n, fine) == 0);
-    n.note({25, 55000, 72000, 0, 0});
+    n.note({5, 55000, 72000, 0, 0});
     n.note({78, 15000, 72000, 4, 0});
     CHECK(n.note({78, 16000, 72000, 4, 0}).got_kbps == 16000);
     // and where nearly nothing came for a second, that one doesn't
     NetworkWatch d;
     CHECK(after(d, fine) == 0);
     d.note({40, 40000, 72000, 1, 0});
-    d.note({97, 2000, 72000, 1, 0});
+    CHECK(!d.note({97, 2000, 72000, 1, 0}).too_much);
     CHECK(d.note({80, 15000, 72000, 1, 0}).got_kbps == 15000);
     // a player that asks for whole pictures while nothing gets lost has another
     // trouble: a smaller stream wouldn't help it
@@ -397,7 +497,273 @@ static void a_network_too_small_is_noticed() {
     CHECK(bad == 0);  // four of the last eight: not enough
 }
 
+static void slow_viewer_does_not_block_play() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    for (int mode : {0, 1, 2}) {
+        std::promise<void> entered, release, resumed;
+        auto gate = release.get_future();
+        std::vector<uint64_t> seen;
+        ViewerQueue q;
+        CHECK(q.start([&](const Frame &frame) {
+            seen.push_back(frame.number);
+            if (frame.number == 1) {
+                entered.set_value();
+                gate.wait();
+            } else if (frame.number == 7) resumed.set_value();
+        }));
+        // Control producer time independently of thread scheduling.
+        const auto start = std::chrono::steady_clock::now() + 5s;
+        auto push = [&](uint64_t n, bool whole = false) {
+            auto f = std::make_shared<Frame>(Frame{n, 0, false, whole, {1}});
+            f->queued = start;
+            if (mode == 1 && n == 5) f->queued += 51ms;
+            if (mode == 2 && n == 5) f->data.resize(ViewerQueue::kBytes);
+            return q.push(f);
+        };
+        CHECK(!push(1, true));
+        CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+        CHECK(!push(2));
+        if (mode == 0) {
+            CHECK(!push(3));
+            CHECK(!push(4));
+        }
+        CHECK(push(5)); // frame, age or byte bound asks for one keyframe
+        CHECK(!push(6)); // and not again at once: it's a big picture for the player too
+        CHECK(!push(7, true));
+        release.set_value();
+        CHECK(resumed.get_future().wait_for(2s) == std::future_status::ready);
+        q.stop();
+        CHECK((seen == std::vector<uint64_t>{1, 7}));
+        CHECK(!push(8)); // disconnected
+        CHECK(q.start([](const Frame &) {}));
+        q.stop();
+    }
+}
+
+static void stale_viewer_frame_is_discarded_without_another_push() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    std::promise<void> refresh, sent;
+    std::vector<uint64_t> seen;
+    ViewerQueue q;
+    CHECK(q.start([&](const Frame &f) {
+        seen.push_back(f.number);
+        if (f.number == 3) sent.set_value();
+    }, [&] { refresh.set_value(); }));
+    const auto now = std::chrono::steady_clock::now();
+    CHECK(!q.push(std::make_shared<Frame>(Frame{1, 0, false, false, {1}, now - 100ms})));
+    CHECK(refresh.get_future().wait_for(2s) == std::future_status::ready);
+    CHECK(!q.push(std::make_shared<Frame>(Frame{2, 0, false, false, {1}, now + 5s})));
+    CHECK(!q.push(std::make_shared<Frame>(Frame{3, 0, false, true, {1}, now + 5s})));
+    CHECK(sent.get_future().wait_for(2s) == std::future_status::ready);
+    q.stop();
+    CHECK((seen == std::vector<uint64_t>{3}));
+}
+
+static void pad_loss_and_reordering() {
+    InputOrder order;
+    std::array<uint8_t, 78> p{};
+    p[0] = p[26] = p[52] = 0x53;
+    p[1] = p[27] = p[53] = 2;
+    p[2] = p[28] = p[54] = 1;
+    p[16] = 4; p[42] = 2; p[68] = 3;
+    std::vector<int> got;
+    auto save = [&](const uint8_t *old) { got.push_back(old[16]); };
+    CHECK(recover_buttons(order, p.data(), 78, save));
+    CHECK(!recover_buttons(order, p.data(), 78, save));
+    CHECK(!order.fresh(2));
+    CHECK(got.size() == 2 && got[0] == 2 && got[1] == 3);
+    p[16] = 8; p[42] = 5; p[68] = 6;
+    p[28] = 2; p[72] = 1; // another seat and another handoff
+    CHECK(recover_buttons(order, p.data(), 78, save));
+    CHECK(got.size() == 2);
+}
+
+static void a_join_never_replays_a_long_burst() {
+    JoinBuffer j;
+    std::vector<uint8_t> pic(31250); // 15 Mbps at 60 fps
+    for (int ms : {120, 300}) {
+        j.keep_for(1500, 15000, ms);
+        CHECK(j.since_whole(0).empty());
+        for (int i = 0; i < 90; ++i) {
+            j.add(pic.data(), pic.size(), i * 1500, i == 0, i * 1000 / 60);
+            const auto count = j.since_whole(i * 1000 / 60).size();
+            CHECK(count == (i < 6 ? static_cast<size_t>(i + 1) : 0));
+            if (i == 2) CHECK(j.since_whole(34, 2000).empty());
+        }
+        j.add(pic.data(), pic.size(), 0, true, 1600);
+        CHECK(j.since_whole(1600, 100).size() == 1);
+    }
+}
+
+static void startup_respects_both_decode_work_and_wire_time() {
+    JoinBuffer j;
+    const uint8_t tiny[] = {1};
+    for (int hz : {60, 120}) {
+        j.keep_for(1500, 15000, 300);
+        for (int i = 0; i < 60; ++i) {
+            j.add(tiny, 1, i * 90000 / hz, i == 0, i * 1000 / hz);
+            CHECK(j.since_whole(i * 1000 / hz).size() == (i < 6 ? size_t(i + 1) : 0));
+        }
+        // An oversized GOP must not cost the next randomly accessible frame.
+        j.add(tiny, 1, 90000, true, 1000);
+        CHECK(j.since_whole(1000).size() == 1);
+    }
+    // Byte limits still win on busy scenes. 8 Mbps for 120 ms is 120 kB.
+    std::vector<uint8_t> picture(120001);
+    j.keep_for(400, 8000, 120);
+    j.add(picture.data(), 60000, 0, true, 0);
+    j.add(picture.data(), 60000, 1500, false, 16);
+    CHECK(j.since_whole(16).size() == 2);
+    CHECK(j.since_whole(16, 7999).empty());
+    j.add(tiny, 1, 3000, false, 33);
+    CHECK(j.since_whole(33).empty());
+    j.add(picture.data(), picture.size(), 4500, true, 50);
+    CHECK(j.since_whole(50, 100).size() == 1);
+    j.add(tiny, 1, 6000, false, 67);
+    CHECK(j.since_whole(67).empty());
+    // Fail the hard size check before accessing the buffer.
+    j.add(tiny, JoinBuffer::kMaxBytes + 1, 7500, true, 83);
+    CHECK(j.since_whole(83).empty());
+}
+
+static void a_stalled_listener_cannot_hold_the_sound_thread() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    ViewerAudio stalled, live;
+    std::promise<void> entered, release, heard, drained;
+    auto wait = release.get_future();
+    std::vector<uint32_t> stamps;
+    CHECK(stalled.start([&](const ViewerAudio::Packet &p) {
+        stamps.push_back(p.pts);
+        CHECK(p.data.size() == 1 && p.data[0] == p.pts);
+        if (p.pts == 1) {
+            entered.set_value();
+            wait.wait();
+        }
+        if (p.pts == 14) drained.set_value();
+    }));
+    CHECK(live.start([&](const ViewerAudio::Packet &p) {
+        if (p.pts == 14) heard.set_value();
+    }));
+    for (uint8_t i = 1; i <= 14; ++i) {
+        ViewerAudio::Item shared;
+        // Give ordinary packets a generous deadline on a loaded CI runner.
+        auto now = ViewerAudio::Clock::now();
+        if (i != 2) shared = std::make_shared<ViewerAudio::Packet>(
+            ViewerAudio::Packet{i, {i}, i == 7 ? now - 1s : now + 5s});
+        stalled.push(shared, &i, 1, i);
+        live.push(shared, &i, 1, i);
+        if (i == 1) CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+    }
+    CHECK(heard.get_future().wait_for(2s) == std::future_status::ready);
+    release.set_value();
+    CHECK(drained.get_future().wait_for(2s) == std::future_status::ready);
+    stalled.stop();
+    live.stop();
+    // 2..6 fell outside the packet limit, 7 aged out while blocked.
+    CHECK((stamps == std::vector<uint32_t>{1, 8, 9, 10, 11, 12, 13, 14}));
+    ViewerAudio::Item shared;
+    uint8_t byte = 9;
+    stalled.push(shared, &byte, ViewerAudio::kMaxBytes + 1, 15);
+    CHECK(!shared);
+    CHECK(stalled.start([](const ViewerAudio::Packet &) {}));
+    stalled.stop();
+}
+
+static void replay_yields_to_live_video() {
+    using namespace std::chrono_literals;
+    PictureDelivery delivery;
+    std::promise<void> entered, resume;
+    auto wait = resume.get_future();
+    int replayed = 0, live = 0;
+    auto send = [&] { ++live; return true; };
+    auto snapshot = [] {
+        return std::array<std::shared_ptr<Picture>, 2>{
+            std::make_shared<Picture>(Picture{1, 0, {1}}), std::make_shared<Picture>(Picture{2, 1500, {2}})};
+    };
+    CHECK(!delivery.live(1, true, 0, send));
+    auto replay = std::async(std::launch::async, [&] {
+        return delivery.replay(0, [] { return true; }, snapshot, [&](const Picture &) {
+            if (++replayed == 1) {
+                entered.set_value();
+                wait.wait();
+            }
+            return true;
+        });
+    });
+    CHECK(entered.get_future().wait_for(2s) == std::future_status::ready);
+    auto incoming = std::async(std::launch::async, [&] { return delivery.live(3, false, 17, send); });
+    CHECK(incoming.wait_for(2s) == std::future_status::ready);
+    resume.set_value();
+    CHECK(!incoming.get());
+    CHECK(replay.get() && replayed == 1);
+    CHECK(!delivery.live(4, false, 33, send));
+    CHECK(delivery.live(5, false, 510, send)); // retry a lost keyframe request
+    CHECK(live == 0);
+    CHECK(!delivery.live(6, true, 527, send));
+    CHECK(!delivery.live(7, false, 543, send));
+    CHECK(delivery.live(9, false, 576, send));
+    CHECK(live == 2);
+    delivery.reset();
+    CHECK(!delivery.replay(600, [] { return false; }, snapshot, [](const Picture &) { return true; }));
+    CHECK(!delivery.replay(620, [] { return true; }, snapshot, [](const Picture &) { return true; }));
+    CHECK(!delivery.live(2, false, 630, send)); // duplicate
+    CHECK(!delivery.live(3, false, 645, send));
+    CHECK(live == 3);
+    CHECK(delivery.live(4, false, 661, [] { return false; }));
+    CHECK(!delivery.live(5, false, 678, send));
+    CHECK(live == 3);
+}
+
+static void simultaneous_guests_share_one_picture() {
+    using namespace soulsync_stream;
+    using namespace std::chrono_literals;
+    const auto now = std::chrono::steady_clock::now();
+    RefreshGate budget;
+    CHECK(budget.allow(now));
+    CHECK(!budget.allow(now + 1999ms));
+    CHECK(budget.allow(now + 2s));
+    ViewerQueue guest, spectator;
+    std::promise<void> blocked, resume, seen;
+    auto wait = resume.get_future();
+    auto gate = std::make_shared<RefreshGate>();
+    CHECK(guest.start([&](const Frame &) {
+        blocked.set_value();
+        wait.wait();
+    }));
+    const Frame *received = nullptr;
+    CHECK(spectator.start([&](const Frame &frame) {
+        received = &frame;
+        seen.set_value();
+    }, {}, gate));
+    auto frame = std::make_shared<Frame>(Frame{1, 1500, false, true, {1}});
+    frame->queued = now + 5s;
+    frame->seqs[2] = 42;
+    CHECK(!guest.push(frame));
+    CHECK(blocked.get_future().wait_for(2s) == std::future_status::ready);
+    CHECK(!spectator.push(frame));
+    CHECK(seen.get_future().wait_for(2s) == std::future_status::ready);
+    resume.set_value();
+    guest.stop();
+    CHECK(received == frame.get() && received->seqs[2] == 42);
+    CHECK(gate->allow()); // RTCP already asked
+    auto large = std::make_shared<Frame>(*frame);
+    large->data.resize(ViewerQueue::kBytes + 1);
+    CHECK(!spectator.push(large)); // same budget for queue overflow
+    spectator.stop();
+}
+
 int main() {
+    replay_yields_to_live_video();
+    simultaneous_guests_share_one_picture();
+    a_stalled_listener_cannot_hold_the_sound_thread();
+    startup_respects_both_decode_work_and_wire_time();
+    a_join_never_replays_a_long_burst();
+    pad_loss_and_reordering();
+    stale_viewer_frame_is_discarded_without_another_push();
+    slow_viewer_does_not_block_play();
     sound_knows_what_time_it_is();
     a_stream_that_starts_over_goes_on_in_time();
     a_network_too_small_is_noticed();

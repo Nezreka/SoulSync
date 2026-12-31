@@ -388,6 +388,17 @@ class TestRepliesAndMentions:
         state["client"].get_soulseek_username = lambda: "BoulderBadgeDad"
         assert http.get("/api/chat/status").get_json()["username"] == "BoulderBadgeDad"
 
+    def test_status_says_which_face_and_flair_are_ours(self, chat_app):
+        """a browser that never opened the settings showed initials for us and
+        sent our lines without a face"""
+        http, state = chat_app
+        res = http.get("/api/chat/status").get_json()
+        assert (res["avatar"], res["badge"]) == (0, "")
+        state["config"].update({"soulseek.chat_avatar": 7, "soulseek.chat_badge": "vinyl"})
+        state["admin"] = False
+        res = http.get("/api/chat/status").get_json()
+        assert (res["avatar"], res["badge"]) == (7, "vinyl")
+
     def test_status_username_is_empty_when_slskd_wont_say(self, chat_app):
         """An unresolvable name must read as unknown — never as a match, or the
         reserved avatar would unlock for whoever asks first."""

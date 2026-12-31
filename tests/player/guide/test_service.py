@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from core.player.guide import service
+from core.player.guide.schedule import MAX_SECONDS
 
 HERE = Path(__file__).parent
 
@@ -58,6 +59,19 @@ def test_the_inputs_come_from_the_routes_the_page_reads(src):
     assert [p["id"] for p in got["playlists"]] == [101]      # three songs or more make a channel
     assert set(got["people"]) == {77}
     assert got["music_pool"] == src["inputs"]["music_pool"]
+
+
+def test_music_off_leaves_no_channel_of_it(src, monkeypatch):
+    """#3051: the reads still answer while music is off, the guide doesn't ask further"""
+    monkeypatch.setattr(service.sides, "is_off", lambda side: side == "music")
+    calls = []
+    got = service.gather_inputs(_fetch_from(src["inputs"], calls))
+    assert got["playlists"] == got["music_channels"] == got["music_pool"] == []
+    assert not [c for c in calls if c.startswith(("/api/library/", "/api/player/playlists/"))]
+    assert not set(calls).intersection({"/api/player/playlists", "/api/player/music-channels"})
+    assert got["catalog_wire"]
+    monkeypatch.setattr(service.sides, "is_off", lambda side: side == "video")
+    assert service.gather_inputs(_fetch_from(src["inputs"]))["music_pool"]
 
 
 def test_a_window_is_compact_and_pages_by_channel(src):
@@ -189,6 +203,47 @@ def test_a_rebuild_keeps_the_schedules_of_unchanged_channels(src):
     assert "type-tv" in changed["days"]
 
 
+def test_a_day_points_at_the_pools_items_and_a_rebuild_keeps_them(src):
+    """every program was a full copy of its item, a quarter of a million of
+    them for one profile (#2936)"""
+    first = service.build(src["inputs"], src["now"])
+    service.carry_days(None, first)
+    service.window(first, src["from"], src["to"])
+
+    def items(built):
+        ads = {id(c) for ch in built["channels"]
+               for c in ((ch.get("schedule") or {}).get("commercials") or {}).get("clips") or []}
+        first_airings = {id(p["item"]) for ch in built["channels"]
+                         for p in (ch.get("schedule") or {}).get("premieres") or []}
+        return {id(i) for ch in built["channels"] for i in ch["pool"]} | ads | first_airings
+    # a film over six hours airs cut to that, so it is its own item
+    slots = [s for days in first["days"].values() for day in days.values() for s in day
+             if s[0].get("seconds") != MAX_SECONDS]
+    assert slots and {id(s[0]) for s in slots} <= items(first)
+    # the five-minute rebuild reads everything anew: the kept days and the
+    # channels share one set of items, not two
+    second = service.build(json.loads(json.dumps(src["inputs"])), src["now"])
+    assert service.carry_days(first, second) == len(second["channels"])
+    pools = {c["id"]: c["pool"] for c in first["channels"]}
+    assert all(c["pool"] is pools[c["id"]] for c in second["channels"])
+
+
+def test_a_guide_nobody_opens_is_let_go(src, monkeypatch):
+    service.reset()
+    for who in ("away", "daily"):
+        assert service.guide_for(who, _fetch_from(src["inputs"]), now_ms=src["now"], wait=30.0)
+    real, later = time.time, [service.IDLE_SECONDS - 60]
+    monkeypatch.setattr(service.time, "time", lambda: real() + later[0])
+    built = service.guide_for("daily", _fetch_from(src["inputs"]), now_ms=src["now"])
+    assert built and "away" in service._state
+    later[0] = service.IDLE_SECONDS + 60
+    assert service.guide_for("daily", _fetch_from(src["inputs"]), now_ms=src["now"])
+    assert set(service._state) == {"daily"}
+    for st in list(service._state.values()):
+        st["thread"].join(30)
+    service.reset()
+
+
 def test_a_published_build_warms_the_days_without_holding_the_answer(src, monkeypatch):
     """the build answers as soon as it's made; the day's schedules are then
     worked out in the background, so the pages come back cached"""
@@ -221,3 +276,103 @@ def test_the_days_songs_are_never_a_page_deep_in_the_list(src):
     service.gather_inputs(_fetch_from(src["inputs"], calls))
     songs = [c for c in calls if "/songs" in c]
     assert len(songs) == 1 and songs[0].startswith("/api/library/v2/songs/shuffle?count=300&seed=")
+
+
+def test_busy_music_rechecks_early_and_keeps_only_playlist_fields_used_by_the_guide(src, monkeypatch):
+    song = src["inputs"]["playlists"][0]["songs"][0]
+    song.update(image_url="large-cover", key="edit-key")
+    calls = []
+    read = _fetch_from(src["inputs"], calls)
+
+    def fetch(path):
+        return {"busy": True} if path == "/api/player/music-channels" else read(path)
+
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    service._build_once("one", fetch, src["now"])
+    inputs = state["inputs"]
+    assert inputs["music_pending"] and not inputs["music_channels"]
+    assert "view=guide" in next(p for p in calls if "/songs/shuffle" in p)
+    assert "image_url" not in inputs["playlists"][0]["songs"][0]
+    assert 0 < state["at"] + service.INPUTS_TTL - service.time.time() <= 30
+    assert service.cache_counts()["guides"] == 1
+    service._build_once("one", read, src["now"])
+    assert state["inputs"]["music_channels"]
+    assert "music_pending" not in state["inputs"]
+    assert state["at"] + service.INPUTS_TTL - service.time.time() > 30
+
+def test_a_year_of_browsing_keeps_only_a_week_plus_the_overnight_and_replays_identically():
+    from core.player.guide import schedule
+
+    clock = schedule.GuideClock("UTC")
+    days = {}
+    pool = [{"key": str(i), "title": str(i), "seconds": 3600} for i in range(8)]
+
+    def browse(day):
+        start = (20000 + day) * schedule.DAY_MS
+        return schedule.programs_in_window("channel", pool, start, start + 3600000, {}, clock, days)
+
+    first = browse(0)
+    assert first
+    for day in range(1, 366):
+        browse(day)
+        assert len(days) <= 8
+    assert browse(0) == first
+
+
+def test_wire_revisions_skip_reencoding_and_invalidate_on_lost_access(src, monkeypatch):
+    import json
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    read = _fetch_from(src["inputs"])
+    allowed = True
+
+    def fetch(path):
+        if not allowed and path == "/api/player/playlists":
+            return None
+        value = read(path)
+        return service.WireInput(value, json.dumps(value).encode()) if value is not None else None
+
+    assert service._build_once("one", fetch, src["now"])
+    assert service._build_once("one", fetch, src["now"]) is None
+    assert state["inputs"]["playlists"]
+    allowed = False
+    assert service._build_once("one", fetch, src["now"])
+    assert not state["inputs"]["playlists"]
+
+
+def test_the_time_in_an_answer_is_no_change(src, monkeypatch):
+    """premieres carry the clock and a playlist its edit date. with their bytes in the
+    fingerprint every look at the guide built all of it again"""
+    state = {"built": None, "thread": None, "dirty": 0}
+    monkeypatch.setattr(service, "_state", {"one": state})
+    read = _fetch_from(src["inputs"])
+    ticks = iter(range(1000))
+    more = {}
+
+    def fetch(path):
+        value = read(path)
+        if value is None:
+            return None
+        if path == "/api/player/guide/premieres":
+            value = {**value, "now": next(ticks), **more}
+        if path == "/api/player/playlists":
+            value = {"yours": [{**p, "updated_at": next(ticks)} for p in value["yours"]]}
+        return service.WireInput(value, json.dumps(value).encode())
+
+    assert service._build_once("one", fetch, src["now"])
+    assert service._build_once("one", fetch, src["now"]) is None
+    more["premieres"] = src["inputs"]["premieres"][1:]
+    assert service._build_once("one", fetch, src["now"])
+
+
+def test_input_pool_does_not_carry_context_across_reads():
+    from contextvars import ContextVar
+    key = ContextVar("profile", default=None)
+
+    def fetch(path):
+        previous = key.get()
+        key.set(path)
+        return previous
+
+    assert service._fetch_all(fetch, ["one", "two"] * 20) == [None] * 40

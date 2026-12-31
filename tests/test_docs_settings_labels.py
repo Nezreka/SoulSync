@@ -33,6 +33,7 @@ Robustness:
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from pathlib import Path
@@ -51,6 +52,7 @@ _DOCS_DIR = _ROOT / "webui" / "static" / "docs-content"
 _REACT_SERVER_CARDS = (
     _ROOT / "webui" / "src" / "routes" / "tools" / "-ui" / "server-cards.tsx"
 ).read_text(encoding="utf-8")
+_TOOLS_WORDS = _ROOT / "webui" / "src" / "i18n" / "locales" / "en" / "tools.json"
 
 # The Settings tabs already ported to React render their labels from here.
 _REACT_SETTINGS_TABS = "\n".join(
@@ -225,7 +227,13 @@ def test_settings_pill_present(label: str, slug: str, tab: str):
     """A tab the docs name that is now a pill: still there, under its tab, and
     its old tab key still lands on it."""
     nav = (_ROOT / "webui" / "src" / "features" / "settings" / "nav.ts").read_text(encoding="utf-8")
-    assert f"{{ key: '{slug}', label: '{label}' }}" in nav, f"pill {label!r} missing from nav.ts"
+    at = nav.index(f"key: '{slug}',")
+    end = min(
+        i for i in (nav.find("key: '", at + 1), nav.find("\n    ],", at), len(nav)) if i != -1
+    )
+    pill = nav[at:end]
+    assert "i18nT('settings.page.nav." in pill, f"pill {label!r} lost its catalog lookup"
+    assert f"defaultValue: '{label}'" in pill, f"pill {label!r} missing from nav.ts"
     assert f"{slug}: {{ tab: '{tab}', view: '{slug}' }}," in nav, (
         f"the old tab key {slug!r} no longer opens {label!r}"
     )
@@ -245,11 +253,13 @@ def test_tools_media_server_scan_card_button():
     assert "media server scan" in docs, (
         "docs no longer name the Media Server Scan card — update this test"
     )
-    assert 'title="Media Server Scan"' in _REACT_SERVER_CARDS, (
+    # the page asks the language files for its words: the english ones are the docs'
+    words = json.loads(_TOOLS_WORDS.read_text(encoding="utf-8"))["tools"]["serverCards"]
+    assert "t('tools.serverCards.title'" in _REACT_SERVER_CARDS and words["title"] == "Media Server Scan", (
         "the Media Server Scan card is gone from the React Tools page — "
         "update the docs"
     )
-    assert ">Scan Library</span>" in _REACT_SERVER_CARDS, (
+    assert "t('tools.serverCards.scanLibrary'" in _REACT_SERVER_CARDS and words["scanLibrary"] == "Scan Library", (
         "the Media Server Scan card's button is no longer labelled "
         "'Scan Library' — update the docs"
     )

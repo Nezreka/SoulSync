@@ -233,14 +233,15 @@ def _subjects_from_db(db):
     the filesystem being scanned."""
     conn = db._get_connection()
     rows = conn.execute(
-        """SELECT t.id AS id, t.title AS title, f.path AS path
+        """SELECT t.id AS id, t.title AS title, f.path AS path, f.id AS file_id
              FROM lib2_tracks t
              JOIN lib2_track_files f ON f.track_id = t.id AND f.is_primary = 1
             ORDER BY t.id"""
     ).fetchall()
     conn.close()
     return [
-        {'track_id': r['id'], 'title': r['title'], 'artist_name': 'A', 'path': r['path']}
+        {'track_id': r['id'], 'title': r['title'], 'artist_name': 'A', 'path': r['path'],
+         'file_id': r['file_id']}
         for r in rows
     ]
 

@@ -21,6 +21,11 @@ from core.runtime_state import download_tasks, tasks_lock
 from core.search import stream as _search_stream
 from utils.async_helpers import run_async
 from utils.logging_config import get_logger
+from core.database_i18n import (
+    db_text as _msg,
+    localize_approve_error,
+    plural_form,
+)
 from core.permissions import requires
 from core.profile_context import admin_only
 
@@ -78,7 +83,7 @@ def _admin_manages_this():
     from flask import jsonify as _jsonify, request as _request
     from core.profile_context import is_admin_request
     if _request.method in ("POST", "PUT", "PATCH", "DELETE") and not _request.path.endswith(("/play", "/compare-stream")) and not is_admin_request():
-        return _jsonify({"success": False, "error": "Admin access required"}), 403
+        return _jsonify({"success": False, "error": _msg('quarantine.errors.adminAccess', "Admin access required")}), 403
     return None
 
 
@@ -90,13 +95,16 @@ def clear_quarantine():
     try:
         result = clear_quarantine_folder(_get_quarantine_dir())
         if not result["existed"]:
-            return jsonify({"success": True, "message": "Quarantine folder is already empty."})
+            return jsonify({"success": True, "message": _msg('quarantine.messages.alreadyEmpty', "Quarantine folder is already empty.")})
         for err in result["errors"]:
             logger.error(f"[Quarantine] Failed to remove {err['entry']}: {err['error']}")
         removed_files = result["removed"]
 
         logger.info(f"[Quarantine] Cleared {removed_files} item(s) from quarantine folder")
-        return jsonify({"success": True, "message": f"Quarantine cleared ({removed_files} item{'s' if removed_files != 1 else ''} removed)."})
+        cleared = _msg(f'quarantine.messages.cleared_{plural_form(removed_files)}',
+                       f"Quarantine cleared ({removed_files} item{'s' if removed_files != 1 else ''} removed).",
+                       count=removed_files)
+        return jsonify({"success": True, "message": cleared})
     except Exception as e:
         logger.error(f"[Quarantine] Error clearing quarantine: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
@@ -120,17 +128,17 @@ def list_quarantine():
         raw_offset = request.args.get('offset')
         if raw_limit is not None:
             if not (raw_limit.isascii() and raw_limit.isdigit() and len(raw_limit) <= 10):
-                return jsonify({"success": False, "error": "limit must be a non-negative integer"}), 400
+                return jsonify({"success": False, "error": _msg('quarantine.errors.limitNonNegative', "limit must be a non-negative integer")}), 400
             limit = int(raw_limit)
             if limit < 1:
-                return jsonify({"success": False, "error": "limit must be at least 1"}), 400
+                return jsonify({"success": False, "error": _msg('quarantine.errors.limitAtLeastOne', "limit must be at least 1")}), 400
             # Clamp rather than error: client paging advances by the returned
             # length, so a clamped page is safe and still makes progress.
             if limit > 500:
                 limit = 500
         if raw_offset is not None:
             if not (raw_offset.isascii() and raw_offset.isdigit() and len(raw_offset) <= 10):
-                return jsonify({"success": False, "error": "offset must be a non-negative integer"}), 400
+                return jsonify({"success": False, "error": _msg('quarantine.errors.offsetNonNegative', "offset must be a non-negative integer")}), 400
             offset = int(raw_offset)
         paginated = limit is not None or raw_offset is not None
         if paginated:
@@ -155,6 +163,44 @@ def list_quarantine():
         return jsonify(payload)
     except Exception as e:
         logger.error(f"[Quarantine] Error listing entries: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/quarantine/ids', methods=['GET'])
+@requires("music.access")
+def quarantine_ids():
+    """The ids of everything held, or with ``trigger`` / ``approvable=1`` of
+    that part. "Delete all <kind>" and "Approve all" work from this one look at
+    the folder: paging the whole list for it read the library for every entry
+    before anything showed, and gave up when a file came in meanwhile (#3104)."""
+    try:
+        from core.imports.quarantine import quarantine_entry_ids
+        ids = quarantine_entry_ids(
+            _get_quarantine_dir(), trigger=str(request.args.get('trigger') or ''),
+            approvable=str(request.args.get('approvable', '')).lower() in ('1', 'true', 'yes'))
+        return jsonify({"success": True, "ids": ids})
+    except Exception as e:
+        logger.error(f"[Quarantine] Error listing ids: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
+
+@bp.route('/api/quarantine/in-library', methods=['POST'])
+@admin_only
+def quarantine_ids_in_library():
+    """Which of these entries (500 at most) hold a song the library has. A few
+    at a time, so the page can say how far it is and a slow machine answers."""
+    body = request.get_json(silent=True)
+    ids = body.get('ids') if isinstance(body, dict) else None
+    if not isinstance(ids, list) or len(ids) > 500 or not all(isinstance(i, str) for i in ids):
+        return jsonify({"success": False, "error": "ids must be a list of at most 500"}), 400
+    try:
+        from core.imports.quarantine import quarantine_entries_by_id
+        from core.imports.quarantine_library import annotate_quarantine_library
+        entries = quarantine_entries_by_id(_get_quarantine_dir(), ids)
+        annotate_quarantine_library(entries, _get_quarantine_dir(), config_manager)
+        return jsonify({"success": True, "ids": [e['id'] for e in entries if e.get('library_status') == 'present']})
+    except Exception as e:
+        logger.error(f"[Quarantine] Error looking entries up in the library: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 
@@ -244,7 +290,7 @@ def delete_quarantine_item(entry_id):
         track_infos = track_infos_for(_get_quarantine_dir(), [entry_id] + list(sibling_ids))
         ok = delete_quarantine_entry(_get_quarantine_dir(), entry_id)
         if not ok:
-            return jsonify({"success": False, "error": "Entry not found"}), 404
+            return jsonify({"success": False, "error": _msg('quarantine.errors.entryNotFound', "Entry not found")}), 404
         deleted = 1
         for sib_id in sibling_ids:
             try:
@@ -374,13 +420,34 @@ def approve_quarantine_item(entry_id):
                 _sibling_ids = find_quarantine_siblings(_get_quarantine_dir(), entry_id)
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Sibling lookup for {entry_id} failed: {sib_exc}")
+        # the song may have a file by now: the retry found another copy while
+        # this one waited (#3040). the review asks, anybody else gets the
+        # better one of the two
+        from core.imports.approve_over_copy import CHOICES, REPLACE, apply_choice, compare, library_copy
+        from core.imports.quarantine import (
+            get_quarantine_entry_context, get_quarantine_entry_stream_info)
+        _choice = _req.get('library_copy') if _req.get('library_copy') in CHOICES else None
+        _held = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
+        _held_context = get_quarantine_entry_context(_get_quarantine_dir(), entry_id) if _held else None
+        _copy = library_copy(get_database(), config_manager, _held_context) if _held_context else None
+        if _copy and _choice is None:
+            _both = compare(_copy, _held[0], _held[1], _held_context)
+            if _req.get('ask'):
+                return jsonify({"success": False, "needs_choice": True, **_both})
+            if not _both['better']:
+                return jsonify({
+                    "success": False, "kept_library_copy": True, **_both,
+                    "error": _msg('quarantine.errors.libraryCopyNotBetter',
+                                  "Your library already has this song, and this copy isn't better"),
+                })
+            _choice = REPLACE
         result, err_msg, err_status = approve_quarantine_entry_detailed(
             _get_quarantine_dir(), entry_id, restore_dir
         )
         if result is None:
             return jsonify({
                 "success": False,
-                "error": err_msg or "Approve failed",
+                "error": localize_approve_error(err_msg) if err_msg else _msg('quarantine.errors.approveFailed', "Approve failed"),
             }), err_status
         restored_path, context, trigger = result
         _lift_doubted_copies(context)
@@ -388,6 +455,7 @@ def approve_quarantine_item(entry_id):
         # for this one restored pass so multi-reason failures do not loop.
         context['_skip_quarantine_check'] = 'all'
         context['_approved_quarantine_trigger'] = trigger
+        apply_choice(context, _copy, _choice)
         # Acquisition tracks: the approve resolves this track by hand, so the
         # persistent retry walk must not be resumable after a restart.
         try:
@@ -504,7 +572,7 @@ def stream_quarantine_item(entry_id):
         from core.imports.quarantine import get_quarantine_entry_stream_info
         info = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
         if info is None:
-            return jsonify({"error": "Quarantined file not found"}), 404
+            return jsonify({"error": _msg('quarantine.errors.fileNotFound', "Quarantined file not found")}), 404
         file_path, extension = info
         mimetype = _AUDIO_MIME_TYPES.get(extension, 'audio/mpeg')
         return _serve_audio_file_with_range(file_path, mimetype_override=mimetype)
@@ -514,11 +582,8 @@ def stream_quarantine_item(entry_id):
 
 
 def _get_quarantine_entry(entry_id):
-    from core.imports.quarantine import list_quarantine_entries
-    for entry in list_quarantine_entries(_get_quarantine_dir()):
-        if entry.get('id') == entry_id:
-            return entry
-    return None
+    from core.imports.quarantine import quarantine_entry
+    return quarantine_entry(_get_quarantine_dir(), entry_id)
 
 
 @bp.route('/api/quarantine/<entry_id>/play', methods=['POST'])
@@ -529,15 +594,16 @@ def play_quarantine_item(entry_id):
         from core.imports.quarantine import get_quarantine_entry_stream_info
         info = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
         if info is None:
-            return jsonify({"success": False, "error": "Quarantined file not found"}), 404
+            return jsonify({"success": False, "error": _msg('quarantine.errors.fileNotFound', "Quarantined file not found")}), 404
         file_path, extension = info
         entry = _get_quarantine_entry(entry_id) or {}
         title = entry.get('expected_track') or entry.get('original_filename') or os.path.basename(file_path)
+        play_title = _msg('quarantine.labels.quarantinedTitle', "{{title}} (quarantined)", title=title)
         _set_review_play_session(
-            file_path, f"{title} (quarantined)", entry.get('expected_artist'), '',
+            file_path, play_title, entry.get('expected_artist'), '',
             mimetype=_AUDIO_MIME_TYPES.get(extension, 'audio/mpeg'))
         return jsonify({"success": True, "track_info": {
-            "title": f"{title} (quarantined)",
+            "title": play_title,
             "artist": entry.get('expected_artist') or '',
             "album": '',
         }})
@@ -555,12 +621,12 @@ def compare_stream_quarantine_item(entry_id):
         from core.imports.quarantine import get_quarantine_entry_stream_info
         entry = _get_quarantine_entry(entry_id)
         if not entry:
-            return jsonify({"success": False, "error": "Quarantine entry not found"}), 404
+            return jsonify({"success": False, "error": _msg('quarantine.errors.quarantineEntryNotFound', "Quarantine entry not found")}), 404
         track_name = entry.get('expected_track') or ''
         artist_name = entry.get('expected_artist') or ''
         if not track_name:
             return jsonify({"success": False,
-                            "error": "Entry has no expected-track metadata"}), 400
+                            "error": _msg('quarantine.errors.noExpectedMetadata', "Entry has no expected-track metadata")}), 400
         info = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
         duration_ms = _audio_file_duration_ms(info[0]) if info else 0
         result = _search_stream.stream_search_track(
@@ -575,7 +641,7 @@ def compare_stream_quarantine_item(entry_id):
         )
         if result is None:
             return jsonify({"success": False,
-                            "error": "No suitable stream candidate found"}), 404
+                            "error": _msg('quarantine.errors.noStreamCandidate', "No suitable stream candidate found")}), 404
         result['title'] = track_name
         result['artist'] = artist_name
         return jsonify({"success": True, "result": result})
@@ -596,13 +662,13 @@ def get_quarantine_audit_entry(entry_id):
             get_quarantine_entry_context, get_quarantine_entry_stream_info)
         entry = _get_quarantine_entry(entry_id)
         if not entry:
-            return jsonify({"success": False, "error": "Quarantine entry not found"}), 404
+            return jsonify({"success": False, "error": _msg('quarantine.errors.quarantineEntryNotFound', "Quarantine entry not found")}), 404
         ctx = get_quarantine_entry_context(_get_quarantine_dir(), entry_id)
         info = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
         osr = ctx.get('original_search_result') if isinstance(ctx.get('original_search_result'), dict) else {}
         username = (osr.get('username') or '') if isinstance(osr, dict) else ''
         streaming = ('tidal', 'youtube', 'qobuz', 'hifi', 'deezer_dl',
-                     'lidarr', 'soundcloud', 'amazon', 'friend')
+                     'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin')
         ti = ctx.get('track_info') if isinstance(ctx.get('track_info'), dict) else {}
         album_raw = ti.get('album', '')
         album_name = album_raw.get('name', '') if isinstance(album_raw, dict) else str(album_raw or '')
@@ -643,7 +709,7 @@ def get_quarantine_file_tags(entry_id):
         from core.library.file_tags import read_embedded_tags
         info = get_quarantine_entry_stream_info(_get_quarantine_dir(), entry_id)
         if info is None:
-            return jsonify({'success': False, 'error': 'Quarantined file not found'}), 404
+            return jsonify({'success': False, 'error': _msg('quarantine.errors.fileNotFound', "Quarantined file not found")}), 404
         result = read_embedded_tags(info[0])
         return jsonify({'success': True, **result})
     except Exception as e:
@@ -667,7 +733,7 @@ def recover_quarantine_item(entry_id):
             entry_id=entry_id,
         )
         if not recovery:
-            return jsonify({"success": False, "error": "Entry not found"}), 404
+            return jsonify({"success": False, "error": _msg('quarantine.errors.entryNotFound', "Entry not found")}), 404
         return jsonify({
             "success": True,
             "staged_path": recovery.staged_path,

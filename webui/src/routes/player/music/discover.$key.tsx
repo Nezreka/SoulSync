@@ -12,14 +12,15 @@ import { useState } from 'react';
 import { useLeftOut } from '@/features/left-out/left-out';
 
 import { runtime } from '../-lib/format';
-import { albumArtwork, remoteImage } from '../-lib/images';
+import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import { playlistItems, songCount, songFromRow, songPlays } from '../-lib/playlists';
 import { discoverPlaylistQuery, getDiscoverSongs } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
 import { DownloadIcon, PlusIcon, ShuffleIcon, TasteIcon } from '../-ui/icons';
-import { PlayButton, styles as k } from '../-ui/kit';
+import { CardRail, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
+import { discoverHref } from '../-ui/music/discover-card';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
@@ -35,6 +36,7 @@ const KICKER: Record<string, string> = {
   made: 'Made for you',
   fresh: 'New for you',
   picks: 'Picked for you',
+  explore: 'Explore',
   listenbrainz: 'From ListenBrainz',
 };
 
@@ -213,6 +215,27 @@ function DiscoverPlaylistPage() {
           ) : null}
         </div>
       </header>
+
+      {p.artists?.length ? (
+        <CardRail
+          title="Who’s on it"
+          round
+          cards={p.artists.map((a) => ({
+            key: a.name,
+            title: a.name,
+            subtitle: a.artist_id === null ? 'Not in your library' : undefined,
+            art: libraryThumb(a.image_url) ?? remoteImage(a.image_url),
+            // one you don't have opens the music around them
+            href:
+              a.artist_id !== null
+                ? `/player/music/artist/${a.artist_id}`
+                : a.key && a.key !== key
+                  ? discoverHref(a.key)
+                  : undefined,
+            shape: 'square',
+          }))}
+        />
+      ) : null}
 
       <TrackList
         rows={rows}

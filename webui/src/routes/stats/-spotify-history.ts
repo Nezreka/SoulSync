@@ -14,6 +14,8 @@
  *   spotify_track_uri, incognito_mode, episode_name, audiobook_title, ... }.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 export const MIN_PLAY_MS = 30_000;
 export const BATCH_SIZE = 2_000;
 
@@ -174,18 +176,26 @@ export async function readZipEntries(
       break;
     }
   }
-  if (end < 0) throw new Error('This is not a zip file.');
+  if (end < 0)
+    throw new Error(
+      i18nT('stats.import.spotify.zipNotZip', { defaultValue: 'This is not a zip file.' }),
+    );
   const count = view.getUint16(end + 10, true);
   let offset = view.getUint32(end + 16, true);
   if (offset === 0xffffffff)
     throw new Error(
-      'This zip is too large to read here: pick the history json file inside it instead.',
+      i18nT('stats.import.spotify.zipTooLarge', {
+        defaultValue:
+          'This zip is too large to read here: pick the history json file inside it instead.',
+      }),
     );
   const decoder = new TextDecoder('utf-8');
   const out: { name: string; text: string }[] = [];
   for (let n = 0; n < count; n += 1) {
     if (offset + 46 > bytes.length || view.getUint32(offset, true) !== CENTRAL) {
-      throw new Error('This zip looks damaged.');
+      throw new Error(
+        i18nT('stats.import.spotify.zipDamaged', { defaultValue: 'This zip looks damaged.' }),
+      );
     }
     const flags = view.getUint16(offset + 8, true);
     const method = view.getUint16(offset + 10, true);
@@ -197,7 +207,10 @@ export async function readZipEntries(
     const name = decoder.decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
     offset += 46 + nameLength + extraLength + commentLength;
     if (!want(name) || flags & 1) continue;
-    if (view.getUint32(local, true) !== LOCAL) throw new Error('This zip looks damaged.');
+    if (view.getUint32(local, true) !== LOCAL)
+      throw new Error(
+        i18nT('stats.import.spotify.zipDamaged', { defaultValue: 'This zip looks damaged.' }),
+      );
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const data = bytes.subarray(start, start + size);
     let raw: Uint8Array;
@@ -305,26 +318,83 @@ export type SpotifyHistorySummary = {
   max_batch?: number;
 };
 
-function count(n: number, one: string, many: string): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-}
-
 /** "12,340 plays from 2015 to 2024, 3,100 artists, 9,800 matched to your library" */
 export function summaryLine(s: SpotifyHistorySummary): string {
   const first = s.first_played?.slice(0, 4);
   const last = s.last_played?.slice(0, 4);
-  const span = first && last ? (first === last ? ` in ${first}` : ` from ${first} to ${last}`) : '';
-  return (
-    `${count(s.plays, 'play', 'plays')}${span}, ${count(s.artists, 'artist', 'artists')}, ` +
-    `${s.matched.toLocaleString('en-US')} matched to your library`
-  );
+  const plays = i18nT('stats.import.spotify.playsCount', {
+    count: s.plays,
+    formatted: s.plays.toLocaleString(dateLocale()),
+    defaultValue_one: '{{formatted}} play',
+    defaultValue_other: '{{formatted}} plays',
+  });
+  const artists = i18nT('stats.import.spotify.artistsCount', {
+    count: s.artists,
+    formatted: s.artists.toLocaleString(dateLocale()),
+    defaultValue_one: '{{formatted}} artist',
+    defaultValue_other: '{{formatted}} artists',
+  });
+  const matched = s.matched.toLocaleString(dateLocale());
+  if (first && last) {
+    if (first === last)
+      return i18nT('stats.import.spotify.summaryLineYear', {
+        plays,
+        artists,
+        matched,
+        year: first,
+        defaultValue: '{{plays}} in {{year}}, {{artists}}, {{matched}} matched to your library',
+      });
+    return i18nT('stats.import.spotify.summaryLineSpan', {
+      plays,
+      artists,
+      matched,
+      first,
+      last,
+      defaultValue:
+        '{{plays}} from {{first}} to {{last}}, {{artists}}, {{matched}} matched to your library',
+    });
+  }
+  return i18nT('stats.import.spotify.summaryLine', {
+    plays,
+    artists,
+    matched,
+    defaultValue: '{{plays}}, {{artists}}, {{matched}} matched to your library',
+  });
 }
 
 /** What stayed on the device, in words, or '' when nothing did. */
-export function leftOutLine(t: ParseTally): string {
+export function leftOutLine(tally: ParseTally): string {
   const parts: string[] = [];
-  if (t.short) parts.push(`${count(t.short, 'play', 'plays')} under 30 seconds`);
-  if (t.podcast) parts.push(`${count(t.podcast, 'podcast or video', 'podcasts and videos')}`);
-  if (t.private) parts.push(`${count(t.private, 'private session play', 'private session plays')}`);
-  return parts.length ? `Left out: ${parts.join(', ')}.` : '';
+  if (tally.short)
+    parts.push(
+      i18nT('stats.import.spotify.leftShort', {
+        count: tally.short,
+        formatted: tally.short.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} play under 30 seconds',
+        defaultValue_other: '{{formatted}} plays under 30 seconds',
+      }),
+    );
+  if (tally.podcast)
+    parts.push(
+      i18nT('stats.import.spotify.leftPodcast', {
+        count: tally.podcast,
+        formatted: tally.podcast.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} podcast or video',
+        defaultValue_other: '{{formatted}} podcasts and videos',
+      }),
+    );
+  if (tally.private)
+    parts.push(
+      i18nT('stats.import.spotify.leftPrivate', {
+        count: tally.private,
+        formatted: tally.private.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} private session play',
+        defaultValue_other: '{{formatted}} private session plays',
+      }),
+    );
+  if (!parts.length) return '';
+  return i18nT('stats.import.spotify.leftOut', {
+    parts: parts.join(', '),
+    defaultValue: 'Left out: {{parts}}.',
+  });
 }

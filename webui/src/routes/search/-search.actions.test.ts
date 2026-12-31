@@ -184,16 +184,18 @@ describe('modal payloads', () => {
     );
   });
 
-  it('reads an artist id out of a compound album id when there is nothing else', () => {
-    // Some sources mint `<artistId>_<rest>`. Nonsense elsewhere, which is why it
-    // is the last resort.
+  it("never takes the album's id for the artist's (#3172)", () => {
+    // MusicBrainz names the artists of a release without their ids
+    const mbid = '8f062512-72cc-4c2f-a03e-2e2fae48e533';
     const built = buildArtistObject(
-      { ...detail, artists: [] },
-      album({ id: 'art9_alb3' }),
-      'itunes',
+      { ...detail, id: mbid, artists: [{ name: 'Pandora', id: '' }] },
+      album({ id: mbid, artist: 'Pandora' }),
+      'musicbrainz',
     );
-    expect(built.id).toBe('art9');
-    expect(built.source).toBe('itunes');
+    expect(built).toMatchObject({ id: '', name: 'Pandora', source: 'musicbrainz' });
+    expect(
+      buildArtistObject({ ...detail, artists: [] }, album({ id: 'art9_alb3' }), 'itunes').id,
+    ).toBe('');
   });
 
   it('prefers the real artist list over the joined display string', () => {

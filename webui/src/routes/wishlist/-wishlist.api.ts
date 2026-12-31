@@ -2,6 +2,7 @@ import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 import { HTTPError, TimeoutError } from 'ky';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   WishlistBulkAction,
@@ -72,7 +73,12 @@ export async function setWishlistRetryProfile(name: string): Promise<WishlistRet
   const payload = await readJson<WishlistRetryProfileResponse>(
     apiClient.put('wishlist/retry-profile', { json: { profile: name } }),
   );
-  assertSuccess(payload, 'Could not change the retry profile.');
+  assertSuccess(
+    payload,
+    i18nT('wishlist.api.changeRetryProfileFailed', {
+      defaultValue: 'Could not change the retry profile.',
+    }),
+  );
   return payload;
 }
 
@@ -214,7 +220,7 @@ export async function removeWishlistAlbum(albumName: string, artistName: string)
       keepalive: true,
     }),
   );
-  assertSuccess(payload, 'Failed');
+  assertSuccess(payload, i18nT('wishlist.common.failed', { defaultValue: 'Failed' }));
 }
 
 export async function removeWishlistTrack(trackId: string): Promise<void> {
@@ -225,7 +231,7 @@ export async function removeWishlistTrack(trackId: string): Promise<void> {
       keepalive: true,
     }),
   );
-  assertSuccess(payload, 'Failed');
+  assertSuccess(payload, i18nT('wishlist.common.failed', { defaultValue: 'Failed' }));
 }
 
 /**
@@ -291,7 +297,14 @@ export async function bulkWishlistActionChunked(
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error);
       throw new Error(
-        `Bulk ${action} stopped after ${done} of ${trackIds.length} tracks: ${reason}`,
+        i18nT('wishlist.api.bulkStopped', {
+          count: trackIds.length,
+          action,
+          done,
+          total: trackIds.length,
+          reason,
+          defaultValue: 'Bulk {{action}} stopped after {{done}} of {{total}} tracks: {{reason}}',
+        }),
       );
     }
     done += chunk.length;

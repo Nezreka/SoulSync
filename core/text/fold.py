@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from functools import lru_cache
 
 _BRACKETS = re.compile(r"\(.*?\)|\[.*?\]|（.*?）|【.*?】")
@@ -48,7 +48,7 @@ def folded_similarity(fa: str, fb: str) -> float:
     """SequenceMatcher on already-folded strings, with the empty guard."""
     if not fa or not fb:
         return 0.0
-    return SequenceMatcher(None, fa, fb).ratio()
+    return sequence_ratio(fa, fb)
 
 
 __all__ = ["fold_title", "title_similarity", "folded_similarity"]

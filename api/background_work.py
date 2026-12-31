@@ -11,12 +11,14 @@ POST /api/background-work/<lane>/pause|resume   music or video (enrichment
 from __future__ import annotations
 
 import os
+import time
 from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, jsonify
 
 from core.background_work.live_counts import CAUGHT_UP
 from core.profile_context import admin_only
+from core.tasks_i18n import task_text as _t
 from utils.logging_config import get_logger
 
 logger = get_logger("api.background_work")
@@ -41,7 +43,16 @@ def _live_status(job: Any) -> Dict[str, Any]:
     st = job.status(counts=False)
     if _job_state(st) in ("working", "waiting", "paused"):
         st = job.status(max_age=LIVE_COUNTS_MAX_AGE)
+    if _job_state(st) == "waiting" and _nothing_left(st):
+        # it only looks for more once there's room, so on a busy server a
+        # finished job stood at "8,501 of 8,501, the server is busy" (#2936)
+        st = {**st, "waiting": CAUGHT_UP}
     return st
+
+
+def _nothing_left(st: Dict[str, Any]) -> bool:
+    total = st.get("total") or st.get("files")
+    return bool(total) and int(st.get("done") or 0) + int(st.get("failed") or 0) >= int(total)
 
 
 def _job_state(st: Dict[str, Any]) -> str:
@@ -78,6 +89,25 @@ def _track_label(track_id: Optional[int]) -> Dict[str, Any]:
         return {}
 
 
+def _with_help(job: Dict[str, Any], kind: str) -> Dict[str, Any]:
+    """this server waits (somebody's watching), and a processync is at it all
+    the same: then it isn't waiting"""
+    if job["state"] not in ("waiting", "idle"):
+        return job
+    try:
+        from core.workers import store
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            other = store.helping(conn, kind, now=time.time())
+    except Exception:  # noqa: BLE001 - the strip is a nicety
+        return job
+    if other is None:
+        return job
+    return {**job, "state": "working", "why": None,
+            "verb": _t("verbs.on", "On {{name}}", name=other['name']),
+            "item": _track_label(other["track_id"])}
+
+
 def music_lane() -> Dict[str, Any]:
     jobs: List[Dict[str, Any]] = []
     try:
@@ -86,10 +116,13 @@ def music_lane() -> Dict[str, Any]:
         if w is not None:
             st = _live_status(w)
             cur = st.get("current") or {}
-            jobs.append({"key": "music-analysis", "label": "Song analysis", "state": _job_state(st),
+            jobs.append(_with_help({"key": "music-analysis",
+                         "label": _t("lanes.songAnalysis", "Song analysis"),
+                         "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
                          "eta_s": st.get("eta_s"), "per_hour": st.get("per_hour"),
-                         "verb": "Analysing", "item": _track_label(cur.get("track_id"))})
+                         "verb": _t("verbs.analysing", "Analysing"),
+                         "item": _track_label(cur.get("track_id"))}, "analysis"))
     except Exception:  # noqa: BLE001
         logger.debug("music analysis status failed", exc_info=True)
     try:
@@ -98,12 +131,28 @@ def music_lane() -> Dict[str, Any]:
         if lw is not None:
             st = lw.status()
             st["current"] = st.get("current_album")
-            jobs.append({"key": "loudness", "label": "Loudness", "state": _job_state(st),
+            jobs.append(_with_help({"key": "loudness",
+                         "label": _t("lanes.loudness", "Loudness"), "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("measured"), "total": None,
-                         "verb": "Measuring", "item": {}})
+                         "verb": _t("verbs.measuring", "Measuring"), "item": {}}, "loudness"))
     except Exception:  # noqa: BLE001
         logger.debug("loudness status failed", exc_info=True)
-    return _lane("music", "Music", jobs)
+    try:
+        from core.hear.worker import get_worker as get_hear
+        hw = get_hear()
+        if hw is not None:
+            st = _live_status(hw)
+            cur = st.get("current") or {}
+            jobs.append(_with_help({"key": "hear-fingerprints",
+                         "label": _t("lanes.hearFingerprints", "Hear fingerprints"),
+                         "state": _job_state(st),
+                         "why": st.get("waiting"), "done": st.get("done"), "total": st.get("total"),
+                         "eta_s": st.get("eta_s"), "per_hour": st.get("per_hour"),
+                         "verb": _t("verbs.fingerprinting", "Fingerprinting"),
+                         "item": _track_label(cur.get("track_id"))}, "hear"))
+    except Exception:  # noqa: BLE001
+        logger.debug("hear fingerprint status failed", exc_info=True)
+    return _lane("music", _t("lanes.music", "Music"), jobs)
 
 
 # ── video ───────────────────────────────────────────────────────────────────
@@ -153,9 +202,11 @@ def video_lane() -> Dict[str, Any]:
                 kind = cur.get("kind")
                 item = _video_label({"movie_id": cur.get("item_id") if kind == "movie" else None,
                                      "episode_id": cur.get("item_id") if kind == "episode" else None})
-            jobs.append({"key": "markers", "label": "Intros and credits", "state": _job_state(st),
+            jobs.append({"key": "markers",
+                         "label": _t("lanes.introsAndCredits", "Intros and credits"),
+                         "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": st.get("files"),
-                         "verb": "Finding the intro", "item": item})
+                         "verb": _t("verbs.findingTheIntro", "Finding the intro"), "item": item})
     except Exception:  # noqa: BLE001
         logger.debug("marker status failed", exc_info=True)
     try:
@@ -163,13 +214,16 @@ def video_lane() -> Dict[str, Any]:
         tj = preview_thumbs_job._job
         if tj is not None:
             st = _live_status(tj)
-            jobs.append({"key": "video-thumbnails", "label": "Preview thumbnails", "state": _job_state(st),
+            jobs.append({"key": "video-thumbnails",
+                         "label": _t("lanes.previewThumbnails", "Preview thumbnails"),
+                         "state": _job_state(st),
                          "why": st.get("waiting"), "done": st.get("done"), "total": None,
-                         "bytes": st.get("bytes"), "verb": "Making previews",
+                         "bytes": st.get("bytes"),
+                         "verb": _t("verbs.makingPreviews", "Making previews"),
                          "item": _video_label(st.get("current") or {}) if st.get("current") else {}})
     except Exception:  # noqa: BLE001
         logger.debug("thumbnail status failed", exc_info=True)
-    return _lane("video", "Video", jobs)
+    return _lane("video", _t("lanes.video", "Video"), jobs)
 
 
 # ── enrichment ──────────────────────────────────────────────────────────────
@@ -177,11 +231,11 @@ def video_lane() -> Dict[str, Any]:
 def enrichment_lane() -> Dict[str, Any]:
     jobs: List[Dict[str, Any]] = []
     try:
-        from core.enrichment.api import _cached_stats
+        from core.enrichment.api import stats_at_hand
         from core.enrichment.services import all_services
         for svc in all_services():
             try:
-                st = _cached_stats(svc) or {}
+                st = stats_at_hand(svc) or {}
             except Exception:  # noqa: BLE001
                 continue
             if not st.get("running") or st.get("idle"):
@@ -195,12 +249,13 @@ def enrichment_lane() -> Dict[str, Any]:
             jobs.append({"key": f"enrich-{svc.id}", "label": getattr(svc, "display_name", None) or svc.id,
                          "state": "paused" if st.get("paused") else ("working" if name else "waiting"),
                          "why": st.get("yield_reason"), "done": done or None, "total": total or None,
-                         "verb": "Looking up", "item": {"title": name} if name else {}})
+                         "verb": _t("verbs.lookingUp", "Looking up"),
+                         "item": {"title": name} if name else {}})
     except Exception:  # noqa: BLE001
         logger.debug("enrichment status failed", exc_info=True)
     # the busiest first: the one with an item, then the most left to do
     jobs.sort(key=lambda j: (j["state"] != "working", -((j.get("total") or 0) - (j.get("done") or 0))))
-    return _lane("enrichment", "Enrichment", jobs)
+    return _lane("enrichment", _t("lanes.enrichment", "Enrichment"), jobs)
 
 
 def _lane(key: str, title: str, jobs: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -226,7 +281,8 @@ def live():
 
 
 _LANE_JOBS = {
-    "music": ("core.analysis.worker:get_worker", "core.library2.loudness_worker:get_worker"),
+    "music": ("core.analysis.worker:get_worker", "core.library2.loudness_worker:get_worker",
+              "core.hear.worker:get_worker"),
     "video": ("core.video.markers.job:peek_job", "core.video.preview_thumbs_job:get_job"),
 }
 

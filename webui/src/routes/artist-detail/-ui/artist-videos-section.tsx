@@ -1,5 +1,8 @@
+import type { TFunction } from 'i18next';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useFeatureOn } from '@/platform/features';
 import { acquireVerb, profileAsksFirst, useMusicGet } from '@/platform/shell/download-rights';
 import { useMusicVideosAllowed } from '@/platform/shell/my-permissions';
@@ -78,13 +81,15 @@ function wasRequested(video: SearchVideo, requested: Set<string>): boolean {
   return id !== '' && requested.has(id);
 }
 
-function downloadLabel(state: string, percent: number, requested: boolean): string {
-  if (requested) return 'Requested';
-  if (state === 'completed') return 'Saved';
+function downloadLabel(t: TFunction, state: string, percent: number, requested: boolean): string {
+  if (requested) return t('artist.videos.requested', { defaultValue: 'Requested' });
+  if (state === 'completed') return t('artist.videos.saved', { defaultValue: 'Saved' });
   if (state === 'downloading') return `${Math.round(percent)}%`;
-  if (state === 'errored') return 'Retry';
+  if (state === 'errored') return t('artist.videos.retry', { defaultValue: 'Retry' });
   // a profile without download rights asks instead of saving
-  return acquireVerb() === 'Request' ? 'Request' : 'Save';
+  return acquireVerb() === 'Request'
+    ? t('artist.videos.request', { defaultValue: 'Request' })
+    : t('artist.videos.save', { defaultValue: 'Save' });
 }
 
 function openOnYouTube(video: SearchVideo) {
@@ -94,13 +99,16 @@ function openOnYouTube(video: SearchVideo) {
 }
 
 function VideoMeta({ video, featured = false }: { video: SearchVideo; featured?: boolean }) {
+  const { t } = useTranslation();
   const duration = formatVideoDuration(video.duration);
   const views = formatViewCount(video.view_count);
   const date = formatUploadDate(video.upload_date);
   return (
     <div className="artist-video-meta">
       <span>{video.channel || 'YouTube'}</span>
-      {views ? <span>{views} views</span> : null}
+      {views ? (
+        <span>{t('artist.videos.views', { defaultValue: '{{views}} views', views })}</span>
+      ) : null}
       {featured && date ? <span>{date}</span> : null}
       {duration ? <span>{duration}</span> : null}
     </div>
@@ -121,16 +129,21 @@ function ArtistVideoSpotlight({
   onDownload?: (video: SearchVideo) => void;
   onPlay: (video: SearchVideo) => void;
 }) {
+  const { t } = useTranslation();
   const { state, percent } = videoProgressState(video, progress);
   const isRequested = wasRequested(video, requested);
   const duration = formatVideoDuration(video.duration);
+  const videoFallback = t('artist.videos.videoFallback', { defaultValue: 'video' });
   return (
     <article className={`artist-video-card artist-video-spotlight featured ${state}`}>
       <button
         type="button"
         className="artist-video-spotlight-media"
         onClick={() => onPlay(video)}
-        aria-label={`Play ${video.title ?? 'video'}`}
+        aria-label={t('artist.videos.playVideo', {
+          defaultValue: 'Play {{title}}',
+          title: video.title ?? videoFallback,
+        })}
       >
         {video.thumbnail ? (
           <img
@@ -152,10 +165,10 @@ function ArtistVideoSpotlight({
       <div className="artist-video-spotlight-copy">
         <div className="artist-video-eyebrow">
           <span>YouTube</span>
-          <span>Featured video</span>
+          <span>{t('artist.videos.featuredVideo', { defaultValue: 'Featured video' })}</span>
         </div>
         <h4 className="artist-video-title" title={video.title}>
-          {video.title || 'Untitled video'}
+          {video.title || t('artist.videos.untitledVideo', { defaultValue: 'Untitled video' })}
         </h4>
         <VideoMeta video={video} featured />
         <div className="artist-video-actions">
@@ -163,10 +176,13 @@ function ArtistVideoSpotlight({
             type="button"
             className="artist-video-primary"
             onClick={() => onPlay(video)}
-            aria-label={`Play ${video.title ?? 'video'}`}
+            aria-label={t('artist.videos.playVideo', {
+              defaultValue: 'Play {{title}}',
+              title: video.title ?? videoFallback,
+            })}
           >
             <span aria-hidden="true">▶</span>
-            Play
+            {t('artist.videos.play', { defaultValue: 'Play' })}
           </button>
           {onDownload ? (
             <button
@@ -176,14 +192,17 @@ function ArtistVideoSpotlight({
               disabled={state === 'downloading' || state === 'completed' || isRequested}
             >
               <span aria-hidden="true">↓</span>
-              {downloadLabel(state, percent, isRequested)}
+              {downloadLabel(t, state, percent, isRequested)}
             </button>
           ) : null}
           <button
             type="button"
             className="artist-video-secondary"
             onClick={() => openOnYouTube(video)}
-            aria-label={`Open ${video.title ?? 'video'} on YouTube`}
+            aria-label={t('artist.videos.openOnYouTubeTitle', {
+              defaultValue: 'Open {{title}} on YouTube',
+              title: video.title ?? videoFallback,
+            })}
           >
             <span aria-hidden="true">↗</span>
             YouTube
@@ -234,14 +253,18 @@ function ArtistVideoPlayer({
   onClose: () => void;
   onReturn: () => void;
 }) {
+  const { t } = useTranslation();
   const { state, percent } = videoProgressState(video, progress);
   const isRequested = wasRequested(video, requested);
-  const title = video.title || 'Untitled video';
-  const label = downloadLabel(state, percent, isRequested);
+  const title = video.title || t('artist.videos.untitledVideo', { defaultValue: 'Untitled video' });
+  const label = downloadLabel(t, state, percent, isRequested);
   return (
     <article
       className={`artist-video-card artist-video-player${docked ? ' docked' : ''}`}
-      aria-label={`Now playing: ${title}`}
+      aria-label={t('artist.videos.nowPlayingTitle', {
+        defaultValue: 'Now playing: {{title}}',
+        title,
+      })}
     >
       <div className="artist-video-player-frame">
         {playbackError === null ? (
@@ -257,13 +280,21 @@ function ArtistVideoPlayer({
             <div className="artist-video-player-blocked-copy">
               <strong>
                 {isEmbedBlockedError(playbackError)
-                  ? "This video can't be played here"
-                  : "This video isn't available"}
+                  ? t('artist.videos.blockedTitle', {
+                      defaultValue: "This video can't be played here",
+                    })
+                  : t('artist.videos.unavailableTitle', {
+                      defaultValue: "This video isn't available",
+                    })}
               </strong>
               <span>
                 {isEmbedBlockedError(playbackError)
-                  ? 'Its owner only allows playback on YouTube.'
-                  : 'YouTube could not load it.'}
+                  ? t('artist.videos.blockedBody', {
+                      defaultValue: 'Its owner only allows playback on YouTube.',
+                    })
+                  : t('artist.videos.unavailableBody', {
+                      defaultValue: 'YouTube could not load it.',
+                    })}
               </span>
               <div className="artist-video-actions">
                 <button
@@ -272,11 +303,11 @@ function ArtistVideoPlayer({
                   onClick={() => openOnYouTube(video)}
                 >
                   <span aria-hidden="true">↗</span>
-                  Open on YouTube
+                  {t('artist.videos.openOnYouTube', { defaultValue: 'Open on YouTube' })}
                 </button>
                 {hasNext ? (
                   <button type="button" className="artist-video-secondary" onClick={onNext}>
-                    Skip to next
+                    {t('artist.videos.skipToNext', { defaultValue: 'Skip to next' })}
                   </button>
                 ) : null}
               </div>
@@ -287,9 +318,15 @@ function ArtistVideoPlayer({
       <div className="artist-video-player-bar">
         <div className="artist-video-player-copy">
           <div className="artist-video-eyebrow">
-            <span className="artist-video-live-dot">Now playing</span>
+            <span className="artist-video-live-dot">
+              {t('artist.videos.nowPlaying', { defaultValue: 'Now playing' })}
+            </span>
             <span>
-              {position} of {total}
+              {t('artist.videos.positionOf', {
+                defaultValue: '{{position}} of {{total}}',
+                position,
+                total,
+              })}
             </span>
           </div>
           <h4 className="artist-video-title" title={title}>
@@ -303,8 +340,8 @@ function ArtistVideoPlayer({
             className="artist-video-icon-btn"
             onClick={onPrevious}
             disabled={!hasPrevious}
-            aria-label="Previous video"
-            title="Previous"
+            aria-label={t('artist.videos.previousVideo', { defaultValue: 'Previous video' })}
+            title={t('artist.videos.previous', { defaultValue: 'Previous' })}
           >
             ⏮
           </button>
@@ -313,8 +350,8 @@ function ArtistVideoPlayer({
             className="artist-video-icon-btn"
             onClick={onNext}
             disabled={!hasNext}
-            aria-label="Next video"
-            title="Next"
+            aria-label={t('artist.videos.nextVideo', { defaultValue: 'Next video' })}
+            title={t('artist.videos.next', { defaultValue: 'Next' })}
           >
             ⏭
           </button>
@@ -323,9 +360,11 @@ function ArtistVideoPlayer({
             className={`artist-video-toggle${autoplayNext ? ' on' : ''}`}
             onClick={onToggleAutoplay}
             aria-pressed={autoplayNext}
-            title="Play the next video when this one ends"
+            title={t('artist.videos.autoplayHint', {
+              defaultValue: 'Play the next video when this one ends',
+            })}
           >
-            Autoplay
+            {t('artist.videos.autoplay', { defaultValue: 'Autoplay' })}
           </button>
           {onDownload ? (
             <button
@@ -333,7 +372,11 @@ function ArtistVideoPlayer({
               className="artist-video-icon-btn"
               onClick={() => onDownload(video)}
               disabled={state === 'downloading' || state === 'completed' || isRequested}
-              aria-label={`${label} ${title}`}
+              aria-label={t('artist.videos.actionOnTitle', {
+                defaultValue: '{{action}} {{title}}',
+                action: label,
+                title,
+              })}
               title={label}
             >
               {state === 'completed' || isRequested
@@ -347,8 +390,11 @@ function ArtistVideoPlayer({
             type="button"
             className="artist-video-icon-btn"
             onClick={() => openOnYouTube(video)}
-            aria-label={`Open ${title} on YouTube`}
-            title="Open on YouTube"
+            aria-label={t('artist.videos.openOnYouTubeTitle', {
+              defaultValue: 'Open {{title}} on YouTube',
+              title,
+            })}
+            title={t('artist.videos.openOnYouTube', { defaultValue: 'Open on YouTube' })}
           >
             ↗
           </button>
@@ -357,8 +403,10 @@ function ArtistVideoPlayer({
               type="button"
               className="artist-video-icon-btn"
               onClick={onReturn}
-              aria-label="Back to the video shelf"
-              title="Back to the video shelf"
+              aria-label={t('artist.videos.backToShelf', {
+                defaultValue: 'Back to the video shelf',
+              })}
+              title={t('artist.videos.backToShelf', { defaultValue: 'Back to the video shelf' })}
             >
               ⤴
             </button>
@@ -367,8 +415,8 @@ function ArtistVideoPlayer({
             type="button"
             className="artist-video-icon-btn artist-video-close"
             onClick={onClose}
-            aria-label="Close player"
-            title="Close (Esc)"
+            aria-label={t('artist.videos.closePlayer', { defaultValue: 'Close player' })}
+            title={t('artist.videos.close', { defaultValue: 'Close (Esc)' })}
           >
             ×
           </button>
@@ -396,11 +444,13 @@ function ArtistVideoRailItem({
   onDownload?: (video: SearchVideo) => void;
   onPlay: (video: SearchVideo) => void;
 }) {
+  const { t } = useTranslation();
   const { state, percent } = videoProgressState(video, progress);
   const isRequested = wasRequested(video, requested);
   const duration = formatVideoDuration(video.duration);
   const itemRef = useRef<HTMLElement | null>(null);
-  const label = downloadLabel(state, percent, isRequested);
+  const label = downloadLabel(t, state, percent, isRequested);
+  const videoFallback = t('artist.videos.videoFallback', { defaultValue: 'video' });
 
   // keep the playing item in view inside the rail's own scroll box. not
   // scrollIntoView: that would also scroll the page back to the stage, which
@@ -428,7 +478,10 @@ function ArtistVideoRailItem({
         type="button"
         className="artist-video-rail-thumb"
         onClick={() => onPlay(video)}
-        aria-label={`Play ${video.title ?? 'video'}`}
+        aria-label={t('artist.videos.playVideo', {
+          defaultValue: 'Play {{title}}',
+          title: video.title ?? videoFallback,
+        })}
       >
         {video.thumbnail ? (
           <img
@@ -448,7 +501,7 @@ function ArtistVideoRailItem({
       </button>
       <div className="artist-video-rail-copy">
         <h4 className="artist-video-title" title={video.title}>
-          {video.title || 'Untitled video'}
+          {video.title || t('artist.videos.untitledVideo', { defaultValue: 'Untitled video' })}
         </h4>
         <VideoMeta video={video} />
       </div>
@@ -457,8 +510,11 @@ function ArtistVideoRailItem({
           type="button"
           className="artist-video-icon-btn"
           onClick={() => onPlay(video)}
-          aria-label={`Play ${video.title ?? 'video'}`}
-          title="Play"
+          aria-label={t('artist.videos.playVideo', {
+            defaultValue: 'Play {{title}}',
+            title: video.title ?? videoFallback,
+          })}
+          title={t('artist.videos.play', { defaultValue: 'Play' })}
         >
           ▶
         </button>
@@ -468,7 +524,11 @@ function ArtistVideoRailItem({
             className="artist-video-icon-btn"
             onClick={() => onDownload(video)}
             disabled={state === 'downloading' || state === 'completed' || isRequested}
-            aria-label={`${label} ${video.title ?? 'video'}`}
+            aria-label={t('artist.videos.actionOnTitle', {
+              defaultValue: '{{action}} {{title}}',
+              action: label,
+              title: video.title ?? videoFallback,
+            })}
             title={label}
           >
             {state === 'completed' || isRequested
@@ -499,6 +559,7 @@ function ArtistVideosPanel({
   artistName?: string | null;
   standalone?: boolean;
 }) {
+  const { t } = useTranslation();
   const [status, setStatus] = useState<Status>('idle');
   // everything yt-dlp has handed back for this artist, uncurated
   const [pool, setPool] = useState<SearchVideo[]>([]);
@@ -735,15 +796,23 @@ function ArtistVideosPanel({
 
   const countLabel =
     status === 'loading'
-      ? 'Searching YouTube'
-      : `${curated.length} video${curated.length === 1 ? '' : 's'}`;
+      ? t('artist.videos.searchingYouTube', { defaultValue: 'Searching YouTube' })
+      : t('artist.videos.count', {
+          count: curated.length,
+          defaultValue_one: '{{count}} video',
+          defaultValue_other: '{{count}} videos',
+        });
 
   return (
     <section className="artist-videos-section" id="artist-videos-section" aria-live="polite">
       <div className="artist-videos-topline">
         <div>
-          <span className="artist-videos-kicker">{standalone ? 'YouTube' : 'Video shelf'}</span>
-          <h3>Music Videos</h3>
+          <span className="artist-videos-kicker">
+            {standalone
+              ? 'YouTube'
+              : t('artist.videos.videoShelf', { defaultValue: 'Video shelf' })}
+          </span>
+          <h3>{t('artist.videos.title', { defaultValue: 'Music Videos' })}</h3>
         </div>
         <div className="artist-videos-actions">
           <span id="artist-videos-count" className="artist-videos-count">
@@ -754,8 +823,8 @@ function ArtistVideosPanel({
             className="artist-videos-refresh"
             onClick={() => setReloadToken((value) => value + 1)}
             disabled={status === 'loading'}
-            title="Refresh music videos"
-            aria-label="Refresh music videos"
+            title={t('artist.videos.refresh', { defaultValue: 'Refresh music videos' })}
+            aria-label={t('artist.videos.refresh', { defaultValue: 'Refresh music videos' })}
           >
             ↻
           </button>
@@ -763,9 +832,13 @@ function ArtistVideosPanel({
       </div>
 
       {status === 'empty' ? (
-        <div className="artist-videos-empty">No music videos found for this artist.</div>
+        <div className="artist-videos-empty">
+          {t('artist.videos.empty', { defaultValue: 'No music videos found for this artist.' })}
+        </div>
       ) : status === 'error' ? (
-        <div className="artist-videos-empty">Music videos are unavailable right now.</div>
+        <div className="artist-videos-empty">
+          {t('artist.videos.error', { defaultValue: 'Music videos are unavailable right now.' })}
+        </div>
       ) : status === 'loading' && !featured ? (
         <div className="artist-videos-loading">
           <div />
@@ -810,10 +883,18 @@ function ArtistVideosPanel({
             {rail.length ? (
               <div
                 className="artist-video-rail"
-                aria-label={playing ? 'Video queue' : 'More music videos'}
+                aria-label={
+                  playing
+                    ? t('artist.videos.videoQueue', { defaultValue: 'Video queue' })
+                    : t('artist.videos.moreVideos', { defaultValue: 'More music videos' })
+                }
               >
                 <div className="artist-video-rail-header">
-                  <span>{playing ? 'Queue' : 'Up next'}</span>
+                  <span>
+                    {playing
+                      ? t('artist.videos.queue', { defaultValue: 'Queue' })
+                      : t('artist.videos.upNext', { defaultValue: 'Up next' })}
+                  </span>
                   <span>{rail.length}</span>
                 </div>
                 <div className="artist-video-rail-list">
@@ -842,10 +923,16 @@ function ArtistVideosPanel({
                 disabled={fetchingMore}
                 aria-busy={fetchingMore}
               >
-                {fetchingMore ? 'Searching YouTube for more' : 'Show more videos'}
+                {fetchingMore
+                  ? t('artist.videos.searchingMore', { defaultValue: 'Searching YouTube for more' })
+                  : t('artist.videos.showMore', { defaultValue: 'Show more videos' })}
               </button>
               <span className="artist-videos-more-count">
-                {shown.length} of {curated.length}
+                {t('artist.videos.shownOf', {
+                  defaultValue: '{{shown}} of {{total}}',
+                  shown: shown.length,
+                  total: curated.length,
+                })}
                 {moreStep === 'fetch' ? '+' : ''}
               </span>
             </div>

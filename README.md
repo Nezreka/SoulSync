@@ -33,7 +33,7 @@
 </p>
 
 <p align="center">
-  <img src="./assets/pages.gif" alt="A tour of SoulSync's pages" width="900">
+  <img src="./assets/hero.png" alt="SoulSync on desktop and mobile" width="900">
 </p>
 
 SoulSync manages your **music, movies, TV, YouTube, audiobooks and podcasts** and plays them in **its own player**, in a browser or in the **SoulSync Player app** on Android phones, tablets and Android TV. It finds what you want on Soulseek, torrent, usenet, YouTube, Tidal, Qobuz, Deezer and more, checks every file before it lands, tags and files it, and keeps your library honest. **Remote streaming is free**: pair the app with a one-time code and it streams straight from your server, with no subscription, no account to buy and no cloud in the middle. Plex, Jellyfin (or Emby) and Navidrome are welcome, and none of them is required.
@@ -233,19 +233,20 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Card previews**: rest on a movie or show (mouse or remote) and the card opens with its backdrop, year, length, rating and overview. A right-click menu on every card.
 - **Home previews on the TV**: rest on a title on the Android TV or Roku home and a muted clip plays in the art: the 30 seconds before where you stopped, the end of the last episode marked **Previously**, or the trailer. Play carries on from the moment shown. Never a random scene from something you haven't seen. Clips play the file as it is; only a Continue Watching title the TV can't play as it is (a 4K AV1 YouTube download) gets a short 720p conversion, and not while a game streams or the converter is busy. Wi-Fi only by default, off in Player settings.
 - **Pictures made for each card**: Continue Watching shows the episode's own still, a movie its backdrop, live TV the episode on now, and a poster that's the only picture shows whole over a blur of itself instead of cropped.
-- **Soul City screensaver**: leave the player or a TV app idle and it drives through Soul City, a six district town with traffic, a harbour, a steam railway, lit windows, your local daylight and weather, real moon phases and Continue Watching on its billboards. Snow and autumn leaves follow the season, and holidays (Halloween, Thanksgiving, Christmas, New Year) get two weeks of their own. **Toybox '98** is a pick away: a toy-high ride along the shelves of a handmade bedroom, with a marble run, a puppet duet and a tiny arcade. The TV apps draw Soul City natively from an art pack the server hands them.
+- **Soul City screensaver**: leave the player or a TV app idle and it drives through Soul City, a six district town with traffic, a harbour, a steam railway, lit windows, your local daylight and weather, real moon phases and Continue Watching on its billboards. Snow and autumn leaves follow the season, and holidays (the Fourth of July, Halloween, Thanksgiving, Christmas) get two weeks of their own. **Toybox '98** is a pick away: a toy-high ride along the shelves of a handmade bedroom, with a marble run, a puppet duet and a tiny arcade. The TV apps draw Soul City natively from an art pack the server hands them.
 - **People pages**: an actor's or director's page has up next for you (their titles you haven't finished), every photo and the scenes they're in in a full screen viewer, the filmography by department with sorts and filters, who they work with most, career at a glance, links out (IMDb, Wikipedia, socials), and Follow for their new work.
 
 ## Watching
 
-- **Plays anything**: files a browser can't play are converted on the fly by the server, with seeking. Free hardware conversion (NVIDIA, Intel Quick Sync, VA-API for Intel and AMD, Apple, AMD AMF, Raspberry Pi): decoded, scaled and encoded on the GPU, and a GPU that fails hands the stream to the CPU before you notice (a file the card can't decode, like AV1 on a GTX 1080, decodes on the CPU and still encodes on the card, so 4K stays 4K). Only what has to change is converted, and a picked quality caps copied video too.
+- **Plays anything**: files a browser can't play are converted on the fly by the server, with seeking. Safari, iPhones and iPads get theirs in pieces (HLS), the only way they play it. Free hardware conversion (NVIDIA, Intel Quick Sync, VA-API for Intel and AMD, Apple, AMD AMF, Raspberry Pi): decoded, scaled and encoded on the GPU, and a GPU that fails hands the stream to the CPU before you notice (a file the card can't decode, like AV1 on a GTX 1080, decodes on the CPU and still encodes on the card, so 4K stays 4K). Only what has to change is converted, and a picked quality caps copied video too.
 - **Chapters and skip intro**: a file's own chapter marks show in the chapter menu, and a chapter named intro, recap or credits gets a skip button. Nothing is guessed.
 - **Chapter pictures**: every movie and episode with chapters gets a picture per chapter, made in the background while nobody's watching. Never a black frame or a fade: a few moments are tried and the sharpest well-lit one wins. They show in the player's chapter strip, over the seek bar as you scrub, and in a Chapters row on the detail page that plays from any chapter. Kept in the image cache, never beside your files; switch it off per library.
 - **Skip intro, recap and credits**: SoulSync finds intros by matching a season's episodes (one new episode works, it uses the season before), credits by the end song and the picture (movies too, with a hint when a scene follows them), and recaps if you want. It also reads Plex's and Jellyfin's markers, Kodi `.edl` files and chapter names, and can save its own as `.edl` beside each video. Each profile picks ask, skip automatically or never for each, and the next episode can count down from the credits. Admins can adjust or remove any marker from the title's page.
-- **Auto quality**: the default. Each screen says what it plays and how fast its connection to the server is, and the server picks the copy that plays as it is (another library's 1080p copy before converting the 4K one), or else the least converting. Keeps stalling, and it steps down a rung at the same spot, converting the file already playing rather than switching to another copy (which could sit on a sleeping drive). Converting a 4K file asks first: convert, play the original, or get a smaller copy, once per movie (a step-down never asks again); admins can set it to always convert or never, and never also covers a 1080p or 720p picked by hand.
+- **Auto quality**: the default. Each screen says what it plays and how fast its connection to the server is, and the server picks the copy that plays as it is (another library's 1080p copy before converting the 4K one), or else the least converting. A copy with a better picture wins when only its sound has to be converted, which costs next to nothing, and a copy without your language steps back for one that has it. Keeps stalling, and it steps down a rung at the same spot, converting the file already playing rather than switching to another copy (which could sit on a sleeping drive). Converting a 4K file asks first: convert, play the original, or get a smaller copy, once per movie (a step-down never asks again); admins can set it to always convert or never, and never also covers a 1080p or 720p picked by hand.
 - **Preview thumbnails**: a picture every 10 seconds above the seek bar. Made in the background for new videos by default (or new and played, or everything) per library, skipping only B-frames, so a two-hour film takes under a minute and a few MB. They go beside the video in Jellyfin's layout (so each reads the other's) and move with it on a rename, or into SoulSync's folder when a drive is short of room or you'd rather leave your media folders alone. A video Jellyfin already made thumbnails for is left as it is, never redone or overwritten.
 - **Find subtitles while you watch** from SoulSync's own subtitle providers, best match first. The one you pick is saved beside the video and switched on at once.
 - **AI subtitles, made on your server**: when no provider has a language, SoulSync listens to the audio itself (Whisper, from tiny to large-v3-turbo, on the CPU or an NVIDIA card) and writes proper subtitles: two lines at most, timed to the words, with made-up lines ("thanks for watching", repeats, music) thrown out. Ask for them in the player or on a title, or let it fill gaps on its own after a day of waiting. They're named `Movie.ai.en.srt` so Plex, Jellyfin, Emby and Kodi still read the language, and the first real subtitle that turns up replaces them. Nothing leaves your server.
+- **Your language, on every screen**: a film or show starts in the language you pick (Settings, You, Languages; English until you say otherwise, or the one this server downloads its films in), even when the file opens with another one, and skips past commentary tracks. Subtitles come on by themselves when it's spoken in a language that isn't yours, always, or never. Switch a track while you watch and that show remembers it, episode after episode, on the web, phone, TV and Roku.
 - **Subtitle timing you set once**: nudge a subtitle earlier or later and it's saved for that subtitle file and your profile, in the browser and the app.
 - **The end of a video**: the next episode counts down, what you were in the middle of sits beside it, and a long unattended run asks "are you still watching?". A YouTube video plays on into its channel's next one the same way: after an older upload comes the next newer one, after the newest comes the newest you haven't seen, and finished ones are skipped. Autoplay next off, the card waits for a press. Same on the web, phone and TV.
 - **Casting**: Chromecast plays anything, with files the TV can't decode converted on the way.
@@ -260,20 +261,33 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 
 - **A music hub** with artists, albums, playlists, your mixes and artist mixes, a full now-playing view with word-by-word karaoke lyrics (multi-source fallback across LRCLIB, Paxsenix, LyricsPlus, BetterLyrics, lrc.red, NetEase and Musixmatch with local Whisper as last resort, duet alignment, background vocals, bilingual translations, optional OpenAI-compatible / Ollama AI translation, romanisation, and a live timing-offset editor that saves to the file and `.lrc`), a queue, and visuals that move to the song.
 - **Paste any link, anywhere**: paste a Spotify, Apple Music, Tidal, Qobuz, Deezer, YouTube, SoundCloud, Bandcamp, MusicBrainz, Discogs or song.link URL into the player search bar, the manager search box, or `POST /api/v1/links/resolve`. SoulSync resolves tracks, albums and playlists across catalogs with clear multi-catalog fallback, checks whether it's already in your library, and offers one-click Play now, Add to wishlist, or Download now.
-- **The music keeps going**: when your queue is about to run out, songs like the last few you heard are added (a switch in the player's settings).
-- **Songs you don't have play too**: a playlist or mix plays its missing songs from the web, in full when title, artist and length fit, else a 30 second clip, with **Get it** beside them. Nothing is downloaded, and a switch turns it off.
+- **The music keeps going**: when your queue is about to run out, songs like the last few you heard are added (a switch in the player's settings). A song you add yourself plays before those.
+- **Songs you don't have play too**: an album, playlist or mix plays its missing songs from your own Qobuz, Tidal or Deezer login or the web, in full when title, artist and length fit, else a 30 second clip, with **Get it** beside them. An artist's page lists the releases you don't have, and those play too. Nothing is downloaded, and a switch turns it off.
 - **People here**: what someone else on the server plays, as playlists, when they turned that on.
 - **Song radio and sonic adventures**: **Start radio** on any song (its menu, or the spark on now playing) plays the songs that sound like it, by artists like its own, weighed by what you play, and never ends. It's the same radio in the sidebar player, stations and music apps. From the song playing, it keeps playing and the radio replaces what was queued after it. **Sonic adventure** picks a song to end on and plays the way there: the songs between sound like the path from one to the other. Same on the web, phone and TV.
 - **Volume levelling** from the ReplayGain SoulSync already measures: Off, Track, Album or Smart (album levels while an album plays in order, song levels on shuffle and playlists), a target loudness, a pre-amp and clipping prevention from each song's peak. Songs without ReplayGain are measured in the background, the moment they're played first (a Settings switch turns that off). Set per profile in Settings, You, Music; Subsonic apps get the same gains.
-- **Quality chip, 10-band EQ and Play-on**: Now Playing shows the format, bit depth, sample rate, path (Direct or Converted) and ReplayGain gain in a tappable chip that opens Stats for Nerds; includes a live 10-band parametric EQ with per-device profiles (Headphones, Speakers, Car, Studio), anti-clipping preamp and bundled AutoEQ headphone presets; a one-tap Devices menu to hand playback to another paired screen; an optional slow moving background (off by default, respects reduced motion); share links on albums and playlists; and "Featured on your playlists" and "You might also like" rails under every album.
+- **Quality chip, 10-band EQ and Play-on**: Now Playing shows the format, bit depth, sample rate, path (Direct or Converted) and ReplayGain gain in a tappable chip that opens Stats for Nerds; includes a live equalizer with per-device profiles (Headphones, Speakers, Car, Studio): ten sliders and bundled AutoEQ presets, or a parametric curve of up to 32 bands: search thousands of headphones measured by AutoEq by name, load an AutoEq, PEQdB, squig.link or Equalizer APO file, or drag the bands yourself, all kept with your profile; effect dials beside it (deep bass, punch, air, width, room and balance) that never clip; a one-tap Devices menu to hand playback to another paired screen; an optional slow moving background (off by default, respects reduced motion); share links on albums and playlists; and "Featured on your playlists" and "You might also like" rails under every album.
 - **Every song plays in the browser**: ALAC, AIFF, WMA, APE, WavPack, DSD and anything else Chrome or Firefox won't play is converted once on your server and kept, then plays and seeks like any file. Lossless stays lossless (FLAC at the same sample rate and bit depth), only what a browser can't play is touched (an AAC .m4a, MP3, FLAC, Opus or WAV never is), and the next songs in the queue are got ready ahead so gapless and crossfade still work. The cache sits beside the databases, never in your music folders, and keeps under a size you pick (5 GB to start), songs played longest ago going first. Chromecast gets the same copy. Safari and iPhones get FLAC in an MP4 (the same audio, not encoded), so skipping lands where you tapped.
+- **Music quality per browser**: the original file, or a 320, 256 or 128 kbps copy your server makes for a slow or metered connection, with its own choice for mobile data. Now Playing shows what you hear and what it was made from (`AAC 256k · from FLAC 24/96`).
 - **Every song analysed**: tempo, key, a waveform and where each song really starts and ends, worked out in the background for the whole library (new songs first, then what people here play, and a song you play jumps the queue). A BPM or key tag already in the file wins (on a test of 400 songs the tags agreed with the providers 98% of the time, the analysis 67%, or 87% allowing half and double tempo); the analysis fills the rest. A confident answer can be written into files missing the tag: new files only by default, never a hand-tagged one.
-- **AutoMix and Flow**: sample-accurate gapless playback for albums (consecutive album tracks and continuous live or concept albums never fade over each other), **Smart Fades** that trim dead silence and long quiet outros using each song's analysed cue points, and **DJ mode** that matches tempo within ±6% (including half-time and double-time) and aligns 8-beat or 16-beat phrases with Camelot key awareness. The seek bar shows the waveform with a subtle pin where the next track mixes in, and **Flow order** in Up Next reorders mixes and radio by sound, key and tempo while keeping the playing song put.
+- **AutoMix and Flow**: sample-accurate gapless playback for albums (consecutive album tracks and continuous live or concept albums never fade over each other), **Smart Fades** that trim dead silence and long quiet outros using each song's analysed cue points, and a **DJ mode** that really mixes: your server lays the next song's beats and bars on this one's (up to 6% of tempo, half and double time too, the pitch stays), lets the bass change hands halfway, and eases back to the new song's own tempo. 16 beats when the keys go together, 8 when they don't, and songs with no steady beat just fade. The seek bar shows the waveform with a subtle pin where the next track mixes in, and **Flow order** in Up Next reorders mixes and radio by sound, key and tempo while keeping the playing song put. A playlist sorts **By sound** the same way, and **Keep this order** saves it.
+- **A queue you can change**: drag songs in the player's bar or in full screen (or move them with the keyboard), take one out, or clear everything that's next, each with an undo. One you like is kept as a playlist with a click.
+- **Several songs at once**: tick songs in any list, then play them, queue them or put them on a playlist.
+- **Playlists in the sidebar**: drag a song, the ticked ones or a whole album onto one to add it, with an undo.
+- **Songs that would fit**: under every playlist of yours, with why each one fits. Hear one or add it with a click.
+- **A sleep timer that fades**: the last half minute gets quieter and quieter instead of stopping mid-song.
 - **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files).
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.
 - **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed. Channels work like shows: each video shows where you got to or a watched check, the menu marks it watched or unwatched, a channel marks all its videos at once (it asks first), says how many are left on its card, and its page can show just the unwatched ones.
 - **Mark watched or unwatched at every level**: a film, an episode, a season, a whole show, a YouTube video or channel, an audiobook, a podcast episode or a whole podcast, a home video, from its More menu on the web, phone, TV and Roku. Either way it starts from the beginning next time, and Continue Watching lets it go (the media server's resume point too).
 - **Endless song**: one more stop on the repeat button. The song never ends: it jumps between moments of itself that sound alike, on the beat, where you can't hear it.
+- **Watch an endless song**: the **Endless ring** draws the song as a circle, with an arc for every place it can jump to. It lights up as it plays, you see the next jump coming, and a tap on the ring goes there. Pick it with the other visuals while Endless song is on.
+- **Who made it**: an album's page names its performers, writers, producers and engineers from MusicBrainz, what its songs sample and who sampled them. Click a name to see everything they worked on, your own songs and albums first.
+- **What people wrote**: reviews of an album or artist from CritiqueBrainz on their pages, with a link to write your own.
+- **Explore**: cities, record labels, producers, years and the artists around one you play, closest to your taste first. Every card opens as a mix. What's close is worked out on your own server.
+- **Favorites**: a star on any album or artist, in your library or not, and a **Favorites** tab on the Music page. It's the same star your music apps set, and it's yours alone.
+- **Coming soon**: an artist's page counts down to releases that are announced but not out, and one click has SoulSync get them on release day. The release calendar can do that for them too.
+- **Other editions** of an album are a pick on its page: the standard one, the deluxe, the anniversary reissue, each saying whether you have it.
 - **Your other browsers**: music playing in another tab or on another computer of yours shows in the player. Pause it, skip, seek, turn it down and see its queue from here, or move it here at the same moment.
 - **Radio from anything**: a song, an album, an artist or a playlist starts one, in both players.
 - **Shuffle everything**: the whole library, or whatever you filtered it to, each song once before any repeats.
@@ -282,13 +296,14 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Volume from 0 to 150%** in the web player, on a TV, a phone and a Roku, where video and music each keep their own. On a TV Dolby and DTS reach your receiver untouched at 100%, and only the sound is converted at any other volume.
 - **Plays count**: a song played in the player is a play in your stats, mixes and scrobbles.
 - **MilkDrop**: the Winamp visuals, 470 presets, next to SoulSync's own in the web player and the sidebar player. It moves on by itself on the beat (or with each song, or never), **H** is the next one, and you can keep to your favourites. Nothing of it is downloaded until you pick it.
-- **The manager's sidebar player** is still there for music while you work: a Now Playing view with album-colour glow, synced lyrics, visualizers, crossfade, a sleep timer and OS media controls; a reorderable queue that can **auto-download** tracks you don't own yet, volume levelling from each song's measured loudness; and **Radio mode**, **Artist Radio** and **Library Radio** (an endless shuffle of your own collection).
+- **Skins for Now Playing**: 47 looks in the web player, from a turntable, a cassette and a tape machine to level meters, a radio dial, a snow globe or just the cover. Five of them are a whole 1995 desktop, with menus, a pixelated cover and a monitor that plays a maze, pipes or lamps to the music. Five more are a pocket player with a click wheel: your whole library, the volume and the song are under one thumb, and there's a game of bricks. The last five are a stack of hi-fi: a disc deck, an equalizer and an amplifier, where every slider and knob does something to the sound. They're real controls: put the needle somewhere else, wind the tape, turn the dial. Change the colours, letters and background of any of them, save it as a file, or share it with everyone on your server.
+- **The manager's sidebar player** is still there for music while you work, and the two share the sound: music goes on when you switch between the manager and the player, and starting something on one side stops the other. It has a Now Playing view with album-colour glow, synced lyrics, visualizers, crossfade, a sleep timer and OS media controls; a reorderable queue that can **auto-download** tracks you don't own yet, volume levelling from each song's measured loudness; and **Radio mode**, **Artist Radio** and **Library Radio** (an endless shuffle of your own collection).
 
 ## Live guide
 
 - **Channels from your own library** that run on the server's clock, so every device shows the same thing airing. Tune in at the minute it's on, then channel up and down like a TV (page up / down, a remote's channel keys, or type a channel number).
 - **Make channels**: hand-pick exactly what's on it (shows, only some seasons if you like, films and YouTube channels in any mix) and how often each airs, or add everything matching genres, decades, studios, networks, people, a film series, a lowest score, only what's new or kids only, with a keep-off list. Say how it airs: everything taking turns, shuffled or in order, episodes back to back, films only in the evening. A live preview shows the next hours as the guide will air them, and starters (Saturday morning cartoons, movie night, comfort TV, one show start to finish) get you going. Admins make them for everyone, anyone can make their own, and each profile arranges its own lineup.
-- **Seasonal channels** come on by themselves around each holiday and go again after it: every Christmas movie you own, every Christmas episode of every show, Hallmark Christmas, Christmas romance, cartoons and classics, one for kids, and the same for Halloween, Thanksgiving, Hanukkah, New Year's, Valentine's Day, St. Patrick's Day, Easter and the Fourth of July. An admin can keep them on all year or turn them off.
+- **Seasonal channels** come on by themselves around each holiday and go again after it: every Christmas movie you own, every Christmas episode of every show, Hallmark Christmas, Christmas romance, cartoons and classics, a version for kids of each movie channel (PG and under), a channel of nothing but Christmas music, and the same for Halloween, Thanksgiving, Hanukkah, New Year's, Valentine's Day, St. Patrick's Day, Easter and the Fourth of July. An admin can keep them on all year or turn them off.
 - **Premieres** are decided by the server, YouTube can be a channel source, and **retro commercial breaks** are an opt-in.
 - **Built on the server**: one schedule per profile, cached and the same on every screen to the minute, so a TV with hundreds of channels never builds it itself.
 - **Reads like a TV guide**: station logos, Live, New and Premiere marks, category colours, a program preview, group filters with per-profile group access, a channel number column and a column you can resize. Live TV from an HDHomeRun or M3U source plays on the guide's own timeline, with a pick of which sources show and stream stats.
@@ -299,7 +314,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 
 - **Watching now** shows everyone sharing what they watch on this server, and "watching the same thing" starts a party in one click.
 - **Watch parties**: a waiting room with seats, ready checks and lobby music from your library, a synced countdown, live chat and reactions on screen, a break button, scheduled premieres, and everyone steers.
-- **Listen together**: the same for music. Everyone hears the same song at the same moment, each on their own device, from one queue. The host says who may add songs and who only suggests them.
+- **Listen together**: the same for music. Everyone hears the same song at the same moment, each on their own device, from one queue. The host says who may add songs and who only suggests them. The host can also make a link (or show its code) that lets anyone in by name, in a browser and with no account: they hear the party's songs, chat and suggest, nothing else, and the link ends with the party. Or make it a **jukebox**: only one device plays, everyone else picks songs on their own phone, and they take turns.
 
 ## Reactions & send to
 
@@ -320,6 +335,55 @@ Give someone with no account one film, show, season, episode, album or song. Ope
 - **An admin decides who can make them**: turn on **Share links** in a person's permissions. Admins always can.
 - **Player Settings > Shared links** lists yours, says when one was opened and what's playing, and **End** stops it (admins see everyone's).
 - For someone outside your home the server needs an address that works from outside ([remote access](#remote-streaming)). The share window says so when it doesn't have one, and warns you when the server doesn't ask anyone to sign in.
+
+### Let them download it
+
+Making a link to a song, an album or a **Play from here** playlist, tick **Let them download the files**. The page then has a Download button on every song and one for all of it as a ZIP: the files as they are, nothing converted. It's off unless you tick it, it needs **Downloads from share links** in your permissions, and **Player Settings > Shared links** switches it off again. What somebody saved stays with them.
+
+Someone with a SoulSync of their own can copy it straight into their library: **Music > Playlists > Shared > Add by link**, paste, **Copy its files here**. The songs land in their Import folder, whole albums at a time, without the ones they have.
+
+Friends' copies and these downloads share one speed limit and the same few places, so a big ZIP doesn't take your whole connection.
+
+### A playlist, for as long as you like
+
+**Share a link** on one of your playlists makes a link that keeps working until you end it. It's in the player, and on the playlist's own window in the manager (**Playlists**). The picture you gave the playlist goes with it. Pick what it gives:
+
+- **List only**: the songs, artists and albums, and nothing plays.
+- **Play from here**: they play it from your server. Everyone who opens it gets 24 hours, and can open it again after that.
+
+It shows the playlist as it is now, so a song you add today is there today. In **Player Settings > Shared links**, **New link** swaps the address for a new one: the old address, and whatever was playing from it, stops. Sharing the same playlist again also ends the link before it.
+
+### Publish a playlist to the catalog
+
+With MetaSync connected (a version that has the catalog), a playlist you share can go in a public catalog that every SoulSync server can search. Tick **Publish to the MetaSync catalog** in the share window, and give it tags of your own there (workout, christmas) for people to find it by; its main genres are added for you. Up to 10 playlists of one server can be in it. Everyone who finds it sees its songs, your profile's name, and your server's name and address, and a **Play from here** link lets them listen from your server, so publish a **List only** link if you don't want that. Untick it or end the link and it's taken out.
+
+To find one, open **Social** in the manager's sidebar, or **Playlists** in the player, and pick **Catalog**. The newest are there right away. Search by playlist, person, artist or song, pick a genre or a tag, or put the ones that fit your library first. Open one to see its songs, with a tick on those you have, then:
+
+- **Mirror it**: it becomes a playlist here and changes when they change it. It can download what you don't have, like any mirrored playlist.
+- **Copy it**: its songs as they are now, as a playlist of your own.
+- **Follow** is there instead of Mirror when it plays from their server.
+
+### Social
+
+**Social** is next to Chat in the manager's sidebar, on the music, video and games side. Your friends, the catalog, the playlists you follow on other servers, the links you gave out and your own profile are all there, the same as in the player.
+
+### Friends on other servers
+
+With MetaSync connected (a version that has profiles), **Friends**, in the player and on the manager's **Social** page, lets people on different SoulSync servers find each other. Make a profile with a name of your own, pick what it shows, and swap friend codes or search. You see what a friend is playing, how close your tastes are and which of their artists you don't have, you can follow the playlists they published, and one button makes a playlist from both of you. Your page wears one of six templates (from a city at night to cream paper) with an accent colour of your choice. Everybody in the house with a profile shows up there too, without MetaSync.
+
+Nothing is shared until you make a profile and switch it on. What you're playing is its own switch, off at first, and a private session is never shown. If a profile has no Last.fm or ListenBrainz of its own, what it plays is counted with the rest of the house, so its top plays aren't sent. Delete the profile and it's taken off MetaSync too. Children's profiles don't have it, and an admin can take the right **Friends on other servers** from any profile.
+
+**Messages.** You can write to a friend, from their card, their page or **Messages** next to your friends. What you write is sealed on your server and opened on theirs, so nobody in between can read it: MetaSync carries a closed box and forgets it once it arrived. It says whether a message was sent, delivered or read (a switch, if you'd rather not say when you've read something), and one that nobody picked up in 30 days says so. Your history stays on your own server and in its backups until you clear it. It arrives within seconds while your friend has SoulSync open, and within a minute or so when they don't. Text only, up to 4,000 characters, between two friends. Both servers need a MetaSync that has messages. A profile you had before starts with them off: **Friends > Messages** turns them on. The phone and TV app has the same under Social, from 1.0.31.
+
+### Follow a playlist from another server
+
+Got a playlist link from someone who runs their own SoulSync? In the player, **Playlists > Add by link** and paste it. SoulSync shows what it is before you follow it.
+
+- **List only** becomes a playlist here. It's matched to your library, refreshes every day with your other mirrored playlists, and can download what you don't have, like any of them.
+- **Play from here** keeps nothing on your server. The songs play from theirs, in your own player and queue, for as long as the link works. Your profile needs the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. The web player only for now.
+- **Only for this server** makes yours the only SoulSync that can follow the link. Whoever shared it sees that in **Shared links**, and can open it to everyone again. The link's own page keeps working for anyone who has it.
+- If the link ends or their server is off, the card says so. A playlist you copied stays with all its songs, and **Stop following** leaves it as one of your own.
+- An admin can also follow a server at home or on the same Tailscale network. Everyone else needs a public address.
 
 ## Downloads & offline
 
@@ -400,8 +464,18 @@ Through a tunnel, SoulSync treats every request as coming from the internet: wit
 Link your SoulSync with a friend's in **Settings > Devices > Friend servers**: one of you makes a code, the other types it, and the two servers talk straight to each other. Linking shares nothing until you tick it.
 
 - **Visit each other's libraries** from the server switcher on the web, in the app, on Android TV and on Roku: the movie, TV and music libraries you each picked, under the age, speed and stream limits you set. Your place in a movie and your play counts stay on your own server, and a friend never sees your playlists, likes, wishlists or history.
+- **Their music in your lists.** Switch it on per friend and the artists, albums and songs you don't have stand among your own in Music, search and shuffle, marked with their name, in music apps too. They play straight from the friend, nothing is copied, your own copy always comes first, and what a friend shows you is never passed on to anyone else.
 - **Keep a copy** (off until the friend turns it on): **Copy to our server** on a friend's title asks their admin, or starts on its own if they allow that. Movies come in about as fast as they play and songs at four times that, inside daily limits and one upload cap the friend sets, then your server names, tags and files them like any download.
 - **Let the wishlist look there too.** Tick a friend and the wishlist searches what they have after all your own sources, or wherever you put them in the order.
+
+## Workers
+
+A spare computer at home can take heavy work off your server: song analysis (bpm, key, waveform, how a song sounds), measuring loudness, finding intros, recaps and credits, making preview thumbnails, and fingerprinting songs for Hear (several at once). Run [**Processync**](https://github.com/Nezreka/processync) on it and point it at SoulSync: it shows a short code, you approve it in **Settings > Devices > Workers**, compare the fingerprint, and switch it on.
+
+- A worker borrows one song, film or episode at a time and hands back what it worked out. It keeps nothing of your library, and its key opens nothing else on the server.
+- Each kind of work has its own switch there. What you turned off for the server itself, or for a library, workers leave alone too.
+- Workers keep going while somebody watches or listens, and outside the hours you gave the server's own background work: that's what they're for. Only the bytes of a whole film go out slower then.
+- The server goes on working too, and the two never take the same file. When a worker goes away in the middle of one, it's back in the pile after a few minutes. A file one worker can't do is left to the others and the server.
 
 ## Remote access certificates
 
@@ -454,13 +528,16 @@ The home screen is split in two: your music on the left, the machine on the righ
 
 Bring a playlist in from anywhere, keep a mirror of it, and keep your media server's copy in step on a schedule.
 
-- **Add playlist**: paste any link and SoulSync works out the service and imports it. Or open a connected account and press **Import** (or **Import all**), drop a CSV / TSV / TXT / M3U file and map its columns, or bring over a NewPipe backup. You land on the imported playlist under Mirrored, already identifying itself in the background.
+- **Add playlist**: paste any link and SoulSync works out the service and imports it. Or open a connected account and press **Import** (or **Import all**), drop a CSV / TSV / TXT / M3U file and map its columns, drop a hundred of them or a ZIP at once, let a watched folder take them in by itself, or bring over a NewPipe backup. You land on the imported playlist under Mirrored, already identifying itself in the background.
 - **Mirrored library**: every playlist as a card whose artwork carries its state (a coverage ring, a pulse while syncing, desaturated when something's wrong). Filter by *Needs attention / Working / Discovered / Scheduled*, search, sort, bulk delete.
 - **Smart playlists**: rules over your library (genre, year, plays, last played, rating, BPM, key, file type and more, all or any, with groups, plus up to five songs it should sound like) that keep a playlist filled by themselves, with the songs shown as you write them.
 - **Several songs at once**: tick songs to play, queue, move, copy or remove them together, with one **Undo** for all of it.
 - **Get another copy** of a song right from the playlist when the file is bad or the wrong version. It keeps its place everywhere.
 - **Lidarr can follow a playlist**: each playlist can have a private link for Lidarr's Custom List, with the artists of the songs you don't have (or all of them).
 - **Pins and your own order**: keep playlists at the top and drag the rest where you want them, per person, the same in the player.
+- **Playlist folders**: put playlists in folders, and folders in folders, in the player and on the Playlists page. Drag a playlist onto one, use its menu, or move several at once. Everyone has their own.
+- **A setlist as a playlist**: paste a show from setlist.fm into the player (**Playlists > Add by link**, or the search box) and you get it in the order they played it. Paste the artist's page and you get everything on their current tour, read again whenever your playlists refresh. A cover is credited to who wrote it, so it's found. Needs a free setlist.fm key (Settings > Connections > Concerts).
+- **A playlist for a drive**: share driving directions from Google Maps and paste the link the same way. You get music by artists from the towns on the way, about where you pass them, as long as the drive. No keys. OpenStreetMap works out the route, so it sees where you start and end; SoulSync keeps neither the link nor an address.
 - **Says when a playlist is gone**: deleted, private or signed out at its service, in words on the card. The songs stay.
 - **Delete a playlist with the songs it downloaded**, when nothing else wants them. They go to the deleted files, not for good.
 - **Suggested songs** for each of your playlists, by sound and by artist, each saying why, and an order **By sound** that lets every song lead into the next.
@@ -485,8 +562,9 @@ Bring a playlist in from anywhere, keep a mirror of it, and keep your media serv
 - **Organize by playlist**: optionally download a playlist into its own folder.
 - **Bootlegs, edits and unofficial remixes**: turn on *Find uncatalogued tracks* in a playlist's Settings and the tracks no catalog has are searched for by the playlist's own artist and title on every sync. A file is only taken when its name says it is that exact version, so the original never stands in for a remix of it, and it is tagged from the playlist.
 - **Rotating playlists**: turn on *Rotating* in a playlist's Settings and a song it downloaded is removed once it leaves the playlist. Anything you played, favourited, rated or still have in another playlist is kept, and removals wait for your approval until you turn dry run off.
+- **Playlists outside the library**: turn on *Keep out of the library* in a playlist's Settings (or keep a mix that way) and what it downloads goes into a folder of its own. The songs play from the playlist, in the player and in music apps, and come into the library when you like or add one. A song that left the playlist is deleted a day later. Plex, Jellyfin and Navidrome don't see them.
 - **Playlist covers**: playlists keep their source's own artwork, and any playlist (mirrored, yours, or a request list) can take your own cover: upload one, use a song's artwork, or paste a link. *Restore original cover* puts the source's back. Your cover survives refreshes and syncs to Plex, Jellyfin or Navidrome.
-- **Cover art**: *Generate cover art* in any playlist's ⋯ menu paints a cover from its genres, mood and era with [Pollinations](https://pollinations.ai). Preview it with or without the playlist's name across the top, try another style, keep the one you like. It survives refreshes and syncs to your server. Free with no key (one image every 45s, small Pollinations mark), or add a key in Settings to lift both.
+- **Cover art**: *Generate cover art* in any playlist's ⋯ menu, or a click on the cover in the player, makes one. Five looks are drawn on your server from the playlist's own album covers (a collage, big type, duotone, haze, poster), with no key and no waiting. **AI image** paints one from its genres, mood and era with [Pollinations](https://pollinations.ai): free with no key (one image every 45s, small Pollinations mark), or add a key in Settings to lift both. Try another, show the playlist's name on it or not, or use your own picture. It survives refreshes and syncs to your server.
 
 </details>
 
@@ -513,7 +591,7 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 
 | Source | Notes |
 |---|---|
-| **Soulseek** | via slskd. Whole-album grabs from one peer, peer quality scoring, search throttling, free-disk guard. When slskd loses its Soulseek login (a ban, a reconnect), downloads wait for it with a banner and a **Soulseek Logged Out** automation trigger, then resume from the same peer |
+| **Soulseek** | via slskd. Whole-album grabs from one peer (**Only take whole albums** passes over a folder that misses a song), peer quality scoring, search throttling, free-disk guard. When slskd loses its Soulseek login (a ban, a reconnect), downloads wait for it with a banner and a **Soulseek Logged Out** automation trigger, then resume from the same peer |
 | **Tidal** | device-flow login, up to FLAC 24-bit Hi-Res |
 | **Qobuz** | up to Hi-Res Max (24-bit/192 kHz) |
 | **Deezer** | ARL token, FLAC → MP3 320 → MP3 128 fallback |
@@ -583,15 +661,15 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Shelves**: Recommended artists, Because you listen to…, New releases for you, New in your genres, Albums you're missing, More from your labels, Deep cuts.
 - **More like this, less like this, not now**: on every recommendation. Your answers move the artist, and after a few of them the kind of music too, everywhere: recommendations, mixes, radio and the pool playlists. What you play a lot is left alone.
 - **What you love counts**: Liked Songs, songs you starred or rated highly on your media server, and the artists on your Watchlist seed recommendations, Daily Mixes and stations next to what you play, per profile, weighed against your own play counts.
-- **Holiday music in season**: Christmas songs found by genre, title or a flag you set on an artist, album or track stay out of mixes, radio and generated playlists outside the season you pick (Nov 15 to Jan 6 by default, or always, or never). In season a Holiday mix shows up, and an optional Holiday genre tag lets Navidrome and AudioMuse filter them too.
+- **Holiday music in season**: Christmas songs found by their album's genre, title or a flag you set on an artist, album or track stay out of mixes, radio and generated playlists outside the season you pick (Nov 15 to Jan 6 by default, or always, or never). In season a Holiday mix shows up, and an optional Holiday genre tag lets Navidrome and AudioMuse filter them too.
 - **Secondary library**: holiday albums (or a genre or album title you choose) are filed in a folder of their own, decided per album so one is never split, with a preview-first move for the albums you already have. Your media server can show that folder as its own library, and SoulSync still counts it as owned when the server account loses access, with a warning after the scan.
 - **More libraries**: as many more folders as you want after the secondary one (classical, karaoke, an underground library for music no metadata source matched), each with its own rules: genre with parent genres (baroque counts for classical), whole words in the title, artist or genre, or no metadata match (only once enrichment looked and found nothing). Asked in your order, the first match wins. Preview, then Move files the albums you already have in the background, copy-checked across drives.
 - **Stations**: endless artist radio, or a stable 40-track snapshot you can download or sync.
-- **Outside picks**: **Deezer Curated** editorial playlists (no key needed), **ListenBrainz** recommendations, and **Last.fm Radio**.
+- **Outside picks**: **Deezer Curated** editorial playlists (no key needed), **ListenBrainz** recommendations, what **listeners like you** played last month and you haven't, and **Last.fm Radio**.
 - **Music news**: stories from 72 music sites (Pitchfork, NME, Stereogum, XXL, Metal Injection, Mixmag and more, in groups you can narrow to), with **For you** showing the ones about your artists: your Watchlist, the artists you play most, and your library, aliases included. One-word names like Tool or Low only count when the site tags them or the story clearly means the band. Stories about artists you watch or play land in your inbox. Headlines link out, and admins can turn feeds off or add their own.
 - **SoulSync Charts**: what the SoulSync network is wishlisting, keeping and playing this week, as playlists that open ready to sync (needs [MetaSync](#metasync--soulsync-charts), and the shelf hides itself without it).
 - **Build a playlist** from 1 to 5 seed artists.
-- **Artist Map & Artist Web**: full-screen graphs of your taste. Genres, communities, influence, and the shortest path between any two artists.
+- **Artist Map & Artist Web**: your library as a full-screen map. By genre, by who sounds like whom, with the artists you're missing around it, your Watchlist, any genre, or outward from one artist. Search it, hear a preview, watch somebody or start their radio, and see who lies between any two artists.
 - **Playlist Explorer**: turn any playlist into a tree of its artists and albums, then wishlist the gaps.
 
 ## Library & artist pages
@@ -599,11 +677,13 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Library**: every artist, filterable by letter, watch state, and which metadata sources each one is (or isn't) matched to. Export as JSON / CSV / text / M3U.
 - **Songs**: every song you own, searchable by title from any library view. Each one shows its album and file quality so copies are easy to tell apart. Play it, add it to a playlist, and (admins) delete it.
 - **Fix a wrong match** by pasting the artist's link or ID from Spotify, Apple Music, Deezer, Discogs, Tidal, Qobuz and more. The watchlist follows the fix.
+- **Open in Picard**: an admin can hand an album or songs to MusicBrainz Picard from their menu. When Picard runs on another computer, you get links it understands instead.
 - **Artist pages**: full discography with ownership, and live records, compilations, soundtracks, remixes and spoken word in sections of their own. Live completion bars for albums / EPs / singles, a bio, tags and listener numbers (Last.fm first; without a working key, TheAudioDB or Wikipedia, MusicBrainz, ListenBrainz and Deezer fill in and say so), top tracks, a flame on each album's most played tracks (Last.fm), similar artists, who is in the band and the bands someone is in (MusicBrainz), a **music video player**, and **concerts** (Ticketmaster dates and Setlist.fm setlists you can play from your own library).
 - **Gap-fill** pulls in releases your other metadata sources know about.
 - **Every kind of music file**: FLAC, ALAC, WAV, AIFF, WavPack, APE, DSD (DSF and DFF), MP3, AAC, Ogg, Opus and WMA are found, imported and read with their tags.
 - **Live folder watching**: copy an album in, retag it elsewhere, rename or delete files by hand, and the Library catches up a few seconds later, one album at a time, with no scan. Moved files keep their plays, padlocks and history (undoable from Tools). Local disks are watched live, network shares checked on a timer; temp files, half-finished copies and SoulSync's own writes are ignored, and a drive that goes away is never read as a mass delete. Settings → Library → Folders shows every watched folder and how.
 - **Your media server's folders** (Settings → Library → Folders → Music): every folder Plex, Jellyfin or Navidrome keeps music in, whether SoulSync scans it, and how much of it SoulSync can read directly (a sample of real files from each folder). A folder SoulSync sees but doesn't scan adds as a library folder in one click; one it can't see says why, with the compose volume line in Docker. Names don't have to match: SoulSync finds `/data/music` as its own `/music` on its own, and a folder override covers the rare setup it can't work out. Help warns when SoulSync can read less than half of the server's music.
+- **Use a file you have**: fill a missing song from your library, your folders or the computer you're sitting at instead of downloading it, or put your own file in place of the one a song has. It's listened to and checked first, and a replaced file waits in the recycle bin.
 - **Play the best copy**: the same recording on two releases (a 128 kbps MP3 on a compilation, a FLAC on the album) plays from the better file everywhere, and a playlist sent to your media server uses it too. Only exact matches count (same recording id, artist, title, version, explicit flag and length), files never change, and it's off until you turn it on.
 - **Label pages**: a label's full catalog with owned / missing filters. Follow a label for new releases or its whole backlog.
 
@@ -631,7 +711,7 @@ A personal front page shaped by your library, your listening and your watchlist.
 - **Wishlist**: everything wanted, retried automatically with progressive backoff.
   - Browse it as a **Nebula** (an orb per artist, grouped by what's stuck: no match found, or downloaded then rejected) or a dense list.
   - Open an artist to see why each track failed in plain words, retry it, or pick a source by hand.
-  - Export it as CSV or JSON (the video wishlist too: everything, movies or TV shows).
+  - Export it as CSV or JSON (the video wishlist too: everything, movies, TV shows or anime).
 - **Requests**: Overseerr-style, for music too. Profiles without download rights add to their wishlist like anyone else, and the scheduled run only downloads what an admin or a moderator approved. Per kind (music, movies, TV, audiobooks), approved requests can wait for you to pick the exact release instead of grabbing the best match. The songs a playlist sync asks for arrive as one request under the playlist's name, approved whole or song by song. Asks waiting on you turn the Requests badge amber and put a "needs your attention" row with a Review button on the dashboard.
 
 ## Import
@@ -654,7 +734,7 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 - **Tasks** under Settings > System: every background worker on the music and video side in one list, running, idle, paused or failed, what it's on, its last run, and **stuck** when it has gone far longer than its own normal. Pause, resume, stop and clear stuck right there.
 - **One Activity view**: running jobs and recent history from every job system (games, automations, repair, downloads, scans, video jobs, overlays, backups) in a drawer you open from any page.
 - **Server Comparison** (admins): SoulSync's artist, album and track counts next to your media server's, with what's linked and what isn't. **Read the Server** reads every track the server has, **Only on the server** and **Not linked** list the difference, and **Link** writes only the confident matches.
-- **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
+- **Outage pauses**: a service that keeps failing (MusicBrainz, Deezer, ListenBrainz, Last.fm, Spotify, Apple Music, Discogs, AudioDB, the Cover Art Archive, fanart.tv, Ticketmaster, setlist.fm, CritiqueBrainz, OpenStreetMap, Wikidata, Amazon Music) is paused for a while instead of every request waiting out its timeout, and the enrichment workers wait instead of marking your library "not found". One call checks when the pause ends; the API monitor and Tasks say until when, with a **Resume** button.
 - **Update file locations** after moving the music library folder: the library's records follow the files to the new folder (checked, grouped by folder, undoable; scans do it on their own once the old folder is gone).
 - **Path mismatch moves you can undo**: a path fix plans the move again from today's settings before anything moves, never files a song outside your library folders, moves between library folders only when you allow it, and keeps every run under **Tools > Path Mismatch Moves** with undo.
 - **Removed library folders**: take a music folder out on purpose and SoulSync asks whether to keep its songs or check the folder. The check shows what's still there, what you have a copy of elsewhere and what would be looked for again, then marks only what's really gone as missing. Folders removed before that are listed under Tools.
@@ -681,11 +761,11 @@ A dead file whose song is still on disk (renamed outside SoulSync, or a second r
 
 - **Listening stats**: plays, time, top artists / albums / tracks, genres, when you listen, streaks, and how much of what you own you actually play.
 - **Your Year**: a full-screen, Wrapped-style story of your year, with your streak, biggest day, top genre and a calendar of every day, played over your own top songs in full. Save it as a "Your <year>" playlist, export the card as an image or the whole story as a video cut on the beat of your soundtrack, and from December 1 the dashboard tells you it's ready.
-- **Scrobbling** to Last.fm and ListenBrainz from Plex, Jellyfin, Navidrome and the web player. ListenBrainz is the recommended one: from 1 December 2026 Last.fm API keys need a Last.fm Pro subscription. The players, the apps and the TVs also send **now playing** when a song starts, and a play is sent the moment it counts (half the song or 4 minutes) instead of in the next batch. Self-hosted **Maloja** and **Koito** work through the ListenBrainz card, with one-click address buttons.
+- **Scrobbling** to Last.fm and ListenBrainz from Plex, Jellyfin, Navidrome and the web player. ListenBrainz is the recommended one: from 1 December 2026 Last.fm API keys need a Last.fm Pro subscription for everything but scrobbling. The players, the apps and the TVs also send **now playing** when a song starts, and a play is sent the moment it counts (half the song or 4 minutes) instead of in the next batch. Self-hosted **Maloja** and **Koito** work through the ListenBrainz card, with one-click address buttons.
 - **Last.fm is optional**: without a key, or with one Last.fm no longer accepts, top tracks, similar artists, Radio and Your Artists fill in from ListenBrainz, Deezer and your own plays, the album flame ranks tracks on ListenBrainz listens (ListenBrainz top tracks need a connected ListenBrainz account), and earlier Last.fm answers stay cached.
 - **Discord status**: the song you're playing, with its cover and how far in it is, on your Discord profile, from the web player, the sidebar player, the apps and the TVs. Off until you turn it on, and nothing shows in a private session. On the computer SoulSync runs on it's one switch; for Discord on another computer you download one small Python file and run it there.
 - **Per-profile**: a profile with its own Plex account, Jellyfin user, ListenBrainz or Last.fm gets its own stats and recommendations, and can scrobble its plays to its own account.
-- **History import** from Last.fm, ListenBrainz, Maloja and Koito, and **Spotify streaming history** from Spotify's privacy export (account data or extended history). The export is read in your browser and only music plays are sent; plays under 30 seconds, podcasts and private-session plays stay out. Plays already in your history from ListenBrainz or Last.fm aren't doubled, it can count in Stats and Your Year or feed only your mixes and recommendations, and **Remove this import** takes it back out. **YouTube Music history** comes in the same way from a Google Takeout (watch-history.json): only YouTube Music plays, turned into song and artist, with its own stats switch.
+- **History import** from Last.fm, ListenBrainz, Maloja and Koito, and **Spotify streaming history** from Spotify's privacy export (account data or extended history). The export is read in your browser and only music plays are sent; plays under 30 seconds, podcasts and private-session plays stay out. Plays already in your history from ListenBrainz or Last.fm aren't doubled, it can count in Stats and Your Year or feed only your mixes and recommendations, and **Remove this import** takes it back out. **Jellyfin** with its Playback Reporting plugin brings every old play too, on its own. **YouTube Music history** comes in the same way from a Google Takeout (watch-history.json): only YouTube Music plays, turned into song and artist, with its own stats switch.
 - **You and this artist**: on every artist page you've played, your plays, your rank for them, first and last listened, a year of plays per month, and the songs of theirs you play most.
 
 ## Sample Studio
@@ -812,7 +892,7 @@ Plus a background YouTube upload-date enricher.
 
 ## Library manager
 
-The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves.
+The Library page is your movies and shows three ways: posters, a sortable table of titles with the columns you pick, and a table of the files themselves. With an anime folder set, anime gets a tab of its own beside Shows (on the video Watchlist and Wishlist too, each with its own count), and the dashboard, the stats API and the automation results count it apart.
 
 - **Filters that manage**: missing, below your quality target, extra copies, unmatched, no subtitles, unmonitored, unwatched, locked, and by resolution, codec, HDR, audio and subtitle language, drive, library, quality profile, genre and year. Save any set as a named **view**.
 - **Bulk operations** on a selection or on everything a filter matches, each with a preview where it changes files.
@@ -843,7 +923,7 @@ The Library page is your movies and shows three ways: posters, a sortable table 
 ## Making it yours
 
 - **Overlay Studio**: a Kometa-style visual poster editor. Layers, dynamic fields (resolution, HDR, codecs, ratings, awards, streaming service…) and per-scope rules. Always rendered from a clean base, so overlays never stack and can be undone.
-- **Collection Studio**: smart-filter and list collections from TMDB, IMDb, Trakt and MDBList, with presets, seasonal windows, generated artwork, and wishlisting missing members. Any collection can get its own row on the player's home and its own live channel in the Guide (Show on Home / Show in Guide, with sensible defaults by kind). Filter, sort and clean up what's already on the server, and review a Kometa setup from its `config.yml`.
+- **Collection Studio**: smart-filter and list collections from TMDB, IMDb, Trakt and MDBList, with presets, seasonal windows, generated artwork, and wishlisting missing members. Any collection can get its own row on the player's home and its own live channel in the Guide (Show on Home / Show in Guide, with sensible defaults by kind). Filter, sort and clean up what's already on the server, and move from Kometa: SoulSync reads its `config.yml`, shows what would change, and keeps the same Plex collections up to date from then on, with an undo.
 - **Poster Manager** for TMDB posters, including textless ones.
 - **Maintenance jobs**: broken files, duplicates, naming, quality upgrades, watched cleanup and more, on the same Tools page as music (health score, findings inbox, fix-all in the background). Plus backups and mass rename. A name that uses an id the title has none stored for (`{imdb-$imdbid}`) is left alone rather than renamed without its tag, and the naming check says which titles wait on an id.
 - **[Server Activity](#server-activity)**: what's playing on SoulSync's player, Plex, Jellyfin and game streams in one drawer, with its own history and stats.
@@ -894,7 +974,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
   - Add person, invites, Plex imports and Plex / OIDC sign-ups start from a template. Every route on the server checks the same rules, and so do automations, scans, Seerr apps and other background adds.
 - **Per-profile everything**: watchlists, wishlists, playlists, queues, listening history, the player's rows, sidebar and notifications, and which libraries each profile sees. A shared device switches profiles behind the profile's PIN.
 - **My Account** for non-admins: their own Spotify, Tidal, ListenBrainz and Last.fm, and their own media-server identity (Plex Home user, Jellyfin / Navidrome login).
-- **Make SoulSync yours**: every profile picks what shows up, from **Customize** at the bottom of the sidebar (or Settings → Appearance). Start from **Simple** or **Everything**, then switch single parts on or off. Each template has its own Sidebar & look, and admins can set it for one person and lock it. A side nobody uses (Movies & TV, Audiobooks, Podcasts, Games) can be turned off for the whole server, or all four at once with **Music only**: nothing of it runs or loads, and **Free up space** removes what it built (after a backup), never your media.
+- **Make SoulSync yours**: every profile picks what shows up, from **Customize** at the bottom of the sidebar (or Settings → Appearance). Start from **Simple** or **Everything**, then switch single parts on or off. Each template has its own Sidebar & look, and admins can set it for one person and lock it. An admin can turn a whole side (Music, Movies & TV, Games, Audiobooks, Podcasts) off for everyone with one switch, or everything but the music with **Music only**: nothing of it runs or loads, and **Free up space** removes what it built (after a backup), never your media.
 - **A personal library on the shared pool**: a profile set to personal sees only its own music (what it asked for, liked, keeps in playlists or played lately) in the player, music apps and mixes, while the files stay one pool on disk.
 - **Own library per profile** (Plex / Jellyfin / Navidrome 0.58+): a profile can have its own folder and server library. On Navidrome the profile picks its library under its own Navidrome login; its scans read only that library and its playlists are written as that user.
 - **Content caps**: G / PG / PG-13 / R per profile for movies, with TV following it or set on its own, and hide explicit music.
@@ -908,7 +988,7 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - OIDC works with a **public client** (no secret, PKCE S256), signs you out at the provider too (its `end_session_endpoint`), and can make people in an admin group admins when they sign in, only if you turn that on (leaving the group doesn't take it away).
 - Or trust a forward-auth header from Authelia, Authentik or oauth2-proxy, from your proxy's address only. Link a proxy username to a profile once (you, or the person with their password or PIN) and the proxy signs them straight in. New proxy users can get their own profile on the sign-up template or a template per group, admin only through an admin groups setting you fill in, and a sign-out address so signing out doesn't sign you straight back in.
 - **Confirm it's you**: API keys, invites, backup downloads and restores, deleting a profile, making someone an admin and security changes ask for your password, PIN or a fresh OIDC sign-in again (one confirm lasts 15 minutes by default).
-- **Your own API keys**: every profile can have keys that act as it and never as more (read, playback, requests, or admin for admins), shown once and revocable in My Account. Members get them when you turn that on. Admin keys from Settings keep working as before.
+- **Your own API keys**: every profile can have keys that act as it and never as more (read, playback, requests, or admin for admins), shown once and revocable in My Account. Members get them when you turn that on, and with one another app can show and change their own wishlist and watchlist and search for what to add. Admin keys from Settings keep working as before.
 - Reverse-proxy and sub-path aware.
 
 <details>
@@ -960,10 +1040,11 @@ Soulseek rooms and private messages through slskd, in a Discord-style layout.
 |---|---|
 | **REST API** | `/api/v1` covers library, search, wishlist, watchlist, downloads, playlists, discover, settings, profiles and video. Keys are hashed at rest and rate limited. |
 | **Inbound request webhook** | `POST /api/v1/request` with a query and SoulSync searches, matches and downloads it. Good for Discord bots and shortcuts. |
-| **MCP server** | `/mcp`, so Claude and other AI apps can search, check your library and download through SoulSync with an API key. A read-only key can look but not change anything. |
+| **MCP server** | `/mcp`, so Claude and other AI apps can search, check your library, download, look after the library (maintenance jobs, findings, metadata history) and change settings through SoulSync with an API key. A read-only key can look but not change anything. |
 | **Lidarr compatible API** | `/lidarr`, so request apps that only speak Lidarr (Singarr, MusicSeerr 1.x) can send their album requests to SoulSync instead. |
 | **Seerr compatible API** | `/seerr`, so apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, can browse and request movies and shows through SoulSync's video side. Or keep Seerr in front with SoulSync in place of Radarr and Sonarr: Seerr's webhook sends each request to SoulSync, which files it for the matching profile and tells Seerr when it's approved, declined and available. |
 | **ReadMeABook** | Keep requesting audiobooks in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) and let SoulSync fill them: it reads ReadMeABook's requests with an admin API token and files each one for the asker's profile (the wishlist, or a request for you when the profile asks first). Map ReadMeABook users to profiles in Settings; someone unmatched is held until you do. ReadMeABook marks the request available itself once its library scan finds the book. |
+| **Plugins** | Small Python programs that add rows, pages, menu entries, search results, playlists out of links, songs for a radio or a download source. They can also hear what plays and control your own players. Five come with SoulSync: artist news from music magazines, the soundtrack on a movie's page, lights that follow the movie (Home Assistant or any webhook), a movie picker, and album birthdays. An admin adds those with one click, or any other from GitHub or a zip, in **Settings > Plugins** and says what it may do. Each runs in its own process and is switched off when it keeps breaking. How to write one: [Support/PLUGINS.md](Support/PLUGINS.md). |
 
 The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off until you turn them on in **Settings → System → API**. Full reference: [Support/API.md](Support/API.md), including [MCP for AI clients](Support/API.md#mcp-for-ai-clients).
 
@@ -1012,6 +1093,16 @@ The MCP server, the Lidarr and Seerr compatible APIs and ReadMeABook are off unt
 5. **Charts are built once, for everyone.** Each charted album contributes its 2 most popular songs by ListenBrainz's public statistics.
 6. **SoulSync shows them.** The *Refresh MetaSync Charts* system automation asks your node for the charts once a day, matches every song in the background, and shows a chart only when every song in it is matched.
 
+### Hear: what's this song?
+
+Hold your phone up to a song and your own library says what it is, in a few seconds. No account and no other company: SoulSync gives every song a small fingerprint, MetaSync keeps them, and the app asks your server. It needs a MetaSync and an app version that have Hear.
+
+- **Settings > Connections > MetaSync > Hear** has the switches and how far along it is. It works through the library in the background, new songs first, and makes room for whoever is playing something.
+- It takes about 140 KB a song on MetaSync's computer, so 10,000 songs are 1.4 GB. Up to 50,000 songs it starts by itself. A bigger library waits until you switch it on.
+- **Ask other servers too** (off) also asks the other SoulSyncs about a song you don't have. They get the fingerprint of a few seconds, never the sound, and can tell that somebody is hearing that song.
+- **Like it or put it on your wishlist** right under the answer. SoulSync looks up the exact recording and its album first, and adds nothing when it isn't sure.
+- The sound your phone records goes to your server and nowhere else, and it's dropped as soon as there's an answer.
+
 ### The charts
 
 | Chart | What puts an album on it |
@@ -1030,11 +1121,11 @@ Charts are 25 albums and 50 songs, best songs first, and also come in **genre an
 They show as a **SoulSync Charts** tab on the dashboard and a **SoulSync Charts** shelf on Discover. **Charts are offers, never orders**: opening one gives your profile its own playlist on the Sync page with the matches already in it, and nothing reaches your media server, wishlist or downloads until you press **Sync & download** (or turn on Auto-Sync for it). When the chart updates, your copy updates in place and keeps its matches, and if a chart leaves the network your copy stays yours.
 
 <details>
-<summary><b>What gets shared</b>: the eight signals and their defaults</summary>
+<summary><b>What gets shared</b>: the nine signals and their defaults</summary>
 
 <br>
 
-Eight one-bit signals per album or artist per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
+Nine one-bit signals per album, artist or song per week, covering the last full week. "Played it 40 times" and "played it 3 times" look the same.
 
 | Signal | Means | Default |
 |---|---|---|
@@ -1046,6 +1137,7 @@ Eight one-bit signals per album or artist per week, covering the last full week.
 | `download_grab` | You re-grabbed, upgraded or gap-filled an album you already had | On |
 | `download_churn` | Downloaded 14+ days ago, then removed, confirmed by two weekly checks | **Off** (*Share drop signals*) |
 | `listen_album` | You played 3+ different songs from the album this week, your 50 most played at most | **Off** (*Share listening signals*) |
+| `listen_track` | You played this song on 2+ different days this week, your 50 most played at most | **Off** (*Share track listening signals*) |
 
 - With listening signals off, MetaSync doesn't read your listening history at all.
 - With them on, SoulSync only hands over the shared listening history, so a profile with its own listening account is never included.
@@ -1073,7 +1165,7 @@ Eight one-bit signals per album or artist per week, covering the last full week.
 <br>
 
 1. **Get a pool key** at [metasync.ssync.net](https://metasync.ssync.net). It's shown once, and the portal only stores a hash of it.
-2. **Run the node** with Docker (see the MetaSync repo's compose example) or `python3 run.py`, open `http://localhost:8790` and set an admin password.
+2. **Run the node**: with our `docker-compose.yml` it's `docker compose --profile metasync up -d`, without Docker `python3 run.py` from the MetaSync repo. Open `http://localhost:8790` and set an admin password.
 3. **Connect it**: **Settings → Connections → MetaSync → Connect**. SoulSync finds the node and shows a pairing code, approve it on the MetaSync dashboard and the two swap keys. Connecting joins nothing, it only lets the two programs on your machine talk.
 4. **Join the pool**: paste your pool key into the same section. SoulSync hands it to the node and never contacts the pool itself.
 5. **Approve the node** on the portal the first time it shows *waiting for approval*, checking the fingerprint matches the node's dashboard.
@@ -1088,6 +1180,12 @@ To leave, **Disconnect** in the same section revokes the key SoulSync gave the n
 ---
 
 # Installation
+
+### On your computer (Windows, Mac, Linux)
+
+Get the desktop app from the [newest release](https://github.com/Nezreka/SoulSync/releases/latest): `SoulSync-…-win-x64.exe`, `-mac-arm64.dmg`, `-linux-x86_64.AppImage` or `.deb`. It opens the SoulSync you already have, at home and away, or runs a whole one right there, without Docker or Python. It plays on beside the clock with a small player of its own, and your song shows up on Discord.
+
+It isn't signed by Microsoft or Apple, so the first start asks: **More info → Run anyway** on Windows, **System Settings → Privacy & Security → Open Anyway** on a Mac. How it's built is in [desktop/README.md](desktop/README.md).
 
 ### Docker (recommended)
 
@@ -1162,11 +1260,15 @@ gunicorn -c gunicorn.conf.py wsgi:application
 > [!WARNING]
 > After every `git pull`, rebuild the web UI (`cd webui && npm ci && npm run build`) before restarting. If `webui/static/dist/.vite/manifest.json` is missing or stale, pages won't load correctly.
 
+#### Optional native acceleration
+
+Docker includes a Rust extension for matching, folder polling, waveform peaks, onset detection, tempo and key scoring, video skip markers and subtitle scoring. Python installs can [use a prebuilt wheel or build locally](native/README.md). The extension is optional. Set `SOULSYNC_NATIVE=0` and restart to use the Python implementations.
+
 #### Where your data lives
 
 Everything SoulSync keeps goes in one data folder: the folder `DATABASE_PATH` points into. Unset, that's `database/` in the app folder, which is fine for a `git pull` install. If your updates replace the app folder (a Proxmox script, an unpacked release), set `DATABASE_PATH` to a file outside it, e.g. `/opt/soulsync/data/music_library.db`.
 
-That folder holds `music_library.db`, `video_library.db`, `audiobooks.db`, `games_library.db`, `player.db`, `.encryption_key` (every saved login is encrypted with it), `server_key`, `api_call_history.json`, `player-cache/`, profile pictures (`avatars/`), playlist covers (`playlist_covers/`), game saves (`games_saves/`, unless you picked a Saves folder in the games settings), game covers (`games_art/`) and every automatic backup (`*.backup_*`). `VIDEO_DATABASE_PATH`, `AUDIOBOOK_DATABASE_PATH`, `GAMES_DATABASE_PATH` and `PLAYER_DATABASE_PATH` still move one database somewhere else, and `SOULSYNC_AVATAR_DIR` / `SOULSYNC_PLAYLIST_COVER_DIR` move those folders. `config/` keeps `config.json`, emulator cores and DATs; `storage/` keeps only caches.
+That folder holds `music_library.db`, `video_library.db`, `audiobooks.db`, `games_library.db`, `player.db`, `.encryption_key` (every saved login is encrypted with it), `server_key`, `api_call_history.json`, `player-cache/`, profile pictures (`avatars/`), playlist covers (`playlist_covers/`), the songs of playlists you keep out of the library (`_flows/`), game saves (`games_saves/`, unless you picked a Saves folder in the games settings), game covers (`games_art/`) and every automatic backup (`*.backup_*`). `VIDEO_DATABASE_PATH`, `AUDIOBOOK_DATABASE_PATH`, `GAMES_DATABASE_PATH` and `PLAYER_DATABASE_PATH` still move one database somewhere else, and `SOULSYNC_AVATAR_DIR` / `SOULSYNC_PLAYLIST_COVER_DIR` / `SOULSYNC_FLOWS_DIR` move those folders. `config/` keeps `config.json`, emulator cores and DATs; `storage/` keeps only caches.
 
 Profile pictures and playlist covers used to be in `storage/`, game saves in `config/games_saves/`. 3.7.4 copies them into the data folder on its first start (each file checked, the old folder renamed `.migrated`, never deleted). In Docker that means they now live on the `/app/data` volume: profile pictures and covers survive a container recreate for the first time, and game saves move from `/app/config/games_saves` to `/app/data/games_saves`. Nothing to change in your compose file. Game covers used to be in `storage/games_art/`, which a new container starts without: they're kept in the data folder now, and one that's gone downloads again when it's next shown. If a folder can't be copied (not enough room), it stays in use where it is and System Health says so.
 
@@ -1235,6 +1337,7 @@ Open `http://localhost:8008`. Setup does most of it for you:
 - It finds your media server, slskd, Prowlarr and download clients on its own, and signs in to Plex, Tidal and Qobuz.
 - It checks every folder and connection for real. The folder settings keep checking as you type: free space, write access, nesting, unmapped Docker volumes.
 - It leaves a **Finish setting up** checklist on the dashboard for anything you skip.
+- With no music yet, the dashboard says how to get some: search, paste a playlist link, bring in files you have, or put artists on your Watchlist. The card leaves with the first song.
 
 Everything else lives in **Settings**:
 
@@ -1260,7 +1363,7 @@ Settings save as you change them. If you'd rather press save yourself, turn off 
 | Music videos | `/app/MusicVideos` | Optional |
 | Podcasts / audiobooks | `/app/podcasts`, `/app/audiobooks` | Optional |
 | Video | `/media/movies`, `/media/tv`, `/media/youtube` | Optional, for the video side |
-| Video extras | `/media/anime`, `/media/movies-4k`, `/media/tv-4k` | Optional: the anime and 4K libraries, commented out in the compose file |
+| Video extras | `/media/anime`, `/media/movies-4k`, `/media/tv-4k`, `/media/anime-4k` | Optional: the anime and 4K libraries, commented out in the compose file |
 
 If your media server keeps music on more drives than SoulSync's library folder, mount those into SoulSync too and add them as library folders. **Settings → Library → Folders → Music → Your media server's folders** lists every folder the server uses and which ones SoulSync can't read yet.
 
@@ -1310,7 +1413,7 @@ To let people sign in with Pocket ID, Authentik, Authelia, Keycloak or another O
 
 - **Matching engine**: version-aware fuzzy matching, aliases, cross-script names, and manual overrides that always win.
 - **Download orchestrator**: 10 sources, a hybrid chain, quality-profile ranking, album bundles, retries.
-- **Import pipeline**: verification, quarantine, MusicBrainz preflight, tagging, art, lyrics, ReplayGain, atomic publish.
+- **Import pipeline**: verification, quarantine, MusicBrainz preflight, tagging, art, lyrics, ReplayGain, atomic publish. A clean-up for what finished imports left in the import folder.
 - **Enrichment workers**: 14 music and 15 video, each yielding to user activity.
 - **Automation engine**: event bus, signal chains, cycle guards.
 - **SoulID**: deterministic cross-instance IDs for artists, albums and tracks.
@@ -1341,7 +1444,7 @@ To open a PR:
 1. Fork, then branch from `dev`: `git checkout -b fix/your-change dev`
 2. Make the change, with tests.
 3. Open a PR against **`dev`** (not `main`).
-4. CI runs ruff, pytest, the web UI lint and build, and vitest. Wait for green.
+4. CI runs ruff, `scripts/check_imports.py`, pyright on the packages in `pyrightconfig.json`, pytest, the web UI lint, `npm run unused` and build, and vitest. Wait for green.
 5. A maintainer reviews and merges.
 
 Ruff config lives in `pyproject.toml`. It's intentionally lenient: it catches real bugs, not style nits.

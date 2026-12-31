@@ -7,6 +7,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AuditEntry, Catalogue, Invite, Person } from './types';
 
 import { getAudit, getInvites, revokeInvite } from './api';
@@ -16,10 +18,18 @@ import { onProfileLayersClosed, openInviteMaker } from './open-editor';
 import css from './people.module.css';
 
 const STATE_WORD: Record<Invite['state'], string> = {
-  open: 'Open',
-  used: 'Used',
-  revoked: 'Revoked',
-  expired: 'Run out',
+  get open() {
+    return i18nT('settings.people.invites.stateOpen', { defaultValue: 'Open' });
+  },
+  get used() {
+    return i18nT('settings.people.invites.stateUsed', { defaultValue: 'Used' });
+  },
+  get revoked() {
+    return i18nT('settings.people.invites.stateRevoked', { defaultValue: 'Revoked' });
+  },
+  get expired() {
+    return i18nT('settings.people.invites.stateExpired', { defaultValue: 'Run out' });
+  },
 };
 
 export function InvitesScreen({
@@ -29,6 +39,7 @@ export function InvitesScreen({
   people: Person[];
   onCount?: (open: number) => void;
 }) {
+  const { t } = useTranslation();
   const [invites, setInvites] = useState<Invite[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
@@ -49,14 +60,22 @@ export function InvitesScreen({
 
   const revoke = async (inv: Invite) => {
     const ok = await (window.showConfirmDialog?.({
-      title: 'Revoke this invite?',
-      message: 'The link stops working. Anyone who already joined with it keeps their profile.',
-      confirmText: 'Revoke',
+      title: t('settings.people.invites.revokeTitle', { defaultValue: 'Revoke this invite?' }),
+      message: t('settings.people.invites.revokeMessage', {
+        defaultValue:
+          'The link stops working. Anyone who already joined with it keeps their profile.',
+      }),
+      confirmText: t('settings.people.invites.revoke', { defaultValue: 'Revoke' }),
       destructive: true,
     }) ?? Promise.resolve(true));
     if (!ok) return;
     const r = await revokeInvite(inv.id);
-    window.showToast?.(r.ok ? 'Invite revoked' : r.message, r.ok ? 'info' : 'error');
+    window.showToast?.(
+      r.ok
+        ? t('settings.people.invites.inviteRevoked', { defaultValue: 'Invite revoked' })
+        : r.message,
+      r.ok ? 'info' : 'error',
+    );
     void load();
   };
 
@@ -64,7 +83,10 @@ export function InvitesScreen({
     <>
       <div className={css.bar} style={{ marginTop: 0 }}>
         <p className={css.paneSub} style={{ margin: 0 }}>
-          Send someone a link and they make their own profile. Each link works once.
+          {t('settings.people.invites.sub', {
+            defaultValue:
+              'Send someone a link and they make their own profile. Each link works once.',
+          })}
         </p>
         <span className={css.spacer} />
         <button
@@ -72,44 +94,77 @@ export function InvitesScreen({
           className={`${css.btn} ${css.primary}`}
           onClick={() => {
             if (!openInviteMaker())
-              window.showToast?.("Invites aren't ready yet. Reload the page.", 'error');
+              window.showToast?.(
+                t('settings.people.invites.notReady', {
+                  defaultValue: "Invites aren't ready yet. Reload the page.",
+                }),
+                'error',
+              );
           }}
         >
           <Icon name="plus" />
-          Create invite link
+          {t('settings.people.invites.createButton', { defaultValue: 'Create invite link' })}
         </button>
       </div>
       {error ? (
         <p className={css.error}>{error}</p>
       ) : !invites ? (
-        <p className={css.empty}>Loading invites...</p>
+        <p className={css.empty}>
+          {t('settings.people.invites.loading', { defaultValue: 'Loading invites...' })}
+        </p>
       ) : !invites.length ? (
         <div className={css.rows}>
           <p className={css.empty}>
-            No invite links yet. Make one and send it: they pick their own name and PIN, you pick
-            what they can use.
+            {t('settings.people.invites.empty', {
+              defaultValue:
+                'No invite links yet. Make one and send it: they pick their own name and PIN, you pick what they can use.',
+            })}
           </p>
         </div>
       ) : (
-        <ul className={css.rows} aria-label="Invites">
+        <ul
+          className={css.rows}
+          aria-label={t('settings.people.invites.invitesAria', { defaultValue: 'Invites' })}
+        >
           {invites.map((inv) => {
             const state = STATE_WORD[inv.state] ? inv.state : 'expired';
             const who = people.find((p) => p.id === inv.used_by)?.name;
             const when =
               state === 'open'
-                ? `runs out ${until(inv.expires_at)}`
+                ? t('settings.people.invites.runsOut', {
+                    when: until(inv.expires_at),
+                    defaultValue: 'runs out {{when}}',
+                  })
                 : state === 'used'
-                  ? `${who ? `used by ${who}` : 'used'} ${ago(inv.used_at)}`
+                  ? who
+                    ? t('settings.people.invites.usedBy', {
+                        name: who,
+                        when: ago(inv.used_at),
+                        defaultValue: 'used by {{name}} {{when}}',
+                      })
+                    : t('settings.people.invites.usedWhen', {
+                        when: ago(inv.used_at),
+                        defaultValue: 'used {{when}}',
+                      })
                   : state === 'revoked'
-                    ? `revoked ${ago(inv.revoked_at)}`
-                    : `made ${ago(inv.created_at)}`;
+                    ? t('settings.people.invites.revokedWhen', {
+                        when: ago(inv.revoked_at),
+                        defaultValue: 'revoked {{when}}',
+                      })
+                    : t('settings.people.invites.madeWhen', {
+                        when: ago(inv.created_at),
+                        defaultValue: 'made {{when}}',
+                      });
             return (
               <li key={inv.id} className={`${css.lrow} ${state === 'open' ? '' : css.quiet}`}>
                 <span className={css.logIcon} aria-hidden="true">
                   <Icon name="link" />
                 </span>
                 <div className={css.lrowMain}>
-                  <div className={css.t1}>{inv.note || 'Invite link'}</div>
+                  <div className={css.t1}>
+                    {inv.note ||
+                      t('settings.people.invites.inviteLink', { defaultValue: 'Invite link' })}
+                  </div>
                   <div className={css.t2}>
                     {[presetLine(inv.preset), when.trim()].filter(Boolean).join(' · ')}
                   </div>
@@ -119,7 +174,7 @@ export function InvitesScreen({
                 </span>
                 {state === 'open' ? (
                   <button type="button" className={css.link} onClick={() => void revoke(inv)}>
-                    Revoke
+                    {t('settings.people.invites.revoke', { defaultValue: 'Revoke' })}
                   </button>
                 ) : null}
               </li>
@@ -134,6 +189,7 @@ export function InvitesScreen({
 const PAGE = 30;
 
 export function ActivityScreen({ catalogue }: { catalogue: Catalogue }) {
+  const { t } = useTranslation();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -162,17 +218,23 @@ export function ActivityScreen({ catalogue }: { catalogue: Catalogue }) {
     <>
       <div className={css.bar} style={{ marginTop: 0 }}>
         <p className={css.paneSub} style={{ margin: 0 }}>
-          Who changed what, newest first.
+          {t('settings.people.invites.activitySub', {
+            defaultValue: 'Who changed what, newest first.',
+          })}
         </p>
         <span className={css.spacer} />
-        <div className={css.inline} role="group" aria-label="Show">
+        <div
+          className={css.inline}
+          role="group"
+          aria-label={t('settings.people.invites.showAria', { defaultValue: 'Show' })}
+        >
           <button
             type="button"
             className={css.chip}
             aria-pressed={!onlyAccess}
             onClick={() => setOnlyAccess(false)}
           >
-            Everything
+            {t('settings.people.invites.everything', { defaultValue: 'Everything' })}
           </button>
           <button
             type="button"
@@ -180,7 +242,7 @@ export function ActivityScreen({ catalogue }: { catalogue: Catalogue }) {
             aria-pressed={onlyAccess}
             onClick={() => setOnlyAccess(true)}
           >
-            Access changes
+            {t('settings.people.invites.accessChanges', { defaultValue: 'Access changes' })}
           </button>
         </div>
       </div>
@@ -189,13 +251,22 @@ export function ActivityScreen({ catalogue }: { catalogue: Catalogue }) {
         <div className={css.rows}>
           <p className={css.empty}>
             {onlyAccess
-              ? 'No access changes yet. Policy, template and personal changes show up here.'
-              : 'Nothing yet. Profile changes, access changes and invites show up here.'}
+              ? t('settings.people.invites.emptyAccess', {
+                  defaultValue:
+                    'No access changes yet. Policy, template and personal changes show up here.',
+                })
+              : t('settings.people.invites.emptyAll', {
+                  defaultValue:
+                    'Nothing yet. Profile changes, access changes and invites show up here.',
+                })}
           </p>
         </div>
       ) : null}
       {shown.length ? (
-        <ul className={css.rows} aria-label="Activity">
+        <ul
+          className={css.rows}
+          aria-label={t('settings.people.invites.activityAria', { defaultValue: 'Activity' })}
+        >
           {shown.map((e) => (
             <li key={e.id} className={css.lrow}>
               <span
@@ -222,7 +293,9 @@ export function ActivityScreen({ catalogue }: { catalogue: Catalogue }) {
             disabled={loading}
             onClick={() => void more(entries.length)}
           >
-            {loading ? 'Loading...' : 'Load more'}
+            {loading
+              ? t('settings.people.invites.loadingMore', { defaultValue: 'Loading...' })
+              : t('settings.people.invites.loadMore', { defaultValue: 'Load more' })}
           </button>
         </div>
       ) : null}

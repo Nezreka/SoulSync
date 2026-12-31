@@ -16,6 +16,7 @@
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { wireSetupPreviewControls } from '@/features/onboarding/host';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 
 import type { SettingsStore } from '../settings-store';
 
@@ -117,11 +118,31 @@ export function useLogLevel(store: SettingsStore) {
         body: JSON.stringify({ level: next }),
       });
       const data = (await response.json()) as { success?: boolean; error?: string };
-      if (data.success) toast(`Log level changed to ${next}`, 'success');
-      else toast(`Failed to change log level: ${data.error}`, 'error');
+      if (data.success) {
+        toast(
+          i18nT('settings.system.general.logLevelChanged', {
+            level: next,
+            defaultValue: 'Log level changed to {{level}}',
+          }),
+          'success',
+        );
+      } else {
+        toast(
+          i18nT('settings.system.general.logLevelFailedWhy', {
+            error: data.error,
+            defaultValue: 'Failed to change log level: {{error}}',
+          }),
+          'error',
+        );
+      }
     } catch (error) {
       console.error('Error changing log level:', error);
-      toast('Failed to change log level', 'error');
+      toast(
+        i18nT('settings.system.general.logLevelFailed', {
+          defaultValue: 'Failed to change log level',
+        }),
+        'error',
+      );
     }
   }
   return {
@@ -139,20 +160,32 @@ export function GeneralView({
   /** the level, shared with the Logs pill (useLogLevel) */
   log: ReturnType<typeof useLogLevel>;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const autosave = loads ? (settings.ui_appearance || {}).settings_autosave !== false : true;
   const workers = (loads && text((settings.database || {}).max_workers)) || '5';
   const words = LOG_LEVEL_WORDS[log.level];
+  const levelShows =
+    words?.shows ??
+    t('settings.system.general.logging.levelUnknown', { defaultValue: 'what it is set to' });
   return (
     <>
       <div className={s.cards}>
-        <Card title="Saving">
+        <Card title={t('settings.system.general.saving.title', { defaultValue: 'Saving' })}>
           <Row
-            label="Save settings as I change them"
+            label={t('settings.system.general.saving.autosaveLabel', {
+              defaultValue: 'Save settings as I change them',
+            })}
             htmlFor="settings-autosave-enabled"
-            help="Off: your changes wait for the save button at the top of the page, and leaving Settings drops them."
-            more="Test and Connect buttons still save first, and video-only settings always save on change."
+            help={t('settings.system.general.saving.autosaveHelp', {
+              defaultValue:
+                'Off: your changes wait for the save button at the top of the page, and leaving Settings drops them.',
+            })}
+            more={t('settings.system.general.saving.autosaveMore', {
+              defaultValue:
+                'Test and Connect buttons still save first, and video-only settings always save on change.',
+            })}
           >
             <Switch
               id="settings-autosave-enabled"
@@ -170,12 +203,19 @@ export function GeneralView({
           </Row>
         </Card>
 
-        <Card title="Database updates">
+        <Card
+          title={t('settings.system.general.database.title', { defaultValue: 'Database updates' })}
+        >
           <Row
             field
-            label="Concurrent workers"
+            label={t('settings.system.general.database.workersLabel', {
+              defaultValue: 'Concurrent workers',
+            })}
             htmlFor="max-workers"
-            help="Parallel threads for database updates. More is faster and puts more load on the server."
+            help={t('settings.system.general.database.workersHelp', {
+              defaultValue:
+                'Parallel threads for database updates. More is faster and puts more load on the server.',
+            })}
           >
             <Select
               id="max-workers"
@@ -191,15 +231,18 @@ export function GeneralView({
           </Row>
         </Card>
 
-        <Card title="Logging">
+        <Card title={t('settings.system.general.logging.title', { defaultValue: 'Logging' })}>
           <Row
             field
-            label="Log level"
-            help={`Writes ${words?.shows ?? 'what it is set to'}. Applies at once, no restart.`}
+            label={t('settings.system.general.logging.levelLabel', { defaultValue: 'Log level' })}
+            help={t('settings.system.general.logging.levelHelp', {
+              shows: levelShows,
+              defaultValue: 'Writes {{shows}}. Applies at once, no restart.',
+            })}
           >
             <Segmented
               id="log-level-select"
-              label="Log level"
+              label={t('settings.system.general.logging.levelLabel', { defaultValue: 'Log level' })}
               value={log.level}
               options={Object.entries(LOG_LEVEL_WORDS).map(([value, w]) => ({
                 value,
@@ -208,7 +251,12 @@ export function GeneralView({
               onChange={(next) => void log.change(next)}
             />
           </Row>
-          <Row label="Log file" help="Where the app log is written. The Logs pill shows it live.">
+          <Row
+            label={t('settings.system.general.logging.fileLabel', { defaultValue: 'Log file' })}
+            help={t('settings.system.general.logging.fileHelp', {
+              defaultValue: 'Where the app log is written. The Logs pill shows it live.',
+            })}
+          >
             <Value id="log-path-display">{log.path}</Value>
           </Row>
         </Card>
@@ -250,12 +298,23 @@ function useApiKeys(store: SettingsStore) {
 }
 
 const SCOPE_HELP: Record<string, string> = {
-  read: 'Can fetch library and status data, for dashboards. It cannot change anything or read settings, keys or profiles.',
-  admin: 'Can change settings and do everything else. The Lidarr and Seerr APIs need one.',
+  get read() {
+    return i18nT('settings.system.api.scope.readHelp', {
+      defaultValue:
+        'Can fetch library and status data, for dashboards. It cannot change anything or read settings, keys or profiles.',
+    });
+  },
+  get admin() {
+    return i18nT('settings.system.api.scope.adminHelp', {
+      defaultValue:
+        'Can change settings and do everything else. The Lidarr and Seerr APIs need one.',
+    });
+  },
 };
 
 /** renderApiKeys, generateApiKey, copyApiKey, revokeApiKey */
 function ApiKeysCards({ api }: { api: ReturnType<typeof useApiKeys> }) {
+  const { t } = useTranslation();
   const { keys, load } = api;
   const [label, setLabel] = useState('');
   const [scope, setScope] = useState('read');
@@ -279,24 +338,46 @@ function ApiKeysCards({ api }: { api: ReturnType<typeof useApiKeys> }) {
       if (data.success && data.data?.key) {
         setGenerated(data.data.key);
         setLabel('');
-        toast('API key generated. Copy it now.', 'success');
+        toast(
+          i18nT('settings.system.api.keys.generated', {
+            defaultValue: 'API key generated. Copy it now.',
+          }),
+          'success',
+        );
         void load();
       } else {
-        toast(data.error?.message || 'Failed to generate API key', 'error');
+        toast(
+          data.error?.message ||
+            i18nT('settings.system.api.keys.generateFailed', {
+              defaultValue: 'Failed to generate API key',
+            }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error generating API key:', error);
-      toast('Failed to generate API key', 'error');
+      toast(
+        i18nT('settings.system.api.keys.generateFailed', {
+          defaultValue: 'Failed to generate API key',
+        }),
+        'error',
+      );
     }
   }
 
   async function revoke(key: ApiKey) {
-    const name = key.label || 'this key';
+    const name =
+      key.label || i18nT('settings.system.api.keys.thisKey', { defaultValue: 'this key' });
     const ok = await window.showConfirmDialog?.({
-      title: `Revoke ${name}?`,
-      message: 'Any app using this key stops working at once. This cannot be undone.',
-      confirmText: 'Revoke',
-      cancelText: 'Keep it',
+      title: i18nT('settings.system.api.keys.revokeTitle', {
+        name,
+        defaultValue: 'Revoke {{name}}?',
+      }),
+      message: i18nT('settings.system.api.keys.revokeMessage', {
+        defaultValue: 'Any app using this key stops working at once. This cannot be undone.',
+      }),
+      confirmText: i18nT('settings.system.api.keys.revoke', { defaultValue: 'Revoke' }),
+      cancelText: i18nT('settings.system.api.keys.revokeCancel', { defaultValue: 'Keep it' }),
       destructive: true,
     });
     if (!ok) return;
@@ -306,108 +387,186 @@ function ApiKeysCards({ api }: { api: ReturnType<typeof useApiKeys> }) {
       });
       const data = (await response.json()) as { success?: boolean; error?: { message?: string } };
       if (data.success) {
-        toast('API key revoked', 'success');
+        toast(
+          i18nT('settings.system.api.keys.revoked', { defaultValue: 'API key revoked' }),
+          'success',
+        );
         void load();
       } else {
-        toast(data.error?.message || 'Failed to revoke key', 'error');
+        toast(
+          data.error?.message ||
+            i18nT('settings.system.api.keys.revokeFailed', {
+              defaultValue: 'Failed to revoke key',
+            }),
+          'error',
+        );
       }
     } catch (error) {
       console.error('Error revoking API key:', error);
-      toast('Failed to revoke key', 'error');
+      toast(
+        i18nT('settings.system.api.keys.revokeFailed', {
+          defaultValue: 'Failed to revoke key',
+        }),
+        'error',
+      );
     }
   }
 
-  const day = (iso: string) => new Date(iso).toLocaleDateString();
+  const day = (iso: string) => new Date(iso).toLocaleDateString(dateLocale());
   return (
     <>
       <Card
-        title="API keys"
+        title={t('settings.page.headings.apiKeys', { defaultValue: 'API keys' })}
         hint={
           <>
-            For the <code>/api/v1/</code> endpoints. A key is shown once, when it is made.
+            {t('settings.system.api.keys.hintLead', { defaultValue: 'For the ' })}
+            <code>/api/v1/</code>
+            {t('settings.system.api.keys.hintRest', {
+              defaultValue: ' endpoints. A key is shown once, when it is made.',
+            })}
           </>
         }
       >
         <div className={s.cardPad} id="api-keys-list">
           {keys === null ? (
-            <p className={s.listEmpty}>Loading…</p>
+            <p className={s.listEmpty}>
+              {t('settings.system.api.keys.loading', { defaultValue: 'Loading…' })}
+            </p>
           ) : keys === 'none' ? (
-            <p className={s.listEmpty}>No API keys configured.</p>
+            <p className={s.listEmpty}>
+              {t('settings.system.api.keys.emptyNone', {
+                defaultValue: 'No API keys configured.',
+              })}
+            </p>
           ) : keys.length === 0 ? (
-            <p className={s.listEmpty}>No API keys yet. Make one below.</p>
+            <p className={s.listEmpty}>
+              {t('settings.system.api.keys.emptyYet', {
+                defaultValue: 'No API keys yet. Make one below.',
+              })}
+            </p>
           ) : (
-            <Items aria-label="API keys">
-              {keys.map((k) => (
-                <Item key={k.id} data-api-key={k.id}>
-                  <span className={s.keyText}>
-                    <span className={s.keyName}>
-                      {k.label || 'Unnamed'}{' '}
-                      <Tag accent={k.scope !== 'read'}>
-                        {k.scope === 'read' ? 'Read-only' : 'Admin'}
-                      </Tag>
+            <Items
+              aria-label={t('settings.system.api.keys.ariaList', { defaultValue: 'API keys' })}
+            >
+              {keys.map((k) => {
+                const keyName =
+                  k.label || t('settings.system.api.keys.unnamed', { defaultValue: 'Unnamed' });
+                return (
+                  <Item key={k.id} data-api-key={k.id}>
+                    <span className={s.keyText}>
+                      <span className={s.keyName}>
+                        {keyName}{' '}
+                        <Tag accent={k.scope !== 'read'}>
+                          {k.scope === 'read'
+                            ? t('settings.system.api.keys.scopeRead', {
+                                defaultValue: 'Read-only',
+                              })
+                            : t('settings.system.api.keys.scopeAdmin', {
+                                defaultValue: 'Admin',
+                              })}
+                        </Tag>
+                      </span>
+                      <span className={itemClass.dim}>
+                        <code>{k.key_prefix || 'sk_'}…</code> ·{' '}
+                        {t('settings.system.api.keys.made', { defaultValue: 'made' })}{' '}
+                        {k.created_at
+                          ? day(k.created_at)
+                          : t('settings.system.api.keys.unknownDate', {
+                              defaultValue: 'on an unknown date',
+                            })}
+                        {k.last_used_at
+                          ? t('settings.system.api.keys.lastUsed', {
+                              date: day(k.last_used_at),
+                              defaultValue: ' · last used {{date}}',
+                            })
+                          : t('settings.system.api.keys.neverUsed', {
+                              defaultValue: ' · never used',
+                            })}
+                      </span>
                     </span>
-                    <span className={itemClass.dim}>
-                      <code>{k.key_prefix || 'sk_'}…</code> · made{' '}
-                      {k.created_at ? day(k.created_at) : 'on an unknown date'}
-                      {k.last_used_at ? ` · last used ${day(k.last_used_at)}` : ' · never used'}
+                    <span className={itemClass.cells}>
+                      <Btn
+                        kind="danger"
+                        small
+                        className="revoke-api-key-btn"
+                        data-key-id={k.id}
+                        data-key-label={k.label || 'this key'}
+                        aria-label={t('settings.system.api.keys.revokeAria', {
+                          name: keyName,
+                          defaultValue: 'Revoke {{name}}',
+                        })}
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void revoke(k);
+                        }}
+                      >
+                        {t('settings.system.api.keys.revoke', { defaultValue: 'Revoke' })}
+                      </Btn>
                     </span>
-                  </span>
-                  <span className={itemClass.cells}>
-                    <Btn
-                      kind="danger"
-                      small
-                      className="revoke-api-key-btn"
-                      data-key-id={k.id}
-                      data-key-label={k.label || 'this key'}
-                      aria-label={`Revoke ${k.label || 'Unnamed'}`}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        void revoke(k);
-                      }}
-                    >
-                      Revoke
-                    </Btn>
-                  </span>
-                </Item>
-              ))}
+                  </Item>
+                );
+              })}
             </Items>
           )}
         </div>
       </Card>
 
       <Card
-        title="New API key"
-        hint="Name it after what will use it, so you know which one to revoke."
+        title={t('settings.system.api.newKey.title', { defaultValue: 'New API key' })}
+        hint={t('settings.system.api.newKey.hint', {
+          defaultValue: 'Name it after what will use it, so you know which one to revoke.',
+        })}
         actions={
           <Btn small kind="primary" icon="plus" onClick={() => void generate()}>
-            Generate key
+            {t('settings.system.api.newKey.generate', { defaultValue: 'Generate key' })}
           </Btn>
         }
       >
-        <Row field label="Label" htmlFor="api-key-label">
+        <Row
+          field
+          label={t('settings.system.api.newKey.label', { defaultValue: 'Label' })}
+          htmlFor="api-key-label"
+        >
           <TextField
             wide
             id="api-key-label"
-            placeholder="Like Discord bot or Home Assistant"
+            placeholder={t('settings.system.api.newKey.placeholder', {
+              defaultValue: 'Like Discord bot or Home Assistant',
+            })}
             value={label}
             onChange={(event) => setLabel(event.target.value)}
           />
         </Row>
-        <Row field label="Access" help={SCOPE_HELP[scope]}>
+        <Row
+          field
+          label={t('settings.system.api.newKey.access', { defaultValue: 'Access' })}
+          help={SCOPE_HELP[scope]}
+        >
           <Segmented
             id="api-key-scope"
-            label="Access"
+            label={t('settings.system.api.newKey.access', { defaultValue: 'Access' })}
             value={scope}
             options={[
-              { value: 'read', label: 'Read-only' },
-              { value: 'admin', label: 'Admin' },
+              {
+                value: 'read',
+                label: t('settings.system.api.keys.scopeRead', { defaultValue: 'Read-only' }),
+              },
+              {
+                value: 'admin',
+                label: t('settings.system.api.keys.scopeAdmin', { defaultValue: 'Admin' }),
+              },
             ]}
             onChange={setScope}
           />
         </Row>
         <div className={s.cardPad} id="api-key-generated" hidden={!generated}>
           <Note>
-            <strong>Copy this key now.</strong> It is not shown again.
+            <strong>
+              {t('settings.system.api.newKey.copyNow', { defaultValue: 'Copy this key now.' })}
+            </strong>
+            {t('settings.system.api.newKey.notShownAgain', {
+              defaultValue: ' It is not shown again.',
+            })}
           </Note>
           <CopyValue id="api-key-value" value={generated ?? ''} />
         </div>
@@ -428,6 +587,7 @@ function CompatProfile({
   section: string;
   id: string;
 }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const saved = text((settings[section] || {}).profile_id ?? 1) || '1';
@@ -457,11 +617,22 @@ function CompatProfile({
       {profiles ? (
         profiles.map((p) => (
           <option key={String(p.id)} value={String(p.id)}>
-            {(p.name || 'Profile ' + p.id) + (p.can_download === false ? ' (needs approval)' : '')}
+            {(p.name ||
+              t('settings.system.api.compat.profileFallback', {
+                id: p.id,
+                defaultValue: 'Profile {{id}}',
+              })) +
+              (p.can_download === false
+                ? t('settings.system.api.compat.needsApproval', {
+                    defaultValue: ' (needs approval)',
+                  })
+                : '')}
           </option>
         ))
       ) : (
-        <option value="1">Loading…</option>
+        <option value="1">
+          {t('settings.system.api.compat.loading', { defaultValue: 'Loading…' })}
+        </option>
       )}
     </Select>
   );
@@ -473,6 +644,7 @@ const CURL = `curl -X POST http://<host>:8008/api/v1/request \\
   -d '{"query": "Artist - Track Name"}'`;
 
 export function ApiView({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const api = useApiKeys(store);
@@ -491,14 +663,27 @@ export function ApiView({ store }: { store: SettingsStore }) {
         <ApiKeysCards api={api} />
 
         <Card
-          title="Keys people make for themselves"
-          hint="Anyone can have keys that act as their own profile, from My Account. Admins always can."
+          title={t('settings.system.api.members.title', {
+            defaultValue: 'Keys people make for themselves',
+          })}
+          hint={t('settings.system.api.members.hint', {
+            defaultValue:
+              'Anyone can have keys that act as their own profile, from My Account. Admins always can.',
+          })}
         >
           <Row
-            label="Let members make their own API keys"
+            label={t('settings.system.api.members.label', {
+              defaultValue: 'Let members make their own API keys',
+            })}
             htmlFor="security-profile-api-keys"
-            help="A member's key acts as them and never does more than their profile can."
-            more="Off by default. A key keeps working after someone signs out, until it or the profile is turned off, so only turn this on if your members should have one."
+            help={t('settings.system.api.members.help', {
+              defaultValue:
+                "A member's key acts as them and never does more than their profile can.",
+            })}
+            more={t('settings.system.api.members.more', {
+              defaultValue:
+                'Off by default. A key keeps working after someone signs out, until it or the profile is turned off, so only turn this on if your members should have one.',
+            })}
           >
             <Switch
               id="security-profile-api-keys"
@@ -509,46 +694,105 @@ export function ApiView({ store }: { store: SettingsStore }) {
         </Card>
 
         <Card
-          title="Request endpoint"
-          hint="Start a music download from another tool (a Discord bot, Home Assistant, curl) with any key above."
+          title={t('settings.system.api.request.title', { defaultValue: 'Request endpoint' })}
+          hint={t('settings.system.api.request.hint', {
+            defaultValue:
+              'Start a music download from another tool (a Discord bot, Home Assistant, curl) with any key above.',
+          })}
         >
           <div className={s.cardPad}>
             <Pre>{CURL}</Pre>
             <FieldNote>
-              It returns a <code>request_id</code> to poll. Add <code>notify_url</code> to get the
-              result posted to a webhook when it is done. It also starts any{' '}
-              <strong>Webhook Received</strong> automations.
+              {t('settings.system.api.request.noteLead', { defaultValue: 'It returns a ' })}
+              <code>request_id</code>
+              {t('settings.system.api.request.noteMid', { defaultValue: ' to poll. Add ' })}
+              <code>notify_url</code>
+              {t('settings.system.api.request.noteMid2', {
+                defaultValue:
+                  ' to get the result posted to a webhook when it is done. It also starts any',
+              })}{' '}
+              <strong>
+                {t('settings.system.api.request.webhookStrong', {
+                  defaultValue: 'Webhook Received',
+                })}
+              </strong>
+              {t('settings.system.api.request.noteTail', { defaultValue: ' automations.' })}
             </FieldNote>
           </div>
         </Card>
 
-        <Card title="MCP for AI clients">
+        <Card title={t('settings.system.api.mcp.title', { defaultValue: 'MCP for AI clients' })}>
           <Row
-            label="Answer MCP requests at /mcp"
+            label={t('settings.system.api.mcp.label', {
+              defaultValue: 'Answer MCP requests at /mcp',
+            })}
             htmlFor="mcp-enabled"
-            help="Lets Claude and other AI apps search, check your library and download through SoulSync."
+            help={t('settings.system.api.mcp.help', {
+              defaultValue:
+                'Lets Claude and other AI apps search, download and look after your library through SoulSync.',
+            })}
             more={
               <>
-                Add <code>http://&lt;host&gt;:8008/mcp</code> as an MCP server and send an API key
-                from above as a Bearer token. A read-only key can look but not change anything.
-                Settings, keys and profiles are never reachable.
+                {t('settings.system.api.mcp.moreLead', { defaultValue: 'Add ' })}
+                <code>http://&lt;host&gt;:8008/mcp</code>
+                {t('settings.system.api.mcp.moreMid', {
+                  defaultValue:
+                    ' as an MCP server and send an API key from above as a Bearer token. A read-only key can look but not change anything. An admin key can change settings too. Keys and passwords are never reachable.',
+                })}
               </>
             }
           >
             <Switch id="mcp-enabled" {...toggle('mcp')} />
           </Row>
+          <Row
+            sub
+            off={!enabled('mcp')}
+            label={t('settings.system.api.mcp.deleteLabel', {
+              defaultValue: 'Let them delete files',
+            })}
+            htmlFor="mcp-allow-delete"
+            help={t('settings.system.api.mcp.deleteHelp', {
+              defaultValue: 'Off, no MCP tool can remove a file from your library.',
+            })}
+            more={t('settings.system.api.mcp.deleteMore', {
+              defaultValue:
+                "On, an admin key can delete one wrong file at a time, and let fixes, jobs and automations remove files. The app is told to show you the file and ask first. Deleted files go to the deleted-files folder and can be put back. Only this page can change it, an AI can't.",
+            })}
+          >
+            <Switch
+              id="mcp-allow-delete"
+              checked={loads ? (settings['mcp'] || {}).allow_delete === true : false}
+              onChange={(event) => store.set('mcp', 'allow_delete', event.target.checked)}
+            />
+          </Row>
         </Card>
 
-        <Card title="Lidarr compatible API">
+        <Card
+          title={t('settings.system.api.lidarr.title', { defaultValue: 'Lidarr compatible API' })}
+        >
           <Row
-            label="Answer as Lidarr at /lidarr"
+            label={t('settings.system.api.lidarr.label', {
+              defaultValue: 'Answer as Lidarr at /lidarr',
+            })}
             htmlFor="lidarr-compat-enabled"
-            help="Lets request apps that only talk to Lidarr (Singarr, MusicSeerr 1.x) use SoulSync instead."
+            help={t('settings.system.api.lidarr.help', {
+              defaultValue:
+                'Lets request apps that only talk to Lidarr (Singarr, MusicSeerr 1.x) use SoulSync instead.',
+            })}
             more={
               <>
-                In the app, set the Lidarr URL to <code>http://&lt;host&gt;:8008/lidarr</code> and
-                paste an <strong>Admin</strong> API key from above. Albums it asks for go on the
-                wishlist of the profile below.
+                {t('settings.system.api.lidarr.moreLead', {
+                  defaultValue: 'In the app, set the Lidarr URL to ',
+                })}
+                <code>http://&lt;host&gt;:8008/lidarr</code>
+                {t('settings.system.api.lidarr.moreMid', { defaultValue: ' and paste an ' })}
+                <strong>
+                  {t('settings.system.api.lidarr.adminStrong', { defaultValue: 'Admin' })}
+                </strong>
+                {t('settings.system.api.lidarr.moreTail', {
+                  defaultValue:
+                    ' API key from above. Albums it asks for go on the wishlist of the profile below.',
+                })}
               </>
             }
           >
@@ -558,26 +802,45 @@ export function ApiView({ store }: { store: SettingsStore }) {
             sub
             field
             off={!enabled('lidarr_compat')}
-            label="Requests go to profile"
+            label={t('settings.system.api.lidarr.profileLabel', {
+              defaultValue: 'Requests go to profile',
+            })}
             htmlFor="lidarr-compat-profile"
-            help="Pick a profile without download rights and every request waits for approval on the Requests page first."
+            help={t('settings.system.api.lidarr.profileHelp', {
+              defaultValue:
+                'Pick a profile without download rights and every request waits for approval on the Requests page first.',
+            })}
           >
             <CompatProfile store={store} section="lidarr_compat" id="lidarr-compat-profile" />
           </Row>
         </Card>
 
-        <Card title="Seerr compatible API">
+        <Card
+          title={t('settings.system.api.seerr.title', { defaultValue: 'Seerr compatible API' })}
+        >
           <Row
-            label="Answer as Seerr at /seerr"
+            label={t('settings.system.api.seerr.label', {
+              defaultValue: 'Answer as Seerr at /seerr',
+            })}
             htmlFor="seerr-compat-enabled"
-            help="Lets apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, find and request movies and shows through SoulSync's video side."
+            help={t('settings.system.api.seerr.help', {
+              defaultValue:
+                "Lets apps built for Seerr (Jellyseerr, Overseerr), like Litefin's Jellyfin plugin, find and request movies and shows through SoulSync's video side.",
+            })}
             more={
               <>
-                In the app, set the Seerr URL to <code>http://&lt;host&gt;:8008/seerr</code> and
-                paste an <strong>Admin</strong> API key from above. Each Jellyfin user requests as
-                the profile linked to their Jellyfin account, or the profile with the same name, and
-                gets what that profile allows: movies and shows separately, Download right away or
-                Ask first, its rating limit, request limit and quality.
+                {t('settings.system.api.seerr.moreLead', {
+                  defaultValue: 'In the app, set the Seerr URL to ',
+                })}
+                <code>http://&lt;host&gt;:8008/seerr</code>
+                {t('settings.system.api.seerr.moreMid', { defaultValue: ' and paste an ' })}
+                <strong>
+                  {t('settings.system.api.seerr.adminStrong', { defaultValue: 'Admin' })}
+                </strong>
+                {t('settings.system.api.seerr.moreTail', {
+                  defaultValue:
+                    ' API key from above. Each Jellyfin user requests as the profile linked to their Jellyfin account, or the profile with the same name, and gets what that profile allows: movies and shows separately, Download right away or Ask first, its rating limit, request limit and quality.',
+                })}
               </>
             }
           >
@@ -586,12 +849,20 @@ export function ApiView({ store }: { store: SettingsStore }) {
           <Row
             sub
             off={!enabled('seerr_compat')}
-            label="Refuse Jellyfin users with no profile"
+            label={t('settings.system.api.seerr.refuseLabel', {
+              defaultValue: 'Refuse Jellyfin users with no profile',
+            })}
             htmlFor="seerr-compat-refuse-unknown"
             help={
               refuseUnknown
-                ? "A Jellyfin user that isn't linked to a profile can't browse or request until you link their account or give a profile the same name."
-                : 'Off: anyone without a profile browses and requests as the profile below, with its permissions.'
+                ? t('settings.system.api.seerr.refuseHelpOn', {
+                    defaultValue:
+                      "A Jellyfin user that isn't linked to a profile can't browse or request until you link their account or give a profile the same name.",
+                  })
+                : t('settings.system.api.seerr.refuseHelpOff', {
+                    defaultValue:
+                      'Off: anyone without a profile browses and requests as the profile below, with its permissions.',
+                  })
             }
           >
             <Switch
@@ -607,7 +878,9 @@ export function ApiView({ store }: { store: SettingsStore }) {
               sub
               field
               off={!enabled('seerr_compat')}
-              label="Jellyfin users with no profile act as"
+              label={t('settings.system.api.seerr.actAsLabel', {
+                defaultValue: 'Jellyfin users with no profile act as',
+              })}
               htmlFor="seerr-compat-profile"
             >
               <CompatProfile store={store} section="seerr_compat" id="seerr-compat-profile" />
@@ -649,26 +922,67 @@ interface RmabMove {
 }
 
 const RMAB_MATCHED: Record<string, string> = {
-  mapped: 'mapped by you',
-  plex: 'matched by Plex account',
-  name: 'matched by name',
+  get mapped() {
+    return i18nT('settings.system.readmeabook.matchedMapped', { defaultValue: 'mapped by you' });
+  },
+  get plex() {
+    return i18nT('settings.system.readmeabook.matchedPlex', {
+      defaultValue: 'matched by Plex account',
+    });
+  },
+  get name() {
+    return i18nT('settings.system.readmeabook.matchedName', { defaultValue: 'matched by name' });
+  },
 };
 
 const RMAB_OUTCOME: Record<string, string> = {
-  held: 'held until you map who asked',
-  wishlisted: 'on the wishlist',
-  requested: 'asked for, waiting for an admin',
-  owned: 'already in the library',
-  refused: "that profile can't get audiobooks",
-  no_asin: 'no Audible ASIN',
-  failed: "couldn't be saved",
-  cancelled: 'cancelled in ReadMeABook',
+  get held() {
+    return i18nT('settings.system.readmeabook.outcomeHeld', {
+      defaultValue: 'held until you map who asked',
+    });
+  },
+  get wishlisted() {
+    return i18nT('settings.system.readmeabook.outcomeWishlisted', {
+      defaultValue: 'on the wishlist',
+    });
+  },
+  get requested() {
+    return i18nT('settings.system.readmeabook.outcomeRequested', {
+      defaultValue: 'asked for, waiting for an admin',
+    });
+  },
+  get owned() {
+    return i18nT('settings.system.readmeabook.outcomeOwned', {
+      defaultValue: 'already in the library',
+    });
+  },
+  get refused() {
+    return i18nT('settings.system.readmeabook.outcomeRefused', {
+      defaultValue: "that profile can't get audiobooks",
+    });
+  },
+  get no_asin() {
+    return i18nT('settings.system.readmeabook.outcomeNoAsin', {
+      defaultValue: 'no Audible ASIN',
+    });
+  },
+  get failed() {
+    return i18nT('settings.system.readmeabook.outcomeFailed', {
+      defaultValue: "couldn't be saved",
+    });
+  },
+  get cancelled() {
+    return i18nT('settings.system.readmeabook.outcomeCancelled', {
+      defaultValue: 'cancelled in ReadMeABook',
+    });
+  },
 };
 
 /** ReadMeABook (#2592): audiobook requests made there, picked up and filled
  *  by SoulSync under the asker's profile and its rules. SoulSync only reads
  *  ReadMeABook; its own scan marks a request available once the book lands */
 function ReadMeABookCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const rmab = (settings['readmeabook'] || {}) as Section_;
@@ -708,17 +1022,43 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       );
       const data = (await response.json()) as { success?: boolean; error?: string };
       if (!data.success) {
-        toast(data.error || "Couldn't map them", 'error');
+        toast(
+          data.error ||
+            i18nT('settings.system.readmeabook.mapFailed', { defaultValue: "Couldn't map them" }),
+          'error',
+        );
         return;
       }
-      toast(
-        pid
-          ? `${person.name || 'They'} now ask as that profile. Held requests are filed on the next check.`
-          : `${person.name || 'Their'} mapping is off`,
-        'success',
-      );
+      if (pid) {
+        const who =
+          person.name || i18nT('settings.system.readmeabook.they', { defaultValue: 'They' });
+        toast(
+          i18nT('settings.system.readmeabook.mappedToast', {
+            name: who,
+            defaultValue:
+              '{{name}} now ask as that profile. Held requests are filed on the next check.',
+          }),
+          'success',
+        );
+      } else {
+        const who =
+          person.name || i18nT('settings.system.readmeabook.their', { defaultValue: 'Their' });
+        toast(
+          i18nT('settings.system.readmeabook.unmappedToast', {
+            name: who,
+            defaultValue: '{{name}} mapping is off',
+          }),
+          'success',
+        );
+      }
     } catch (error) {
-      toast(`Couldn't map them: ${why(error)}`, 'error');
+      toast(
+        i18nT('settings.system.readmeabook.mapFailedWhy', {
+          error: why(error),
+          defaultValue: "Couldn't map them: {{error}}",
+        }),
+        'error',
+      );
     }
     await loadPeople();
   }
@@ -736,7 +1076,13 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
     try {
       const plan = await ask(false);
       if (!plan.success) {
-        toast(plan.error || "Couldn't check their requests", 'error');
+        toast(
+          plan.error ||
+            i18nT('settings.system.readmeabook.checkFailed', {
+              defaultValue: "Couldn't check their requests",
+            }),
+          'error',
+        );
         return;
       }
       const moves = plan.moves || [];
@@ -744,8 +1090,13 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       if (!moving.length) {
         toast(
           moves.length
-            ? `Nothing to move: ${moves.map((m) => `${m.title || m.request_id} (${m.note})`).join(', ')}`
-            : 'Their requests are already under their profile',
+            ? i18nT('settings.system.readmeabook.nothingToMove', {
+                list: moves.map((m) => `${m.title || m.request_id} (${m.note})`).join(', '),
+                defaultValue: 'Nothing to move: {{list}}',
+              })
+            : i18nT('settings.system.readmeabook.alreadyUnderProfile', {
+                defaultValue: 'Their requests are already under their profile',
+              }),
           'info',
         );
         return;
@@ -753,23 +1104,46 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       const lines = moves.map(
         (m) =>
           `${m.title || m.request_id}: ${
-            m.outcome ? RMAB_OUTCOME[m.outcome] || m.outcome : 'left as it is'
+            m.outcome
+              ? RMAB_OUTCOME[m.outcome] || m.outcome
+              : i18nT('settings.system.readmeabook.leftAsIs', { defaultValue: 'left as it is' })
           }${m.note ? ` (${m.note})` : ''}`,
       );
+      const whose =
+        person.name || i18nT('settings.system.readmeabook.theirLower', { defaultValue: 'their' });
       const ok = await window.showConfirmDialog?.({
-        title: `Move ${person.name || 'their'} requests?`,
-        message: `Filed again under their profile, by its own rules. ${lines.join('. ')}.`,
-        confirmText: 'Move them',
-        cancelText: 'Cancel',
+        title: i18nT('settings.system.readmeabook.moveTitle', {
+          name: whose,
+          defaultValue: 'Move {{name}} requests?',
+        }),
+        message: i18nT('settings.system.readmeabook.moveMessage', {
+          lines: lines.join('. '),
+          defaultValue: 'Filed again under their profile, by its own rules. {{lines}}.',
+        }),
+        confirmText: i18nT('settings.system.readmeabook.moveConfirm', {
+          defaultValue: 'Move them',
+        }),
+        cancelText: i18nT('common.action.cancel', { defaultValue: 'Cancel' }),
       });
       if (!ok) return;
       const done = await ask(true);
       toast(
-        done.success ? 'Moved to their profile' : done.error || "Couldn't move them",
+        done.success
+          ? i18nT('settings.system.readmeabook.moved', { defaultValue: 'Moved to their profile' })
+          : done.error ||
+              i18nT('settings.system.readmeabook.moveFailed', {
+                defaultValue: "Couldn't move them",
+              }),
         done.success ? 'success' : 'error',
       );
     } catch (error) {
-      toast(`Couldn't move them: ${why(error)}`, 'error');
+      toast(
+        i18nT('settings.system.readmeabook.moveFailedWhy', {
+          error: why(error),
+          defaultValue: "Couldn't move them: {{error}}",
+        }),
+        'error',
+      );
     }
     await loadPeople();
   }
@@ -811,12 +1185,33 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       };
       setSaid(
         data.success
-          ? { tone: 'ok', text: data.message || 'Connected to ReadMeABook' }
-          : { tone: 'bad', text: data.error || data.message || 'Could not reach ReadMeABook' },
+          ? {
+              tone: 'ok',
+              text:
+                data.message ||
+                i18nT('settings.system.readmeabook.connected', {
+                  defaultValue: 'Connected to ReadMeABook',
+                }),
+            }
+          : {
+              tone: 'bad',
+              text:
+                data.error ||
+                data.message ||
+                i18nT('settings.system.readmeabook.unreachable', {
+                  defaultValue: 'Could not reach ReadMeABook',
+                }),
+            },
       );
       if (data.success) await loadPeople();
     } catch (error) {
-      setSaid({ tone: 'bad', text: `Could not test it: ${why(error)}` });
+      setSaid({
+        tone: 'bad',
+        text: i18nT('settings.system.readmeabook.testFailed', {
+          error: why(error),
+          defaultValue: 'Could not test it: {{error}}',
+        }),
+      });
     } finally {
       setBusy(false);
     }
@@ -825,19 +1220,18 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
   return (
     <Card title="ReadMeABook">
       <Row
-        label="Fill audiobook requests made in ReadMeABook"
+        label={t('settings.system.readmeabook.fillLabel', {
+          defaultValue: 'Fill audiobook requests made in ReadMeABook',
+        })}
         htmlFor="rmab-enabled"
-        help="People keep requesting audiobooks in ReadMeABook and SoulSync finds, downloads and imports them."
-        more={
-          <>
-            SoulSync reads ReadMeABook&apos;s requests every minute and files each one as the
-            person&apos;s profile would ask here: on the wishlist when the profile gets books right
-            away, as a request for you when it asks first. ReadMeABook marks the request available
-            itself when its library scan finds the book. In ReadMeABook, remove its indexers and
-            download client and turn off auto approve, or both apps download the book. SoulSync
-            never approves anything in ReadMeABook.
-          </>
-        }
+        help={t('settings.system.readmeabook.fillHelp', {
+          defaultValue:
+            'People keep requesting audiobooks in ReadMeABook and SoulSync finds, downloads and imports them.',
+        })}
+        more={t('settings.system.readmeabook.fillMore', {
+          defaultValue:
+            "SoulSync reads ReadMeABook's requests every minute and files each one as the person's profile would ask here: on the wishlist when the profile gets books right away, as a request for you when it asks first. ReadMeABook marks the request available itself when its library scan finds the book. In ReadMeABook, remove its indexers and download client and turn off auto approve, or both apps download the book. SoulSync never approves anything in ReadMeABook.",
+        })}
       >
         <Switch
           id="rmab-enabled"
@@ -845,7 +1239,13 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           onChange={(event) => store.set('readmeabook', 'enabled', event.target.checked)}
         />
       </Row>
-      <Row sub field off={!on} label="ReadMeABook URL" htmlFor="rmab-url">
+      <Row
+        sub
+        field
+        off={!on}
+        label={t('settings.system.readmeabook.urlLabel', { defaultValue: 'ReadMeABook URL' })}
+        htmlFor="rmab-url"
+      >
         <TextField
           full
           id="rmab-url"
@@ -858,11 +1258,14 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
         sub
         field
         off={!on}
-        label="API token"
+        label={t('settings.system.readmeabook.tokenLabel', { defaultValue: 'API token' })}
         htmlFor="rmab-token"
         help={secretNote(
           token,
-          "In ReadMeABook: Settings, API tokens. An admin's token, it starts with rmab_.",
+          i18nT('settings.system.readmeabook.tokenHelp', {
+            defaultValue:
+              "In ReadMeABook: Settings, API tokens. An admin's token, it starts with rmab_.",
+          }),
         )}
       >
         <SecretField
@@ -876,21 +1279,38 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
         sub
         field
         off={!on}
-        label="Someone SoulSync can't match"
+        label={t('settings.system.readmeabook.unmatchedLabel', {
+          defaultValue: "Someone SoulSync can't match",
+        })}
         htmlFor="rmab-unmatched"
-        help="Someone ReadMeABook names is matched by your mapping below, their Plex account, then their name when only one profile has it. Anyone else is held until you map them, or filed as a profile you pick, with that profile's permissions."
+        help={t('settings.system.readmeabook.unmatchedHelp', {
+          defaultValue:
+            "Someone ReadMeABook names is matched by your mapping below, their Plex account, then their name when only one profile has it. Anyone else is held until you map them, or filed as a profile you pick, with that profile's permissions.",
+        })}
       >
         <Select
           id="rmab-unmatched"
           value={unmatched}
           onChange={(event) => store.set('readmeabook', 'unmatched', event.target.value)}
         >
-          <option value="hold">Hold it until I map them</option>
-          <option value="profile">File it as a profile I pick</option>
+          <option value="hold">
+            {t('settings.system.readmeabook.optHold', { defaultValue: 'Hold it until I map them' })}
+          </option>
+          <option value="profile">
+            {t('settings.system.readmeabook.optProfile', {
+              defaultValue: 'File it as a profile I pick',
+            })}
+          </option>
         </Select>
       </Row>
       {unmatched === 'profile' ? (
-        <Row sub field off={!on} label="File them as" htmlFor="rmab-profile">
+        <Row
+          sub
+          field
+          off={!on}
+          label={t('settings.system.readmeabook.fileAsLabel', { defaultValue: 'File them as' })}
+          htmlFor="rmab-profile"
+        >
           <Select
             id="rmab-profile"
             value={String(picked)}
@@ -898,11 +1318,21 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
               store.set('readmeabook', 'profile_id', parseInt(event.target.value, 10) || 0)
             }
           >
-            <option value="0">Pick a profile</option>
+            <option value="0">
+              {t('settings.system.readmeabook.pickProfile', { defaultValue: 'Pick a profile' })}
+            </option>
             {(profiles || []).map((p) => (
               <option key={String(p.id)} value={String(p.id)}>
-                {(p.name || 'Profile ' + p.id) +
-                  (p.can_download === false ? ' (needs approval)' : '')}
+                {(p.name ||
+                  t('settings.system.readmeabook.profileFallback', {
+                    id: p.id,
+                    defaultValue: 'Profile {{id}}',
+                  })) +
+                  (p.can_download === false
+                    ? t('settings.system.readmeabook.needsApproval', {
+                        defaultValue: ' (needs approval)',
+                      })
+                    : '')}
               </option>
             ))}
           </Select>
@@ -911,9 +1341,14 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       <Row
         sub
         off={!on}
-        label="Take requests stuck searching"
+        label={t('settings.system.readmeabook.takeSearchingLabel', {
+          defaultValue: 'Take requests stuck searching',
+        })}
         htmlFor="rmab-take-searching"
-        help="Off: a request ReadMeABook is searching for is left to it. On: one that has sat searching a while is taken too, for when ReadMeABook has no indexers left."
+        help={t('settings.system.readmeabook.takeSearchingHelp', {
+          defaultValue:
+            'Off: a request ReadMeABook is searching for is left to it. On: one that has sat searching a while is taken too, for when ReadMeABook has no indexers left.',
+        })}
       >
         <Switch
           id="rmab-take-searching"
@@ -922,7 +1357,15 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
         />
       </Row>
       {takeSearching ? (
-        <Row sub field off={!on} label="Searching for at least (days)" htmlFor="rmab-stale-days">
+        <Row
+          sub
+          field
+          off={!on}
+          label={t('settings.system.readmeabook.staleDaysLabel', {
+            defaultValue: 'Searching for at least (days)',
+          })}
+          htmlFor="rmab-stale-days"
+        >
           <NumberField
             id="rmab-stale-days"
             min={1}
@@ -937,7 +1380,15 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           />
         </Row>
       ) : null}
-      <Row sub field off={!on} label="Check every (seconds)" htmlFor="rmab-interval">
+      <Row
+        sub
+        field
+        off={!on}
+        label={t('settings.system.readmeabook.intervalLabel', {
+          defaultValue: 'Check every (seconds)',
+        })}
+        htmlFor="rmab-interval"
+      >
         <NumberField
           id="rmab-interval"
           min={30}
@@ -947,7 +1398,14 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           }
         />
       </Row>
-      <Row sub off={!on} label="Check the connection" htmlFor="rmab-test-btn">
+      <Row
+        sub
+        off={!on}
+        label={t('settings.system.readmeabook.checkLabel', {
+          defaultValue: 'Check the connection',
+        })}
+        htmlFor="rmab-test-btn"
+      >
         <Btn
           id="rmab-test-btn"
           small
@@ -955,67 +1413,98 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           disabled={!url || !token}
           onClick={() => void test()}
         >
-          Test
+          {t('settings.system.readmeabook.testButton', { defaultValue: 'Test' })}
         </Btn>
       </Row>
       {said ? (
         // a long answer gets its own full-width line, never squeezed beside the button (#2632)
-        <Row sub stack off={!on} label="Last test">
+        <Row
+          sub
+          stack
+          off={!on}
+          label={t('settings.system.readmeabook.lastTestLabel', { defaultValue: 'Last test' })}
+        >
           <StatusWords id="rmab-test-status" tone={said.tone} className={s.stWrap} live>
             {said.text}
           </StatusWords>
         </Row>
       ) : null}
       {on && people.length
-        ? people.map((person) => (
-            <Row
-              key={person.rmab_user_id}
-              sub
-              field
-              label={person.name || person.rmab_user_id}
-              htmlFor={`rmab-user-${person.rmab_user_id}`}
-              help={[
-                person.profile_id
-                  ? RMAB_MATCHED[person.matched_by] || person.matched_by
-                  : 'not matched to a profile',
-                person.held ? `${person.held} held` : '',
-                person.mapped_profile_id && person.movable
-                  ? `${person.movable} filed under another profile`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(', ')}
-            >
-              <Select
-                id={`rmab-user-${person.rmab_user_id}`}
-                value={String(person.mapped_profile_id || 0)}
-                onChange={(event) => void mapPerson(person, event.target.value)}
+        ? people.map((person) => {
+            const autoProfile =
+              person.profile_id && person.matched_by !== 'mapped'
+                ? (profiles || []).find((p) => Number(p.id) === person.profile_id)?.name ||
+                  t('settings.system.readmeabook.profileFallback', {
+                    id: person.profile_id,
+                    defaultValue: 'Profile {{id}}',
+                  })
+                : null;
+            return (
+              <Row
+                key={person.rmab_user_id}
+                sub
+                field
+                label={person.name || person.rmab_user_id}
+                htmlFor={`rmab-user-${person.rmab_user_id}`}
+                help={[
+                  person.profile_id
+                    ? RMAB_MATCHED[person.matched_by] || person.matched_by
+                    : t('settings.system.readmeabook.notMatched', {
+                        defaultValue: 'not matched to a profile',
+                      }),
+                  person.held
+                    ? t('settings.system.readmeabook.held', {
+                        count: person.held,
+                        defaultValue: '{{count}} held',
+                      })
+                    : '',
+                  person.mapped_profile_id && person.movable
+                    ? t('settings.system.readmeabook.filedElsewhere', {
+                        count: person.movable,
+                        defaultValue: '{{count}} filed under another profile',
+                      })
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(', ')}
               >
-                <option value="0">
-                  {person.profile_id && person.matched_by !== 'mapped'
-                    ? `Automatic (${
-                        (profiles || []).find((p) => Number(p.id) === person.profile_id)?.name ||
-                        'Profile ' + person.profile_id
-                      })`
-                    : 'Not mapped'}
-                </option>
-                {(profiles || []).map((p) => (
-                  <option key={String(p.id)} value={String(p.id)}>
-                    {p.name || 'Profile ' + p.id}
+                <Select
+                  id={`rmab-user-${person.rmab_user_id}`}
+                  value={String(person.mapped_profile_id || 0)}
+                  onChange={(event) => void mapPerson(person, event.target.value)}
+                >
+                  <option value="0">
+                    {autoProfile
+                      ? t('settings.system.readmeabook.automatic', {
+                          profile: autoProfile,
+                          defaultValue: 'Automatic ({{profile}})',
+                        })
+                      : t('settings.system.readmeabook.notMapped', { defaultValue: 'Not mapped' })}
                   </option>
-                ))}
-              </Select>
-              {person.mapped_profile_id && (person.movable || person.unattributed) ? (
-                <Btn small onClick={() => void moveEarlier(person)}>
-                  Move earlier requests
-                </Btn>
-              ) : null}
-            </Row>
-          ))
+                  {(profiles || []).map((p) => (
+                    <option key={String(p.id)} value={String(p.id)}>
+                      {p.name ||
+                        t('settings.system.readmeabook.profileFallback', {
+                          id: p.id,
+                          defaultValue: 'Profile {{id}}',
+                        })}
+                    </option>
+                  ))}
+                </Select>
+                {person.mapped_profile_id && (person.movable || person.unattributed) ? (
+                  <Btn small onClick={() => void moveEarlier(person)}>
+                    {t('settings.system.readmeabook.moveEarlier', {
+                      defaultValue: 'Move earlier requests',
+                    })}
+                  </Btn>
+                ) : null}
+              </Row>
+            );
+          })
         : null}
       {on && handled.length ? (
         <Note info>
-          Lately:{' '}
+          {t('settings.system.readmeabook.lately', { defaultValue: 'Lately:' })}{' '}
           {handled
             .slice(0, 5)
             .map((h) => `${h.title || h.request_id} (${RMAB_OUTCOME[h.outcome] || h.outcome})`)
@@ -1029,6 +1518,7 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
 /** the real Seerr in front of SoulSync (#2324): its webhook's requests are
  *  read in full from it, and approvals and availability go back to it */
 function SeerrServerRows({ store, off }: { store: SettingsStore; off: boolean }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const seerr = (settings['seerr_compat'] || {}) as Section_;
   const url = text(seerr.seerr_url);
@@ -1052,11 +1542,30 @@ function SeerrServerRows({ store, off }: { store: SettingsStore; off: boolean })
       };
       setSaid(
         data.success
-          ? { tone: 'ok', text: data.message || 'Connected to Seerr' }
-          : { tone: 'bad', text: data.error || data.message || 'Could not reach Seerr' },
+          ? {
+              tone: 'ok',
+              text:
+                data.message ||
+                i18nT('settings.system.seerr.connected', { defaultValue: 'Connected to Seerr' }),
+            }
+          : {
+              tone: 'bad',
+              text:
+                data.error ||
+                data.message ||
+                i18nT('settings.system.seerr.unreachable', {
+                  defaultValue: 'Could not reach Seerr',
+                }),
+            },
       );
     } catch (error) {
-      setSaid({ tone: 'bad', text: `Could not test it: ${why(error)}` });
+      setSaid({
+        tone: 'bad',
+        text: i18nT('settings.system.seerr.testFailed', {
+          error: why(error),
+          defaultValue: 'Could not test it: {{error}}',
+        }),
+      });
     } finally {
       setBusy(false);
     }
@@ -1068,18 +1577,27 @@ function SeerrServerRows({ store, off }: { store: SettingsStore; off: boolean })
         sub
         field
         off={off}
-        label="Your Seerr URL"
+        label={t('settings.system.seerr.urlLabel', { defaultValue: 'Your Seerr URL' })}
         htmlFor="seerr-compat-seerr-url"
-        help="Optional. With Seerr in front and SoulSync in place of Radarr and Sonarr, SoulSync reads each request from Seerr and tells Seerr what happened."
+        help={t('settings.system.seerr.urlHelp', {
+          defaultValue:
+            'Optional. With Seerr in front and SoulSync in place of Radarr and Sonarr, SoulSync reads each request from Seerr and tells Seerr what happened.',
+        })}
         more={
           <>
-            In Seerr, add a webhook under Settings, Notifications, Webhook: the URL{' '}
-            <code>http://&lt;host&gt;:8008/seerr/api/v1/webhook</code>, the authorization header{' '}
-            <code>Bearer &lt;admin API key&gt;</code> and the request events. SoulSync files each
-            request as the profile linked to the person's Plex or Jellyfin account, with that
-            profile's permissions and quality, and a 4K request gets its 4K quality. With the URL
-            and key here, SoulSync approves or declines the request in Seerr and marks it available
-            when the files land. Seerr needs no Radarr or Sonarr.
+            {t('settings.system.seerr.urlMoreLead', {
+              defaultValue:
+                'In Seerr, add a webhook under Settings, Notifications, Webhook: the URL',
+            })}{' '}
+            <code>http://&lt;host&gt;:8008/seerr/api/v1/webhook</code>
+            {t('settings.system.seerr.urlMoreMid', {
+              defaultValue: ', the authorization header',
+            })}{' '}
+            <code>Bearer &lt;admin API key&gt;</code>
+            {t('settings.system.seerr.urlMoreTail', {
+              defaultValue:
+                " and the request events. SoulSync files each request as the profile linked to the person's Plex or Jellyfin account, with that profile's permissions and quality, and a 4K request gets its 4K quality. With the URL and key here, SoulSync approves or declines the request in Seerr and marks it available when the files land. Seerr needs no Radarr or Sonarr.",
+            })}
           </>
         }
       >
@@ -1095,18 +1613,30 @@ function SeerrServerRows({ store, off }: { store: SettingsStore; off: boolean })
         sub
         field
         off={off}
-        label="Seerr API key"
+        label={t('settings.system.seerr.keyLabel', { defaultValue: 'Seerr API key' })}
         htmlFor="seerr-compat-seerr-api-key"
-        help={secretNote(key, 'In Seerr: Settings, General, API Key.')}
+        help={secretNote(
+          key,
+          i18nT('settings.system.seerr.keyHelp', {
+            defaultValue: 'In Seerr: Settings, General, API Key.',
+          }),
+        )}
       >
         <SecretField
           id="seerr-compat-seerr-api-key"
-          placeholder="Your Seerr API key"
+          placeholder={t('settings.system.seerr.keyPlaceholder', {
+            defaultValue: 'Your Seerr API key',
+          })}
           value={key}
           onChange={(value) => store.set('seerr_compat', 'seerr_api_key', value)}
         />
       </Row>
-      <Row sub off={off} label="Check the connection" htmlFor="seerr-compat-test-btn">
+      <Row
+        sub
+        off={off}
+        label={t('settings.system.seerr.checkLabel', { defaultValue: 'Check the connection' })}
+        htmlFor="seerr-compat-test-btn"
+      >
         {said ? (
           <StatusWords id="seerr-compat-test-status" tone={said.tone} live>
             {said.text}
@@ -1119,7 +1649,7 @@ function SeerrServerRows({ store, off }: { store: SettingsStore; off: boolean })
           disabled={!url || !key}
           onClick={() => void test()}
         >
-          Test
+          {t('settings.system.seerr.testButton', { defaultValue: 'Test' })}
         </Btn>
       </Row>
     </>
@@ -1150,8 +1680,14 @@ type TablesInfo = {
 };
 const mb = (bytes: number) =>
   bytes >= 1024 ** 3
-    ? `${(bytes / 1024 ** 3).toFixed(1)} GB`
-    : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+    ? i18nT('settings.system.maintenance.db.sizeGb', {
+        size: (bytes / 1024 ** 3).toFixed(1),
+        defaultValue: '{{size}} GB',
+      })
+    : i18nT('settings.system.maintenance.db.sizeMb', {
+        size: (bytes / 1024 / 1024).toFixed(1),
+        defaultValue: '{{size}} MB',
+      });
 
 /** loadDbMaintenanceInfo */
 function useDbInfo(shown: boolean, opened: number) {
@@ -1182,9 +1718,22 @@ type CacheStatus = {
 
 /** _imgCacheBytes */
 export function cacheBytes(n: number | undefined) {
-  if (!n) return '0 MB';
+  if (!n) {
+    return i18nT('settings.system.maintenance.cache.sizeMb', {
+      size: '0',
+      defaultValue: '{{size}} MB',
+    });
+  }
   const megs = n / (1024 * 1024);
-  return megs >= 1024 ? (megs / 1024).toFixed(2) + ' GB' : megs.toFixed(1) + ' MB';
+  return megs >= 1024
+    ? i18nT('settings.system.maintenance.cache.sizeGb', {
+        size: (megs / 1024).toFixed(2),
+        defaultValue: '{{size}} GB',
+      })
+    : i18nT('settings.system.maintenance.cache.sizeMb', {
+        size: megs.toFixed(1),
+        defaultValue: '{{size}} MB',
+      });
 }
 
 /** loadImageCacheStatus */
@@ -1216,34 +1765,66 @@ export async function clearQuarantine() {
   const w = shell();
   if (
     !(await window.showConfirmDialog?.({
-      title: 'Clear quarantine?',
-      message:
-        'Every file in the quarantine folder is deleted: the downloads that failed their checks. This cannot be undone.',
-      confirmText: 'Delete them',
-      cancelText: 'Keep them',
+      title: i18nT('settings.system.maintenance.danger.clearTitle', {
+        defaultValue: 'Clear quarantine?',
+      }),
+      message: i18nT('settings.system.maintenance.danger.clearMessage', {
+        defaultValue:
+          'Every file in the quarantine folder is deleted: the downloads that failed their checks. This cannot be undone.',
+      }),
+      confirmText: i18nT('settings.system.maintenance.danger.clearConfirm', {
+        defaultValue: 'Delete them',
+      }),
+      cancelText: i18nT('settings.system.maintenance.danger.clearCancel', {
+        defaultValue: 'Keep them',
+      }),
       destructive: true,
     }))
   )
     return;
   try {
-    w.showLoadingOverlay?.('Clearing quarantine folder...');
+    w.showLoadingOverlay?.(
+      i18nT('settings.system.maintenance.toast.clearLoading', {
+        defaultValue: 'Clearing quarantine folder...',
+      }),
+    );
     const response = await fetch('/api/quarantine/clear', { method: 'POST' });
     const result = (await response.json()) as {
       success?: boolean;
       message?: string;
       error?: string;
     };
-    if (result.success) toast(result.message || 'Quarantine cleared', 'success');
-    else toast(`Failed to clear quarantine: ${result.error}`, 'error');
+    if (result.success)
+      toast(
+        result.message ||
+          i18nT('settings.system.maintenance.toast.quarantineCleared', {
+            defaultValue: 'Quarantine cleared',
+          }),
+        'success',
+      );
+    else
+      toast(
+        i18nT('settings.system.maintenance.error.clearWhy', {
+          error: result.error,
+          defaultValue: 'Failed to clear quarantine: {{error}}',
+        }),
+        'error',
+      );
   } catch (error) {
     console.error('Error clearing quarantine:', error);
-    toast('Failed to clear quarantine', 'error');
+    toast(
+      i18nT('settings.system.maintenance.error.clearFailed', {
+        defaultValue: 'Failed to clear quarantine',
+      }),
+      'error',
+    );
   } finally {
     w.hideLoadingOverlay?.();
   }
 }
 
 function DatabaseCard({ db }: { db: ReturnType<typeof useDbInfo> }) {
+  const { t } = useTranslation();
   const { info, load } = db;
   const [busy, setBusy] = useState(false);
   const [tables, setTables] = useState<TablesInfo | null>(null);
@@ -1269,7 +1850,12 @@ function DatabaseCard({ db }: { db: ReturnType<typeof useDbInfo> }) {
 
   async function optimize() {
     setBusy(true);
-    setSaid({ tone: 'busy', text: 'Tidying up the database…' });
+    setSaid({
+      tone: 'busy',
+      text: t('settings.system.maintenance.db.tidying', {
+        defaultValue: 'Tidying up the database…',
+      }),
+    });
     try {
       const data = (await (
         await fetch('/api/database/maintenance/optimize', { method: 'POST' })
@@ -1282,20 +1868,56 @@ function DatabaseCard({ db }: { db: ReturnType<typeof useDbInfo> }) {
       };
       if (data.success) {
         const rows = Object.values(data.pruned || {}).reduce((a, b) => a + b, 0);
-        toast('Database tidied up', 'success');
+        const wal = mb(data.wal_after || 0);
+        toast(
+          t('settings.system.maintenance.toast.dbTidied', { defaultValue: 'Database tidied up' }),
+          'success',
+        );
         setSaid({
           tone: 'ok',
-          text: `Done in ${data.elapsed_seconds}s. ${rows.toLocaleString()} old cache and log rows removed, search indexes merged, write-ahead log now ${mb(data.wal_after || 0)}.`,
+          text: t('settings.system.maintenance.db.doneText', {
+            seconds: data.elapsed_seconds,
+            rows: rows.toLocaleString(),
+            wal,
+            defaultValue:
+              'Done in {{seconds}}s. {{rows}} old cache and log rows removed, search indexes merged, write-ahead log now {{wal}}.',
+          }),
         });
         void load();
       } else {
-        const error = data.error || 'Unknown error';
-        toast('Tidy up failed: ' + error, 'error');
-        setSaid({ tone: 'bad', text: 'Failed: ' + error });
+        const error =
+          data.error ||
+          t('settings.system.maintenance.error.unknown', { defaultValue: 'Unknown error' });
+        toast(
+          t('settings.system.maintenance.error.tidyFailedWhy', {
+            error,
+            defaultValue: 'Tidy up failed: {{error}}',
+          }),
+          'error',
+        );
+        setSaid({
+          tone: 'bad',
+          text: t('settings.system.maintenance.error.failedWhy', {
+            error,
+            defaultValue: 'Failed: {{error}}',
+          }),
+        });
       }
     } catch (error) {
-      toast('Tidy up failed: ' + why(error), 'error');
-      setSaid({ tone: 'bad', text: 'Failed: ' + why(error) });
+      toast(
+        t('settings.system.maintenance.error.tidyFailedWhy', {
+          error: why(error),
+          defaultValue: 'Tidy up failed: {{error}}',
+        }),
+        'error',
+      );
+      setSaid({
+        tone: 'bad',
+        text: t('settings.system.maintenance.error.failedWhy', {
+          error: why(error),
+          defaultValue: 'Failed: {{error}}',
+        }),
+      });
     } finally {
       setBusy(false);
     }
@@ -1311,70 +1933,144 @@ function DatabaseCard({ db }: { db: ReturnType<typeof useDbInfo> }) {
   const reclaim = (info?.free_pages || 0) > 0;
 
   return (
-    <Card title="Database" hint="SoulSync's own file: your library, history and settings.">
+    <Card
+      title={t('settings.system.maintenance.db.title', { defaultValue: 'Database' })}
+      hint={t('settings.system.maintenance.db.hint', {
+        defaultValue: "SoulSync's own file: your library, history and settings.",
+      })}
+    >
       <div id="db-maintenance-info">
-        <Row label="Size">
-          <Value id="db-size-display">{info ? info.total_size_display : 'Loading…'}</Value>
-        </Row>
-        <Row label="Free space inside it" help="What a compact would give back to the disk.">
-          <Value id="db-freepages-display">
-            {!info
-              ? 'Loading…'
-              : reclaim
-                ? `${info.free_size_display} (${(info.free_pages || 0).toLocaleString()} pages)`
-                : 'None, fully compacted'}
+        <Row label={t('settings.system.maintenance.db.sizeLabel', { defaultValue: 'Size' })}>
+          <Value id="db-size-display">
+            {info
+              ? info.total_size_display
+              : t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })}
           </Value>
         </Row>
         <Row
-          label="Write-ahead log"
-          help="Recent writes waiting to be folded into the file. Tidy up folds them in."
+          label={t('settings.system.maintenance.db.freeLabel', {
+            defaultValue: 'Free space inside it',
+          })}
+          help={t('settings.system.maintenance.db.freeHelp', {
+            defaultValue: 'What a compact would give back to the disk.',
+          })}
         >
-          <Value id="db-wal-display">
-            {info ? (info.wal_size_display ?? 'Unknown') : 'Loading…'}
+          <Value id="db-freepages-display">
+            {!info
+              ? t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })
+              : reclaim
+                ? t('settings.system.maintenance.db.freeValue', {
+                    size: info.free_size_display,
+                    count: info.free_pages || 0,
+                    pages: (info.free_pages || 0).toLocaleString(),
+                    defaultValue: '{{size}} ({{pages}} pages)',
+                  })
+                : t('settings.system.maintenance.db.freeNone', {
+                    defaultValue: 'None, fully compacted',
+                  })}
           </Value>
         </Row>
-        <Row label="Auto-vacuum">
-          <Value id="db-autovacuum-display">{info ? info.auto_vacuum_label : 'Loading…'}</Value>
+        <Row
+          label={t('settings.system.maintenance.db.walLabel', { defaultValue: 'Write-ahead log' })}
+          help={t('settings.system.maintenance.db.walHelp', {
+            defaultValue:
+              'Recent writes waiting to be folded into the file. Tidy up folds them in.',
+          })}
+        >
+          <Value id="db-wal-display">
+            {info
+              ? (info.wal_size_display ??
+                t('settings.system.maintenance.db.walUnknown', { defaultValue: 'Unknown' }))
+              : t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })}
+          </Value>
+        </Row>
+        <Row
+          label={t('settings.system.maintenance.db.autoVacuumLabel', {
+            defaultValue: 'Auto-vacuum',
+          })}
+        >
+          <Value id="db-autovacuum-display">
+            {info
+              ? info.auto_vacuum_label
+              : t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })}
+          </Value>
         </Row>
       </div>
       <Row
-        label="Tidy up"
-        help="Safe any time: drops old rows from caches and logs that keep their own retention (never listening history or library data), merges the search indexes and folds the write-ahead log back in."
-        more="It also runs on its own with Cache Maintenance."
+        label={t('settings.system.maintenance.db.tidyLabel', { defaultValue: 'Tidy up' })}
+        help={t('settings.system.maintenance.db.tidyHelp', {
+          defaultValue:
+            'Safe any time: drops old rows from caches and logs that keep their own retention (never listening history or library data), merges the search indexes and folds the write-ahead log back in.',
+        })}
+        more={t('settings.system.maintenance.db.tidyMore', {
+          defaultValue: 'It also runs on its own with Cache Maintenance.',
+        })}
       >
         <Btn id="db-optimize-btn" icon="refresh" busy={busy} onClick={() => void optimize()}>
-          {busy ? 'Tidying up…' : 'Tidy up'}
+          {busy
+            ? t('settings.system.maintenance.db.tidyingButton', { defaultValue: 'Tidying up…' })
+            : t('settings.system.maintenance.db.tidyLabel', { defaultValue: 'Tidy up' })}
         </Btn>
       </Row>
       <Row
-        label="Biggest tables"
-        help="Estimated from row counts at once, then measured on the server, which reads the whole file."
+        label={t('settings.system.maintenance.db.biggestLabel', {
+          defaultValue: 'Biggest tables',
+        })}
+        help={t('settings.system.maintenance.db.biggestHelp', {
+          defaultValue:
+            'Estimated from row counts at once, then measured on the server, which reads the whole file.',
+        })}
       >
         <Btn id="db-measure-btn" busy={measuring} onClick={() => void loadTables(true)}>
-          {measuring ? 'Measuring…' : 'Show biggest tables'}
+          {measuring
+            ? t('settings.system.maintenance.db.measuringButton', { defaultValue: 'Measuring…' })
+            : t('settings.system.maintenance.db.biggestButton', {
+                defaultValue: 'Show biggest tables',
+              })}
         </Btn>
       </Row>
       {tables ? (
         <div className={s.cardPad} id="db-tables">
           {tables.measure?.state === 'error' ? (
-            <Say tone="bad">Measuring failed: {tables.measure.error}</Say>
+            <Say tone="bad">
+              {t('settings.system.maintenance.db.measureFailed', {
+                error: tables.measure.error,
+                defaultValue: 'Measuring failed: {{error}}',
+              })}
+            </Say>
           ) : null}
-          <Items aria-label="Biggest tables">
-            {shownTables.map((t) => (
-              <Item key={t.name}>
-                <span className={`${itemClass.main} ${itemClass.mono}`}>{t.name}</span>
+          <Items
+            aria-label={t('settings.system.maintenance.db.biggestLabel', {
+              defaultValue: 'Biggest tables',
+            })}
+          >
+            {shownTables.map((row) => (
+              <Item key={row.name}>
+                <span className={`${itemClass.main} ${itemClass.mono}`}>{row.name}</span>
                 <span className={itemClass.dim}>
-                  {t.bytes != null ? mb(t.bytes) : `about ${(t.rows || 0).toLocaleString()} rows`}
+                  {row.bytes != null
+                    ? mb(row.bytes)
+                    : t('settings.system.maintenance.db.aboutRows', {
+                        count: row.rows || 0,
+                        rows: (row.rows || 0).toLocaleString(),
+                        defaultValue: 'about {{rows}} rows',
+                      })}
                 </span>
               </Item>
             ))}
           </Items>
           <FieldNote>
             {measuring
-              ? 'Measuring every table, this reads the whole file…'
+              ? t('settings.system.maintenance.db.noteMeasuring', {
+                  defaultValue: 'Measuring every table, this reads the whole file…',
+                })
               : measured
-                ? 'Measured sizes, biggest first.'
-                : 'Estimates from row counts, biggest first.'}
+                ? t('settings.system.maintenance.db.noteMeasured', {
+                    defaultValue: 'Measured sizes, biggest first.',
+                  })
+                : t('settings.system.maintenance.db.noteEstimates', {
+                    defaultValue: 'Estimates from row counts, biggest first.',
+                  })}
           </FieldNote>
         </div>
       ) : null}
@@ -1390,6 +2086,7 @@ function ArtworkCacheCard({
   store: SettingsStore;
   cache: ReturnType<typeof useCache>;
 }) {
+  const { t } = useTranslation();
   const { cache, load } = c;
   const [busy, setBusy] = useState<'prune' | 'clear' | null>(null);
   const [said, setSaid] = useState<Said>(null);
@@ -1397,11 +2094,17 @@ function ArtworkCacheCard({
   async function act(kind: 'prune' | 'clear') {
     if (kind === 'clear') {
       const ok = await window.showConfirmDialog?.({
-        title: 'Clear the artwork cache?',
-        message:
-          'Every cached cover and poster is removed. Nothing is lost for good: images download again as pages need them, so the only cost is a slower first load.',
-        confirmText: 'Clear cache',
-        cancelText: 'Cancel',
+        title: t('settings.system.maintenance.cache.clearTitle', {
+          defaultValue: 'Clear the artwork cache?',
+        }),
+        message: t('settings.system.maintenance.cache.clearMessage', {
+          defaultValue:
+            'Every cached cover and poster is removed. Nothing is lost for good: images download again as pages need them, so the only cost is a slower first load.',
+        }),
+        confirmText: t('settings.system.maintenance.cache.clearButton', {
+          defaultValue: 'Clear cache',
+        }),
+        cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
       });
       if (!ok) return;
     }
@@ -1421,13 +2124,23 @@ function ArtworkCacheCard({
           setSaid({
             tone: 'ok',
             text: freed
-              ? `Removed ${freed} cached image${freed === 1 ? '' : 's'}.`
-              : 'Nothing to reclaim: the cache is already within its limits.',
+              ? t('settings.system.maintenance.cache.pruneDone', {
+                  count: freed,
+                  defaultValue_one: 'Removed {{count}} cached image.',
+                  defaultValue_other: 'Removed {{count}} cached images.',
+                })
+              : t('settings.system.maintenance.cache.pruneNothing', {
+                  defaultValue: 'Nothing to reclaim: the cache is already within its limits.',
+                }),
           });
         } else {
           setSaid({
             tone: 'ok',
-            text: `Cleared ${data.removed || 0} cached image${data.removed === 1 ? '' : 's'}.`,
+            text: t('settings.system.maintenance.cache.clearDone', {
+              count: data.removed || 0,
+              defaultValue_one: 'Cleared {{count}} cached image.',
+              defaultValue_other: 'Cleared {{count}} cached images.',
+            }),
           });
         }
         void load();
@@ -1436,15 +2149,28 @@ function ArtworkCacheCard({
           tone: 'bad',
           text:
             data.error ||
-            (kind === 'prune' ? 'Could not reclaim space.' : 'Could not clear the cache.'),
+            (kind === 'prune'
+              ? t('settings.system.maintenance.cache.reclaimFailed', {
+                  defaultValue: 'Could not reclaim space.',
+                })
+              : t('settings.system.maintenance.cache.clearFailed', {
+                  defaultValue: 'Could not clear the cache.',
+                })),
         });
       }
     } catch (error) {
       setSaid({
         tone: 'bad',
         text:
-          (kind === 'prune' ? 'Could not reclaim space: ' : 'Could not clear the cache: ') +
-          why(error),
+          kind === 'prune'
+            ? t('settings.system.maintenance.cache.reclaimFailedWhy', {
+                error: why(error),
+                defaultValue: 'Could not reclaim space: {{error}}',
+              })
+            : t('settings.system.maintenance.cache.clearFailedWhy', {
+                error: why(error),
+                defaultValue: 'Could not clear the cache: {{error}}',
+              }),
       });
     } finally {
       setBusy(null);
@@ -1452,39 +2178,63 @@ function ArtworkCacheCard({
   }
 
   const pending = cache?.pending || 0;
+  const used = cache ? cacheBytes(cache.bytes) : '';
+  const total = cache?.max_bytes ? cacheBytes(cache.max_bytes) : '';
   const entries = !cache
-    ? 'Loading…'
+    ? t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })
     : pending
-      ? `${(cache.entries || 0).toLocaleString()} (${pending.toLocaleString()} waiting)`
+      ? t('settings.system.maintenance.cache.entriesWaiting', {
+          count: pending,
+          entries: (cache.entries || 0).toLocaleString(),
+          waiting: pending.toLocaleString(),
+          defaultValue: '{{entries}} ({{waiting}} waiting)',
+        })
       : (cache.entries || 0).toLocaleString();
   const size = !cache
-    ? 'Loading…'
+    ? t('settings.system.maintenance.note.loading', { defaultValue: 'Loading…' })
     : cache.max_bytes
-      ? `${cacheBytes(cache.bytes)} of ${cacheBytes(cache.max_bytes)}`
-      : `${cacheBytes(cache.bytes)} (no limit)`;
+      ? t('settings.system.maintenance.cache.sizeOf', {
+          used,
+          total,
+          defaultValue: '{{used}} of {{total}}',
+        })
+      : t('settings.system.maintenance.cache.sizeNoLimit', {
+          used,
+          defaultValue: '{{used}} (no limit)',
+        });
 
   return (
     <Card
-      title="Artwork cache"
-      hint="Local copies of covers and posters. Nothing in it is irreplaceable: an image downloads again when a page needs it."
+      title={t('settings.page.headings.artworkCache', { defaultValue: 'Artwork cache' })}
+      hint={t('settings.system.maintenance.cache.hint', {
+        defaultValue:
+          'Local copies of covers and posters. Nothing in it is irreplaceable: an image downloads again when a page needs it.',
+      })}
     >
-      <Row label="Cached images">
+      <Row
+        label={t('settings.system.maintenance.cache.entriesLabel', {
+          defaultValue: 'Cached images',
+        })}
+      >
         <Value id="imgcache-entries">{entries}</Value>
       </Row>
-      <Row label="Disk used">
+      <Row label={t('settings.system.maintenance.cache.diskLabel', { defaultValue: 'Disk used' })}>
         <Value id="imgcache-size">{size}</Value>
       </Row>
       <Row
         field
-        label="Size limit"
+        label={t('settings.system.maintenance.cache.limitLabel', { defaultValue: 'Size limit' })}
         htmlFor="imgcache-max-mb"
-        help="The art used longest ago goes once the cache passes this size. 0 means no limit."
+        help={t('settings.system.maintenance.cache.limitHelp', {
+          defaultValue:
+            'The art used longest ago goes once the cache passes this size. 0 means no limit.',
+        })}
       >
         <NumberField
           id="imgcache-max-mb"
           min="0"
           step="128"
-          unit="MB"
+          unit={t('settings.system.maintenance.cache.unitMb', { defaultValue: 'MB' })}
           value={c.maxMb}
           onChange={(event) => {
             c.setMaxMb(event.target.value);
@@ -1494,10 +2244,18 @@ function ArtworkCacheCard({
         />
       </Row>
       <Row
-        label="Serve resized thumbnails"
+        label={t('settings.system.maintenance.cache.thumbsLabel', {
+          defaultValue: 'Serve resized thumbnails',
+        })}
         htmlFor="imgcache-thumbnails"
-        help="Resizes art on the server so a grid of tiles doesn't pull full-size originals."
-        more="Off by default. The big win on large libraries, at the cost of some CPU the first time each image is seen. Everything else about the cache is unchanged."
+        help={t('settings.system.maintenance.cache.thumbsHelp', {
+          defaultValue:
+            "Resizes art on the server so a grid of tiles doesn't pull full-size originals.",
+        })}
+        more={t('settings.system.maintenance.cache.thumbsMore', {
+          defaultValue:
+            'Off by default. The big win on large libraries, at the cost of some CPU the first time each image is seen. Everything else about the cache is unchanged.',
+        })}
       >
         <Switch
           id="imgcache-thumbnails"
@@ -1509,19 +2267,34 @@ function ArtworkCacheCard({
         />
       </Row>
       <Row
-        label="Reclaim space now"
-        help="Removes expired art and anything over the size limit, as the regular cleanup does."
+        label={t('settings.system.maintenance.cache.reclaimLabel', {
+          defaultValue: 'Reclaim space now',
+        })}
+        help={t('settings.system.maintenance.cache.reclaimHelp', {
+          defaultValue:
+            'Removes expired art and anything over the size limit, as the regular cleanup does.',
+        })}
       >
         <Btn id="imgcache-prune-btn" busy={busy === 'prune'} onClick={() => void act('prune')}>
-          {busy === 'prune' ? 'Reclaiming…' : 'Reclaim space'}
+          {busy === 'prune'
+            ? t('settings.system.maintenance.cache.reclaiming', { defaultValue: 'Reclaiming…' })
+            : t('settings.system.maintenance.cache.reclaimButton', {
+                defaultValue: 'Reclaim space',
+              })}
         </Btn>
       </Row>
       <Row
-        label="Clear the cache"
-        help="Every cached image goes. Pages are slower the first time they open again."
+        label={t('settings.system.maintenance.cache.clearLabel', {
+          defaultValue: 'Clear the cache',
+        })}
+        help={t('settings.system.maintenance.cache.clearHelp', {
+          defaultValue: 'Every cached image goes. Pages are slower the first time they open again.',
+        })}
       >
         <Btn id="imgcache-clear-btn" busy={busy === 'clear'} onClick={() => void act('clear')}>
-          {busy === 'clear' ? 'Clearing…' : 'Clear cache'}
+          {busy === 'clear'
+            ? t('settings.system.maintenance.cache.clearing', { defaultValue: 'Clearing…' })
+            : t('settings.system.maintenance.cache.clearButton', { defaultValue: 'Clear cache' })}
         </Btn>
       </Row>
       <SaidBox id="imgcache-status" said={said} />
@@ -1532,6 +2305,7 @@ function ArtworkCacheCard({
 /** the actions that lock the database or delete files: runDatabaseVacuum,
  *  enableIncrementalVacuum, clearQuarantine. Each asks first */
 function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
+  const { t } = useTranslation();
   const { info, load } = db;
   const [busy, setBusy] = useState<'vacuum' | 'incremental' | null>(null);
   const [said, setSaid] = useState<Said>(null);
@@ -1542,22 +2316,40 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
     const ok = await window.showConfirmDialog?.(
       vacuum
         ? {
-            title: 'Compact the database?',
-            message:
-              'It rewrites the whole file. Back up first. It needs free disk space about the size of the database, and the database is locked while it runs, which on a very large library can be a long time.' +
-              (noRoom
-                ? ' There is not enough free disk space next to the database right now, so it will likely fail.'
-                : ''),
-            confirmText: 'Compact',
-            cancelText: 'Not now',
+            title: t('settings.system.maintenance.danger.compactTitle', {
+              defaultValue: 'Compact the database?',
+            }),
+            message: noRoom
+              ? t('settings.system.maintenance.danger.compactMessageNoRoom', {
+                  defaultValue:
+                    'It rewrites the whole file. Back up first. It needs up to twice the size of the database free next to it, and the database is locked while it runs, which on a very large library can be a long time. There is not enough free disk space next to the database right now, so it will likely fail.',
+                })
+              : t('settings.system.maintenance.danger.compactMessage', {
+                  defaultValue:
+                    'It rewrites the whole file. Back up first. It needs up to twice the size of the database free next to it, and the database is locked while it runs, which on a very large library can be a long time.',
+                }),
+            confirmText: t('settings.system.maintenance.danger.compactConfirm', {
+              defaultValue: 'Compact',
+            }),
+            cancelText: t('settings.system.maintenance.danger.notNow', {
+              defaultValue: 'Not now',
+            }),
             destructive: true,
           }
         : {
-            title: 'Turn on incremental vacuum?',
-            message:
-              'It needs one full compact to switch on, which locks the database and can take over a minute on a large one. After that, freed space goes back to the disk in small batches on its own.',
-            confirmText: 'Turn it on',
-            cancelText: 'Not now',
+            title: t('settings.system.maintenance.danger.incrementalTitle', {
+              defaultValue: 'Turn on incremental vacuum?',
+            }),
+            message: t('settings.system.maintenance.danger.incrementalMessage', {
+              defaultValue:
+                'It needs one full compact to switch on, which locks the database and can take over a minute on a large one. After that, freed space goes back to the disk in small batches on its own.',
+            }),
+            confirmText: t('settings.system.maintenance.danger.incrementalConfirm', {
+              defaultValue: 'Turn it on',
+            }),
+            cancelText: t('settings.system.maintenance.danger.notNow', {
+              defaultValue: 'Not now',
+            }),
             destructive: true,
           },
     );
@@ -1566,8 +2358,12 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
     setSaid({
       tone: 'busy',
       text: vacuum
-        ? 'Compacting the database: this may take a while…'
-        : 'Turning on incremental vacuum: this may take a while…',
+        ? t('settings.system.maintenance.danger.compacting', {
+            defaultValue: 'Compacting the database: this may take a while…',
+          })
+        : t('settings.system.maintenance.danger.turningOn', {
+            defaultValue: 'Turning on incremental vacuum: this may take a while…',
+          }),
     });
     try {
       const response = await fetch(
@@ -1585,24 +2381,74 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
       };
       if (data.success) {
         const done = vacuum
-          ? `Database compacted in ${data.elapsed_seconds}s, saved ${data.saved_display}`
+          ? t('settings.system.maintenance.danger.compacted', {
+              seconds: data.elapsed_seconds,
+              saved: data.saved_display,
+              defaultValue: 'Database compacted in {{seconds}}s, saved {{saved}}',
+            })
           : data.already_enabled
-            ? 'Already on'
-            : `Turned on in ${data.elapsed_seconds}s, saved ${data.saved_display}`;
+            ? t('settings.system.maintenance.danger.alreadyOn', { defaultValue: 'Already on' })
+            : t('settings.system.maintenance.danger.turnedOn', {
+                seconds: data.elapsed_seconds,
+                saved: data.saved_display,
+                defaultValue: 'Turned on in {{seconds}}s, saved {{saved}}',
+              });
         toast(done, 'success');
         setSaid({
           tone: 'ok',
-          text: vacuum ? `Done in ${data.elapsed_seconds}s. Saved ${data.saved_display}.` : done,
+          text: vacuum
+            ? t('settings.system.maintenance.danger.doneSaved', {
+                seconds: data.elapsed_seconds,
+                saved: data.saved_display,
+                defaultValue: 'Done in {{seconds}}s. Saved {{saved}}.',
+              })
+            : done,
         });
         void load();
       } else {
-        const error = data.error || 'Unknown error';
-        toast((vacuum ? 'Vacuum failed: ' : 'Failed: ') + error, 'error');
-        setSaid({ tone: 'bad', text: 'Failed: ' + error });
+        const error =
+          data.error ||
+          t('settings.system.maintenance.error.unknown', { defaultValue: 'Unknown error' });
+        toast(
+          vacuum
+            ? t('settings.system.maintenance.error.vacuumFailedWhy', {
+                error,
+                defaultValue: 'Vacuum failed: {{error}}',
+              })
+            : t('settings.system.maintenance.error.failedWhy', {
+                error,
+                defaultValue: 'Failed: {{error}}',
+              }),
+          'error',
+        );
+        setSaid({
+          tone: 'bad',
+          text: t('settings.system.maintenance.error.failedWhy', {
+            error,
+            defaultValue: 'Failed: {{error}}',
+          }),
+        });
       }
     } catch (error) {
-      toast((vacuum ? 'Vacuum failed: ' : 'Failed: ') + why(error), 'error');
-      setSaid({ tone: 'bad', text: 'Failed: ' + why(error) });
+      toast(
+        vacuum
+          ? t('settings.system.maintenance.error.vacuumFailedWhy', {
+              error: why(error),
+              defaultValue: 'Vacuum failed: {{error}}',
+            })
+          : t('settings.system.maintenance.error.failedWhy', {
+              error: why(error),
+              defaultValue: 'Failed: {{error}}',
+            }),
+        'error',
+      );
+      setSaid({
+        tone: 'bad',
+        text: t('settings.system.maintenance.error.failedWhy', {
+          error: why(error),
+          defaultValue: 'Failed: {{error}}',
+        }),
+      });
     } finally {
       setBusy(null);
     }
@@ -1612,12 +2458,19 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
   return (
     <Card
       danger
-      title="Danger zone"
-      hint="These lock the database while they run, or delete files. Each asks first."
+      title={t('settings.system.maintenance.danger.title', { defaultValue: 'Danger zone' })}
+      hint={t('settings.system.maintenance.danger.hint', {
+        defaultValue: 'These lock the database while they run, or delete files. Each asks first.',
+      })}
     >
       <Row
-        label="Compact the database"
-        help="Rewrites the whole file to give its free space back to the disk. Back up first: it needs free disk space about the size of the database and locks it while it runs."
+        label={t('settings.system.maintenance.danger.compactLabel', {
+          defaultValue: 'Compact the database',
+        })}
+        help={t('settings.system.maintenance.danger.compactHelp', {
+          defaultValue:
+            'Rewrites the whole file to give its free space back to the disk. Back up first: it needs up to twice the size of the database free next to it and locks it while it runs.',
+        })}
       >
         <Btn
           kind="danger"
@@ -1625,26 +2478,48 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
           busy={busy === 'vacuum'}
           onClick={() => void run('vacuum')}
         >
-          {busy === 'vacuum' ? 'Compacting…' : 'Compact database'}
+          {busy === 'vacuum'
+            ? t('settings.system.maintenance.danger.compactingButton', {
+                defaultValue: 'Compacting…',
+              })
+            : t('settings.system.maintenance.danger.compactButton', {
+                defaultValue: 'Compact database',
+              })}
         </Btn>
       </Row>
       {noRoom ? (
         <div className={s.cardPad} id="db-vacuum-room">
           <Note>
-            There is not enough free disk space next to the database to compact it right now.
+            {t('settings.system.maintenance.danger.noRoomNote', {
+              defaultValue:
+                'There is not enough free disk space next to the database to compact it right now.',
+            })}
           </Note>
         </div>
       ) : null}
       <Row
-        label="Incremental vacuum"
+        label={t('settings.system.maintenance.danger.incrementalLabel', {
+          defaultValue: 'Incremental vacuum',
+        })}
         help={
           incremental
-            ? 'On: freed space goes back to the disk in small batches on its own.'
-            : 'From then on, freed space goes back to the disk in small batches.'
+            ? t('settings.system.maintenance.danger.incrementalOnHelp', {
+                defaultValue: 'On: freed space goes back to the disk in small batches on its own.',
+              })
+            : t('settings.system.maintenance.danger.incrementalOffHelp', {
+                defaultValue: 'From then on, freed space goes back to the disk in small batches.',
+              })
         }
-        more="Switching it on needs one full compact, which locks the database while it runs."
+        more={t('settings.system.maintenance.danger.incrementalMore', {
+          defaultValue:
+            'Switching it on needs one full compact, which locks the database while it runs.',
+        })}
       >
-        {incremental ? <StatusWords tone="ok">On</StatusWords> : null}
+        {incremental ? (
+          <StatusWords tone="ok">
+            {t('settings.system.maintenance.danger.statusOn', { defaultValue: 'On' })}
+          </StatusWords>
+        ) : null}
         <Btn
           kind="danger"
           id="db-incvacuum-btn"
@@ -1652,15 +2527,28 @@ function DangerZone({ db }: { db: ReturnType<typeof useDbInfo> }) {
           busy={busy === 'incremental'}
           onClick={() => void run('incremental')}
         >
-          {busy === 'incremental' ? 'Turning on…' : 'Turn on'}
+          {busy === 'incremental'
+            ? t('settings.system.maintenance.danger.turningOnButton', {
+                defaultValue: 'Turning on…',
+              })
+            : t('settings.system.maintenance.danger.turnOnButton', {
+                defaultValue: 'Turn on',
+              })}
         </Btn>
       </Row>
       <Row
-        label="Clear quarantine"
-        help="Deletes every file in the quarantine folder: the downloads that failed AcoustID or another check. This cannot be undone."
+        label={t('settings.system.maintenance.danger.clearQuarantineLabel', {
+          defaultValue: 'Clear quarantine',
+        })}
+        help={t('settings.system.maintenance.danger.clearQuarantineHelp', {
+          defaultValue:
+            'Deletes every file in the quarantine folder: the downloads that failed AcoustID or another check. This cannot be undone.',
+        })}
       >
         <Btn kind="danger" id="quarantine-clear-btn" onClick={() => void clearQuarantine()}>
-          Clear quarantine
+          {t('settings.system.maintenance.danger.clearQuarantineLabel', {
+            defaultValue: 'Clear quarantine',
+          })}
         </Btn>
       </Row>
       <SaidBox id="db-vacuum-status" said={said} />
@@ -1708,6 +2596,7 @@ function useDevMode() {
 
 /** activateDevMode */
 function DevModeCard({ active }: { active: boolean }) {
+  const { t } = useTranslation();
   const [password, setPassword] = useState('');
   async function activate() {
     try {
@@ -1723,35 +2612,59 @@ function DevModeCard({ active }: { active: boolean }) {
         const nav = document.getElementById('hydrabase-nav');
         if (nav) nav.style.display = '';
         setPassword('');
-        toast('Dev mode activated', 'success');
+        toast(
+          t('settings.system.developer.toast.activated', { defaultValue: 'Dev mode activated' }),
+          'success',
+        );
       } else {
-        toast('Invalid password', 'error');
+        toast(
+          t('settings.system.developer.error.invalidPassword', {
+            defaultValue: 'Invalid password',
+          }),
+          'error',
+        );
       }
     } catch {
-      toast('Failed to activate dev mode', 'error');
+      toast(
+        t('settings.system.developer.error.activateFailed', {
+          defaultValue: 'Failed to activate dev mode',
+        }),
+        'error',
+      );
     }
   }
   return (
     <Card
-      title="Developer mode"
-      hint="For SoulSync's maintainers: the advanced log viewer and the Hydrabase tools."
+      title={t('settings.page.headings.developerMode', { defaultValue: 'Developer mode' })}
+      hint={t('settings.system.developer.mode.hint', {
+        defaultValue:
+          "For SoulSync's maintainers: the advanced log viewer and the Hydrabase tools.",
+      })}
       actions={
         <StatusWords id="dev-mode-status" tone={active ? 'ok' : 'idle'}>
-          {active ? 'Active' : 'Inactive'}
+          {active
+            ? t('settings.system.developer.mode.active', { defaultValue: 'Active' })
+            : t('settings.system.developer.mode.inactive', { defaultValue: 'Inactive' })}
         </StatusWords>
       }
     >
-      <Row field label="Password" htmlFor="dev-mode-password">
+      <Row
+        field
+        label={t('settings.system.developer.mode.passwordLabel', { defaultValue: 'Password' })}
+        htmlFor="dev-mode-password"
+      >
         <FieldLine wrap>
           <TextField
             type="password"
             id="dev-mode-password"
-            placeholder="Developer password"
+            placeholder={t('settings.system.developer.mode.passwordPlaceholder', {
+              defaultValue: 'Developer password',
+            })}
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
           <Btn small kind="primary" onClick={() => void activate()}>
-            Activate
+            {t('settings.system.developer.mode.activateButton', { defaultValue: 'Activate' })}
           </Btn>
         </FieldLine>
       </Row>
@@ -1763,6 +2676,7 @@ function DevModeCard({ active }: { active: boolean }) {
  *  are wired by their own modules, by id; they run once the controls are on
  *  the page (both are safe to run again) */
 function PreviewToolsCard() {
+  const { t } = useTranslation();
   useEffect(() => {
     // the shell's own copy: it is a separate bundle, and only its weather
     // state knows the sidebar weather is on
@@ -1771,61 +2685,160 @@ function PreviewToolsCard() {
   }, []);
   return (
     <Card
-      title="Preview tools"
-      hint="See a screen as it would look another day, or on first run. Nothing here is saved."
+      title={t('settings.system.developer.preview.title', { defaultValue: 'Preview tools' })}
+      hint={t('settings.system.developer.preview.hint', {
+        defaultValue:
+          'See a screen as it would look another day, or on first run. Nothing here is saved.',
+      })}
     >
       <Row
         stack
-        label="Weather preview"
+        label={t('settings.system.developer.preview.weatherLabel', {
+          defaultValue: 'Weather preview',
+        })}
         htmlFor="sw-preview-preset"
-        help="Shows any sky or holiday in the sidebar so you can check how it looks. Only this browser tab sees it."
-        more="The weather line reads Preview while it's on. The date pretends it's another day, which sets the season and the holiday."
+        help={t('settings.system.developer.preview.weatherHelp', {
+          defaultValue:
+            'Shows any sky or holiday in the sidebar so you can check how it looks. Only this browser tab sees it.',
+        })}
+        more={t('settings.system.developer.preview.weatherMore', {
+          defaultValue:
+            "The weather line reads Preview while it's on. The date pretends it's another day, which sets the season and the holiday.",
+        })}
       >
         <FieldLine wrap>
           <Select id="sw-preview-preset" defaultValue="">
-            <option value="">Live weather</option>
+            <option value="">
+              {t('settings.system.developer.preview.optLiveWeather', {
+                defaultValue: 'Live weather',
+              })}
+            </option>
           </Select>
-          <Select id="sw-preview-holiday" aria-label="Holiday" defaultValue="">
-            <option value="">Holiday by date</option>
-            <option value="none">No holiday</option>
+          <Select
+            id="sw-preview-holiday"
+            aria-label={t('settings.system.developer.preview.ariaHoliday', {
+              defaultValue: 'Holiday',
+            })}
+            defaultValue=""
+          >
+            <option value="">
+              {t('settings.system.developer.preview.optHolidayByDate', {
+                defaultValue: 'Holiday by date',
+              })}
+            </option>
+            <option value="none">
+              {t('settings.system.developer.preview.optNoHoliday', { defaultValue: 'No holiday' })}
+            </option>
           </Select>
-          <TextField type="date" id="sw-preview-date" aria-label="Pretend date" />
+          <TextField
+            type="date"
+            id="sw-preview-date"
+            aria-label={t('settings.system.developer.preview.ariaPretendDate', {
+              defaultValue: 'Pretend date',
+            })}
+          />
           <Btn small id="sw-preview-reset">
-            Back to live
+            {t('settings.system.developer.preview.resetButton', { defaultValue: 'Back to live' })}
           </Btn>
         </FieldLine>
         <FieldNote>
-          <span id="sw-preview-status">Live weather</span>
+          <span id="sw-preview-status">
+            {t('settings.system.developer.preview.optLiveWeather', {
+              defaultValue: 'Live weather',
+            })}
+          </span>
         </FieldNote>
       </Row>
       <Row
         stack
-        label="Setup preview"
+        label={t('settings.system.developer.preview.setupLabel', {
+          defaultValue: 'Setup preview',
+        })}
         htmlFor="ob-preview-step"
-        help="Runs the real first-run setup over the app, and throws everything away when you close it."
-        more="Settings, the profile, follows and sign-ins stay in the preview. Connection checks still talk to the real services, read only. A Preview tag stays in the corner the whole time."
+        help={t('settings.system.developer.preview.setupHelp', {
+          defaultValue:
+            'Runs the real first-run setup over the app, and throws everything away when you close it.',
+        })}
+        more={t('settings.system.developer.preview.setupMore', {
+          defaultValue:
+            'Settings, the profile, follows and sign-ins stay in the preview. Connection checks still talk to the real services, read only. A Preview tag stays in the corner the whole time.',
+        })}
       >
         <FieldLine wrap>
-          <Select id="ob-preview-step" aria-label="Start at" defaultValue="welcome">
-            <option value="welcome">Start at Welcome</option>
-            <option value="account">Your account</option>
-            <option value="purpose">What it's for</option>
-            <option value="server">Media server</option>
-            <option value="folders">Folders</option>
-            <option value="sources">Download sources</option>
-            <option value="metadata">Metadata and accounts</option>
-            <option value="video">Movies and TV</option>
-            <option value="library">Make it yours</option>
-            <option value="ready">Ready</option>
+          <Select
+            id="ob-preview-step"
+            aria-label={t('settings.system.developer.preview.ariaStartAt', {
+              defaultValue: 'Start at',
+            })}
+            defaultValue="welcome"
+          >
+            <option value="welcome">
+              {t('settings.system.developer.preview.optStartWelcome', {
+                defaultValue: 'Start at Welcome',
+              })}
+            </option>
+            <option value="account">
+              {t('settings.system.developer.preview.optAccount', { defaultValue: 'Your account' })}
+            </option>
+            <option value="purpose">
+              {t('settings.system.developer.preview.optPurpose', { defaultValue: "What it's for" })}
+            </option>
+            <option value="server">
+              {t('settings.system.developer.preview.optServer', { defaultValue: 'Media server' })}
+            </option>
+            <option value="folders">
+              {t('settings.system.developer.preview.optFolders', { defaultValue: 'Folders' })}
+            </option>
+            <option value="sources">
+              {t('settings.system.developer.preview.optSources', {
+                defaultValue: 'Download sources',
+              })}
+            </option>
+            <option value="metadata">
+              {t('settings.system.developer.preview.optMetadata', {
+                defaultValue: 'Metadata and accounts',
+              })}
+            </option>
+            <option value="video">
+              {t('settings.system.developer.preview.optVideo', { defaultValue: 'Movies and TV' })}
+            </option>
+            <option value="library">
+              {t('settings.system.developer.preview.optLibrary', { defaultValue: 'Make it yours' })}
+            </option>
+            <option value="ready">
+              {t('settings.system.developer.preview.optReady', { defaultValue: 'Ready' })}
+            </option>
           </Select>
-          <Select id="ob-preview-env" aria-label="Pretend environment" defaultValue="real">
-            <option value="real">Detect for real</option>
-            <option value="docker">Pretend Docker</option>
-            <option value="bare">Pretend bare metal</option>
-            <option value="empty">Pretend nothing found</option>
+          <Select
+            id="ob-preview-env"
+            aria-label={t('settings.system.developer.preview.ariaPretendEnv', {
+              defaultValue: 'Pretend environment',
+            })}
+            defaultValue="real"
+          >
+            <option value="real">
+              {t('settings.system.developer.preview.optEnvReal', {
+                defaultValue: 'Detect for real',
+              })}
+            </option>
+            <option value="docker">
+              {t('settings.system.developer.preview.optEnvDocker', {
+                defaultValue: 'Pretend Docker',
+              })}
+            </option>
+            <option value="bare">
+              {t('settings.system.developer.preview.optEnvBare', {
+                defaultValue: 'Pretend bare metal',
+              })}
+            </option>
+            <option value="empty">
+              {t('settings.system.developer.preview.optEnvEmpty', {
+                defaultValue: 'Pretend nothing found',
+              })}
+            </option>
           </Select>
           <Btn small id="ob-preview-open">
-            Open preview
+            {t('settings.system.developer.preview.openButton', { defaultValue: 'Open preview' })}
           </Btn>
         </FieldLine>
       </Row>

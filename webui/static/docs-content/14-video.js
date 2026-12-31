@@ -103,10 +103,11 @@ New files are noticed on their own: a file dropped into a library folder shows u
 
 ## Plex and Jellyfin together
 
-With both servers connected, switch on **Keep Jellyfin in step** (or **Keep Plex in step**) under the server row. The server you picked stays your library; SoulSync also reads the other one and works out which of its items are the same movies, shows and episodes.
+Connect the second server under **View configuration**, below the one you use: it doesn't become your video server. With both connected, switch on **Keep Jellyfin in step** (or **Keep Plex in step**) under the server row. The server you picked stays your library; SoulSync also reads the other one and works out which of its items are the same movies, shows and episodes.
 
-- **Watched follows.** Mark something watched or unwatched on either server, or in SoulSync, and the other server is marked the same. If both changed in opposite directions, watched wins.
-- **Switching keeps your library.** Pick the other server as the video server and every linked title keeps its entry, with its monitored setting, fixed match, quality profile and history.
+- **Watched follows.** Mark something watched or unwatched on either server, or in SoulSync, and the other server is marked the same. If both changed in opposite directions, watched wins. Picking another Jellyfin user starts over with that person's marks and takes none away.
+- **Both hear about new files.** After an import or a delete, each server is told to look, so a new episode doesn't wait for the other one's own schedule.
+- **Switching keeps your library.** Pick the other server as the video server and every linked title keeps its entry, with its monitored setting, fixed match, quality profile and history. A library read that is still running for the old server stops first. If titles stay behind (linking was off, or the new server doesn't have them), the page says how many and how to take them along.
 
 Titles are matched by the file itself first (the same file name and size on both servers), then by TMDB, TVDB or IMDb id. Nothing is matched on a guess: a title only one server has is simply not linked, and the row says how much of your library both have. The other server is read after each library scan, or right away with **Link now**.
 
@@ -163,7 +164,7 @@ The video side keeps its own library paths, migrated from the legacy single vide
 - \`tv_path\` — where finished TV downloads are organized
 - \`anime_path\` — optional: where finished episodes of anime-type shows are organized instead of \`tv_path\` (empty = anime goes to \`tv_path\`)
 - \`youtube_path\` — where YouTube channel downloads land
-- \`movies_4k_path\` / \`tv_4k_path\` — optional 4K libraries, each off until its switch is on (\`movies_4k_enabled\` / \`tv_4k_enabled\`)
+- \`movies_4k_path\` / \`tv_4k_path\` / \`anime_4k_path\` — optional 4K libraries, each off until its switch is on (\`movies_4k_enabled\` / \`tv_4k_enabled\` / \`anime_4k_enabled\`); the anime one also needs \`anime_path\`
 
 The engine routes each finished download to the library path matching its type.
 
@@ -190,27 +191,28 @@ Plex and Jellyfin report every file at the path *they* see it under, like \`/mnt
 
 ## 4K libraries
 
-To keep 4K copies apart, like a separate **Movies 4K** library in Plex, switch on **Separate 4K movies folder** and / or **Separate 4K TV folder** under Settings > Library > Folders (Video) > 4K libraries and give each a folder. Then set **Save to: 4K library** on the [quality profile](#vdl-quality) those titles use.
+To keep 4K copies apart, like a separate **Movies 4K** library in Plex, switch on **Separate 4K movies folder**, **Separate 4K TV folder** and / or **Separate 4K anime folder** under Settings > Library > Folders (Video) > 4K libraries and give each a folder. Then set **Save to: 4K library** on the [quality profile](#vdl-quality) those titles use.
 
 - New grabs of a title on that profile file into the 4K folder, from the wishlist, RSS sync, a manual grab or a manual import.
 - Titles you already have stay where they are, and their upgrades land beside the copy you have, so changing a profile never duplicates a title.
-- Anime keeps its own folder when one is set, whatever the profile: that one is by type, the 4K one by quality.
+- Anime keeps its own folders when the anime folder is set: an anime show on a 4K profile files into the 4K anime folder when it's on, else the anime folder, never TV 4K. The 4K anime folder needs the anime folder; without one, anime files like any other show.
 - Switch a 4K folder off and it's ignored everywhere (routing, scans, health checks). Its path is kept for next time.
 
-In Docker, map each 4K folder in your compose file (the default compose has commented \`/media/movies-4k\` and \`/media/tv-4k\` lines) and add it to a library on your media server. See [Video: Downloads](#video-downloads) for the full pipeline.
+In Docker, map each 4K folder in your compose file (the default compose has commented \`/media/movies-4k\`, \`/media/tv-4k\` and \`/media/anime-4k\` lines) and add it to a library on your media server. See [Video: Downloads](#video-downloads) for the full pipeline.
 
 ## More libraries
 
-Add your own movie and TV libraries, like a **Stand-Up**, **Documentaries** or **Kids** library in Plex, under Settings > Library > Folders (Video) > More libraries. Each has a name, its own folder and optional rules. The main and 4K libraries are listed there too (their folders are the ones set above), so an install with no extra library works exactly as before.
+Add your own movie and TV libraries, like a **Stand-Up**, **Documentaries** or **Kids** library in Plex, under Settings > Library > Folders (Video) > More libraries. Each has a name, its own folder and optional rules. The main, 4K and anime libraries are listed there too (their folders are the ones set above), so an install with no extra library works exactly as before.
 
 A new title files into, first match wins:
 
 1. the library picked for it: the **Library** picker in **Get** / **Manual search** (shown once a kind has two libraries), which sticks to the title
-2. the 4K library, when its quality profile saves to 4K
-3. the first library whose **rules** match: a **genre** (TMDB's, like Documentary or Family) or a **keyword** (found inside one of the title's TMDB keywords, like stand-up comedy, or in its name)
-4. the **default** library for its kind (**Make default** on a library)
+2. **Anime** for an anime show (by its type: set by hand, in a library marked anime, or TMDB's suggestion for a show not in your library; never its genre), or **Anime 4K** when its quality profile saves to 4K and the 4K anime folder is on
+3. the 4K library, when its quality profile saves to 4K
+4. the first library whose **rules** match: a **genre** (TMDB's, like Documentary or Family) or a **keyword** (found inside one of the title's TMDB keywords, like stand-up comedy, or in its name)
+5. the **default** library for its kind (**Make default** on a library)
 
-- Anime shows keep the anime folder unless a library was picked for them.
+- **Anime** and **Anime 4K** take anime shows only: they have no rules and can't be the default. Everything else on their cards is their own (quality profile, download sources, categories, indexers, automatic search, upgrades, chapter pictures and skip markers), so anime can search its own trackers and land under its own client category. Each starts, the first time it has a folder, with the settings anime was using until then: the TV default library's for Anime, TV 4K's for Anime 4K.
 - Titles you already have stay where they are, and their upgrades land beside the copy you have.
 - A library that's switched off or has no folder is skipped everywhere; **Remove** keeps its folder and files, and titles picked for it go back to the rules and the default.
 - A library's folder is a library folder like the main ones: scans, health checks and the download monitor know it. Map it in Docker and add it to a library on your media server.
@@ -227,7 +229,7 @@ A new title files into, first match wins:
 
 **Searching and upgrading per library.** **Search automatically** off: the wishlist drain and RSS sync leave that library's titles alone, and they're only searched when you click Search now (or Search all missing). **Upgrade what you have** off: titles you already have in that library stop being upgraded toward their profile's cutoff; missing ones are still hunted.
 
-**Where wanted titles go.** On the wishlist, **Libraries…** (once a kind has two libraries) lists every wanted movie or show with the library it files into and why: picked for the title, a library's rule, the 4K profile, or the default. Filter it by library, tick titles and send them to another library, or back to **Automatic** (the rules and the default). It shows the folder, the client categories and the quality profile the next grab gets, and can give the titles that library's profile. A grab already on its way lands where it was headed, and files already in the library stay put (move those from the title's page).
+**Where wanted titles go.** On the wishlist, **Libraries…** (once a kind has two libraries) lists every wanted movie or show with the library it files into and why: picked for the title, a library's rule, the 4K profile, or the default. Filter it by library, tick titles and send them to another library, or back to **Automatic** (the rules and the default). It shows the folder, the client categories and the quality profile the next grab gets, and can give the titles that library's profile. A grab already on its way lands where it was headed, and files already in the library stay put (move those from the title's page). With the anime folder set, the TV and Anime tabs each list their own shows and offer their own libraries (Anime and Anime 4K on the Anime tab); move a show to the other side from the library manager.
 
 **One library at a time.** Once a kind has two libraries, the library manager has a pill for each beside **All movies** (or **All shows**), with its count. Each library is its own view: its filters, sort and layout are kept, so switching to Stand-Up Comedy and back to Movies finds Movies as you left it. The line beside the pills says how many titles and how much space the library holds, and the selection bar says which library the picked titles are in.
 
@@ -271,7 +273,7 @@ The Video **Dashboard** uses the same layout as the music one.
 
 ![The video dashboard: a featured title up top, your watching and rails below](vdash-overview.jpg)
 
-- **Hero**: a greeting, your movies, shows, episodes and disk size (click one for the library), and the scan strip. **Scan** picks up what changed on your server; the **⋯** menu has a deep scan, the library, the poster manager and repair.
+- **Hero**: a greeting, your movies, shows, episodes and disk size (click one for the library), and the scan strip. With the anime folder set, anime and its episodes are counted on their own and the show numbers leave them out; the scan strip counts them apart too. **Scan** picks up what changed on your server; the **⋯** menu has a deep scan, the library, the poster manager and repair.
 - **Worker orbs**: every video enrichment worker on its own stage, the same animation as music. Hover to open them into a grid; click one to pause or resume it, or **Manage Workers** for the full view. Admins only: a member's hero has no orbs.
 - **Next up**: the calendar's billboard for the next episodes on your watchlist, each with its state. Click one to open it on the calendar.
 - **Make it yours** (admins): Overlay Studio and Collection Studio, with how much of your library has the metadata they draw on.
@@ -301,7 +303,7 @@ See [Watch State & History](#vdet-watch) for how watch state works per title.
 
 ![The Up Next rail on the video dashboard: the next video automations to run, with the watchlist and wishlist counters. Here both counters are at zero and no runs are queued](vdash-activity.jpg)
 
-**Recently added** shows what landed on your server, newest first, with **Movies** and **Shows** tabs when there's a mix. **Downloading now** appears only while something is in flight.
+**Recently added** shows what landed on your server, newest first, with **Movies** and **Shows** tabs (and **Anime**, with the anime folder set) when there's a mix. **Downloading now** appears only while something is in flight.
 
 The rail also has the next **video automations** to run, your **watchlist** and **wishlist** counts, and **open issues** / **findings to review** tiles that only show up when there's something to look at.
 `
@@ -330,6 +332,8 @@ Search across **movies**, **TV shows**, **people**, and **studios** from one bar
 - Open a person or studio to browse their catalog
 
 Search draws on TMDB and friends for metadata, matched against your local library so owned titles are flagged inline — no more adding something you already have.
+
+While an anime folder is set, anime shows get a group of their own, **Anime**, right after **TV Shows**, and their cards say Anime. A show in your library goes by the side the Library page puts it on; one that isn't goes by its stored type, and one SoulSync knows nothing about by TMDB (Animation in Japanese).
 `
         },
         {
@@ -414,6 +418,8 @@ Discover opens on a full-bleed **billboard** that rotates through standout title
 ![Video Discover before a TMDB key is connected — the page asks for TMDB setup first](vdisc-hero.jpg)
 
 Below the hero, content is organized into rails — personalized picks, recommendations, and browsable grids — so you can lean back and browse or drill straight into something specific.
+
+While an anime folder is set, **Top 10 today** has an **Anime** row after Movies and TV Shows (the anime among today's trending TV, topped up with popular anime when fewer than ten are trending), and anime cards anywhere on the page say Anime instead of TV.
 `
         },
         {
@@ -490,7 +496,9 @@ The **Library** page shows the same library three ways. Pick one with the switch
 
 **Views** saves what is on screen (side, layout, filters, sort and columns) under a name, so "4K without subtitles" or "Kids, unwatched" is one click away. Views are saved on the server, so they follow you to another browser.
 
-For a profile that is not an admin the page stays a plain poster wall.
+**Anime.** Once the anime folder is set (Settings > Library > Folders (Video)), the library has an **Anime** tab beside Movies and Shows, with its own count, needs, columns and saved views. A show is on it when its files sit in the Anime or Anime 4K library; a show with no files yet is on it when it is anime by type (set by hand, or its server library is marked anime). **Shows** lists the rest, so every show is on exactly one tab. An anime title is still a show everywhere else: its page, bulk actions, watchlist and wishlist work as they do for any show. With no anime folder there is no Anime tab and Shows lists every show.
+
+For a profile that is not an admin the page stays a plain poster wall, with the same Anime tab. Anime has its own switch, requests and rating limit under Settings > People, after TV shows. They start as a copy of TV's the first time the anime folder is set, and after that they stand on their own: a profile with anime off sees no Anime tab, a profile with only anime on still gets the video side, and the anime rating limit holds back anime over it whatever TV's limit is.
 `
         },
         {
@@ -607,7 +615,9 @@ A movie has **Manual search…** in its **⋯** menu, in your library or not: th
 
 A show has **Manual search…** in its **⋯** menu too. It opens on the season you're looking at, with a picker at the top: **Whole series** looks for complete-series packs, **Season** for that season's packs plus its single episodes, **Episode** for one episode you pick from the list. The query box follows the pick (\`Severance\`, \`Severance S02\`, \`Severance S02E05\`) and you can still edit it. Every result says what it covers and how much of it you already have (**You have 4 of 10**, **In your library**), and a Soulseek pack marks each file you have. A pack grabs as a pack and lands episode by episode, a single episode grabs as that episode. An episode search also asks the way the wishlist does: by air date for a daily show, by absolute number for anime, and by the scene's own season and episode when it numbers the show differently. The season and episode menus open the same picker.
 
-On a show, each episode row shows **Missing** or **Upcoming** only when there's a gap. A missing episode gets one **Get** button, and the rest (manual search, wishlist, download again for an upgrade, subtitles) is in the row's **⋯** menu. The season bar works the same way: **Grab season** plus a menu with manual search, wishlist, monitoring and clear failures. **Grab season** searches and grabs each missing episode on its own with the show's quality profile, so every episode is tracked separately and one that fails or times out doesn't stop the rest. To grab the whole season as one pack instead, use the season's search and pick a pack from the results.
+On a show, each episode row shows **Missing** or **Upcoming** only when there's a gap. A missing episode gets one **Get** button, and the rest (manual search, wishlist, download again for an upgrade, subtitles) is in the row's **⋯** menu. The season bar works the same way: **Grab season** plus a menu with manual search, wishlist, monitoring and clear failures. **Grab season** follows the **Season pack preference** of the show, else of its quality profile. With **Prefer packs** it looks for one season pack first, when enough episodes are missing and the season is done airing, and grabs each episode on its own when there's no pack. **Prefer episodes** is the other way round, and **Packs only** and **Episodes only** never try the other. What no source has goes on your wishlist. To pick a pack yourself, use the season's search.
+
+**Grab whole show**, in a show's **Get** window under **Choose release**, does that for every ticked episode you're missing. When you have none of the show yet it looks for the full series as one pack first, then goes season by season. Untick episodes to leave them out. Specials start unticked.
 `
         },
         {
@@ -769,7 +779,7 @@ Assign a title its own **quality profile** ("this show is always 1080p, that mov
 
 **When a grab fails and SoulSync takes the next release**, the card you grabbed lists what it tried after (each release and whether it downloaded or failed too), and the result card of the release that replaced it is marked *Grabbed instead* or *Downloaded instead*. The episode row shows the newest attempt.
 
-A title with no profile of its own uses its kind's default: set **New movies use** and **New shows use** under Settings > Quality (both start on **Default**). Set a show's **series type** so numbering and matching behave correctly:
+A title with no profile of its own uses its kind's default: set **New movies use** and **New shows use** under Settings > Quality (both start on **Default**). With the anime folder set, **New anime use** is there too (and **New 4K anime use** while Anime 4K is on): it is the Anime library's own quality profile, the same setting as on its card, and an anime show falls back to New shows use when it has none. Set a show's **series type** so numbering and matching behave correctly:
 
 | Series type | For |
 |-------------|-----|
@@ -779,7 +789,9 @@ A title with no profile of its own uses its kind's default: set **New movies use
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).
 
-**Packs numbered another way.** Some shows are cut differently than TMDB has them: Dragon Ball Z Kai is 6 seasons in one country and 3 in another, and a DVD release can split seasons its own way. A season pack numbered like that would land on the wrong episodes. In a show's **Details**, **Packs numbered by** lists the other orders TMDB keeps for the show (DVD, story arc, another country's seasons). Pick the one your packs follow and their SxxEyy is read through it: each file goes in where TMDB has that episode, so the library, the guide and watch state stay on TMDB's numbering. A file numbered past what that order lists is left in the download, never filed by its raw numbers. **TMDB's own numbering** (the default) turns it off. The order is read from TMDB once when you pick it and kept with the show.
+**Packs numbered another way.** Some shows are cut differently than TMDB has them: Dragon Ball Z Kai is 6 seasons in one country and 3 in another, and a DVD release can split seasons its own way. A season pack numbered like that would land on the wrong episodes. In a show's **Details**, **Packs numbered by** lists the other orders TMDB keeps for the show (DVD, story arc, another country's seasons), and TVDB's (aired, DVD, absolute, alternate) when you have a TVDB key. Pick the one your packs follow and their SxxEyy is read through it: each file goes in where TMDB has that episode, so the library, the guide and watch state stay on TMDB's numbering. A file numbered past what that order lists is left in the download, never filed by its raw numbers. **TMDB's own numbering** (the default) turns it off. The order is read once when you pick it and kept with the show.
+
+**Files that are in already.** When you pick an order, SoulSync lists the show's files that went in by their pack's own numbers and where the order has each one (*S04E01 to S02E12*). The ones it knows came out of a pack are ticked. For the rest only you can tell, so they start unticked. **Move** files them under the right episodes and renames them to match, seasons that only existed because of the wrong numbers go away, and **Undo** puts it all back.
 `
         },
         {
@@ -816,6 +828,8 @@ Follow from anywhere a follow button appears: [detail pages](#vdet-people), [stu
 ## The Watchlist page
 
 Four tabs: **Shows**, **People**, **Studios** and **Channels** (YouTube channels and playlists), each with its count. The line under the title says what the tab holds; on Shows it says how many aired episodes are missing across how many shows.
+
+With the anime folder set there is an **Anime** tab right after Shows, and Shows leaves anime out. A show you follow is on Anime when it is anime by the library's rule (its files sit in the Anime or Anime 4K library, or, with no files yet, it is anime by type); an airing show you own is judged by its own library row. Anime has the same chips, sort and line under the title as Shows. The **Watchlist** button in the sidebar gets a second, outlined badge for anime beside the usual one, and the two add up to the whole list.
 
 **Shows** holds every show you follow plus every airing show you own. The chips narrow it:
 
@@ -879,6 +893,8 @@ It's the video equivalent of a Sonarr/Radarr "Wanted" queue: the single list the
 
 The page has three tabs — **Movies**, **TV** and **YouTube** — and looks and works like the music wishlist. Movies show as posters; shows and channels show as orbs.
 
+With the anime folder set there is an **Anime** tab right after TV, and TV leaves anime out: a show is on Anime when it is anime by the library's rule (its files sit in the Anime or Anime 4K library, or, with no files yet, it is anime by type). Each tab's **Clear all**, **Export** and **Library** filter act on that tab alone; **Search all missing** still searches everything. The **Wishlist** button in the sidebar gets a second, outlined badge for anime episodes beside the usual one, and the two add up to the whole list.
+
 ## Grouped by what's wrong
 
 Everything is grouped by what's holding it up, worst first:
@@ -896,7 +912,7 @@ Click a poster or orb and a panel opens beside it (a drawer on a tablet, a botto
 
 ## Export
 
-**⋯ → Export…** saves the wishlist as **CSV** or **JSON**: everything, **Movies** only or **TV shows** only, previewed before you copy or download it. One row per wanted movie, episode or YouTube video, with its type, title, year, season and episode, air date, TMDB id, status and when it was added.
+**⋯ → Export…** saves the wishlist as **CSV** or **JSON**: everything, **Movies** only, **TV shows** only or (with the anime folder set) **Anime** only, previewed before you copy or download it. One row per wanted movie, episode or YouTube video, with its type, title, year, season and episode, air date, TMDB id, status and when it was added.
 `
         },
         {
@@ -1016,9 +1032,13 @@ A later step only matters when everything above it ties, so a +100 format beats 
 
 **Preferred size** (per movie and per episode, off by default) sits beside the max size: releases closest to it win a tie. It never rejects anything, and it can't be set past the max size.
 
+## Used for
+
+A named profile is **Used for** Movies, TV, Anime or Both. The request sheet, Get and Manual search for members, and Seerr apps only offer the profiles that fit the title: a movie gets Movies and Both, a TV show gets TV and Both, an anime show gets Anime, TV and Both. **Anime** is there once the anime folder is set. The Default profile is always Both.
+
 ## Save to
 
-**Save to** picks the library new titles on the profile are filed in: **Main library**, or **4K library** once that folder is switched on in Settings > Library > Folders. Until then a 4K profile files into the main folder. See [4K libraries](#vid-sources).
+**Save to** picks the library new titles on the profile are filed in: **Main library**, or **4K library** once that folder is switched on in Settings > Library > Folders. Until then a 4K profile files into the main folder. See [4K libraries](#vid-sources). An anime show with no profile of its own goes to Anime 4K when Anime 4K is switched on and the profile under **New shows use** saves to 4K, and to Anime otherwise.
 
 ## Custom formats
 
@@ -1046,7 +1066,7 @@ YouTube grabs use their own separate quality selector rather than the movie/TV l
 
 - **tmdb_list** — a public TMDB list id
 - **tmdb_chart** — a living chart (trending_movies, top_shows, …)
-- **imdb_list** — an IMDb list id
+- **imdb_list** — an IMDb list id. IMDb has stopped letting programs read its lists, so these find nothing until it does again. The same list on TMDB or MDBList works
 - **plex_watchlist** — your Plex account's watchlist
 
 ## Setting one up
@@ -1058,7 +1078,7 @@ YouTube grabs use their own separate quality selector rather than the movie/TV l
 :::
 
 > [!TIP]
-> Import lists are a great way to share curation duties: let a partner maintain an IMDb list and your library fills itself in.
+> Import lists are a great way to share curation duties: let a partner maintain a TMDB list and your library fills itself in.
 
 There's no per-list schedule — syncing runs through the **Sync Import Lists** automation block, so you decide the cadence with an automation on a schedule. Import-list configuration is admin-only.
 `
@@ -1197,11 +1217,17 @@ Asking for something already on its way is refused, so the queue never gets a du
 
 A request is for the title, not for a quality. A movie or an episode reads **In your library** as soon as its file is there, and moves to **Available**. When the file came in below its quality profile's cutoff, the profile keeps looking for a better copy: the row says **In your library · looking for a better copy**, and that search is the upgrade, not the request. A show request counts the seasons it asked for (every season when it asked for none), and an episode that already has its file isn't counted as missing while its upgrade is looked for.
 
-An approved request goes onto the wishlist of whoever asked, where the wishlist automation searches it and retries it until it lands. A show arrives once an episode of the seasons it asked for has its file. If a movie or episode request's wish drops off the wishlist without its asker taking it off (a library change, say), it's put back once, still held when it was approved to be picked by hand, and the request's history says **Back on the wishlist**; the wishlist automation does this on its own runs. A request that gave up stays given up.
+An approved request goes onto the wishlist of whoever asked, where the wishlist automation searches it and retries it until it lands. A show arrives once an episode of the seasons it asked for has its file. **New episodes too** in the request decides what comes after: on, the show joins the watchlist of whoever asked and new episodes keep coming; off, only the seasons asked for do (it starts off when you ask for the first season, to try a show out). Whoever approves can change it. If a movie or episode request's wish drops off the wishlist without its asker taking it off (a library change, say), it's put back once, still held when it was approved to be picked by hand, and the request's history says **Back on the wishlist**; the wishlist automation does this on its own runs. A request that gave up stays given up.
 
 Taking an approved request's title off your own wishlist stops it: it isn't put back, it reads **Taken off the wishlist** with no next search, and its history says so. One that dropped off again after its one put-back reads **No longer on the wishlist**. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
 
 Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. From that view you can **Search now** or **Pick a release** for a title (on its panel, or on the poster when you hover it): the search runs for the person who wants it, into their library with their quality profile, and when several people want it the panel asks **For** whom. Removing stays with each person's own view, or the request on **Requests**. A member sees only their own asks named.
+
+## Anime
+
+With the anime folder set, an anime show is asked for as anime. Its Request button follows the profile's anime requests switch (Settings > People, after TV shows), the sheet says **Anime** or **Anime episode**, and the quality list is anime's (profiles Used for Anime, TV or Both), starting on the profile's anime default or, without one, the anime library's default quality profile. The ask counts against the anime request limit. Get and Manual search, a movie night grab and the calendar's Get missing hold an anime show to the same anime quality rows. It is still filed as the show or the episode, so it is approved, picked and followed like any other show.
+
+The Requests page keeps anime apart: the filter has **Anime** and **Anime episodes** beside Movies, TV Shows and Episodes, anime rows say so, and Requests under **Wanted** gets a second count for the anime asks waiting (the first counts the rest). **Approval settings** gets an **Anime** row. It starts on TV's choice and keeps its own once you save it.
 `
         },
     ]
@@ -1579,17 +1605,41 @@ If your server's list is split up by empty collections, the way Kometa's separat
 
 **On server** lists every collection your server has, SoulSync's, Kometa's or yours. Narrow it by library, smart or regular, who manages it, how many items it holds and title; filters add up, and clicking a badge on a row filters by it. Sort by title, item count, type or who manages it.
 
-Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are. **Delete** names what goes first, and never touches the movies and shows inside.
+Click a row to select it, **Shift**-click another to take everything between, and use the arrow keys, Space and Ctrl+A if you'd rather not use the mouse. Select all takes only what the filters show, and anything selected that a filter now hides is counted at the bottom. **Adopt** hands collections to SoulSync as they are: a fixed list of what they hold that day. **Keep up to date** (Plex) finds what they could follow instead, see below. **Delete** names what goes first, and never touches the movies and shows inside.
 
 Adopting and deleting run in the background. The bar at the bottom shows how many are done and which one it's on, and you can leave the page: it keeps going, shows in **Activity**, and the bar is there again when you come back. When it's done you get a list of anything it left alone or couldn't read, with the reason.
 
+### Keep collections up to date
+
+On Plex, a collection somebody else made can get something to follow, and stay the same collection: its poster, name, description, order and place, and everything in it. New titles then get in by themselves every night.
+
+1. Tick collections under **On server** and press **Keep up to date**. SoulSync looks at what each one holds. If that's one franchise, genre, studio, network, director or decade, that's what it will follow.
+2. Look at the plan: what each one would follow and which titles that adds, by name. **Good to go** is ticked. **Look at these first** has the ones where something would really change, and says what.
+3. Choose. **Keep it all, and add what's missing** never takes anything out. **Follow the list exactly** also takes out what isn't on the list. Without **Update them every night** they only change when you press Sync.
+
+Smart collections and empty ones (headings) are left alone. What a collection was is written down before anything changes: **Undo** right after, or **Moved before** later, puts back what it held and followed. Missing titles are never put on your wishlist by this.
+
 ## Reviewing a Kometa setup
 
-**More, Review Kometa configuration** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+**More, Review Kometa configuration** goes from Kometa's files to SoulSync in five steps. The bar at the top shows where you are and what each step still has open. Every step says whether it only reads or can change Plex, and you can go back and forth without losing anything.
 
-The result shows which lists Collection Studio could take over whole, which would lose settings, which only Kometa can run, and which to check because a template decides what they're made of. Templates are filled in the way Kometa does it, so a builder a template offers and a collection doesn't use isn't counted.
+1. **Files** starts from \`config.yml\` alone. It lists every file the configuration reads and asks only for the ones it needs: upload them together, one at a time, or point it at a folder. Files Kometa ships are recognised, web addresses are fetched only when you press Fetch, and artwork is never needed. If the Kometa folder is on the server, type its path; keys and tokens stay there.
+2. **What's in it** shows which collections SoulSync can follow whole, which would lose settings, which only Kometa can run (open one to see why), and which to check because a template decides what they're made of. **Plex's own** are smart collections and headings: they go on without Kometa. Templates are filled in the way Kometa does it, and the packs Kometa ships are opened up: universes, charts, franchises, streaming, seasonal and *based on* show their collections with your own settings applied (left out, renamed, region, limits).
+3. **Match with Plex** puts each one beside the Plex collection with the same title: in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: say yes to all of them at once, or open a row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing.
 
-**Compare with Plex** sorts the collections into in Plex, possible, not in Plex, more than one, title not known and no section. **Possible** means the title is there but a template or variable is behind it: open the row and confirm it, or choose the Plex collection yourself. Titles only a Kometa run can put together are never counted as missing. It's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+Up to here it's a review: your answers stay in it and in the downloaded report, and nothing in Plex, Kometa or SoulSync changes.
+
+### Moving from Kometa to SoulSync
+
+The last two steps hand the collections that are in Plex already over to SoulSync, one by one or all at once. They stay the same collections: nothing is made twice and nothing is deleted. It works like **Keep collections up to date** above, with the plan first, and a way back. Each one follows the list or rules from your Kometa files, and where those say nothing SoulSync has, SoulSync looks at what's in the collection.
+
+**Choose and move**, step 4: press **Check** to see what would change, which changes nothing. Then choose and press **Move**.
+
+**What's left**, step 5, shows how many have moved, which still need Kometa, and what to take out of Kometa's files: which definitions to delete from your own, and the lines to paste for Kometa's packs. Until that's done both of them change the same collections. **Moved before** puts any of them back to what it was.
+
+If your configuration has Kometa delete collections it has no definition for (\`delete_collections\`), it warns you to turn that off first.
+
+Not yet: label filters (streaming, seasonal, *based on*), a season's start and end, collections of episodes, and Kometa's overlays, playlists and metadata files. Those go on with Kometa.
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
@@ -1737,7 +1787,7 @@ The **activity button** at the bottom right opens Server Activity from any page.
 
 **Game streams** show here too: the game and its system (GTA San Andreas · PS2), its box art, who is playing and on which device, how long, and whether it is playing, paused or **waiting for viewer** (the game is up and its player hasn't connected yet). Where a video says how it plays, a game shows the game host's own numbers: the frame rate it emulates at against the game's own, the frame rate it sends, the encoder and the GPU. **Stop game** runs the game's own Exit: SoulSync saves the game first (Instant Resume and the memory card), then ends it, and the web player says **Session ended.** A game can't show a message, so the stop sheet has none. Game streams don't go in History or Stats.
 
-**History** and **Stats** widen the drawer. History is SoulSync's own play log: how long, how well and from where, with back to back episodes and album tracks folded into one row that opens to a timeline. Filter by kind, person, playback, server, dates or search. Plex's own history fills in the time before SoulSync started recording. **Stats** sums up 7 days, 30 days, 90 days or a year: hours per day, how plays played and why they were converted, when people play, players, places, people and the most played films, shows, artists and books.
+**History** and **Stats** widen the drawer. History is SoulSync's own play log: how long, how well and from where, with back to back episodes and album tracks folded into one row that opens to a timeline. Filter by kind, person, playback, server, dates or search. Plex's own history fills in the time before SoulSync started recording. **Stats** sums up 7 days, 30 days, 90 days or a year: hours per day, how plays played and why they were converted, when people play, players, places, people and the most played films, shows, artists and books. With the anime folder set, anime has its own hours (and can be what most of the time went to) and a shelf of its own, and TV and Shows leave it out.
 
 > [!TIP]
 > **Settings > Connections > Server Activity** has your upload speed (for the bandwidth bar), the location lookup for remote viewers (asks plex.tv, like Tautulli), how long to keep the play log (forever by default) with a button to clear it, and the ready-made stop messages.
@@ -1799,6 +1849,8 @@ When a completed download (or an import folder file) can't be placed into the li
 - **Place** it manually into the correct title, or
 - **Place a whole pack**: a season or complete-series pack opens on **Whole pack**. Pick the show (and a season, or leave it blank for every season) and every file is matched to its episode by its file name, or
 - **Dismiss** it if it doesn't belong in your library.
+
+**A pack whose files carry only a number** (\`Hellsing Ultimate 10\`, \`[Group] Kids On The Slope - 1080p - 06\`, \`07 - Title\`) is read by the show's episode list, and a show that isn't in your library yet gets its list from TMDB. When the show has one season the number is the episode. An anime is counted through all its seasons. For any other show with several seasons the number doesn't say which one, so SoulSync doesn't guess: place it again and fill in the season. When two files have the same number (\`Show 01\` and \`Show Movie 1\`), the one named like the rest of the pack is the episode, and the other stays in the download.
 
 **A pack that holds more than episodes.** Some packs carry the whole show: every season, the specials, the movies and a bonus folder (*South Park - S01 à S28 + Films + Bonus*). Each file goes where it belongs:
 
@@ -1982,6 +2034,7 @@ Base path: \`/api/video\`. Download *triggers* require \`can_download\`; config 
 | POST | \`/downloads/remove\` | Take one failed or cancelled row off the list, no retry | admin |
 | DELETE/POST | \`/downloads/history/{id}\`, \`/downloads/history/clear\` | Forget one grab / clear the history | admin |
 | GET/POST | \`/downloads/quality\`, \`/downloads/quality/profiles\`, \`/downloads/quality/formats\` | Quality profiles & custom formats | admin (write) |
+| PUT | \`/downloads/quality/profiles/{id}/media-type\` | What a profile is Used for: \`movie\`, \`tv\`, \`anime\` (only with the anime folder set, \`400\` otherwise) or \`null\` for both | admin |
 | GET/POST | \`/downloads/config\`, \`/downloads/config/import-lists\` | Download & import-list config | admin (write) |
 | GET/POST/DELETE | \`/downloads/blocklist\` | Release blocklist | video (GET open); admin (writes) |
 | GET/POST | \`/downloads/slskd\` | Soulseek credentials/config | admin |
@@ -1994,7 +2047,8 @@ Base path: \`/api/video\`. Download *triggers* require \`can_download\`; config 
 | POST | \`/watchlist/add\` | Follow a person/studio | can_download |
 | POST | \`/watchlist/remove\` | Unfollow a person/studio | can_download |
 | POST | \`/watchlist/person/{id}/settings\`, \`/watchlist/studio/{id}/settings\` | Per-follow settings | can_download |
-| POST | \`/requests\` | Submit a member request. The request limit counts every ask made in its window, so withdrawing or clearing one doesn't hand it back | video |
+| POST | \`/requests\` | Submit a member request. The request limit counts every ask made in its window, so withdrawing or clearing one doesn't hand it back. \`kind: "anime"\` asks for an anime show (or, with \`season\` and \`episode\`, one of its episodes) under the anime rows; a show that isn't anime is \`400\` | video |
+| GET | \`/requests\`, \`/requests/counts\`, \`/requests/options\` | The list (each show or episode row carries \`anime\`), the nav badge counts (\`anime\` while the anime folder is set), what the request sheet may offer (\`?kind=anime\` answers from the anime rows) | video |
 | POST | \`/requests/{id}/approve\`, \`/requests/{id}/deny\` | Approve / deny a request | admin |
 | DELETE | \`/requests/{id}\` | Withdraw your own request (admins: any) | video |
 | POST | \`/scan/request\`, \`/scan/server\`, \`/scan/stop\` | Trigger / stop a library scan | admin |
@@ -2022,6 +2076,8 @@ Base path: \`/api/video\`. **Admin-only** for every method.
 | GET/POST | \`/collections/order\`, \`/collections/order/refresh\` | The server's collections in its own order; read them again |
 | PUT | \`/collections/headings\` | Say whether a server collection is a heading: \`{server_id, heading}\` |
 | POST | \`/collections/{id}/sync\`, \`/collections/sync\`, \`/collections/server/adopt\` | Sync collections to Plex/Jellyfin; adopt existing |
+| POST | \`/collections/convert/plan\`, \`/collections/convert\`, \`/collections/convert/undo\` | Give server collections a rule or list to follow, in place (Plex): look first, do it, put it back |
+| GET | \`/collections/convert/status\`, \`/collections/convert/history\` | How that's going; what can be put back |
 | POST | \`/collections/{id}/wishlist_missing\`, \`/collections/posters/regenerate\` | Wishlist gaps; regenerate posters |
 | GET/PUT | \`/collections/artwork/default\` | The artwork source adopted collections default to |
 | POST | \`/collections/artwork/server/preview\`, \`/collections/artwork/server/refresh\` · GET \`/collections/artwork/server/status\` | Artwork from server: preview, start the background refresh, follow it |

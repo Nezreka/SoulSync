@@ -19,12 +19,13 @@ import type { SourceSkipped } from '../-sync.state';
 import type { UrlTabPlaylist } from '../-sync.url-tabs';
 
 import { recallAccountPlaylists, rememberAccountPlaylists } from '../-sync.account-cache';
-import { fetchAccountPlaylist, fetchSourcePlaylists } from '../-sync.api';
+import { type StaleList, fetchAccountPlaylist, fetchSourcePlaylists } from '../-sync.api';
 import { type ImportSpec } from '../-sync.importer';
 import { asString, deezerMirrorTracks } from '../-sync.url-tabs';
 import { ImportCard, ImportGrid, ImportIntro } from './import-card';
 import { playlistArtUrl } from './playlist-art';
 import { PlaylistSearch, noMatchText, playlistNameMatches } from './playlist-search';
+import { StaleNote } from './stale-note';
 import { useImporter } from './use-importer';
 
 interface AccountTabChrome {
@@ -76,6 +77,7 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
   );
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [stale, setStale] = useState<StaleList | null>(null);
   const [query, setQuery] = useState('');
   const importer = useImporter();
 
@@ -83,8 +85,10 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
     setLoading(true);
     setErrorText(null);
     try {
-      const rows = (await fetchSourcePlaylists(chrome.base)) as UrlTabPlaylist[];
+      const list = await fetchSourcePlaylists(chrome.base);
+      const rows = list.rows as UrlTabPlaylist[];
       setPlaylists(rows);
+      setStale(list.stale);
       rememberAccountPlaylists(chrome.base, rows);
     } catch (error) {
       const message =
@@ -147,6 +151,7 @@ function AccountImportTab({ chrome }: { chrome: AccountTabChrome }) {
           <div className="playlist-placeholder">{noMatchText(query)}</div>
         ) : (
           <>
+            <StaleNote list={stale} />
             <ImportIntro
               canCopy
               remaining={remaining.length}

@@ -107,6 +107,28 @@ def test_featured_returns_cached_or_fetched_shows(client):
         assert len(data["results"]) >= 1
 
 
+def test_a_topic_that_failed_once_is_asked_for_again(client, monkeypatch):
+    """the search answers [] when apple didn't: kept, that was an empty topic
+    for an hour"""
+    import api.podcasts as api
+    monkeypatch.setattr(api, "_featured_cache", {})
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "time", lambda: clock[0])
+    answers = [[], [_sample_show(title="Back Again")], []]
+    asked = []
+    with patch("api.podcasts.get_podcast_client") as mock_get_client:
+        mock_get_client.return_value.search_podcasts.side_effect = (
+            lambda term, limit: asked.append(term) or answers.pop(0))
+
+        def titles():
+            return [r["title"] for r in client.get("/api/podcasts/featured?category=Comedy").get_json()["results"]]
+        assert titles() == []
+        assert titles() == ["Back Again"]
+        assert titles() == ["Back Again"] and len(asked) == 2    # this one is kept
+        clock[0] += api._CACHE_TTL + 1
+        assert titles() == ["Back Again"] and len(asked) == 3    # failed again: what it had
+
+
 # ---------------------------------------------------------------------------
 # Show Detail Tests
 # ---------------------------------------------------------------------------
@@ -133,6 +155,77 @@ def test_show_detail_fetches_feed(client):
         assert data["show"]["title"] == "Test Podcast"
         assert len(data["show"]["episodes"]) == 1
         assert data["show"]["episodes"][0]["title"] == "Episode 1: The Beginning"
+
+
+def _long_show():
+    show = _sample_show(episodes=[
+        _sample_episode(guid=f"g{i}", title=f"Episode {i}") for i in range(10)])
+    show.artwork_url = "https://example.com/show.jpg"
+    for i, ep in enumerate(show.episodes):
+        ep.description = "<p>Words &amp; more</p>" + "x" * 5000
+        ep.show_notes = "<p>notes</p>" * 500
+        ep.artwork_url = show.artwork_url if i else "https://example.com/own.jpg"
+    return show
+
+
+def _ask_show(client, query, places=()):
+    import api.podcasts as api
+    api._show_cache.clear()
+    with patch("api.podcasts.get_podcast_client") as mock_get_client, \
+            patch("api.podcasts._places_in_episodes", return_value=set(places)):
+        mock_get_client.return_value.fetch_feed.return_value = _long_show()
+        url = "/api/podcasts/show?url=https://example.com/feed.xml"
+        short = client.get(url + query).get_json()["show"]
+        return short, client.get(url).get_json()["show"]
+
+
+def test_a_page_of_shows_gets_the_newest_episodes_only(client):
+    short, _ = _ask_show(client, "&limit=3")
+    assert [e["guid"] for e in short["episodes"]] == ["g0", "g1", "g2"]
+    assert len(short["episodes"][0]["show_notes"]) > 1000        # brief wasn't asked
+
+
+def test_an_old_episode_you_are_in_the_middle_of_comes_along(client):
+    short, _ = _ask_show(client, "&limit=3&brief=1", places={"g7"})
+    assert [e["guid"] for e in short["episodes"]] == ["g0", "g1", "g2", "g7"]
+
+
+def test_a_short_answer_has_what_a_card_shows(client):
+    short, full = _ask_show(client, "&brief=1")
+    assert len(short["episodes"]) == 10
+    first, second = short["episodes"][:2]
+    assert "show_notes" not in first
+    assert first["description"].startswith("Words & more xxx") and len(first["description"]) <= 300
+    assert first["artwork_url"] == "https://example.com/own.jpg"
+    assert "artwork_url" not in second                           # the show's own
+    assert first["enclosure_url"] and first["title"] == "Episode 0"
+    # who doesn't ask gets everything, also after a short answer was cached
+    assert len(full["episodes"][0]["show_notes"]) > 1000
+    assert len(full["episodes"][1]["description"]) > 5000
+    assert full["episodes"][1]["artwork_url"] == "https://example.com/show.jpg"
+
+
+def test_nonsense_in_limit_is_the_whole_show(client):
+    short, _ = _ask_show(client, "&limit=abc")
+    assert len(short["episodes"]) == 10
+
+
+def test_your_places_are_read_from_the_player(monkeypatch, tmp_path):
+    import api.podcasts as api
+    from core.player import progress
+    seen = {}
+
+    def rows(db, pid, types, limit):
+        seen.update(pid=pid, types=types)
+        return [{"item_id": "g7"}, {"item_id": None}]
+
+    monkeypatch.setattr(progress, "continue_list", rows)
+    monkeypatch.setattr("database.player_database.get_player_database", lambda: object())
+    monkeypatch.setattr("core.profile_context.get_current_profile_id", lambda: 4)
+    assert "g7" in api._places_in_episodes()
+    assert seen == {"pid": 4, "types": ["podcast_episode"]}
+    monkeypatch.setattr(progress, "continue_list", lambda *a: 1 / 0)
+    assert api._places_in_episodes() == set()
 
 
 def test_show_detail_handles_fetch_failure(client):
@@ -329,19 +422,18 @@ def test_get_downloads(client):
     assert isinstance(data["downloads"], list)
 
 
-def test_cancel_queued_downloads(client):
+def test_cancel_queued_downloads(client, monkeypatch):
     from core.runtime_state import download_batches, download_tasks
     import api.podcasts as pod_api
 
-    download_batches["podcasts"] = {
+    # setitem: what stays behind here breaks whoever reads the list next
+    monkeypatch.setitem(download_batches, "podcasts", {
         "queue": ["podcast_q1", "podcast_q2"],
         "playlist_id": "podcasts",
-    }
-    download_tasks["podcast_q1"] = {"status": "queued", "playlist_id": "podcasts"}
-    download_tasks["podcast_q2"] = {"status": "downloading", "playlist_id": "podcasts"}
-
-    with pod_api._download_lock:
-        pod_api._downloads["q1"] = {"status": "queued"}
+    })
+    monkeypatch.setitem(download_tasks, "podcast_q1", {"status": "queued", "playlist_id": "podcasts"})
+    monkeypatch.setitem(download_tasks, "podcast_q2", {"status": "downloading", "playlist_id": "podcasts"})
+    monkeypatch.setitem(pod_api._downloads, "q1", {"download_id": "q1", "status": "queued"})
 
     res = client.post("/api/podcasts/downloads/cancel-queued")
     assert res.status_code == 200

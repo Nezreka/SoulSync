@@ -34,6 +34,7 @@ from core.library.file_tags import read_embedded_tags
 from core.library2.reorganize_plan import _as_provider_album
 from core.text.colons import lidarr_smart_colons
 from core.text.diacritics import DIACRITICS, title_first_character
+from tests.source_i18n import react
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -466,7 +467,7 @@ def test_settings_ui_wiring():
              / "organization.ts").read_text(encoding="utf-8")
     assert "'$albumartistthe'" in rules
     assert "'$albumartisttheletter'" in rules
-    assert "['symbols', 'Symbols']" in rules
+    assert "scenario('symbols', () => 'Symbols')" in react(rules)
     assert "colon_replacement: str(org.colon_replacement) || 'underscore'" in rules
     assert ("illegal_character_replacement: str(org.illegal_character_replacement) || 'underscore'"
             in rules)
@@ -543,8 +544,8 @@ def test_the_lookalike_switch_says_the_colon_and_symbol_choices_come_first():
 
 def test_the_album_template_help_explains_the_and_its_letter():
     card = _card()
-    start = card.index("const ALBUM_MORE = (")
-    album_more = _words(card[start:card.index("\n);", start)])
+    start = card.index("function AlbumMore() {")
+    album_more = react(card[start:card.index("\n}", start)])
     assert "<code>$albumartistthe</code> moves a leading The, A or An to the end" in album_more
     assert "<code>$albumartisttheletter</code> is its first letter or digit, else <code>_</code>" in (
         album_more)

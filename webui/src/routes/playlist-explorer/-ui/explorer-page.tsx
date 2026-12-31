@@ -16,7 +16,12 @@ import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { ExplorerArtist, ExplorerMeta, ExplorerMode, ExplorerTrack } from '../-explorer.types';
 
-import { fetchAlbumTracks, fetchMirroredPlaylists, streamBuildTree } from '../-explorer.api';
+import {
+  EXPLORER_PLAYLISTS_QUERY_KEY,
+  fetchAlbumTracks,
+  fetchMirroredPlaylists,
+  streamBuildTree,
+} from '../-explorer.api';
 import {
   CONNECTION_BUILD_DELAY_MS,
   CONNECTION_EXPAND_DELAY_MS,
@@ -40,8 +45,6 @@ import { ExplorerActionBar, ExplorerProgress, ExplorerZoomControls } from './exp
 import { ExplorerPicker } from './explorer-picker';
 import { ExplorerTree } from './explorer-tree';
 import { ExplorerWishlistModal } from './explorer-wishlist-modal';
-
-export const EXPLORER_PLAYLISTS_QUERY_KEY = ['playlist-explorer', 'mirrored-playlists'];
 
 export function ExplorerPage() {
   const { t } = useTranslation();

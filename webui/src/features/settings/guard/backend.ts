@@ -199,8 +199,9 @@ const WRITES: Write[] = [
       const next: Dict = { ...answer };
       for (const server of Object.keys(body)) {
         const sent = body[server];
-        if (plain(sent) && plain(next[server]))
-          next[server] = { ...(next[server] as Dict), base_url: sent.base_url ?? '' };
+        // only what changed is sent, the rest stays (#3173)
+        if (plain(sent) && plain(next[server]) && 'base_url' in sent)
+          next[server] = { ...(next[server] as Dict), base_url: sent.base_url };
       }
       put('/api/video/server-config', next);
     },
@@ -254,6 +255,46 @@ const WRITES: Write[] = [
       for (const key of ['node_url', 'pool_url']) if (key in body) next[key] = body[key];
       put('/api/metasync', next);
     },
+  },
+  {
+    // Hear: the three switches come back in the hear view itself
+    on: /^PUT \/api\/metasync\/hear$/,
+    lay: ({ body, get, put }) => {
+      const answer = get('/api/metasync/hear');
+      if (!plain(answer)) return;
+      const next: Dict = { ...answer };
+      for (const key of ['compute_enabled', 'network_ask_enabled', 'answering_enabled'])
+        if (key in body) next[key] = body[key];
+      put('/api/metasync/hear', next);
+    },
+    answer: ({ get }) => get('/api/metasync/hear') as Dict,
+  },
+  {
+    // Processync: the master switch and the per-type switches come
+    // back in the workers list
+    on: /^PATCH \/api\/workers\/settings$/,
+    lay: ({ body, get, put }) => {
+      const answer = get('/api/workers');
+      if (!plain(answer)) return;
+      const next: Dict = { ...answer };
+      for (const key of [
+        'enabled',
+        'loudness_enabled',
+        'markers_enabled',
+        'thumbnails_enabled',
+        'hear_enabled',
+      ])
+        if (typeof body[key] === 'boolean') next[key] = body[key];
+      put('/api/workers', next);
+    },
+    answer: ({ body }) => ({
+      success: true,
+      enabled: body.enabled ?? null,
+      loudness_enabled: body.loudness_enabled ?? null,
+      markers_enabled: body.markers_enabled ?? null,
+      thumbnails_enabled: body.thumbnails_enabled ?? null,
+      hear_enabled: body.hear_enabled ?? null,
+    }),
   },
   {
     // one video library's row

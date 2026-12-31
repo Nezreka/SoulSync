@@ -11,6 +11,7 @@ boundary used by maintenance tools and typed provider adapters.
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 
@@ -49,6 +50,13 @@ def bandcamp_enrichment_id_sql(column: str = "enrichment") -> str:
     return f"TRIM(CAST(json_extract({column},'$.bandcamp.id') AS TEXT))"
 
 
+def one_mbid(value: Any) -> str:
+    """a MusicBrainz id, '' for a list of them. a file by several artists names
+    all their ids in one tag, and that was once stored as if it were one"""
+    text = str(value or "").strip()
+    return "" if any(mark in text for mark in ",;/ ") else text
+
+
 def normalize_provider_name(value: Any) -> Optional[str]:
     """Return a safe lower-case provider namespace, or ``None``.
 
@@ -57,7 +65,12 @@ def normalize_provider_name(value: Any) -> Optional[str]:
     whitespace and punctuation are not silently rewritten.
     """
 
-    text = str(value or "").strip().lower()
+    return _provider_name(str(value or ""))
+
+
+@lru_cache(maxsize=1024)
+def _provider_name(value: str) -> Optional[str]:
+    text = value.strip().lower()
     if not text or not all(char.isalnum() or char in {"-", "_"} for char in text):
         return None
     return text
@@ -282,6 +295,7 @@ __all__ = [
     "external_provider_identity_sql",
     "merge_provider_id",
     "normalize_provider_name",
+    "one_mbid",
     "parse_external_ids",
     "preferred_provider_identity",
     "provider_only",

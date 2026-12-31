@@ -118,7 +118,7 @@ def test_a_home_saved_while_a_side_is_off_gets_its_rows_back_as_they_were(layout
     vg = [r for r in _ids(before) if home_layout.row_side(r) in ("video", "games")]
     assert [r for r in _ids(back) if home_layout.row_side(r) in ("video", "games")] == vg
     # and the change made while they were off stuck
-    assert [r for r in _ids(back) if home_layout.row_side(r) is None][0] == "discovery-playlists"
+    assert [r for r in _ids(back) if home_layout.row_side(r) in (None, "music")][0] == "discovery-playlists"
 
 
 def test_a_first_save_while_a_side_is_off_keeps_its_default_rows(layout_client, monkeypatch):  # noqa: F811

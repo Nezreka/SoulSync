@@ -101,7 +101,8 @@ def test_every_track_row_gets_the_search_button():
     # artist and its library link (the library's Interactive Search, else the
     # inspector)
     assert _SHEET.count("openWishlistSearch(track)") == 1
-    assert "aria-label={`Interactive Search for ${track.track}`}" in _SHEET
+    assert "aria-label={t('wishlist.artistSheet.interactiveSearchAria'" in _SHEET
+    assert "defaultValue: 'Interactive Search for {{track}}'" in _SHEET
     # and both sections actually use it
     assert _SHEET.count("<SheetTrack") == 2
 

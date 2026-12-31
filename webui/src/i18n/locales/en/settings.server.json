@@ -1,0 +1,1530 @@
+{
+  "settings": {
+    "server": {
+      "activity": {
+        "errors": {
+          "clearPlayLogFailed": "Couldn't clear the play log.",
+          "gameCannotMessage": "A game can't show a message.",
+          "jellyfinNotConfigured": "Jellyfin isn't configured.",
+          "jellyfinShowFailed": "Jellyfin couldn't show the message ({{code}}).",
+          "jellyfinStopFailed": "Jellyfin couldn't stop the stream ({{code}}).",
+          "jellyfinUnreachable": "Couldn't reach Jellyfin.",
+          "messageRequired": "write a message first",
+          "noSession": "no session",
+          "plexCannotMessage": "Plex can't show a message without stopping the stream.",
+          "plexPassNeeded": "Stopping a stream needs Plex Pass on the server.",
+          "plexRefusedPass": "Plex refused: stopping a stream needs Plex Pass on the server.",
+          "plexStopFailed": "Plex couldn't stop the stream.",
+          "presetsNotList": "stop presets must be a list of messages",
+          "retentionNegative": "retention can't be negative",
+          "retentionWholeDays": "retention must be a whole number of days",
+          "saveSettingsFailed": "Couldn't save the settings.",
+          "sendMessageFailed": "Failed to send the message.",
+          "serverUnavailable": "server unavailable",
+          "settingsNotObject": "settings must be an object",
+          "stopStreamFailed": "Failed to stop the stream.",
+          "streamNotActive": "that stream is no longer active",
+          "uploadMustBeNumber": "upload speed must be a number of Mbps",
+          "uploadTooLarge": "upload speed is too large"
+        }
+      },
+      "bios": {
+        "files": {
+          "bios7_bin": "Nintendo DS ARM7 BIOS",
+          "bios9_bin": "Nintendo DS ARM9 BIOS",
+          "bios_cd_e_bin": "Mega-CD BIOS (Europe), for European games",
+          "bios_cd_j_bin": "Mega-CD BIOS (Japan), for Japanese games",
+          "bios_cd_u_bin": "Sega CD BIOS (USA), for American games",
+          "complex_4627v1_03_bin": "Xbox flash ROM (the BIOS), 256 KiB or 1 MiB. Checked by size",
+          "dc_boot_bin": "Dreamcast System BIOS",
+          "firmware_bin": "Nintendo DS Firmware (optional)",
+          "gba_bios_bin": "Game Boy Advance BIOS (optional for mGBA HLE)",
+          "mcpx_1_0_bin": "MCPX 1.0 boot ROM dumped from your Xbox, exactly 512 bytes. Checked by size",
+          "mpr_17933_bin": "Sega Saturn BIOS (USA/Europe v1.01a)",
+          "ps3updat_pup": "PS3 system software update file, 100 to 512 MB. RPCS3 installs it on first launch. Checked by its SCEUF header and size",
+          "scph39001_bin": "PlayStation 2 BIOS (USA/EUR/JPN — any verified 4 MB retail PS2 BIOS)",
+          "scph5500_bin": "PlayStation BIOS (Japan v3.0)",
+          "scph5501_bin": "PlayStation BIOS (North America v3.0 — or any verified retail PS1 BIOS)",
+          "scph5502_bin": "PlayStation BIOS (Europe v3.0)",
+          "sega_101_bin": "Sega Saturn BIOS (Japan v1.01), for Japanese games",
+          "syscard3_pce": "PC Engine Super CD-ROM2 System v3.0 (CD titles)",
+          "xbox_hdd_qcow2": "Optional xemu hard disk image to start from. It is copied once, then your saves live in the copy"
+        },
+        "systems": {
+          "dc": "Sega Dreamcast",
+          "gba": "Game Boy Advance",
+          "nds": "Nintendo DS",
+          "pce": "TurboGrafx-16 / PC Engine",
+          "ps2": "Sony PlayStation 2",
+          "ps3": "Sony PlayStation 3",
+          "psx": "Sony PlayStation",
+          "saturn": "Sega Saturn",
+          "segacd": "Sega CD / Mega-CD",
+          "xbox": "Microsoft Xbox"
+        }
+      },
+      "conn": {
+        "acoustidError": "AcoustID test error: {{error}}",
+        "acoustidFingerprintReady": "Fingerprint backend available",
+        "acoustidFpcalcNotFound": "fpcalc not found (will auto-download on first use)",
+        "acoustidFpcalcReady": "fpcalc ready: {{path}}",
+        "acoustidKeyInvalid": "{{message}}. {{status}}",
+        "acoustidKeyValid": "AcoustID API key is valid! {{status}}",
+        "acoustidMissingKey": "Missing AcoustID API key.",
+        "acoustidPyacoustidMissing": "pyacoustid library not installed. Run: pip install pyacoustid",
+        "amazonDlReady": "Amazon download source ready.",
+        "amazonNotAvailable": "Amazon download source not available.",
+        "clientProbeFailed": "{{client}} probe failed — check URL, credentials, and that the client is running.",
+        "connectedToClient": "Connected to {{client}}",
+        "deezerConnectedAs": "Deezer connected as {{name}}",
+        "deezerDlReady": "Deezer download source ready.",
+        "deezerError": "Deezer connection error: {{error}}",
+        "deezerHttpError": "Deezer returned HTTP {{status}}",
+        "deezerLoginExpired": "{{marker}} Deezer public API works, but your Deezer login expired. Authenticate again.",
+        "deezerNotAvailableAuth": "Deezer download source not available. Check authentication.",
+        "deezerPublicOk": "Deezer Public API reachable",
+        "deezerPublicRateLimited": "Deezer Public API reachable (login not checked, rate limited)",
+        "deezerRateLimited": "Deezer is rate limited right now — try again shortly",
+        "discogsError": "Discogs connection error: {{error}}",
+        "discogsHttpError": "Discogs returned HTTP {{status}}",
+        "discogsMissingToken": "Missing Discogs personal token.",
+        "discogsReachable": "Discogs API reachable with provided token",
+        "discogsTokenRejected": "Discogs token rejected (HTTP 401)",
+        "dlSourceConnected": "Download source connected.",
+        "dlSourceConnectionFailed": "Download source connection failed.",
+        "downloadOrchestratorFailed": "Download orchestrator failed to initialize. Check server logs for startup errors.",
+        "geniusConnected": "Successfully connected to Genius!",
+        "geniusError": "Genius connection error: {{error}}",
+        "geniusInvalidToken": "Invalid Genius access token.",
+        "geniusMissingToken": "Missing Genius access token.",
+        "hifiDlReady": "HiFi download source ready.",
+        "hifiNotAvailable": "HiFi download source not available. Public API instances may be down.",
+        "hybridConnectFailed": "Could not connect to download sources. Check configuration.",
+        "hybridDlReady": "Download sources ready (Hybrid mode).",
+        "hydrabaseConnected": "Hydrabase connected",
+        "hydrabaseError": "Hydrabase connection error: {{error}}",
+        "hydrabaseNotConnected": "Hydrabase not connected. Configure URL + API key and click Connect.",
+        "itunesError": "iTunes connection error: {{error}}",
+        "itunesHttpError": "iTunes returned HTTP {{status}}",
+        "itunesReachable": "iTunes Search API reachable (storefront: {{storefront}})",
+        "jackettError": "Jackett connection error: {{error}}",
+        "jackettIndexerCount": "Connected to Jackett: {{count}} indexer{{plural}}",
+        "jackettMissingFields": "Jackett URL and API key are required.",
+        "jackettNoIndexers": "Connected to Jackett, but it has no indexers set up yet",
+        "jellyfinAttributeFailure": "Connection failed. Please check your Jellyfin URL and API Key.",
+        "jellyfinConnectFailed": "Could not connect to Jellyfin. Check URL and API Key.",
+        "jellyfinConnected": "Successfully connected to Jellyfin server: {{server}}",
+        "jellyfinNoMusic": "Connected to Jellyfin, but none of its users can see a Music library. Films and shows don't need one: their Jellyfin is set in the video settings.",
+        "jiosaavnDisabled": "JioSaavn is disabled (experimental feature off)",
+        "jiosaavnError": "JioSaavn connection error: {{error}}",
+        "jiosaavnNoResults": "JioSaavn API returned no results",
+        "jiosaavnReachable": "JioSaavn API reachable",
+        "lastfmError": "Last.fm connection error: {{error}}",
+        "lastfmMissingKey": "Missing Last.fm API key.",
+        "lbConnected": "Successfully connected to ListenBrainz! Connected as: {{username}}",
+        "lbError": "ListenBrainz connection error: {{error}}",
+        "lbHttpError": "Could not connect to ListenBrainz (HTTP {{status}})",
+        "lbInvalidToken": "Invalid ListenBrainz token.",
+        "lbInvalidTokenUnauthorized": "Invalid ListenBrainz token (unauthorized).",
+        "lbMissingToken": "Missing ListenBrainz user token.",
+        "lidarrConnected": "Connected to Lidarr v{{version}}",
+        "lidarrDlReady": "Lidarr download source ready.",
+        "lidarrError": "Lidarr connection error: {{error}}",
+        "lidarrHttpError": "Lidarr returned HTTP {{status}}",
+        "lidarrMissingFields": "Lidarr URL and API key are required.",
+        "lidarrNotAvailable": "Lidarr download source not available. Check Lidarr URL and API key.",
+        "musicAssistantError": "Music Assistant connection error: {{error}}",
+        "musicAssistantMissingFields": "Missing Music Assistant URL or token.",
+        "musicbrainzError": "MusicBrainz connection error: {{error}}",
+        "musicbrainzNoResults": "MusicBrainz returned no results — may be rate-limited or unreachable.",
+        "musicbrainzReachable": "MusicBrainz reachable",
+        "navidromeAuthFailed": "Navidrome authentication failed: {{message}}",
+        "navidromeConnected": "Successfully connected to Navidrome server (v{{version}})",
+        "navidromeError": "Navidrome connection error: {{error}}",
+        "navidromeHttpError": "Could not connect to Navidrome server (HTTP {{status}})",
+        "navidromeMissingFields": "Missing Navidrome URL, username, or password.",
+        "nzbgetNeedsFields": "NZBGet needs URL, username, and password.",
+        "plexConnectFailed": "Could not connect to Plex. Check URL and Token.",
+        "plexConnected": "Successfully connected to Plex server: {{server}}",
+        "prowlarrConnected": "Connected to Prowlarr v{{version}}",
+        "prowlarrError": "Prowlarr connection error: {{error}}",
+        "prowlarrHttpError": "Prowlarr returned HTTP {{status}}",
+        "prowlarrMissingFields": "Prowlarr URL and API key are required.",
+        "qobuzAuthed": "Qobuz client authenticated",
+        "qobuzDlReady": "Qobuz download source ready.",
+        "qobuzError": "Qobuz connection error: {{error}}",
+        "qobuzNotAuthed": "Qobuz not authenticated. Provide email/password or user auth token.",
+        "qobuzNotAvailableAuth": "Qobuz download source not available. Check authentication.",
+        "sabnzbdCategoryMissing": "Connected to SABnzbd, but category '{{category}}' is not configured there. Add the same category in SABnzbd before enabling acquisition.",
+        "sabnzbdNeedsUrlKey": "SABnzbd needs both URL and API key.",
+        "soulseekNotConnected": "slskd is not connected to the Soulseek network. Check slskd status and credentials.",
+        "soulseekReady": "Successfully connected to Soulseek network via slskd.",
+        "soulsyncAudioCount": " ({{count}}+ audio files)",
+        "soulsyncLibraryEmpty": " (empty)",
+        "soulsyncLibraryMissing": "Music library folder not found: {{path}}",
+        "soulsyncReady": "SoulSync standalone ready! Music library folder: {{path}}",
+        "soundcloudDlReady": "SoundCloud download source ready.",
+        "soundcloudError": "SoundCloud connection error: {{error}}",
+        "soundcloudNotAvailable": "SoundCloud download source not available.",
+        "soundcloudReachable": "SoundCloud reachable (anonymous)",
+        "soundcloudUnavailableNoYtdlp": "SoundCloud unavailable — yt-dlp not installed.",
+        "soundcloudUnreachable": "SoundCloud unreachable — search probe failed. Try again.",
+        "spotifyAuthFailed": "Music service authentication failed. Check credentials and complete OAuth flow in browser if prompted.",
+        "spotifyFallbackConfigured": "{{name}} connection successful! (Spotify configured but not authenticated)",
+        "spotifyFallbackNotConfigured": "{{name}} connection successful! (Spotify not configured)",
+        "spotifyNoAuthOk": "Spotify (no-auth) connection successful!",
+        "spotifyOk": "Spotify connection successful!",
+        "tidalAuthFailed": "Tidal authentication failed. Please use the 'Authenticate' button and complete the flow in your browser.",
+        "tidalConnected": "Tidal connection successful! Connected as: {{username}}",
+        "tidalDlReady": "Tidal download source ready.",
+        "tidalDownloadNotLoaded": "The Tidal download source isn't loaded. Check server logs for startup errors.",
+        "tidalDownloadReady": "Tidal download source signed in. Downloads will use this session.",
+        "tidalDownloadSignedOut": "Tidal isn't signed in for downloads. Press Authenticate and finish the sign in on Tidal's page.",
+        "tidalNotAvailableAuth": "Tidal download source not available. Check authentication.",
+        "tidalapiMissing": "Tidal downloads need the tidalapi package, which isn't installed.",
+        "torrentClientError": "Torrent client connection error: {{error}}",
+        "torrentDlReady": "Torrent download source ready.",
+        "torrentMissingCredentials": "Torrent client missing required credentials.",
+        "torrentNotAvailable": "Torrent download source not available. Check Prowlarr and torrent client settings.",
+        "torrentPickClient": "Pick a torrent client (qBittorrent, Transmission, or Deluge).",
+        "torrentUnknownType": "Unknown torrent client type: {{client}}",
+        "torrentUrlRequired": "Torrent client URL is required.",
+        "unexpectedError": "An unexpected error occurred: {{error}}",
+        "unknownService": "Unknown service.",
+        "usenetClientError": "Usenet client connection error: {{error}}",
+        "usenetDlReady": "Usenet download source ready.",
+        "usenetNotAvailable": "Usenet download source not available. Check Prowlarr and usenet client settings.",
+        "usenetPickClient": "Pick a usenet client (SABnzbd or NZBGet).",
+        "usenetUnknownType": "Unknown usenet client type: {{client}}",
+        "usenetUrlRequired": "Usenet client URL is required.",
+        "youtubeError": "YouTube connection error: {{error}}",
+        "youtubeNotAvailable": "YouTube download source not available.",
+        "youtubeNotAvailableWith": "YouTube download source not available. {{reason}}",
+        "youtubeReady": "YouTube download source ready.",
+        "youtubeUnavailableNoYtdlp": "YouTube unavailable — yt-dlp not installed.",
+        "youtubeWorksWithProblem": "{{marker}} YouTube works, but {{problem}}",
+        "youtubeYtdlpSaid": "{{reason}}  (yt-dlp said: {{raw}})"
+      },
+      "database": {
+        "backups": {
+          "backupCorrupt": "That backup failed its integrity check, so it was not restored. Your database is untouched.",
+          "keepBetween": "Keep between {{low}} and {{high}}.",
+          "newerSchema": "That backup is from a newer SoulSync (database version {{theirs}}; this one runs {{ours}}). Restoring it here would leave tables this version can't read. Update SoulSync first, then restore it. Nothing was changed.",
+          "noKeyFile": "There is no key file yet.",
+          "sayHowMany": "Say how many backups to keep.",
+          "sayTrueFalse": "Say true or false.",
+          "versionMismatch": "This backup was created on SoulSync v{{backup_version}}, but you're running v{{current_version}}. Restoring may cause issues. Send force=true to proceed.",
+          "versionWarning": "Restored from v{{backup_version}} backup (current: v{{current_version}})"
+        },
+        "companions": {
+          "audiobooks": {
+            "about": "The audiobook library, its wishlist and listening positions.",
+            "label": "Audiobooks"
+          },
+          "errors": {
+            "busy": "Another backup or restore is running. Try again when it finishes.",
+            "corrupt": "That backup failed its integrity check, so it was not restored. Nothing was changed.",
+            "newerSchema": "That backup is from a newer SoulSync. Update SoulSync first, then restore it. Nothing was changed.",
+            "noSpace": "{{reason}} Nothing was changed.",
+            "noSuchBackup": "No such backup.",
+            "noSuchDatabase": "No such database.",
+            "safetyCopyFailed": "Could not keep a copy of the current database first, so nothing was restored. ({{error}})"
+          },
+          "games": {
+            "about": "The games library, its wishlist and watchlist, play time, favourites and save state records.",
+            "label": "Games"
+          },
+          "player": {
+            "about": "What each profile watched and where it stopped, watchlists, notes, guide lineups, page layouts and player settings.",
+            "label": "Player"
+          }
+        },
+        "errors": {
+          "backupBusy": "Another backup or restore is running. Try again when it finishes.",
+          "backupBusyPlain": "A backup or restore is running. Try again when it finishes.",
+          "backupBusyShort": "A backup or restore is running.",
+          "backupFailed": "Backup failed. See the server log.",
+          "backupFolderUnusable": "The backup folder {{folder}} can't be used: {{problem}}",
+          "backupJobUnavailable": "Backup job unavailable.",
+          "backupNotFound": "Backup not found",
+          "databaseFileNotFound": "Database file not found",
+          "folderFullPath": "Give the folder's full path.",
+          "folderMissing": "That folder doesn't exist (in Docker, mount it into the container first).",
+          "folderNotWritable": "SoulSync can't write to that folder.",
+          "integrityCheckFailedBackup": "Database failed its integrity check — backup refused to avoid saving a corrupt copy. Your existing backups are untouched. {{detail}}",
+          "invalidBackupFilename": "Invalid backup filename",
+          "noSpaceNothingChanged": "{{reason}} Nothing was changed.",
+          "notEnoughSpace": "Not enough free space: this needs about {{need}} GB and the drive has {{free}} GB free.",
+          "safetyCopyFailed": "Could not keep a copy of the current database first, so nothing was restored. ({{error}})"
+        },
+        "maintenance": {
+          "alreadyEnabled": "Incremental vacuum is already enabled",
+          "autoVacuum": {
+            "full": "Full",
+            "incremental": "Incremental",
+            "none": "None",
+            "unknown": "Unknown"
+          },
+          "enabled": "Incremental vacuum enabled",
+          "noRoom": "not enough free disk space to compact: it needs about {{needs}} GB free next to the database, there is {{free}} GB"
+        },
+        "quarantine": {
+          "errors": {
+            "adminAccess": "Admin access required",
+            "approveFailed": "Approve failed",
+            "entryNotFound": "Entry not found",
+            "fileNotFound": "Quarantined file not found",
+            "libraryCopyNotBetter": "Your library already has this song, and this copy isn't better",
+            "limitAtLeastOne": "limit must be at least 1",
+            "limitNonNegative": "limit must be a non-negative integer",
+            "noExpectedMetadata": "Entry has no expected-track metadata",
+            "noStreamCandidate": "No suitable stream candidate found",
+            "offsetNonNegative": "offset must be a non-negative integer",
+            "quarantineEntryNotFound": "Quarantine entry not found",
+            "restoreFileFailed": "Could not restore quarantined file to {{path}} ({{detail}}).",
+            "sidecarMissing": "Quarantined file or metadata sidecar not found (it may have already been processed or deleted).",
+            "sidecarReadFailed": "Could not read quarantine metadata sidecar: {{error}}",
+            "thinSidecar": "Cannot one-click approve — entry has thin sidecar (no embedded context). Use 'Recover to Staging' instead."
+          },
+          "labels": {
+            "quarantinedTitle": "{{title}} (quarantined)"
+          },
+          "messages": {
+            "alreadyEmpty": "Quarantine folder is already empty.",
+            "cleared_few": "Quarantine cleared ({{count}} items removed).",
+            "cleared_many": "Quarantine cleared ({{count}} items removed).",
+            "cleared_one": "Quarantine cleared ({{count}} item removed).",
+            "cleared_other": "Quarantine cleared ({{count}} items removed)."
+          }
+        },
+        "repair": {
+          "errors": {
+            "missingTables_few": "The rebuilt file was missing {{count}} tables, so it wasn't used.",
+            "missingTables_many": "The rebuilt file was missing {{count}} tables, so it wasn't used.",
+            "missingTables_one": "The rebuilt file was missing {{count}} tables, so it wasn't used.",
+            "missingTables_other": "The rebuilt file was missing {{count}} tables, so it wasn't used.",
+            "tablesUnreadableNoCli_few": "{{count}} tables couldn't be read, and the sqlite3 tool that can read around the damage isn't installed here.",
+            "tablesUnreadableNoCli_many": "{{count}} tables couldn't be read, and the sqlite3 tool that can read around the damage isn't installed here.",
+            "tablesUnreadableNoCli_one": "{{count}} table couldn't be read, and the sqlite3 tool that can read around the damage isn't installed here.",
+            "tablesUnreadableNoCli_other": "{{count}} tables couldn't be read, and the sqlite3 tool that can read around the damage isn't installed here.",
+            "tablesUnreadableNoHealthy_few": "{{count}} tables couldn't be read, and reading around the damage didn't give a healthy file either.",
+            "tablesUnreadableNoHealthy_many": "{{count}} tables couldn't be read, and reading around the damage didn't give a healthy file either.",
+            "tablesUnreadableNoHealthy_one": "{{count}} table couldn't be read, and reading around the damage didn't give a healthy file either.",
+            "tablesUnreadableNoHealthy_other": "{{count}} tables couldn't be read, and reading around the damage didn't give a healthy file either."
+          },
+          "keepDamagedFailed": "Couldn't keep a copy of the damaged files first, so nothing was changed. {{error}}",
+          "methods": {
+            "copy": "Copied every row into a new database and rebuilt its indexes.",
+            "recover": "Read every row that could still be read into a new database."
+          },
+          "nothingToRepair": "Your database passed its check. There is nothing to repair."
+        }
+      },
+      "devices": {
+        "addresses": {
+          "extraLimit": "At most {{max}} extra addresses",
+          "extraSendList": "Extra addresses: send a list",
+          "httpOnly": "Only http:// and https:// addresses work.",
+          "itemWhy": "{{item}}: {{why}}",
+          "noCredentials": "Leave the user name and password out of the address.",
+          "noHost": "That address has no host name.",
+          "noQueryFragment": "Leave out anything after ? or #.",
+          "notAnAddress": "That doesn't look like an address.",
+          "plainHttpWarning": "{{url}} is plain http: passwords, tokens and everything you play cross the internet readable by anyone on the way. Put it behind https.",
+          "remotePrefix": "Remote address: {{why}}",
+          "startWithScheme": "Start it with https:// (or http://).",
+          "typeAddress": "Type the address first."
+        },
+        "errors": {
+          "giveName": "Give it a name",
+          "identityUnreadable": "The server identity could not be read. Check the server_key file next to the database.",
+          "notFound": "Not found",
+          "notFoundOrUnpaired": "Not found or already unpaired",
+          "pickDevices": "Pick the devices to unpair",
+          "unpairLimit": "Unpair {{max}} at a time at most"
+        },
+        "friends": {
+          "badCode": "That isn't a friend code. It has 16 letters and numbers.",
+          "codeNotFound": "Not found, used or already cancelled",
+          "codesWaiting": "{{max}} codes are already waiting. Cancel one or let it run out.",
+          "findExpired": "That took too long. Type the code again.",
+          "lookupBadAnswer": "Their server's answer couldn't be verified, so nothing was linked.",
+          "lookupNoService": "Couldn't reach connect.ssync.net. Check this server's internet and try again.",
+          "lookupRateLimited": "Too many tries. Wait a minute and try again.",
+          "lookupUnknown": "That code didn't work. It may have run out, or their server isn't connected right now. Ask for a new one.",
+          "notFound": "Not found",
+          "ownCode": "That code is from this server. Give it to your friend instead.",
+          "refused": "Their server said no. The code may have just run out. Ask for a new one.",
+          "share": {
+            "ageLimit": "Pick an age limit from the list.",
+            "libraryGone": "One of those libraries isn't here any more.",
+            "notNumber": "That share has something that isn't a number.",
+            "notObject": "Send what to share.",
+            "speedLimit": "The speed limit is 0.5 to 200 Mbps, or none.",
+            "streamsRange": "1 to {{max}} streams at once."
+          },
+          "unavailable": "Linking servers isn't available right now.",
+          "unreachable": "Found their server, but couldn't connect to it. It may not be reachable from outside their home. Try it the other way: make a code here and have them type it."
+        },
+        "musicApps": {
+          "bridgeNotObject": "bridge: send an object",
+          "pickFormat": "Pick mp3, opus or aac",
+          "pickProfile": "Pick a profile that may use music apps",
+          "setupFailed": "Couldn't set the app up. Try again.",
+          "slotsRange": "Songs converted at once: pick {{min}} to {{max}}",
+          "ttlRange": "Keep temporary files for: pick {{min}} to {{max}} days",
+          "unknownServer": "Unknown media server: {{source}}"
+        },
+        "pairing": {
+          "accountNotAllowed": "This account isn't allowed to use SoulSync apps. Ask the admin.",
+          "alreadyPicked": "This device already has its profile.",
+          "askAdmin": "Ask an admin to link this device.",
+          "claimFailed": "That code didn't work. Check the code on the device's screen, or start again there for a new one.",
+          "claimRateLimited": "Too many codes that didn't work. Try again later.",
+          "codeNotFound": "Not found, used or already cancelled",
+          "codesWaiting": "{{max}} codes are already waiting. Cancel one or let it run out.",
+          "codesWaitingRetry": "{{max}} codes are already waiting. Cancel one and try again.",
+          "connectionLost": "Lost the connection to connect.ssync.net. Start again on the device.",
+          "credentialsRequired": "Username and password required",
+          "deviceOnly": "This is for paired devices.",
+          "httpsRequired": "Pair over https, or from your home network.",
+          "invalidCredentials": "Invalid username or password",
+          "linkUnavailableLong": "Linking with a code isn't available right now. This server has to be connected to connect.ssync.net, and the service has to support it.",
+          "linkUnavailableShort": "Linking with a code isn't available right now.",
+          "listenerError": "port {{port}} could not be opened: {{exc}}",
+          "noAvatar": "No avatar",
+          "notReady": "This server is still setting up pairing.",
+          "notSignedIn": "Not signed in",
+          "pickExpired": "No profile was picked in time. Pair this device again.",
+          "profileNotFound": "Profile not found",
+          "requestExpired": "That request ran out. Start again on the device.",
+          "signInExpired": "No one signed in in time. Pair this device again.",
+          "ssoOnly": "This server signs in with single sign-on only. Ask the admin for an invite code made for your account.",
+          "status": {
+            "browser": {
+              "needsCert": " A browser also needs the public certificate, which isn't issued yet",
+              "signIn": "To use a browser from outside, turn on Require sign-in in Settings > Security.",
+              "waitingForCert": "Browser access from outside waits for the public certificate (until then a browser shows a certificate warning).",
+              "warningThen": " (until then it shows a certificate warning).",
+              "warningThenWithWait": " (until then it shows a certificate warning). "
+            },
+            "connected": "Connected to the pairing service.",
+            "connecting": "Not connected to the pairing service right now, so away from home the app can't find this server. SoulSync keeps trying; codes made now start working once it connects. Check this server can reach connect.ssync.net.",
+            "connectingHome": " At home the app still finds it directly.",
+            "displaced": "Another copy of this server took over pairing (a restored backup running alongside this one?). Stop the other copy, then restart SoulSync.",
+            "localNoteAppAnywhere": " The app works from anywhere now.",
+            "notStarted": "Pairing hasn't started on this server. Restart SoulSync.",
+            "offDisabled": "Pairing is turned off on this server (SOULSYNC_CONNECT_DISABLE=1). Remove that setting and restart SoulSync.",
+            "settingUp": "Still setting up pairing: getting this server's certificate. This takes a minute after the first start; it needs to reach connect.ssync.net.",
+            "usingLocalCert": "Home pairing works now. It uses a local certificate until the public one is issued.",
+            "wait": {
+              "sentence": "{{who}}, so SoulSync asks again in {{span}} ({{when}}). It does that by itself.",
+              "spanHours": "about {{hours}} hours",
+              "spanMinute": "a minute",
+              "spanMinutes": "about {{minutes}} minutes",
+              "who": {
+                "broker": "The pairing service asked SoulSync to slow down getting its public certificate",
+                "letsEncrypt": "Let's Encrypt's weekly limit for new ssync.net certificates was reached"
+              }
+            }
+          },
+          "statusUnavailable": "Pairing status unavailable: {{exc}}",
+          "switchFailed": "Could not switch profile on this device.",
+          "tooManyAttempts": "Too many attempts. Wait a moment and try again.",
+          "tooManyWrongCodes": "Too many wrong codes. Wait a minute and try again.",
+          "unknownCode": "That code isn't valid. Ask for a new one."
+        },
+        "reach": {
+          "blocked": {
+            "title": "No, not from outside your home"
+          },
+          "direct": {
+            "title": "Yes, it reaches this server",
+            "words": "A phone reached this server from {{ip}}, outside your network. The app and your browser can get in from anywhere."
+          },
+          "guidance": {
+            "cloudflareTunnel": {
+              "body": "Runs next to SoulSync and gives it an https address with no ports opened. Use the tunnel's address as the remote address.",
+              "title": "Cloudflare Tunnel"
+            },
+            "ownDomain": {
+              "body": "A reverse proxy (Caddy, nginx, Traefik) with a certificate in front of SoulSync. Use that https address.",
+              "title": "Your own domain"
+            },
+            "portForward": {
+              "body": "Send a port on your router to this server's port, and use your public address (or a dynamic DNS name) with https in front of it.",
+              "title": "Forward a port on your router"
+            },
+            "tailscale": {
+              "body": "Puts your phone and this server on one private network. Add the server's Tailscale name as an extra address; every device that listens needs Tailscale too.",
+              "title": "Tailscale"
+            }
+          },
+          "probePage": "SoulSync answered. You can close this page.",
+          "reasons": {
+            "cgnat": "Your internet provider shares one public address between many homes (CGNAT: your router's internet address is {{router_ip}}). Opening a port on your router can't help. Ask your provider for a public IPv4 address, or use one of the free ways below.",
+            "doubleNat": "Your router sits behind another router (its internet address is {{router_ip}}, a home one). A port opened on yours stops at the one in front. Put the front one in bridge mode, open the port on both, or use one of the free ways below.",
+            "portClosed": "Automatic remote access is on, but no router opened port {{port}}. Forward it yourself, or use one of the free ways below.",
+            "sharedAddress": "Your router's internet address ({{router_ip}}) isn't the one the internet sees ({{public_ip}}), so something in between shares it. A port forward can't get through that. Use one of the free ways below.",
+            "upnpOff": "Nothing opens a way in yet: automatic remote access is off and no remote address is saved. Turn it on above, forward port {{port}}, or use one of the free ways below."
+          },
+          "selfCheck": {
+            "answered": "{{remote_url}} answered as this server in {{ms}} ms.",
+            "blocked": "{{remote_url}} answered with {{status}}: something in front of SoulSync (a proxy's sign-in, an access rule) turned the check away. Let /api/devices/ through.",
+            "certificate": "{{remote_url}} answered, but its certificate isn't valid for that name. Apps refuse it too. Fix the certificate on your proxy or tunnel.",
+            "dns": "The name in {{remote_url}} doesn't lead anywhere yet. Check its DNS record.",
+            "notThisServer": "Something answered at {{remote_url}} (status {{status}}), but it isn't this SoulSync. Check the address, and that your proxy or tunnel points here.",
+            "timeout": "Nothing answered at {{remote_url}} in time. The port may not be forwarded, or a firewall drops it.",
+            "unreachable": "Couldn't connect to {{remote_url}}. The port may be closed, or your router may not loop its own public address back inside: try the phone link below from mobile data."
+          },
+          "short": {
+            "cgnat": "your internet provider shares its public address (CGNAT)",
+            "doubleNat": "a second router sits in front of yours"
+          },
+          "tunnel": {
+            "answered": "{{url}} answered as this server in {{ms}} ms.",
+            "blocked": "{{url}} answered with a sign-in or a block ({{status}}). Something in front of SoulSync (Cloudflare Access, a firewall rule) turned the check away. Let /api/devices/ and /rest/ through, or the app can't get in either.",
+            "challenge": "Cloudflare showed a bot check instead of SoulSync. Apps can't solve it: turn off Bot Fight Mode for this hostname, or skip it for /api/ and /rest/.",
+            "down": "Cloudflare has {{url}}, but the tunnel isn't connected. Start cloudflared on this server (or its container) and check again.",
+            "httpsOnly": "Use the https:// address. A tunnel or proxy gives you one; plain http would send everything readable across the internet.",
+            "noOrigin": "The tunnel is up but can't reach SoulSync. Check the public hostname's service: HTTP to this server's web port (like localhost:8008, or soulsync:8008 in Docker).",
+            "notSoulsync": "Something answered at {{url}} (status {{status}}), but it isn't SoulSync. Check the public hostname points at this server's web port.",
+            "otherServer": "{{url}} leads to a different SoulSync. Point the tunnel at this server.",
+            "otherServerFp": "{{url}} leads to a different SoulSync (fingerprint {{fingerprint}}). Point the tunnel at this server.",
+            "typeAddress": "Type the tunnel's address first.",
+            "unreachable": "Couldn't connect to {{url}}. Check the name is right and the tunnel is running."
+          },
+          "unknown": {
+            "notChecked": {
+              "title": "Not checked yet"
+            },
+            "phoneHint": "Open the test link on your phone with wifi off and this says for sure.",
+            "portOpen": {
+              "title": "Probably, check from your phone",
+              "words": "Your router opened port {{port}} on {{router_ip}}. Open the test link on your phone with wifi off to be sure."
+            },
+            "probablyNot": {
+              "title": "Probably not, check from your phone"
+            }
+          },
+          "via": {
+            "join": " and ",
+            "name": {
+              "tunnel": "your Cloudflare Tunnel"
+            },
+            "notDirectly": "Not directly, since {{short}}. ",
+            "tail": "Devices that use it get in from anywhere.",
+            "title": "Yes, through {{names}}"
+          }
+        },
+        "workers": {
+          "badKey": "that public key does not check out",
+          "claimGone": "that pairing ask is gone or already answered",
+          "claimGoneExpired": "that pairing ask is gone, already answered, or expired",
+          "fileGone": "that file is not on this server anymore",
+          "flagReason": "returning results that don't check out",
+          "hear": {
+            "badFingerprint": "the fingerprint is missing, or of a kind this server doesn't use"
+          },
+          "invalid": {
+            "fieldBase64": "{{field}} is not base64",
+            "fieldMissing": "{{field}} is missing",
+            "fieldSize": "{{field}} is the wrong size",
+            "notNumber": "{{field}} is missing or not a number",
+            "outOfRange": "{{field}} is out of range",
+            "valueNotNumber": "{{field}} holds a value that is not a number",
+            "wrongLength": "{{field}} is missing or the wrong length"
+          },
+          "jobNotYoursFinish": "that job is not this worker's to finish",
+          "jobNotYoursRead": "that job is not this worker's to read",
+          "leaseNotYours": "that job's lease is not this worker's to extend",
+          "loudness": {
+            "analyzerVersion": "the analyzer version does not match this server",
+            "missing": "the loudness result is missing"
+          },
+          "markers": {
+            "algoMismatch": "the result's algorithm is not the job's pinned one",
+            "bodyNotAsked": "the result carries a body print recaps was not asked for",
+            "confidenceRange": "the visual result's confidence is out of range",
+            "creditsEarly": "the visual result's credits start before the tail",
+            "creditsShort": "the visual result's credits span is too short",
+            "durationMismatch": "duration does not match the file this server knows",
+            "durationRange": "duration is out of range",
+            "endNotEof": "the visual result's end is not the end of the file",
+            "envelopeMismatch": "the {{region}} envelope's length does not match its print",
+            "missing": "the markers result is missing",
+            "movieNoPrints": "a movie's result carries no prints",
+            "postCreditsOutside": "the visual result's post_credits is outside the file",
+            "postCreditsSpan": "the visual result's post_credits is not a span",
+            "postCreditsStart": "the visual result's post_credits does not start where its credits end",
+            "printNotObject": "the {{region}} print is not an object",
+            "printOffsetPlace": "the {{region}} print's offset is not where the scan puts it",
+            "printOffsetRange": "the {{region}} print's offset is out of range",
+            "printTooLong": "the {{region}} print is longer than its window",
+            "printsMissing": "the prints are missing",
+            "sharpenedFlag": "the visual result's sharpened is not a flag",
+            "visualNotObject": "the visual result is not an object",
+            "visualNumber": "the visual result's {{field}} is not a number",
+            "visualSpanOutside": "the visual result's span is outside the file",
+            "visualUnknownKeys": "the visual result holds keys the scan never produces"
+          },
+          "noLiveWorker": "no live worker by that id",
+          "noWorker": "no worker by that id",
+          "notPaired": "this worker is not paired with this server",
+          "notYourClaim": "that pairing ask is not this key's",
+          "result": {
+            "durationRange": "duration_s is out of range",
+            "embeddingBase64": "the embedding is not base64",
+            "embeddingLength": "the embedding does not match the feature vector",
+            "embeddingMissing": "the embedding is missing",
+            "featureNotNumber": "features holds a value that is not a number",
+            "featureOverflow": "features holds a value a float32 cannot hold",
+            "featureVersion": "the feature version does not match this server",
+            "featuresCount": "features must be exactly {{count}} values at this feature version",
+            "notObject": "the result is not an object",
+            "notSaved": "the result could not be saved",
+            "unknownKey": "key is not a key this server knows",
+            "waveformPeak": "waveform holds a peak outside 0..255"
+          },
+          "sheet": {
+            "fileTooLarge": "that sheet is over the size limit",
+            "jobTooLarge": "the job's sheets are over the size limit",
+            "notName": "that is not a sheet name"
+          },
+          "thumbnailOnly": "only a thumbnails job takes sheet uploads",
+          "thumbs": {
+            "bytesHash": "a sheet's bytes do not match its hash",
+            "durationBad": "duration_s does not check out",
+            "durationMismatch": "duration_s does not match the job's pinned duration",
+            "heightMismatch": "the sheets do not agree on a height",
+            "heightRows": "a sheet's height is not a whole number of tile rows",
+            "missing": "the thumbnails result is missing",
+            "noSheets": "the thumbnails result names no sheets",
+            "notImage": "a sheet does not open as an image",
+            "notJpeg": "a sheet is not a jpeg",
+            "sheetNameBad": "a sheet name does not check out",
+            "sheetSet": "the sheets are not the set the job's geometry makes",
+            "sheetSizeHash": "a sheet's size or hash does not check out",
+            "sheetTwice": "the result names a sheet twice",
+            "stagedMismatch": "the staged sheets do not match the result",
+            "tileHeight": "a sheet's tile height is not one the generator makes",
+            "totalMismatch": "the total does not match the sheets",
+            "widthBad": "a sheet is not the width the job's geometry makes"
+          },
+          "tooManyClaims": "too many pairing asks are waiting on this server; approve or deny some in Settings first"
+        }
+      },
+      "match": {
+        "busy": "{{service}} gets too many requests right now. Try again in a minute.",
+        "lastfmPro": "Last.fm only answers API keys with a Pro subscription since 1 December 2026. SoulSync uses free sources instead. Scrobbling still works with your key.",
+        "notSetUp": "{{service}} isn't set up yet, so it couldn't be searched. You can add it in Settings > Connections.",
+        "refused": "{{service}} didn't accept the saved key or login, so it couldn't be searched. Check it in Settings > Connections.",
+        "unreachable": "{{service}} couldn't be reached. Try again in a moment."
+      },
+      "metasync": {
+        "answeredHttp": "MetaSync answered HTTP {{status}}.",
+        "claimNoAnswer": "MetaSync at {{url}} did not answer. The claim may or may not have completed — check the MetaSync dashboard before retrying.",
+        "claimRefused": "MetaSync did not accept the claim. Approve the code in the MetaSync dashboard first — and request a new code if this one expired (codes last 10 minutes).",
+        "connectFirst": "Connect MetaSync first (pairing or a pasted local API key) — there is nothing to hand the pool key to yet.",
+        "didNotTakeChange": "MetaSync didn't take the change",
+        "enterPoolUrlKey": "Enter the pool URL and your pool key first.",
+        "enterUrl": "Enter the MetaSync URL first.",
+        "handoffUnreachable": "MetaSync is unreachable at {{url}}. The pool key was saved here but not handed over.",
+        "mustBeTrueOrFalse": "{{name}} must be true or false",
+        "noPairing": "No pairing in progress — request a code first.",
+        "notConnectedNoKey": "Not connected — no local API key stored. Pair with MetaSync or paste its local key.",
+        "pairingInProgress": "MetaSync already has a pairing in progress — approve or reject it in the MetaSync dashboard, then try again.",
+        "rejectedLocalKey": "MetaSync rejected the stored local key. Reconnect (pair again or paste a fresh local API key).",
+        "unreachableAt": "MetaSync is unreachable at {{url}}.",
+        "unreachableIsItRunning": "MetaSync is unreachable at {{url}}. Is it running?",
+        "urlNotSet": "MetaSync URL is not set yet."
+      },
+      "people": {
+        "cats": {
+          "admin": {
+            "help": "These belong to admins. Members never get them.",
+            "label": "Administration"
+          },
+          "anime": {
+            "help": "Anime shows, held apart from TV once an anime library is set.",
+            "label": "Anime"
+          },
+          "books": {
+            "help": "Books and shows to listen to.",
+            "label": "Audiobooks & podcasts"
+          },
+          "games": {
+            "help": "Retro games library, downloads, watching and server-hosted play.",
+            "label": "Games"
+          },
+          "general": {
+            "help": "Their own account, chat and their own automations.",
+            "label": "General & account"
+          },
+          "look": {
+            "help": "What shows in their sidebar. It only changes what shows, never what they may do.",
+            "label": "Sidebar & look"
+          },
+          "movies": {
+            "help": "Movies, plus the Movies & TV pages they share with TV shows.",
+            "label": "Movies"
+          },
+          "music": {
+            "help": "Library, discover, playlists and downloads.",
+            "label": "Music"
+          },
+          "requests": {
+            "help": "Whose requests they see, and who may answer them. Each kind's request limit sits with it.",
+            "label": "Requests & moderation"
+          },
+          "tv": {
+            "help": "Shows and seasons.",
+            "label": "TV shows"
+          }
+        },
+        "errors": {
+          "adminProfile": "Admins can use everything; there's nothing to set.",
+          "bodyNotObject": "The body is a JSON object.",
+          "duplicateName": "There's already a template called that.",
+          "lastAdmin": "SoulSync needs at least one admin.",
+          "nameRequired": "A template needs a name (60 characters at most).",
+          "noTemplate": "No such template.",
+          "noTemplateCopy": "No such template to copy.",
+          "noTemplateStart": "No template to start from.",
+          "notDeleted": "Couldn't delete it.",
+          "ownerAdmin": "The main admin profile stays an admin.",
+          "reassignTarget": "Pick another template to move them to.",
+          "signupTemplateInUse": "New people start on this template. Pick another one for them first.",
+          "unavailable": "Couldn't read permissions right now. Try again in a moment."
+        },
+        "groups": {
+          "games_pages": "Games pages",
+          "movies___tv_pages": "Movies & TV pages",
+          "parts_of_music": "Parts of music"
+        },
+        "modes": {
+          "ask": "Require approval",
+          "download": "Auto-approve",
+          "none": "Requests off"
+        },
+        "ratingAny": "Any",
+        "rowValues": {
+          "podcasts_get": {
+            "ask": "Require approval",
+            "download": "Auto-approve",
+            "none": "Follow only"
+          }
+        },
+        "rows": {
+          "account_admin": {
+            "help": "Everything, including settings and people.",
+            "label": "Admin"
+          },
+          "account_connect": {
+            "help": "Spotify, Tidal, ListenBrainz, Last.fm, their Plex user or Navidrome login.",
+            "label": "Connect their own accounts"
+          },
+          "account_own_library": {
+            "help": "Their downloads go to their own folder and server library.",
+            "label": "Own library"
+          },
+          "admin_everything": {
+            "help": "Admins only, always.",
+            "label": "Settings, people, tools jobs, automations for everyone, server activity"
+          },
+          "admin_games_tools": {
+            "help": "Shows the Games Tools page. Core downloads and library jobs still need an admin.",
+            "label": "Games tools page"
+          },
+          "admin_tools": {
+            "help": "Shows the Tools page. Jobs that change the library still need an admin.",
+            "label": "Tools page"
+          },
+          "admin_video_tools": {
+            "help": "Shows the video Tools page. Jobs that change the library still need an admin.",
+            "label": "Movies & TV tools page"
+          },
+          "anime_access": {
+            "help": "Browse, search, watch and ask for anime.",
+            "label": "Anime"
+          },
+          "anime_get": {
+            "help": "Auto-approve, Require approval or Requests off. A season or a whole series is one request.",
+            "label": "Anime requests"
+          },
+          "anime_max_rating": {
+            "help": "Anime ratings follow the movie one unless you set their own: PG-13 allows up to TV-14.",
+            "label": "Maximum content rating"
+          },
+          "anime_quality": {
+            "help": "Only profiles for anime or shows.",
+            "label": "Allowed quality profiles"
+          },
+          "anime_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "anime_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "anime_request_limit": {
+            "help": "Anime show, season and episode asks. A season or a whole series is one ask.",
+            "label": "Request limit"
+          },
+          "automations_personal": {
+            "help": "Playlist pulls, their own scans and notes to themselves. System jobs stay with admins.",
+            "label": "Their own automations"
+          },
+          "books_access": {
+            "help": "Browse Audible, follow authors and get books.",
+            "label": "Audiobooks"
+          },
+          "books_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Audiobook requests"
+          },
+          "chat_use": {
+            "help": "Talk with other people here and play games.",
+            "label": "Chat & Arcade"
+          },
+          "games_access": {
+            "help": "Browse the retro games library, watch sessions and play.",
+            "label": "Games"
+          },
+          "games_coop": {
+            "help": "Bind a P2–P4 controller slot in multiplayer games.",
+            "label": "Join co-op"
+          },
+          "games_dashboard": {
+            "help": "The Games home page.",
+            "label": "Dashboard"
+          },
+          "games_downloads": {
+            "help": "The Games download queue.",
+            "label": "Downloads"
+          },
+          "games_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Game requests"
+          },
+          "games_handoff": {
+            "help": "Request or accept controller handoff during a live session.",
+            "label": "Controller handoff"
+          },
+          "games_library": {
+            "help": "Browse and launch owned games.",
+            "label": "Library"
+          },
+          "games_max_rating": {
+            "help": "Game ratings follow movies unless you set their own: PG allows up to E10+, PG-13 allows up to T.",
+            "label": "Maximum game rating"
+          },
+          "games_play": {
+            "help": "Launch games and play on the server.",
+            "label": "Start & play sessions"
+          },
+          "games_search": {
+            "help": "Search DAT game catalogs across all systems.",
+            "label": "Search"
+          },
+          "games_watch": {
+            "help": "Spectate live game sessions from Watching now, on any device. Doesn't need Games access.",
+            "label": "Watch live sessions"
+          },
+          "games_watchlist": {
+            "help": "Follow franchises and systems.",
+            "label": "Watchlist"
+          },
+          "games_wishlist": {
+            "help": "Track missing games to acquire.",
+            "label": "Wishlist"
+          },
+          "issues_report": {
+            "help": "Issues is always there for everyone.",
+            "label": "Report problems"
+          },
+          "movies_access": {
+            "help": "Browse, search, watch and ask for movies.",
+            "label": "Movies"
+          },
+          "movies_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Movie requests"
+          },
+          "movies_max_rating": {
+            "help": "Titles above it, or with no rating, stay out of sight.",
+            "label": "Maximum content rating"
+          },
+          "movies_quality": {
+            "help": "Only profiles for movies.",
+            "label": "Allowed quality profiles"
+          },
+          "movies_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "movies_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "movies_request_limit": {
+            "help": "Movie asks. Movies they get right away are never capped.",
+            "label": "Request limit"
+          },
+          "music_access": {
+            "help": "Library, search and discover.",
+            "label": "Music side"
+          },
+          "music_apps": {
+            "help": "Listen from music apps paired in Settings > Devices.",
+            "label": "Use music apps"
+          },
+          "music_dashboard": {
+            "help": "The music home page.",
+            "label": "Dashboard"
+          },
+          "music_discover": {
+            "help": "Picks, mixes and new music made from what they play.",
+            "label": "Discover"
+          },
+          "music_downloads": {
+            "help": "The music download queue page.",
+            "label": "Downloads"
+          },
+          "music_explorer": {
+            "help": "Every playlist from every source in one tree.",
+            "label": "Playlist Explorer"
+          },
+          "music_get": {
+            "help": "Auto-approve, Require approval or Requests off.",
+            "label": "Music requests"
+          },
+          "music_hide_explicit": {
+            "help": "Albums and tracks marked explicit are left out.",
+            "label": "Hide explicit music"
+          },
+          "music_import": {
+            "help": "Bring in music from disk.",
+            "label": "Import"
+          },
+          "music_library": {
+            "help": "What's already on the server.",
+            "label": "Library"
+          },
+          "music_playlist_sync": {
+            "help": "Mirror playlists from Spotify, Tidal, YouTube and more.",
+            "label": "Playlist sync"
+          },
+          "music_plugins": {
+            "help": "What installed plugins add to the player: rows, pages, menu entries.",
+            "label": "Use plugins"
+          },
+          "music_quality": {
+            "help": "Music quality profiles.",
+            "label": "Allowed quality profiles"
+          },
+          "music_quality_default": {
+            "help": "What an add gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "music_request_limit": {
+            "help": "Album, track and music video asks. Music they get right away is never capped.",
+            "label": "Request limit"
+          },
+          "music_sample_studio": {
+            "help": "Split songs into stems and chop samples.",
+            "label": "Sample Studio"
+          },
+          "music_search": {
+            "help": "Find artists, albums and tracks.",
+            "label": "Search"
+          },
+          "music_social": {
+            "help": "A profile other SoulSync servers can see, with friends and taste matches.",
+            "label": "Friends on other servers"
+          },
+          "music_stats": {
+            "help": "Charts of what they play.",
+            "label": "Listening stats"
+          },
+          "music_videos": {
+            "help": "The Videos tab in search and on artist pages.",
+            "label": "Music videos"
+          },
+          "music_watchlist": {
+            "help": "Follow artists for new releases.",
+            "label": "Watchlist"
+          },
+          "music_wishlist": {
+            "help": "What they're waiting for.",
+            "label": "Wishlist"
+          },
+          "podcasts_access": {
+            "help": "Subscribe to shows; new episodes arrive on their own.",
+            "label": "Podcasts"
+          },
+          "podcasts_get": {
+            "help": "Auto-approve, Require approval or Follow only. Subscribing to shows is always allowed.",
+            "label": "Podcast episode requests"
+          },
+          "requests_cancel_own": {
+            "help": "Always on.",
+            "label": "Cancel their own downloads"
+          },
+          "requests_moderate": {
+            "help": "Approve, decline and manage other people's requests and issues. Never settings, people or tools.",
+            "label": "Moderator"
+          },
+          "requests_see_all": {
+            "help": "Members see only their own unless this is on.",
+            "label": "See everyone's requests"
+          },
+          "share_files": {
+            "help": "Switch on downloads for a music link they share: whoever opens it can save the files.",
+            "label": "Downloads from share links"
+          },
+          "share_links": {
+            "help": "Make one-time links that let someone without an account watch or listen to what this person can see here.",
+            "label": "Share links"
+          },
+          "tv_access": {
+            "help": "Browse, search, watch and ask for shows.",
+            "label": "TV shows"
+          },
+          "tv_get": {
+            "help": "Auto-approve, Require approval or Requests off. A season or a whole series is one request.",
+            "label": "TV show requests"
+          },
+          "tv_max_rating": {
+            "help": "TV ratings follow the movie one unless you set their own: PG-13 allows up to TV-14.",
+            "label": "Maximum content rating"
+          },
+          "tv_quality": {
+            "help": "Only profiles for shows.",
+            "label": "Allowed quality profiles"
+          },
+          "tv_quality_ask": {
+            "help": "These always come to you first.",
+            "label": "Needs my OK"
+          },
+          "tv_quality_default": {
+            "help": "What a request gets when they don't pick.",
+            "label": "Default quality profile"
+          },
+          "tv_request_limit": {
+            "help": "Show, season, episode and YouTube asks. A season or a whole series is one ask.",
+            "label": "Request limit"
+          },
+          "ui_home_page": {
+            "help": "Only pages they can use.",
+            "label": "Opens on"
+          },
+          "ui_locked": {
+            "help": "Off: they see exactly this and Customize goes away for them.",
+            "label": "Let them change it"
+          },
+          "ui_sidebar": {
+            "help": "Everything or Simple, then one switch per part. Only parts they can use are offered.",
+            "label": "Start from"
+          },
+          "video_calendar": {
+            "help": "Air dates and releases, plus the iCal feed.",
+            "label": "Calendar"
+          },
+          "video_dashboard": {
+            "help": "The movies & TV home page.",
+            "label": "Dashboard"
+          },
+          "video_discover": {
+            "help": "Trending, upcoming and recommended.",
+            "label": "Discover"
+          },
+          "video_downloads": {
+            "help": "The movies & tv download queue.",
+            "label": "Downloads"
+          },
+          "video_library": {
+            "help": "What's already on the server.",
+            "label": "Library"
+          },
+          "video_search": {
+            "help": "Find movies and shows.",
+            "label": "Search"
+          },
+          "video_watchlist": {
+            "help": "Follow people, studios and channels.",
+            "label": "Watchlist"
+          },
+          "video_wishlist": {
+            "help": "What they're waiting for.",
+            "label": "Wishlist"
+          },
+          "video_youtube": {
+            "help": "Follow channels and get new uploads.",
+            "label": "YouTube channels"
+          }
+        }
+      },
+      "plugins": {
+        "errors": {
+          "api": {
+            "allowNotAsked": "it doesn't ask for that",
+            "allowNotList": "allow has to say what it may do",
+            "badPlace": "place has to be one of {{allowed}}",
+            "badSpots": "spots has to say true or false for some of: {{allowed}}",
+            "broken": "The plugin has a problem. An admin finds more in Settings > Plugins.",
+            "cameFromFile": "That one came from a file. Upload the newer one",
+            "needsPin": "Give your profile a PIN or a password first (Settings > People). A plugin runs on your server, and without one anybody in your network could install some.",
+            "notHere": "That plugin isn't here",
+            "notInstalled": "That plugin isn't installed",
+            "nothingToTest": "There is nothing to test",
+            "otherPlugin": "That repository has another plugin in it now",
+            "settingsNotObject": "settings has to be an object",
+            "testFailed": "It doesn't work: {{error}}",
+            "testWorks": "It works"
+          },
+          "install": {
+            "badAddress": "That isn't a GitHub address like github.com/name/plugin",
+            "badFileName": "The file has a name in it that can't be used here: {{name}}",
+            "badManifest": "Its plugin.json isn't right: {{error}}",
+            "badPython": "main.py doesn't work with the Python of this server: {{error}}",
+            "downloadBroke": "The download from GitHub broke off",
+            "fileTwice": "{{path}} is in it twice",
+            "fileUnreadable": "{{path}} in it can't be read",
+            "filesNotWritten": "Its files couldn't be written: {{error}}",
+            "githubNoRepo": "There is no such repository on GitHub, or it's private",
+            "githubRateLimited": "GitHub wants a break from this address. Try again in an hour",
+            "githubStatus": "GitHub answered {{status}}",
+            "githubUnreachable": "GitHub can't be reached right now",
+            "githubUnreadable": "GitHub answered something that can't be read",
+            "hasLink": "There is a link in it, only files are taken",
+            "lookExpired": "That was a while ago. Look at it again first",
+            "missingFunction": "plugin.json says it can do '{{what}}', but main.py has no {{one}}()",
+            "noMainPy": "There is no main.py in it",
+            "noPluginJson": "There is no plugin.json in it, so it isn't a plugin for SoulSync",
+            "notShipped": "That one doesn't come with SoulSync any more",
+            "notZip": "That isn't a zip file",
+            "suggestMissing": "a field in plugin.json says 'suggest', but main.py has no suggest()",
+            "testMissing": "plugin.json says it has a 'test', but main.py has no test()",
+            "tooBig": "It's more than {{mb}} MB",
+            "tooManyFiles": "There are more than {{most}} files in it",
+            "unpackedTooBig": "Unpacked it's more than {{mb}} MB"
+          },
+          "manifest": {
+            "actionNeedsLabel": "the action {{name}} needs a 'label'",
+            "actionNeedsName": "every action needs a 'name' of small letters, digits and _",
+            "actionNoOn": "the action {{name}} says nowhere it's for: 'on' takes {{allowed}}",
+            "actionsNotList": "'actions' has to list 1 to 10 of them",
+            "apiNotNumber": "'api' has to be a number",
+            "badChoices": "{{what}}.{{field}} needs 1 to 50 'choices'",
+            "badFieldKey": "'{{what}}' has a field with the key {{field}}: letters, digits and _",
+            "badFieldType": "{{what}}.{{field}} is of the type {{kind}}. Possible: {{allowed}}",
+            "badId": "'id' has to be 2 to 40 small letters, digits, - or _",
+            "badLink": "{{host}} in 'links' isn't a web address like example.com",
+            "badValue": "'{{what}}' has {{value}}. Possible: {{allowed}}",
+            "badVersion": "'version' has to look like 1.0.0",
+            "canEmpty": "'can' is empty: it says what the plugin does",
+            "duplicateAction": "two actions have the same name",
+            "duplicateFieldKey": "'{{what}}' has the key {{field}} twice",
+            "eventsEmpty": "'events' says which ones it wants: {{allowed}}",
+            "everyNeeded": "'every' says how often: {{allowed}}",
+            "fieldNotObject": "'{{what}}' has a field that isn't an object",
+            "fieldsNotList": "'{{what}}' has to be a list of up to 30 fields",
+            "linksNotList": "'links' has to list 1 to 10 web addresses like example.com",
+            "nameMissing": "'name' is missing",
+            "needsNewer": "{{name}} needs a newer SoulSync",
+            "noPluginJson": "there is no plugin.json",
+            "notList": "'{{what}}' has to be a list",
+            "notObject": "plugin.json has to be an object",
+            "placesEmpty": "'places' says where its rows go: {{allowed}}",
+            "playAsksNeeded": "{{names}} are about people: 'asks' needs 'playing' for them",
+            "tooBig": "plugin.json is too big",
+            "unreadable": "plugin.json can't be read: {{error}}"
+          }
+        },
+        "state": {
+          "answeredTooMuch": "it answered too much",
+          "answeredUnasked": "it answered something nobody asked",
+          "broke": "it broke",
+          "busy": "{{name}} is busy",
+          "cantDoThat": "It can't do that",
+          "cantStart": "It can't be started right now: {{error}}",
+          "crashed": "it crashed",
+          "doesntStart": "it doesn't start: {{error}}",
+          "filesGone": "its files are gone. Install it again",
+          "pluginsOff": "Plugins were switched off",
+          "pluginsOffServer": "Plugins are switched off on this server",
+          "switchedOff": "{{name}} is switched off",
+          "tooMuchMemory": "it took more than {{mb}} MB of memory",
+          "tookTooLong": "it took too long",
+          "unreadableAnswer": "it answered something that can't be read"
+        },
+        "wants": {
+          "ask": {
+            "library": "Read the library: songs, albums and artists",
+            "players": "Control what's playing: pause, skip, volume, put something on",
+            "playing": "See what the person is playing, and hear when it starts, pauses and ends",
+            "playlists": "Read and make playlists of the person",
+            "plays": "Read what the person has played",
+            "videos": "Read the library of movies and TV shows",
+            "wishlist": "Ask for songs, the way the person can"
+          },
+          "can": {
+            "actions": "Add entries to the menus of songs, albums, artists, playlists, movies and shows",
+            "albums": "Fetch whole albums",
+            "downloads": "Be a source that songs are downloaded from",
+            "events": "Hear what happens on this server, like a finished download",
+            "groups": "Put headings between the songs of an album",
+            "page": "Have a page of its own in the player",
+            "playlists": "Turn links into playlists",
+            "radio": "Suggest songs for a radio",
+            "schedule": "Do something by itself, on a schedule",
+            "search": "Answer searches in the player: it sees what is typed",
+            "sections": "Show its own rows on pages of the player"
+          }
+        }
+      },
+      "readmeabook": {
+        "errors": {
+          "addConfigFirst": "Add the ReadMeABook URL and an admin API token first.",
+          "badProfileId": "profile_id must be a profile's id or null",
+          "couldNotReach": "Could not reach ReadMeABook",
+          "guestProfile": "The Guest profile can't be mapped.",
+          "mapFirst": "Map this ReadMeABook user to a profile first.",
+          "pickProfileFirst": "Pick the profile unmatched ReadMeABook requests are filed under first.",
+          "profileMissing": "That profile doesn't exist.",
+          "profileOff": "That profile is switched off.",
+          "readOlderFailed": "Couldn't read ReadMeABook to find older requests: {{error}}",
+          "userNotSeen": "SoulSync hasn't seen that ReadMeABook user yet. Run the test first."
+        }
+      },
+      "security": {
+        "errors": {
+          "adminOnly": "Admin only",
+          "adminProfileSharedLibrary": "The admin profile is the shared library",
+          "cannotDeleteOwn": "Cannot delete your own profile",
+          "cannotTurnOffProfile": "You can't turn this profile off",
+          "currentProfileNotFound": "Current profile not found",
+          "failedSaveLibrarySetting": "Failed to save the library setting",
+          "guestNotDeleted": "The Guest profile can be turned off, not deleted.",
+          "invalidProfileId": "Invalid profile_id",
+          "invalidTheme": "Invalid theme",
+          "keepOnSharedLibrary": "{{reason}} Keep this profile on the shared library.",
+          "lastAdmin": "Cannot remove the last admin",
+          "loginModeNeedsPassword": "Login mode is on — give this profile a login password so they can sign in.",
+          "mainAdminStaysAdmin": "The main admin profile stays an admin",
+          "maxRatingInvalid": "max_rating must be one of {{ratings}}",
+          "nameEmpty": "Name cannot be empty",
+          "nameExists": "Profile name already exists",
+          "nameRequired": "Name is required",
+          "noProfileSelected": "No profile selected",
+          "ownLibraryNeedsFolder": "An own library needs an output folder",
+          "pageNotPermitted": "Page not permitted",
+          "pickSharedLibraryFolder": "Pick the shared library's music folder in Settings > Media server first, so the shared scan leaves their Navidrome library out",
+          "profileDisabled": "This profile is turned off",
+          "profileIdRequired": "profile_id required",
+          "profileNotFound": "Profile not found",
+          "requestLimitDaysNumber": "request_limit_days must be a number",
+          "requestLimitNumber": "request_limit must be a number",
+          "sharedLibraryFolder": "That is the shared library folder; pick a different one",
+          "tooManyAttempts": "Too many attempts — please wait and try again",
+          "tooManyAttemptsHyphen": "Too many attempts - please wait and try again",
+          "unauthorized": "Unauthorized"
+        },
+        "password": {
+          "cannotRemoveLoginMode": "Can't remove this password while login mode is on — that profile couldn't sign in.",
+          "didNotSave": "The password didn't save. Try again in a moment.",
+          "guestNoPassword": "The Guest profile never has a password.",
+          "invalid": "Invalid password",
+          "required": "Password required"
+        },
+        "pin": {
+          "askAdminReset": "Ask an admin to reset this PIN",
+          "cleared": "PIN cleared. You can set a new PIN in Settings.",
+          "credentialMismatch": "Credential does not match any configured service",
+          "enterCredential": "Enter a valid credential",
+          "guestNoPin": "The Guest profile never has a PIN.",
+          "invalid": "Invalid PIN",
+          "required": "PIN required"
+        },
+        "recovery": {
+          "fieldsRequired": "Username, answer and new password are required",
+          "incorrectAnswer": "Incorrect answer",
+          "passwordShort": "New password must be at least 6 characters",
+          "questionUnavailable": "No recovery question available"
+        },
+        "signIn": {
+          "accountConnectedOther": "That account is connected to another SoulSync profile",
+          "accountHasProfile": "That account already has a SoulSync profile. Sign in instead.",
+          "accountNotAllowed": "Your account isn't allowed to use SoulSync. Ask your admin.",
+          "accountNotAllowedAnyMore": "Your account isn't allowed to use SoulSync any more.",
+          "accountNotLinked": "Your account isn't linked to a SoulSync profile yet. Ask your admin.",
+          "cancelled": "Sign-in was cancelled.",
+          "cantConfirmOidc": "This profile can't confirm with OIDC.",
+          "checkGroupsFailed": "Couldn't check the account's groups",
+          "createProfileFailed": "Couldn't create a profile for your account",
+          "createYourProfileFailed": "Couldn't create your profile",
+          "doneCloseWindow": "Done. You can close this window.",
+          "enterPin": "Enter {{name}}'s PIN",
+          "expired": "Sign-in expired. Try again.",
+          "failed": "Sign-in failed. Try again.",
+          "guestCantLink": "The Guest profile can't be linked.",
+          "guestTurnedOff": "Guest is turned off on this server.",
+          "invalidCredentials": "Invalid username or password",
+          "inviteExpired": "Sign-in expired. Open the invite link again.",
+          "inviteInvalid": "This invite link isn't valid any more",
+          "inviteNameTaken": "Someone took that name while you were away. Pick another.",
+          "inviteSignInFailed": "Your profile was made, but signing in failed. Sign in again.",
+          "linkNeedsProof": "Set a password or PIN first, or ask your admin to link it.",
+          "notInGroup": "The account is no longer in the required group",
+          "nothingHere": "nothing here",
+          "oidcOff": "OIDC sign-in is turned off",
+          "oidcOnly": "Sign-in is OIDC only on this server.",
+          "oidcOnlyRefused": "Sign-in is OIDC only on this server. Use the sign-in button for your provider.",
+          "oldSignIn": "The sign-in provider used an old sign-in. Sign in there again.",
+          "otherLinkedAccount": "That isn't the account linked to your profile.",
+          "plexAdminCannot": "This Plex account can't sign in as an admin profile",
+          "plexConnectedOther": "That Plex account is connected to another SoulSync profile",
+          "plexCreateProfileFailed": "Couldn't create a profile for your Plex account",
+          "plexExpired": "Plex sign-in expired. Try again.",
+          "plexFailed": "Plex sign-in failed. Try again.",
+          "plexNoAdmin": "SoulSync has no admin profile to sign you in to",
+          "plexNoServerAccess": "That Plex account doesn't have access to this server",
+          "plexNotConnected": "SoulSync isn't connected to a Plex server",
+          "plexNotLinked": "Your Plex account isn't linked to a SoulSync profile yet. Ask your admin.",
+          "plexOff": "Plex sign-in is turned off",
+          "plexOwnerAccount": "That's the server owner's Plex account. Connect your own.",
+          "plexPickUser": "Pick someone from the list",
+          "plexSaveConnectionFailed": "Couldn't save the Plex connection",
+          "plexStartFirst": "Start Plex sign-in first",
+          "plexTooManyPins": "Too many wrong PINs. Start Plex sign-in again.",
+          "plexUnreachable": "Couldn't reach Plex. Try again in a moment.",
+          "plexUnreachableShort": "Couldn't reach Plex. Try again.",
+          "plexWrongPin": "That PIN isn't right",
+          "profileDisabledAskAdmin": "This profile is turned off. Ask your admin.",
+          "providerDiscoveryIncomplete": "The sign-in provider's discovery document is incomplete",
+          "providerIssuerMismatch": "The sign-in provider's settings don't match its issuer url",
+          "providerMustUseHttps": "The provider's {{what}} must use https",
+          "providerNoPkce": "The sign-in provider doesn't say it supports PKCE (S256), which a client without a secret needs",
+          "providerRefused": "The sign-in provider refused the sign-in.",
+          "providerRefusedTryAgain": "The sign-in provider refused the sign-in. Try again.",
+          "providerUnreachable": "Couldn't reach the sign-in provider. Try again in a moment.",
+          "providerUnreachableShort": "Couldn't reach the sign-in provider",
+          "providerUnsupportedAuth": "The sign-in provider needs a client authentication SoulSync doesn't support",
+          "proxyBadUsername": "That isn't a username the proxy could send.",
+          "proxyLinkedAnother": "This profile is linked to another proxy username. Ask your admin.",
+          "proxyLinkedOther": "That proxy username is linked to another profile.",
+          "proxyNoUser": "Your auth proxy didn't say who you are.",
+          "proxySaveFailed": "Couldn't save the link.",
+          "renewOtherAccount": "The renewed session is for another account",
+          "renewRefused": "The sign-in provider refused to renew the session",
+          "saveConnectionFailed": "Couldn't save the connection",
+          "sessionNoAuthTime": "The sign-in provider didn't say when you signed in, so it can't confirm it's you",
+          "sessionNoLifetime": "The sign-in provider didn't say how long the session lasts",
+          "sessionNotRenewed": "The session can't be renewed",
+          "signInFirst": "Sign in first.",
+          "tokenExpired": "The sign-in token has expired. Try again.",
+          "tokenNoExpiry": "The sign-in token has no expiry",
+          "tokenNoIdentity": "The sign-in token doesn't say who you are",
+          "tokenWrongAudience": "The sign-in token wasn't meant for SoulSync",
+          "tokenWrongProvider": "The sign-in token came from the wrong provider",
+          "unreadableToken": "The sign-in provider sent an unreadable token",
+          "useOneOf": "Use one of: {{methods}}",
+          "usernamePasswordRequired": "Username and password required",
+          "wrongCredential": "That isn't right."
+        }
+      },
+      "settings": {
+        "errors": {
+          "bootstrapNeedsAdmin": "Sign in as an admin, or create the first key in Settings.",
+          "emptyBody": "Empty body.",
+          "invalidLogLevel": "Invalid log level. Must be DEBUG, INFO, WARNING, or ERROR",
+          "keyNotFound": "API key not found.",
+          "keyNotFoundBare": "Key not found",
+          "keysAlreadyExist": "API keys already exist. Use an authenticated request to create more.",
+          "mcpAllowDeleteOnlyPage": "Only the settings page can change mcp.allow_delete.",
+          "scopeInvalid": "scope must be one of: {{scopes}}.",
+          "setLogLevelFailed": "Failed to set log level"
+        },
+        "messages": {
+          "keyRevoked": "API key revoked.",
+          "keyRevokedBare": "API key revoked",
+          "updated": "Settings updated."
+        }
+      },
+      "socialRules": {
+        "honest": "Be yourself. Don't pretend to be somebody else, and no spam or scams.",
+        "intro": "Your profile, your playlists and your messages reach people on other servers. Going on means you agree to these rules.",
+        "kind": "Be kind. No harassment, no threats, no hate.",
+        "outro": "You can report or block anybody. The people who run MetaSync read every report, and breaking the rules can cost you your profile or your playlist.",
+        "safe": "Nothing sexual, nothing violent, and nothing that harms a child.",
+        "title": "Before you share",
+        "yours": "Only share what's yours to share."
+      },
+      "tasks": {
+        "controls": {
+          "clearStuck": "Clear stuck",
+          "pause": "Pause",
+          "resume": "Resume",
+          "stop": "Stop"
+        },
+        "details": {
+          "aFile": "a file",
+          "cooldownOffDraining": "cooldown off, draining the queue",
+          "coolingDown": "cooling down, {{line}}",
+          "didntStart": "didn't start, see the log",
+          "everyTrackMin": "one track every {{minutes}} min",
+          "exited": "exited, starts again on the next file",
+          "failed": "failed",
+          "finished": "finished",
+          "job": "job {{id}}",
+          "lastErrorSuffix": ", last error: {{error}}",
+          "notRunning": "not running",
+          "notScanning": "not scanning",
+          "notStartedYet": "not started yet",
+          "nothingQueued": "nothing queued",
+          "nothingToDo": "nothing to do",
+          "nothingWaiting": "nothing waiting",
+          "paused": "paused",
+          "pid": "pid {{pid}}",
+          "pidIdleExit": "pid {{pid}}, exits after {{minutes}} min idle",
+          "progressCount": " ({{done}} of {{total}})",
+          "queued": "{{count}} queued",
+          "retryingWaitingTrack": "retrying a waiting track, {{line}}",
+          "running": "running",
+          "scanning": "scanning",
+          "switchedOff": "switched off",
+          "threadStopped": "its thread stopped",
+          "turnedOffInSettings": "turned off in Settings",
+          "waitingCount": "{{count}} waiting",
+          "waitingForNextJob": "waiting for the next job",
+          "waitingForService": "waiting for {{label}}",
+          "watching": "watching"
+        },
+        "labels": {
+          "aiSubtitles": "AI subtitles",
+          "audioAnalysisProcess": "Audio analysis process",
+          "autoImport": "Auto import",
+          "automation": "Automation {{aid}}",
+          "databaseUpdate": "Database update",
+          "downloadCooldown": "{{name}} download cooldown",
+          "libraryMaintenance": "Library maintenance",
+          "libraryMaintenanceAlongside": "Library maintenance (alongside)",
+          "listeningStats": "Listening stats",
+          "loudness": "Loudness",
+          "metadataUpdate": "Metadata update",
+          "skipMarkers": "Skip markers",
+          "videoLibraryScan": "Video library scan",
+          "videoMaintenance": "Video maintenance",
+          "watchlistScan": "Watchlist scan",
+          "wishlistProcessing": "Wishlist processing",
+          "youtubeDates": "YouTube dates"
+        },
+        "lanes": {
+          "enrichment": "Enrichment",
+          "hearFingerprints": "Hear fingerprints",
+          "introsAndCredits": "Intros and credits",
+          "loudness": "Loudness",
+          "music": "Music",
+          "previewThumbnails": "Preview thumbnails",
+          "songAnalysis": "Song analysis",
+          "video": "Video"
+        },
+        "stuck": {
+          "noProgress15Min": "no progress for 15 minutes",
+          "noSignOfLife15Min": "no sign of life for 15 minutes",
+          "onOneFile": "on one file far longer than usual",
+          "onOneItem": "on one item far longer than usual",
+          "runLongerThanLast": "this run has gone far longer than the last one",
+          "runningLongerThanUsual": "running far longer than its usual run",
+          "runningOver6Hours": "running for over 6 hours",
+          "scanningOver6Hours": "scanning for over 6 hours"
+        },
+        "validation": {
+          "notAvailable": "not available",
+          "unknownService": "unknown service: {{service}}"
+        },
+        "verbs": {
+          "analysing": "Analysing",
+          "findingTheIntro": "Finding the intro",
+          "fingerprinting": "Fingerprinting",
+          "lookingUp": "Looking up",
+          "makingPreviews": "Making previews",
+          "measuring": "Measuring",
+          "on": "On {{name}}"
+        }
+      },
+      "verify": {
+        "failed": "Verification failed",
+        "noServiceSpecified": "No service specified.",
+        "noServices": "No services specified",
+        "unknownError": "Unknown error",
+        "unknownService": "Unknown service: {{service}}"
+      },
+      "weather": {
+        "conditions": {
+          "clearSky": "Clear sky",
+          "denseDrizzle": "Dense drizzle",
+          "denseFreezingDrizzle": "Dense freezing drizzle",
+          "depositingRimeFog": "Depositing rime fog",
+          "drizzle": "Drizzle",
+          "fog": "Fog",
+          "heavyFreezingRain": "Heavy freezing rain",
+          "heavyRain": "Heavy rain",
+          "heavySnow": "Heavy snow",
+          "heavySnowShowers": "Heavy snow showers",
+          "lightDrizzle": "Light drizzle",
+          "lightFreezingDrizzle": "Light freezing drizzle",
+          "lightFreezingRain": "Light freezing rain",
+          "mainlyClear": "Mainly clear",
+          "overcast": "Overcast",
+          "partlyCloudy": "Partly cloudy",
+          "rain": "Rain",
+          "rainShowers": "Rain showers",
+          "slightRain": "Slight rain",
+          "slightRainShowers": "Slight rain showers",
+          "slightSnow": "Slight snow",
+          "slightSnowShowers": "Slight snow showers",
+          "snow": "Snow",
+          "snowGrains": "Snow grains",
+          "thunderstorm": "Thunderstorm",
+          "thunderstormHeavyHail": "Thunderstorm with heavy hail",
+          "thunderstormSlightHail": "Thunderstorm with slight hail",
+          "unknown": "Unknown",
+          "violentRainShowers": "Violent rain showers"
+        },
+        "errors": {
+          "adminHouseholdOnly": "Only an admin can share the household weather",
+          "enabledRequired": "enabled is required",
+          "geocodeUnreachable": "could not reach the geocoding service",
+          "latLonOutOfRange": "lat or lon is out of range",
+          "latLonRequired": "lat and lon are required",
+          "locationRequired": "location is required",
+          "locationString": "location must be a string",
+          "locationUnresolved": "could not resolve that location",
+          "pickProfileFirst": "Pick a profile first",
+          "useCelsiusRequired": "use_celsius is required"
+        }
+      },
+      "whisper": {
+        "blurbs": {
+          "base": "~148 MB · quick, fine for clear english",
+          "distil_large_v3": "~1.5 GB · english only, quick on a graphics card",
+          "large_v3": "~3.1 GB · the most accurate, best for song lyrics. slow without a graphics card",
+          "large_v3_turbo": "~1.6 GB · the best, and fast on an NVIDIA graphics card",
+          "medium": "~1.5 GB · better on accents and other languages, needs a strong CPU",
+          "small": "~486 MB · the usual pick for a server without a graphics card",
+          "tiny": "~78 MB · fastest, roughest. good for a raspberry pi"
+        },
+        "cudaProblem": {
+          "card": "your NVIDIA card is visible, but {{missing}} isn't installed, so the CPU does the work",
+          "cuda": "the CUDA libraries aren't installed, so the CPU does the work"
+        },
+        "engineMissing": "the faster-whisper package is missing on the server",
+        "hwSummary": "CPU{{arm}}, {{cores}} cores, {{gb}} GB",
+        "hwSummaryNoMem": "CPU{{arm}}, {{cores}} cores"
+      }
+    }
+  }
+}

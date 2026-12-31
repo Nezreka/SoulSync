@@ -24,6 +24,7 @@ from core.profile_context import admin_only, is_admin_request
 from utils.logging_config import get_logger
 from core.permissions import own_or_admin, public, requires, self_only
 from core.security.step_up import recent_auth
+from core.security_i18n import security_text as _t, localize_signin_error as _localize_signin_error
 
 logger = get_logger("api.user_profiles")
 
@@ -105,18 +106,18 @@ def _admin_controls(data):
         try:
             out['request_limit'] = max(0, min(1000, int(data['request_limit'] or 0)))
         except (TypeError, ValueError):
-            return None, 'request_limit must be a number'
+            return None, _t('errors.requestLimitNumber', 'request_limit must be a number')
     if 'request_limit_days' in data:
         try:
             out['request_limit_days'] = max(1, min(365, int(data['request_limit_days'] or 7)))
         except (TypeError, ValueError):
-            return None, 'request_limit_days must be a number'
+            return None, _t('errors.requestLimitDaysNumber', 'request_limit_days must be a number')
     if 'hide_explicit' in data:
         out['hide_explicit'] = 1 if data['hide_explicit'] else 0
     if 'max_rating' in data:
         rating = data['max_rating'] or None
         if rating is not None and rating not in _RATINGS:
-            return None, 'max_rating must be one of ' + ', '.join(_RATINGS)
+            return None, _t('errors.maxRatingInvalid', 'max_rating must be one of {{ratings}}', ratings=', '.join(_RATINGS))
         out['max_rating'] = rating
     return out, None
 
@@ -357,7 +358,7 @@ def update_service_credential_endpoint(credential_id):
             return jsonify({'success': False, 'error': 'Credential set not found'}), 404
 
         if label is not None and not str(label).strip():
-            return jsonify({'success': False, 'error': 'Name cannot be empty'}), 400
+            return jsonify({'success': False, 'error': _t('errors.nameEmpty', 'Name cannot be empty')}), 400
         if payload is not None:
             ok, missing = validate_credential_payload(existing['service'], payload)
             if not ok:
@@ -508,14 +509,14 @@ def create_profile():
         # fails closed: a session holding a deleted profile read as None here
         # and the old `current and not admin` check waved it through
         if not is_admin_request():
-            return jsonify({'success': False, 'error': 'Admin only'}), 403
+            return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
 
         data = request.json or {}
         name = data.get('name', '').strip()
         if not name:
-            return jsonify({'success': False, 'error': 'Name is required'}), 400
+            return jsonify({'success': False, 'error': _t('errors.nameRequired', 'Name is required')}), 400
         if database.get_profile_by_name(name):
-            return jsonify({'success': False, 'error': 'Profile name already exists'}), 409
+            return jsonify({'success': False, 'error': _t('errors.nameExists', 'Profile name already exists')}), 409
 
         avatar_color = data.get('avatar_color', '#6366f1')
         avatar_url = data.get('avatar_url') or None
@@ -534,7 +535,7 @@ def create_profile():
         _refusal = create_refusal(_require_login_enabled(), has_password=bool(password),
                                   oidc_only=oidc_only.is_on(config_manager))
         if _refusal:
-            return jsonify({'success': False, 'error': _refusal}), 400
+            return jsonify({'success': False, 'error': _localize_signin_error(_refusal)}), 400
 
         _controls, control_error = _admin_controls(data)
         if control_error:
@@ -568,7 +569,7 @@ def create_profile():
             allowed_sides=allowed_sides
         )
         if profile_id is None:
-            return jsonify({'success': False, 'error': 'Profile name already exists'}), 409
+            return jsonify({'success': False, 'error': _t('errors.nameExists', 'Profile name already exists')}), 409
 
         if password:
             database.set_profile_password(profile_id, password)
@@ -590,23 +591,23 @@ def update_profile(profile_id):
         current_pid = get_current_profile_id()
         current = database.get_profile(current_pid)
         if not current:
-            return jsonify({'success': False, 'error': 'Current profile not found'}), 404
+            return jsonify({'success': False, 'error': _t('errors.currentProfileNotFound', 'Current profile not found')}), 404
 
         # Only admin or self can update; profile 1 only by itself
         if not may_manage_profile(current_pid, current['is_admin'], profile_id):
-            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+            return jsonify({'success': False, 'error': _t('errors.unauthorized', 'Unauthorized')}), 403
 
         data = request.json or {}
         kwargs = {}
         if 'name' in data:
             name = str(data['name'] or '').strip()
             if not name:
-                return jsonify({'success': False, 'error': 'Name cannot be empty'}), 400
+                return jsonify({'success': False, 'error': _t('errors.nameEmpty', 'Name cannot be empty')}), 400
             # names are login usernames, matched case-insensitively: "bob"
             # next to "Bob" made sign-in pick whichever row came first
             clash = database.get_profile_by_name(name)
             if clash and int(clash['id']) != int(profile_id):
-                return jsonify({'success': False, 'error': 'Profile name already exists'}), 409
+                return jsonify({'success': False, 'error': _t('errors.nameExists', 'Profile name already exists')}), 409
             kwargs['name'] = name
         if 'avatar_color' in data:
             kwargs['avatar_color'] = data['avatar_color']
@@ -620,7 +621,7 @@ def update_profile(profile_id):
                 'paper', 'brutalist', 'aero', 'retro',
                 'synthwave', 'terminal', 'amber', 'gameboy',
             ):
-                return jsonify({'success': False, 'error': 'Invalid theme'}), 400
+                return jsonify({'success': False, 'error': _t('errors.invalidTheme', 'Invalid theme')}), 400
             kwargs['theme'] = tv
         if 'is_admin' in data and current['is_admin'] and data['is_admin'] \
                 and not (database.get_profile(profile_id) or {}).get('is_admin'):
@@ -633,14 +634,14 @@ def update_profile(profile_id):
             # profile 1 is always the admin everywhere (pid == 1 checks), so
             # its flag can't be turned off; it would only make the row lie
             if int(profile_id) == 1 and not data['is_admin']:
-                return jsonify({'success': False, 'error': 'The main admin profile stays an admin'}), 400
+                return jsonify({'success': False, 'error': _t('errors.mainAdminStaysAdmin', 'The main admin profile stays an admin')}), 400
             # Prevent demoting the last admin
             if not data['is_admin']:
                 all_profiles = database.get_all_profiles()
                 admin_count = sum(1 for p in all_profiles if p['is_admin'])
                 target = database.get_profile(profile_id)
                 if target and target['is_admin'] and admin_count <= 1:
-                    return jsonify({'success': False, 'error': 'Cannot remove the last admin'}), 400
+                    return jsonify({'success': False, 'error': _t('errors.lastAdmin', 'Cannot remove the last admin')}), 400
             kwargs['is_admin'] = int(data['is_admin'])
 
         # Home page — any user can change their own, admin can change anyone's
@@ -653,7 +654,7 @@ def update_profile(profile_id):
                 target = database.get_profile(profile_id)
                 ap = target.get('allowed_pages') if target else None
                 if ap is not None and hp and hp not in ap:
-                    return jsonify({'success': False, 'error': 'Page not permitted'}), 400
+                    return jsonify({'success': False, 'error': _t('errors.pageNotPermitted', 'Page not permitted')}), 400
             kwargs['home_page'] = hp
 
         # Allowed pages & can_download — admin only
@@ -688,14 +689,14 @@ def update_profile(profile_id):
                 # turn a profile off without deleting it. never the owner or
                 # yourself: that would lock the install or you out
                 if int(profile_id) == 1 or int(profile_id) == int(current_pid):
-                    return jsonify({'success': False, 'error': "You can't turn this profile off"}), 400
+                    return jsonify({'success': False, 'error': _t('errors.cannotTurnOffProfile', "You can't turn this profile off")}), 400
                 kwargs['disabled'] = 1 if data['disabled'] else 0
 
         # own library (#1199): admin only, never on the admin profile itself
         library_result = None
         if current['is_admin'] and ('library_mode' in data or 'library_root' in data):
             if int(profile_id) == 1:
-                return jsonify({'success': False, 'error': 'The admin profile is the shared library'}), 400
+                return jsonify({'success': False, 'error': _t('errors.adminProfileSharedLibrary', 'The admin profile is the shared library')}), 400
             mode = 'own' if data.get('library_mode') == 'own' else 'shared'
             root = str(data.get('library_root') or '').strip()
             if mode == 'own':
@@ -704,20 +705,18 @@ def update_profile(profile_id):
                                   str(existing_lib.get('root') or '').strip() == root)
                 reason = _own_library_unsupported_reason()
                 if reason and not is_already_own:
-                    return jsonify({'success': False, 'error': f'{reason} Keep this profile on the shared library.'}), 400
+                    return jsonify({'success': False, 'error': _t('errors.keepOnSharedLibrary', '{{reason}} Keep this profile on the shared library.', reason=reason)}), 400
                 if not root:
-                    return jsonify({'success': False, 'error': 'An own library needs an output folder'}), 400
+                    return jsonify({'success': False, 'error': _t('errors.ownLibraryNeedsFolder', 'An own library needs an output folder')}), 400
                 if (not reason and not is_already_own
                         and config_manager.get_active_media_server() == 'navidrome'
                         and not _navidrome_shared_folder_id()):
                     # with no folder picked the shared scan reads every
                     # navidrome library, theirs included (#2031)
-                    return jsonify({'success': False, 'error': (
-                        "Pick the shared library's music folder in Settings > Media server first, "
-                        "so the shared scan leaves their Navidrome library out")}), 400
+                    return jsonify({'success': False, 'error': _t('errors.pickSharedLibraryFolder', "Pick the shared library's music folder in Settings > Media server first, so the shared scan leaves their Navidrome library out")}), 400
                 shared_root = str(config_manager.get('soulseek.transfer_path', '') or '').strip().rstrip('/\\')
                 if shared_root and root.rstrip('/\\') == shared_root:
-                    return jsonify({'success': False, 'error': 'That is the shared library folder; pick a different one'}), 400
+                    return jsonify({'success': False, 'error': _t('errors.sharedLibraryFolder', 'That is the shared library folder; pick a different one')}), 400
                 problem = _own_library_root_problem(root)
                 if problem:
                     return jsonify({'success': False, 'error': problem}), 400
@@ -735,7 +734,7 @@ def update_profile(profile_id):
 
         success = database.update_profile(profile_id, **kwargs) if kwargs else True
         if library_result is False:
-            return jsonify({'success': False, 'error': 'Failed to save the library setting'}), 500
+            return jsonify({'success': False, 'error': _t('errors.failedSaveLibrarySetting', 'Failed to save the library setting')}), 500
         if success and kwargs.get('disabled'):
             # turning it off signs it out everywhere now, not at its next pick
             database.bump_profile_session_epoch(profile_id)
@@ -768,16 +767,16 @@ def delete_profile(profile_id):
         current = database.get_profile(current_pid)
 
         if not current or not current['is_admin']:
-            return jsonify({'success': False, 'error': 'Admin only'}), 403
+            return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
         if current_pid == profile_id:
-            return jsonify({'success': False, 'error': 'Cannot delete your own profile'}), 400
+            return jsonify({'success': False, 'error': _t('errors.cannotDeleteOwn', 'Cannot delete your own profile')}), 400
 
         target = database.get_profile(profile_id)
         if not target:
-            return jsonify({'success': False, 'error': 'Profile not found'}), 404
+            return jsonify({'success': False, 'error': _t('errors.profileNotFound', 'Profile not found')}), 404
         if target.get('is_guest'):
             return jsonify({'success': False, 'error': 'guest_kept',
-                            'message': "The Guest profile can be turned off, not deleted."}), 409
+                            'message': _t('errors.guestNotDeleted', "The Guest profile can be turned off, not deleted.")}), 409
 
         success = database.delete_profile(profile_id)
         if success:
@@ -819,7 +818,7 @@ def check_profile_pick(database, profile, *, pin, password, ip, now,
     this browser). returns (error response or None, pin_checked)."""
     profile_id = int(profile['id'])
     if profile.get('disabled') and not profile.get('is_admin'):
-        return (jsonify({'success': False, 'error': 'This profile is turned off', 'disabled': True}), 403), False
+        return (jsonify({'success': False, 'error': _t('errors.profileDisabled', 'This profile is turned off'), 'disabled': True}), 403), False
     if profile.get('is_guest'):
         # no pin or password, ever: turning it on is the admin's yes
         return None, False
@@ -832,14 +831,14 @@ def check_profile_pick(database, profile, *, pin, password, ip, now,
             return closed, False
         _locked, _retry_after = _login_limiter.is_locked(ip, profile['name'], now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts - please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttemptsHyphen', 'Too many attempts - please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)}), False
         if not password:
-            return (jsonify({'success': False, 'error': 'Password required',
+            return (jsonify({'success': False, 'error': _t('password.required', 'Password required'),
                              'password_required': True}), 401), False
         if not database.verify_profile_password(profile_id, password):
             _login_limiter.record_failure(ip, profile['name'], now)
-            return (jsonify({'success': False, 'error': 'Invalid password'}), 401), False
+            return (jsonify({'success': False, 'error': _t('password.invalid', 'Invalid password')}), 401), False
         _login_limiter.record_success(ip, profile['name'])
         return None, False
     # the pin guards switching, so it's only asked for when there is
@@ -850,16 +849,16 @@ def check_profile_pick(database, profile, *, pin, password, ip, now,
     else:
         must_check = len(database.get_all_profiles()) > 1 and profile['has_pin']
     if must_check and not pin:
-        return (jsonify({'success': False, 'error': 'PIN required', 'pin_required': True}), 401), False
+        return (jsonify({'success': False, 'error': _t('pin.required', 'PIN required'), 'pin_required': True}), 401), False
     if pin and profile['has_pin']:
         _pin_key = f"pin:{profile_id}"
         _locked, _retry_after = _launch_pin_limiter.is_locked(ip, _pin_key, now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)}), False
         if not database.verify_profile_pin(profile_id, pin):
             _launch_pin_limiter.record_failure(ip, _pin_key, now)
-            return (jsonify({'success': False, 'error': 'Invalid PIN'}), 401), False
+            return (jsonify({'success': False, 'error': _t('pin.invalid', 'Invalid PIN')}), 401), False
         _launch_pin_limiter.record_success(ip, _pin_key)
         return None, True
     return None, False
@@ -874,17 +873,17 @@ def select_profile():
         try:
             profile_id = int(data.get('profile_id', 0))
         except (TypeError, ValueError):
-            return jsonify({'success': False, 'error': 'Invalid profile_id'}), 400
+            return jsonify({'success': False, 'error': _t('errors.invalidProfileId', 'Invalid profile_id')}), 400
         pin = data.get('pin', '')
         password = data.get('password', '')
 
         if not profile_id:
-            return jsonify({'success': False, 'error': 'profile_id required'}), 400
+            return jsonify({'success': False, 'error': _t('errors.profileIdRequired', 'profile_id required')}), 400
 
         database = get_database()
         profile = database.get_profile(profile_id)
         if not profile:
-            return jsonify({'success': False, 'error': 'Profile not found'}), 404
+            return jsonify({'success': False, 'error': _t('errors.profileNotFound', 'Profile not found')}), 404
 
         refused, pin_checked = check_profile_pick(
             database, profile, pin=pin, password=password,
@@ -929,7 +928,7 @@ def get_current_profile():
                 for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated', 'launch_pin_verified'):
                     session.pop(_k, None)
                 return jsonify({'success': False, 'login_required': True}), 200
-            return jsonify({'success': False, 'error': 'No profile selected'}), 200
+            return jsonify({'success': False, 'error': _t('errors.noProfileSelected', 'No profile selected')}), 200
 
         database = get_database()
         profile = database.get_profile(pid)
@@ -938,14 +937,14 @@ def get_current_profile():
                 session.pop(_k, None)
             if _require_login_enabled():
                 return jsonify({'success': False, 'login_required': True}), 200
-            return jsonify({'success': False, 'error': 'Profile not found'}), 200
+            return jsonify({'success': False, 'error': _t('errors.profileNotFound', 'Profile not found')}), 200
 
         if profile.get('disabled') and not profile.get('is_admin'):
             for _k in ('profile_id', 'profile_epoch', 'device_id', 'device_owner', 'login_authenticated', 'launch_pin_verified'):
                 session.pop(_k, None)
             if _require_login_enabled():
                 return jsonify({'success': False, 'login_required': True}), 200
-            return jsonify({'success': False, 'error': 'This profile is turned off', 'disabled': True}), 403
+            return jsonify({'success': False, 'error': _t('errors.profileDisabled', 'This profile is turned off'), 'disabled': True}), 403
 
         # Check if launch PIN is required
         require_pin = config_manager.get('security.require_pin_on_launch', False) if config_manager else False
@@ -973,7 +972,7 @@ def set_current_profile_theme():
     try:
         pid = get_current_profile_id()
         if not pid:
-            return jsonify({'success': False, 'error': 'No profile selected'}), 401
+            return jsonify({'success': False, 'error': _t('errors.noProfileSelected', 'No profile selected')}), 401
         data = request.get_json(silent=True) or {}
         theme = str(data.get('theme') or '').strip().lower()
         if theme not in (
@@ -982,11 +981,11 @@ def set_current_profile_theme():
             'paper', 'brutalist', 'aero', 'retro',
             'synthwave', 'terminal', 'amber', 'gameboy',
         ):
-            return jsonify({'success': False, 'error': 'Invalid theme'}), 400
+            return jsonify({'success': False, 'error': _t('errors.invalidTheme', 'Invalid theme')}), 400
         database = get_database()
         ok = database.update_profile(int(pid), theme=theme)
         if not ok:
-            return jsonify({'success': False, 'error': 'Profile not found'}), 404
+            return jsonify({'success': False, 'error': _t('errors.profileNotFound', 'Profile not found')}), 404
         return jsonify({'success': True, 'theme': theme})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1023,19 +1022,19 @@ def verify_launch_pin():
         _now = time.time()
         _locked, _retry_after = _launch_pin_limiter.is_locked(_ip, "pin:1", _now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)})
 
         data = request.json or {}
         pin = data.get('pin', '')
         if not pin:
-            return jsonify({'success': False, 'error': 'PIN required'}), 401
+            return jsonify({'success': False, 'error': _t('pin.required', 'PIN required')}), 401
 
         database = get_database()
         # Validate against admin profile (ID 1)
         if not database.verify_profile_pin(1, pin):
             _launch_pin_limiter.record_failure(_ip, "pin:1", _now)
-            return jsonify({'success': False, 'error': 'Invalid PIN'}), 401
+            return jsonify({'success': False, 'error': _t('pin.invalid', 'Invalid PIN')}), 401
 
         _launch_pin_limiter.record_success(_ip, "pin:1")
         ended = _forget_ended_profile()
@@ -1056,7 +1055,7 @@ def set_profile_recovery_endpoint(profile_id):
         current_pid = get_current_profile_id()
         current = database.get_profile(current_pid)
         if not current or not may_manage_profile(current_pid, current['is_admin'], profile_id):
-            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+            return jsonify({'success': False, 'error': _t('errors.unauthorized', 'Unauthorized')}), 403
         data = request.json or {}
         ok = database.set_profile_recovery(profile_id, data.get('question', ''), data.get('answer', ''))
         return jsonify({'success': bool(ok), 'has_recovery': database.profile_has_recovery(profile_id)})
@@ -1075,13 +1074,13 @@ def reset_pin_via_credential():
         _now = time.time()
         _locked, _retry_after = _launch_pin_limiter.is_locked(_ip, "credential-reset", _now)
         if _locked:
-            return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+            return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                     429, {'Retry-After': str(_retry_after)})
 
         data = request.json or {}
         credential = (data.get('credential') or '').strip()
         if not credential or len(credential) < 4:
-            return jsonify({'success': False, 'error': 'Enter a valid credential'}), 400
+            return jsonify({'success': False, 'error': _t('pin.enterCredential', 'Enter a valid credential')}), 400
 
         # Check credential against all stored API secrets/tokens
         checks = [
@@ -1106,7 +1105,7 @@ def reset_pin_via_credential():
 
         if not matched:
             _launch_pin_limiter.record_failure(_ip, "credential-reset", _now)
-            return jsonify({'success': False, 'error': 'Credential does not match any configured service'}), 401
+            return jsonify({'success': False, 'error': _t('pin.credentialMismatch', 'Credential does not match any configured service')}), 401
         _launch_pin_limiter.record_success(_ip, "credential-reset")
 
         # Credential verified — clear the pin. a member's forgotten pin is the
@@ -1118,7 +1117,7 @@ def reset_pin_via_credential():
         except (TypeError, ValueError):
             target_profile = 1
         if target_profile != 1:
-            return jsonify({'success': False, 'error': 'Ask an admin to reset this PIN'}), 403
+            return jsonify({'success': False, 'error': _t('pin.askAdminReset', 'Ask an admin to reset this PIN')}), 403
         database.update_profile(target_profile, pin_hash=None)
         # If clearing admin PIN, also disable launch lock
         if target_profile == 1:
@@ -1126,7 +1125,7 @@ def reset_pin_via_credential():
         if target_profile == 1:
             session['launch_pin_verified'] = True
 
-        return jsonify({'success': True, 'message': 'PIN cleared. You can set a new PIN in Settings.'})
+        return jsonify({'success': True, 'message': _t('pin.cleared', 'PIN cleared. You can set a new PIN in Settings.')})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 
@@ -1156,11 +1155,11 @@ def set_profile_pin(profile_id):
         current = database.get_profile(current_pid)
 
         if not current or not may_manage_profile(current_pid, current['is_admin'], profile_id):
-            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+            return jsonify({'success': False, 'error': _t('errors.unauthorized', 'Unauthorized')}), 403
         from core.guest import is_guest as _is_guest
         if _is_guest(profile_id, database):
             return jsonify({'success': False, 'error': 'guest_no_pin',
-                            'message': "The Guest profile never has a PIN."}), 409
+                            'message': _t('pin.guestNoPin', "The Guest profile never has a PIN.")}), 409
 
         data = request.json or {}
         pin = data.get('pin', '')
@@ -1202,11 +1201,11 @@ def set_profile_password_endpoint(profile_id):
         current_pid = get_current_profile_id()
         current = database.get_profile(current_pid)
         if not current or not may_manage_profile(current_pid, current['is_admin'], profile_id):
-            return jsonify({'success': False, 'error': 'Unauthorized'}), 403
+            return jsonify({'success': False, 'error': _t('errors.unauthorized', 'Unauthorized')}), 403
         from core.guest import is_guest as _is_guest
         if _is_guest(profile_id, database):
             return jsonify({'success': False, 'error': 'guest_no_password',
-                            'message': "The Guest profile never has a password."}), 409
+                            'message': _t('password.guestNoPassword', "The Guest profile never has a password.")}), 409
         data = request.json or {}
         password = data.get('password', '')
         # No-gaps: clearing a password while login mode is on would lock that
@@ -1220,8 +1219,7 @@ def set_profile_password_endpoint(profile_id):
                 methods=database.profile_sign_in_methods(profile_id),
                 ways=SignInWays.from_config(config_manager, oidc_only=oidc_only.is_on(config_manager))):
             return jsonify({'success': False,
-                            'error': "Can't remove this password while login mode is on — "
-                                     "that profile couldn't sign in."}), 400
+                            'error': _t('password.cannotRemoveLoginMode', "Can't remove this password while login mode is on — that profile couldn't sign in.")}), 400
         from core.security import step_up
         had_proof = step_up.needs_proof(database, current)
         ok = database.set_profile_password(profile_id, password)
@@ -1246,7 +1244,7 @@ def set_profile_password_endpoint(profile_id):
             # read): say so here, not one step later as "set a password
             # first" (#2607)
             return jsonify({'success': False, 'has_password': bool(has),
-                            'error': "The password didn't save. Try again in a moment."}), 503
+                            'error': _t('password.didNotSave', "The password didn't save. Try again in a moment.")}), 503
         return jsonify({'success': bool(ok), 'has_password': bool(has)})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1765,13 +1763,18 @@ def _my_features(db, profile_id):
     # (a profile that has only that side keeps its menu: the page says why)
     body['hidden_pages'] = ui_features.hidden_pages(
         body['off'] + [side for side in off if side in body['offered']])
+    if 'music' in off:   # (#3051)
+        body['hidden_pages'] += [p for p in ui_features.MUSIC_PAGES if p not in body['hidden_pages']]
+    # the audio menu goes with music, unless podcasts or audiobooks are in it
+    body['audio_menu'] = ui_features.audio_menu([*body['off'], *off], body['offered'])
     # install-wide, so only an admin sees or changes it
     if is_admin_request():
-        body['background'] = ui_features.background_state(db)
+        body['background'] = ui_features.background_state(db, profile_id)
         body['music_only'] = ui_features.music_only_state(db, profile_id)
     else:
         # their own switch for it would do nothing
-        body['offered'] = [f for f in body['offered'] if f not in off]
+        gone = {*off, *(f['id'] for f in ui_features.FEATURES if f['group'] in off)}
+        body['offered'] = [f for f in body['offered'] if f not in gone]
     return body
 
 
@@ -1822,13 +1825,13 @@ def _features_target(profile_id):
     """(db, profile, None) when the caller may set this profile's features,
     or (None, None, response)."""
     if not is_admin_request():
-        return None, None, (jsonify({'success': False, 'error': 'Admin only'}), 403)
+        return None, None, (jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403)
     db = get_database()
     if not may_manage_profile(get_current_profile_id(), True, profile_id):
-        return None, None, (jsonify({'success': False, 'error': 'Unauthorized'}), 403)
+        return None, None, (jsonify({'success': False, 'error': _t('errors.unauthorized', 'Unauthorized')}), 403)
     target = db.get_profile(profile_id)
     if not target:
-        return None, None, (jsonify({'success': False, 'error': 'Profile not found'}), 404)
+        return None, None, (jsonify({'success': False, 'error': _t('errors.profileNotFound', 'Profile not found')}), 404)
     return db, target, None
 
 
@@ -1889,7 +1892,7 @@ def get_feature_defaults():
     """what a new profile starts with (#2157). admin only."""
     from core import ui_features
     if not is_admin_request():
-        return jsonify({'success': False, 'error': 'Admin only'}), 403
+        return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
     try:
         return jsonify({'success': True, **ui_features.default_payload(get_database())})
     except Exception as e:
@@ -1904,7 +1907,7 @@ def set_feature_defaults():
     own follows this, new ones included."""
     from core import ui_features
     if not is_admin_request():
-        return jsonify({'success': False, 'error': 'Admin only'}), 403
+        return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
     try:
         data = request.json or {}
         db = get_database()
@@ -1927,16 +1930,23 @@ def set_feature_defaults():
 def set_feature_background():
     """pause a part's background jobs (#1909). admin only, install-wide. it
     only bites while every profile has the part hidden. {music_only: true}
-    turns every side but music off, whoever uses it (#2973)."""
+    turns every side but music off, whoever uses it (#2973), and
+    {side: 'games', on: false} just that one (#3051)."""
     from core import sides, ui_features
     if not is_admin_request():
-        return jsonify({'success': False, 'error': 'Admin only'}), 403
+        return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
     data = request.json or {}
     feature = data.get('feature')
     music_only = data.get('music_only')
-    if not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
+    side, side_on = data.get('side'), data.get('on')
+    if side is not None:
+        if side not in sides.SIDES or not isinstance(side_on, bool):
+            return jsonify({'success': False, 'error': "Send a side that can be turned off, and on: true or false"}), 400
+        turns_on = side_on
+    elif not isinstance(music_only, bool) and feature not in ui_features.BACKGROUND_FEATURES:
         return jsonify({'success': False, 'error': 'That part has no background pause'}), 400
-    turns_on = not (music_only if isinstance(music_only, bool) else data.get('paused'))
+    else:
+        turns_on = not (music_only if isinstance(music_only, bool) else data.get('paused'))
     if turns_on and sides.music_only_env():
         return jsonify({'success': False, 'fixed': True,
                         'error': f'{sides.MUSIC_ONLY_ENV} is set on this server, so it runs music only. '
@@ -1948,14 +1958,19 @@ def set_feature_background():
                         'error': 'Free up space or a restore is running. Try again when it finishes.'}), 409
     try:
         db = get_database()
-        if isinstance(music_only, bool):
+        if side is not None:
+            ui_features.set_side(db, side, side_on, asking=get_current_profile_id())
+            _audit('side_turned_on' if side_on else 'side_turned_off', None, sides.LABELS[side])
+        elif isinstance(music_only, bool):
             ui_features.set_music_only(db, music_only)
         else:
             ui_features.set_paused(db, feature, bool(data.get('paused')))
         # the answers below are asked for right away, not up to 15 s old
         sides.forget()
-        return jsonify({'success': True, 'background': ui_features.background_state(db),
+        return jsonify({'success': True, 'background': ui_features.background_state(db, get_current_profile_id()),
                         'music_only': ui_features.music_only_state(db, get_current_profile_id())})
+    except ui_features.LastSideError as e:
+        return jsonify({'success': False, 'last': True, 'error': str(e)}), 409
     except Exception as e:
         logger.error("background pause save failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -2288,7 +2303,7 @@ def plex_connect_start():
     now = time.time()
     locked, retry_after = plex_start_limiter.is_locked(ip, '<plex>', now)
     if locked:
-        return (jsonify({'success': False, 'error': 'Too many attempts — please wait and try again'}),
+        return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                 429, {'Retry-After': str(retry_after)})
     plex_start_limiter.record_failure(ip, '<plex>', now)  # every start counts
     try:

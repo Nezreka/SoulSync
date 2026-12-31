@@ -17,6 +17,7 @@ def test_stop_between_chunks_ends_the_scan(monkeypatch):
     import core.library2.maintenance_subjects as subjects_module
     import core.library2.scan as scan_module
     monkeypatch.setattr(subjects_module, "active_file_subjects", lambda *a, **k: list(subjects))
+    monkeypatch.setattr(subjects_module, "refuse_whole_read", lambda _db: None)
     monkeypatch.setattr(job_module, "scoped_file_subjects", lambda context, rows: rows, raising=False)
     calls = []
     monkeypatch.setattr(scan_module, "rescan_files",

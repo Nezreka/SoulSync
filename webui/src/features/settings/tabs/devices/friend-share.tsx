@@ -7,17 +7,21 @@
 import { useEffect, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { Btn, Note } from '../../ui';
 import {
   type CopyLimits,
   type FriendCopying,
+  type FriendMusic,
   type FriendServer,
   type FriendShare,
   getCopying,
   getCopyLimits,
+  getFriendMusic,
   getShare,
   getVisitors,
+  mergeFriendMusic,
   saveCopyLimits,
   saveShare,
   saveVisitors,
@@ -27,30 +31,62 @@ import {
 } from './friend-servers.api';
 import s from './friend-share.module.css';
 
+/** one speed row whose label resolves in the current language when read */
+const speedRow = (kbps: number, key: string, defaultValue: string): readonly [number, string] => {
+  const row: [number, string] = [kbps, ''];
+  Object.defineProperty(row, 1, {
+    enumerable: true,
+    configurable: true,
+    get: () => i18nT(key, { defaultValue }),
+  });
+  return row;
+};
+
 /** the speed limits offered, in kbps; 0 is none */
 export const SPEEDS = [
-  [3000, '3 Mbps (720p)'],
-  [8000, '8 Mbps (1080p)'],
-  [20000, '20 Mbps (high 1080p)'],
-  [40000, '40 Mbps (4K)'],
-  [0, 'No limit'],
+  speedRow(3000, 'settings.devices.friendShare.limits.speed720', '3 Mbps (720p)'),
+  speedRow(8000, 'settings.devices.friendShare.limits.speed1080', '8 Mbps (1080p)'),
+  speedRow(20000, 'settings.devices.friendShare.limits.speedHigh1080', '20 Mbps (high 1080p)'),
+  speedRow(40000, 'settings.devices.friendShare.limits.speed4k', '40 Mbps (4K)'),
+  speedRow(0, 'settings.devices.friendShare.limits.noLimit', 'No limit'),
 ] as const;
 
 /** how fast every copy together may leave, in kbps; 0 is no limit */
 export const COPY_SPEEDS = [
-  [5000, '5 Mbps'],
-  [10000, '10 Mbps'],
-  [20000, '20 Mbps'],
-  [40000, '40 Mbps'],
-  [80000, '80 Mbps'],
-  [0, 'No limit'],
+  speedRow(5000, 'settings.devices.friendShare.limits.copy5', '5 Mbps'),
+  speedRow(10000, 'settings.devices.friendShare.limits.copy10', '10 Mbps'),
+  speedRow(20000, 'settings.devices.friendShare.limits.copy20', '20 Mbps'),
+  speedRow(40000, 'settings.devices.friendShare.limits.copy40', '40 Mbps'),
+  speedRow(80000, 'settings.devices.friendShare.limits.copy80', '80 Mbps'),
+  speedRow(0, 'settings.devices.friendShare.limits.noLimit', 'No limit'),
 ] as const;
 
 const PER_DAY = {
-  movie: ['Movies a day', [1, 2, 3, 5, 10, 20]],
-  episode: ['Episodes a day', [5, 10, 20, 50, 100]],
-  track: ['Songs a day', [50, 100, 200, 500, 1000]],
-} as const;
+  movie: {
+    get label() {
+      return i18nT('settings.devices.friendShare.limits.moviesPerDay', {
+        defaultValue: 'Movies a day',
+      });
+    },
+    values: [1, 2, 3, 5, 10, 20],
+  },
+  episode: {
+    get label() {
+      return i18nT('settings.devices.friendShare.limits.episodesPerDay', {
+        defaultValue: 'Episodes a day',
+      });
+    },
+    values: [5, 10, 20, 50, 100],
+  },
+  track: {
+    get label() {
+      return i18nT('settings.devices.friendShare.limits.songsPerDay', {
+        defaultValue: 'Songs a day',
+      });
+    },
+    values: [50, 100, 200, 500, 1000],
+  },
+};
 
 /** a list that always holds the value it has */
 const withOwn = (list: readonly number[], own: number) =>
@@ -59,19 +95,78 @@ const withOwn = (list: readonly number[], own: number) =>
 /** the share in one line, for the friend's row */
 export function shareLine(share: FriendShare, options: ShareOptions['libraries']) {
   const names = options.filter((l) => share.libraries.includes(l.id)).map((l) => l.name);
-  if (share.music) names.push('Music');
-  if (!names.length) return 'Nothing shared yet.';
-  const age = share.max_rating === 'any' ? '' : `, up to ${share.max_rating}`;
+  if (share.music)
+    names.push(i18nT('settings.devices.friendShare.music.libName', { defaultValue: 'Music' }));
+  if (!names.length)
+    return i18nT('settings.devices.friendShare.share.none', {
+      defaultValue: 'Nothing shared yet.',
+    });
+  const age =
+    share.max_rating === 'any'
+      ? ''
+      : i18nT('settings.devices.friendShare.share.age', {
+          rating: share.max_rating,
+          defaultValue: ', up to {{rating}}',
+        });
   const copies =
     share.copies === 'ask'
-      ? ' They can ask for copies.'
+      ? i18nT('settings.devices.friendShare.share.copiesAsk', {
+          defaultValue: ' They can ask for copies.',
+        })
       : share.copies === 'auto'
-        ? ' They can copy.'
+        ? i18nT('settings.devices.friendShare.share.copiesAuto', {
+            defaultValue: ' They can copy.',
+          })
         : '';
-  return `Sharing ${names.join(', ')}${age}.${copies}`;
+  return i18nT('settings.devices.friendShare.share.summary', {
+    names: names.join(', '),
+    age,
+    copies,
+    defaultValue: 'Sharing {{names}}{{age}}.{{copies}}',
+  });
+}
+
+/** how far their music in our lists is, in one line */
+export function musicLine(name: string, m: FriendMusic) {
+  if (m.note === 'no_music')
+    return i18nT('settings.devices.friendShare.music.lineNoMusic', {
+      name,
+      defaultValue: "{{name}} doesn't share music with you right now.",
+    });
+  if (m.note === 'old')
+    return i18nT('settings.devices.friendShare.music.lineOld', {
+      name,
+      defaultValue: '{{name}} needs to update SoulSync first.',
+    });
+  const songs = i18nT('settings.devices.friendShare.music.songCount', {
+    count: m.songs,
+    formatted: m.songs.toLocaleString(),
+    defaultValue_one: '{{formatted}} song',
+    defaultValue_other: '{{formatted}} songs',
+  });
+  if (m.note === 'away')
+    return m.songs
+      ? i18nT('settings.devices.friendShare.music.lineAwayWithSongs', {
+          songs,
+          name,
+          defaultValue: "{{songs}}. {{name}} isn't answering right now.",
+        })
+      : i18nT('settings.devices.friendShare.music.lineAwayNoSongs', {
+          name,
+          defaultValue: "{{name}} isn't answering right now. Their songs show up once it does.",
+        });
+  if (m.checked_at === null)
+    return i18nT('settings.devices.friendShare.music.lineReading', {
+      defaultValue: 'Reading their songs. A big library takes a few minutes.',
+    });
+  return i18nT('settings.devices.friendShare.music.lineOnList', {
+    songs,
+    defaultValue: '{{songs}} on their list.',
+  });
 }
 
 export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: () => void }) {
+  const { t } = useTranslation();
   const [opts, setOpts] = useState<ShareOptions | null>(null);
   const [share, setShare] = useState<FriendShare | null>(null);
   const [people, setPeople] = useState<Visitors | null>(null);
@@ -79,6 +174,8 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
   // asked of the friend's server, which may be off: the rest doesn't wait
   const [copying, setCopying] = useState<FriendCopying | 'away' | null>(null);
   const [search, setSearch] = useState(false);
+  const [music, setMusic] = useState<FriendMusic | null>(null);
+  const [merge, setMerge] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -97,6 +194,11 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       setCopying(r.ok ? r.data : 'away');
       if (r.ok) setSearch(r.data.auto);
     });
+    void getFriendMusic(f.id).then((r) => {
+      if (!r.ok) return;
+      setMusic(r.data);
+      setMerge(r.data.on);
+    });
   }, [f.id]);
 
   const toggle = <T,>(list: T[], item: T) =>
@@ -112,6 +214,7 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       saveVisitors(f.id, people.visitors, people.tell_names),
       ...(limits && share.copies !== 'off' ? [saveCopyLimits(limits)] : []),
       ...(known && known.auto !== search ? [searchFriend(f.id, search)] : []),
+      ...(music && music.on !== merge ? [mergeFriendMusic(f.id, merge)] : []),
     ]);
     setBusy(false);
     const failed = said.find((r) => !r.ok);
@@ -119,26 +222,51 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       setError(failed.message);
       return;
     }
-    window.showToast?.(`Saved what ${f.name} gets.`, 'success');
+    window.showToast?.(
+      t('settings.devices.friendShare.toast.saved', {
+        name: f.name,
+        defaultValue: 'Saved what {{name}} gets.',
+      }),
+      'success',
+    );
     onClose();
   };
 
   return (
     <DialogFrame open onOpenChange={(o) => !o && onClose()} className={s.popup}>
-      <DialogHeader title={`${f.name}: sharing`} />
+      <DialogHeader
+        title={t('settings.devices.friendShare.share.dialogTitle', {
+          name: f.name,
+          defaultValue: '{{name}}: sharing',
+        })}
+      />
       <DialogBody>
         {error ? <Note>{error}</Note> : null}
         {!opts || !share || !people ? (
           error ? null : (
-            <p className={s.dim}>Loading…</p>
+            <p className={s.dim}>
+              {t('settings.devices.friendShare.share.loading', { defaultValue: 'Loading…' })}
+            </p>
           )
         ) : (
           <div className={s.body}>
-            <section className={s.block} aria-label="What they get">
-              <h4 className={s.heading}>What {f.name} gets</h4>
+            <section
+              className={s.block}
+              aria-label={t('settings.devices.friendShare.share.whatTheyGetAria', {
+                defaultValue: 'What they get',
+              })}
+            >
+              <h4 className={s.heading}>
+                {t('settings.devices.friendShare.share.whatTheyGet', {
+                  name: f.name,
+                  defaultValue: 'What {{name}} gets',
+                })}
+              </h4>
               <p className={s.dim}>
-                Their server sees only these. A library you add later isn&apos;t shared until you
-                tick it here.
+                {t('settings.devices.friendShare.share.whatTheyGetHint', {
+                  defaultValue:
+                    "Their server sees only these. A library you add later isn't shared until you tick it here.",
+                })}
               </p>
               <div className={s.ticks}>
                 {opts.libraries.map((lib) => (
@@ -151,7 +279,13 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                       }
                     />
                     {lib.name}
-                    <span className={s.dim}>{lib.kind === 'movie' ? 'Movies' : 'TV'}</span>
+                    <span className={s.dim}>
+                      {lib.kind === 'movie'
+                        ? t('settings.devices.friendShare.share.kindMovies', {
+                            defaultValue: 'Movies',
+                          })
+                        : t('settings.devices.friendShare.share.kindTv', { defaultValue: 'TV' })}
+                    </span>
                   </label>
                 ))}
                 <label className={s.tick}>
@@ -160,28 +294,41 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                     checked={share.music}
                     onChange={() => setShare({ ...share, music: !share.music })}
                   />
-                  Music
+                  {t('settings.devices.friendShare.music.libName', { defaultValue: 'Music' })}
                   <span className={s.dim}>
-                    Artists, albums and songs. No playlists, likes or history.
+                    {t('settings.devices.friendShare.share.musicHint', {
+                      defaultValue: 'Artists, albums and songs. No playlists, likes or history.',
+                    })}
                   </span>
                 </label>
               </div>
               <div className={s.fields}>
                 <label className={s.field}>
-                  Age limit
+                  {t('settings.devices.friendShare.limits.ageLabel', {
+                    defaultValue: 'Age limit',
+                  })}
                   <select
                     value={share.max_rating}
                     onChange={(e) => setShare({ ...share, max_rating: e.target.value })}
                   >
                     {opts.ages.map((a) => (
                       <option key={a} value={a}>
-                        {a === 'any' ? 'Everything' : `Up to ${a}`}
+                        {a === 'any'
+                          ? t('settings.devices.friendShare.limits.ageAny', {
+                              defaultValue: 'Everything',
+                            })
+                          : t('settings.devices.friendShare.limits.ageUpTo', {
+                              rating: a,
+                              defaultValue: 'Up to {{rating}}',
+                            })}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className={s.field}>
-                  Speed limit
+                  {t('settings.devices.friendShare.limits.speedLabel', {
+                    defaultValue: 'Speed limit',
+                  })}
                   <select
                     value={share.max_kbps}
                     onChange={(e) => setShare({ ...share, max_kbps: Number(e.target.value) })}
@@ -194,7 +341,9 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                   </select>
                 </label>
                 <label className={s.field}>
-                  Streams at once
+                  {t('settings.devices.friendShare.limits.streamsLabel', {
+                    defaultValue: 'Streams at once',
+                  })}
                   <select
                     value={share.streams}
                     onChange={(e) => setShare({ ...share, streams: Number(e.target.value) })}
@@ -208,25 +357,64 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                 </label>
               </div>
               <p className={s.dim}>
-                An age limit under R hides explicit songs too. Video bigger than the speed limit is
-                converted on this server first, so it uses your upload and this computer. Your own
-                family always comes first.
+                {t('settings.devices.friendShare.limits.notes', {
+                  defaultValue:
+                    'An age limit under R hides explicit songs too. Video bigger than the speed limit is converted on this server first, so it uses your upload and this computer. Your own family always comes first.',
+                })}
               </p>
             </section>
 
-            <section className={s.block} aria-label="Copies they keep">
-              <h4 className={s.heading}>Copies they can keep</h4>
+            <section
+              className={s.block}
+              aria-label={t('settings.devices.friendShare.copies.sectionAria', {
+                defaultValue: 'Copies they keep',
+              })}
+            >
+              <h4 className={s.heading}>
+                {t('settings.devices.friendShare.copies.heading', {
+                  defaultValue: 'Copies they can keep',
+                })}
+              </h4>
               <p className={s.dim}>
-                Their server can ask for a copy of what you share and file it in its own library. A
-                movie goes out no faster than it plays, a song at four times that, and people
-                watching from here always come first.
+                {t('settings.devices.friendShare.copies.hint', {
+                  defaultValue:
+                    'Their server can ask for a copy of what you share and file it in its own library. A movie goes out no faster than it plays, a song at four times that, and people watching from here always come first.',
+                })}
               </p>
-              <div className={s.ticks} role="radiogroup" aria-label="Copies">
+              <div
+                className={s.ticks}
+                role="radiogroup"
+                aria-label={t('settings.devices.friendShare.copies.groupAria', {
+                  defaultValue: 'Copies',
+                })}
+              >
                 {(
                   [
-                    ['off', 'Off', 'They can only watch and listen.'],
-                    ['ask', 'Ask me each time', 'Each ask waits on your Requests page.'],
-                    ['auto', 'Automatic', 'Up to the daily limits below.'],
+                    [
+                      'off',
+                      t('settings.devices.friendShare.copies.modeOff', { defaultValue: 'Off' }),
+                      t('settings.devices.friendShare.copies.modeOffHint', {
+                        defaultValue: 'They can only watch and listen.',
+                      }),
+                    ],
+                    [
+                      'ask',
+                      t('settings.devices.friendShare.copies.modeAsk', {
+                        defaultValue: 'Ask me each time',
+                      }),
+                      t('settings.devices.friendShare.copies.modeAskHint', {
+                        defaultValue: 'Each ask waits on your Requests page.',
+                      }),
+                    ],
+                    [
+                      'auto',
+                      t('settings.devices.friendShare.copies.modeAuto', {
+                        defaultValue: 'Automatic',
+                      }),
+                      t('settings.devices.friendShare.copies.modeAutoHint', {
+                        defaultValue: 'Up to the daily limits below.',
+                      }),
+                    ],
                   ] as const
                 ).map(([mode, label, hint]) => (
                   <label key={mode} className={s.tick}>
@@ -246,7 +434,7 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                   <div className={s.fields}>
                     {(['movie', 'episode', 'track'] as const).map((kind) => (
                       <label key={kind} className={s.field}>
-                        {PER_DAY[kind][0]}
+                        {PER_DAY[kind].label}
                         <select
                           value={share.copy_day[kind]}
                           onChange={(e) =>
@@ -256,22 +444,32 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                             })
                           }
                         >
-                          {withOwn(PER_DAY[kind][1], share.copy_day[kind]).map((n) => (
+                          {withOwn(PER_DAY[kind].values, share.copy_day[kind]).map((n) => (
                             <option key={n} value={n}>
                               {n}
                             </option>
                           ))}
-                          <option value={0}>No limit</option>
+                          <option value={0}>
+                            {t('settings.devices.friendShare.limits.noLimit', {
+                              defaultValue: 'No limit',
+                            })}
+                          </option>
                         </select>
                       </label>
                     ))}
                   </div>
                   {limits ? (
                     <>
-                      <p className={s.dim}>For all your friends together:</p>
+                      <p className={s.dim}>
+                        {t('settings.devices.friendShare.limits.forAllFriends', {
+                          defaultValue: 'For all your friends together:',
+                        })}
+                      </p>
                       <div className={s.fields}>
                         <label className={s.field}>
-                          Upload speed for copies
+                          {t('settings.devices.friendShare.limits.uploadSpeed', {
+                            defaultValue: 'Upload speed for copies',
+                          })}
                           <select
                             value={limits.total_kbps}
                             onChange={(e) =>
@@ -280,7 +478,10 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                           >
                             {COPY_SPEEDS.some(([k]) => k === limits.total_kbps) ? null : (
                               <option value={limits.total_kbps}>
-                                {Math.round(limits.total_kbps / 1000)} Mbps
+                                {t('settings.devices.friendShare.limits.mbps', {
+                                  mbps: Math.round(limits.total_kbps / 1000),
+                                  defaultValue: '{{mbps}} Mbps',
+                                })}
                               </option>
                             )}
                             {COPY_SPEEDS.map(([k, label]) => (
@@ -291,7 +492,9 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                           </select>
                         </label>
                         <label className={s.field}>
-                          Copies at once
+                          {t('settings.devices.friendShare.limits.atOnce', {
+                            defaultValue: 'Copies at once',
+                          })}
                           <select
                             value={limits.at_once}
                             onChange={(e) =>
@@ -312,40 +515,115 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
               )}
             </section>
 
-            <section className={s.block} aria-label="Copies you get">
-              <h4 className={s.heading}>Copies from {f.name}</h4>
+            <section
+              className={s.block}
+              aria-label={t('settings.devices.friendShare.copies.getAria', {
+                defaultValue: 'Copies you get',
+              })}
+            >
+              <h4 className={s.heading}>
+                {t('settings.devices.friendShare.copies.fromHeading', {
+                  name: f.name,
+                  defaultValue: 'Copies from {{name}}',
+                })}
+              </h4>
               {copying === null ? (
-                <p className={s.dim}>Asking their server…</p>
+                <p className={s.dim}>
+                  {t('settings.devices.friendShare.copies.asking', {
+                    defaultValue: 'Asking their server…',
+                  })}
+                </p>
               ) : copying === 'away' ? (
                 <p className={s.dim}>
-                  {f.name} isn&apos;t answering right now, so this can&apos;t be changed.
+                  {t('settings.devices.friendShare.copies.away', {
+                    name: f.name,
+                    defaultValue: "{{name}} isn't answering right now, so this can't be changed.",
+                  })}
                 </p>
               ) : copying.copies === 'off' && !search ? (
                 <p className={s.dim}>
-                  {f.name} doesn&apos;t let you keep copies. Their admin can turn it on.
+                  {t('settings.devices.friendShare.copies.notAllowed', {
+                    name: f.name,
+                    defaultValue:
+                      "{{name}} doesn't let you keep copies. Their admin can turn it on.",
+                  })}
                 </p>
               ) : (
                 <label className={s.tick}>
                   <input type="checkbox" checked={search} onChange={() => setSearch(!search)} />
-                  Search {f.name} for what&apos;s on the wishlist
+                  {t('settings.devices.friendShare.copies.search', {
+                    name: f.name,
+                    defaultValue: "Search {{name}} for what's on the wishlist",
+                  })}
                   <span className={s.dim}>
-                    Asked last, after your own sources.{' '}
+                    {t('settings.devices.friendShare.copies.searchNoteLead', {
+                      defaultValue: 'Asked last, after your own sources.',
+                    })}{' '}
                     {copying.copies === 'ask'
-                      ? 'Their admin says yes to each one first. '
+                      ? t('settings.devices.friendShare.copies.searchNoteAsk', {
+                          defaultValue: 'Their admin says yes to each one first. ',
+                        })
                       : copying.copies === 'off'
-                        ? 'Their admin turned copies off, so it finds nothing for now. '
+                        ? t('settings.devices.friendShare.copies.searchNoteOff', {
+                            defaultValue:
+                              'Their admin turned copies off, so it finds nothing for now. ',
+                          })
                         : ''}
-                    They never see your wishlist, only what you ask for.
+                    {t('settings.devices.friendShare.copies.searchNoteTail', {
+                      defaultValue: 'They never see your wishlist, only what you ask for.',
+                    })}
                   </span>
                 </label>
               )}
             </section>
 
-            <section className={s.block} aria-label="Who visits">
-              <h4 className={s.heading}>Who here can visit {f.name}</h4>
+            {music ? (
+              <section
+                className={s.block}
+                aria-label={t('settings.devices.friendShare.music.sectionAria', {
+                  defaultValue: 'Their music',
+                })}
+              >
+                <h4 className={s.heading}>
+                  {t('settings.devices.friendShare.music.heading', {
+                    name: f.name,
+                    defaultValue: "{{name}}'s music here",
+                  })}
+                </h4>
+                <label className={s.tick}>
+                  <input type="checkbox" checked={merge} onChange={() => setMerge(!merge)} />
+                  {t('settings.devices.friendShare.music.showInLibrary', {
+                    defaultValue: 'Show their music in our library',
+                  })}
+                  <span className={s.dim}>
+                    {t('settings.devices.friendShare.music.showHint', {
+                      name: f.name,
+                      defaultValue:
+                        "Artists, albums and songs you don't have, marked with their name. They play from {{name}} and nothing is copied. Your own copy always comes first.",
+                    })}
+                  </span>
+                </label>
+                {music.on && merge ? <p className={s.dim}>{musicLine(f.name, music)}</p> : null}
+              </section>
+            ) : null}
+
+            <section
+              className={s.block}
+              aria-label={t('settings.devices.friendShare.visitors.aria', {
+                defaultValue: 'Who visits',
+              })}
+            >
+              <h4 className={s.heading}>
+                {t('settings.devices.friendShare.visitors.heading', {
+                  name: f.name,
+                  defaultValue: 'Who here can visit {{name}}',
+                })}
+              </h4>
               <p className={s.dim}>
-                Everyone here can, people you add later too. Untick anyone who shouldn&apos;t. Their
-                own age limit still applies there.
+                {t('settings.devices.friendShare.visitors.hint', {
+                  defaultValue:
+                    "Everyone here can, people you add later too. Untick anyone who shouldn't. Their own age limit still applies there.",
+                })}
               </p>
               <div className={s.ticks}>
                 {people.profiles.map((p) => (
@@ -367,9 +645,13 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
                   checked={people.tell_names}
                   onChange={() => setPeople({ ...people, tell_names: !people.tell_names })}
                 />
-                Tell friends who is watching
+                {t('settings.devices.friendShare.visitors.tellNames', {
+                  defaultValue: 'Tell friends who is watching',
+                })}
                 <span className={s.dim}>
-                  For every friend. Off, they see &ldquo;Someone&rdquo;.
+                  {t('settings.devices.friendShare.visitors.tellNamesHint', {
+                    defaultValue: 'For every friend. Off, they see “Someone”.',
+                  })}
                 </span>
               </label>
             </section>
@@ -378,10 +660,10 @@ export function FriendShareDialog({ f, onClose }: { f: FriendServer; onClose: ()
       </DialogBody>
       <DialogFooter>
         <Btn kind="ghost" onClick={onClose}>
-          Cancel
+          {t('common.action.cancel', { defaultValue: 'Cancel' })}
         </Btn>
         <Btn kind="primary" busy={busy} disabled={!share} onClick={() => void save()}>
-          Save
+          {t('common.action.save', { defaultValue: 'Save' })}
         </Btn>
       </DialogFooter>
     </DialogFrame>

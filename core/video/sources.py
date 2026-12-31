@@ -30,6 +30,10 @@ logger = get_logger("video_sources")
 # However, connection attempts (TCP SYN) must fail quickly (8s) to avoid stalling
 # Gunicorn workers on unreachable or offline servers.
 PLEX_CONNECT_TIMEOUT = 8
+# what a listing of ids leaves out, and how many it asks for at once
+_PLEX_BULKY = ("Media,Genre,Country,Guid,Rating,Collection,Director,Writer,Role,Producer,"
+               "Similar,Image,UltraBlurColors")
+_PLEX_ID_PAGE = 2000
 PLEX_SCAN_TIMEOUT = 120
 
 _plex_srv_cache: Dict[str, Any] = {"srv": None, "at": 0.0, "key": ""}
@@ -155,7 +159,8 @@ def resolve_video_server(db=None):
     INDEPENDENTLY of the music 'active server' pointer (so e.g. Navidrome-for-music
     + Plex-for-video works, and music-only servers never apply here). Returns
     'plex' | 'jellyfin' | None. Order: explicit video pick → the single configured
-    one → Plex when both → None. 'Configured' means video's EFFECTIVE config
+    one → with both, the one the library was read from → Plex → None. 'Configured'
+    means video's EFFECTIVE config
     (its own creds, or inherited from music) has a base_url."""
     db = _vdb(db)
     plex_ok = bool(video_plex_config(db).get("base_url"))
@@ -183,11 +188,24 @@ def resolve_video_server(db=None):
     if jelly_ok and not plex_ok:
         return "jellyfin"
     if plex_ok and jelly_ok:
-        return "plex"
+        return "jellyfin" if _library_is_jellyfins(db) else "plex"
     # no media server at all: soulsync's own folder scan is the library, when
     # there are folders to scan and no server's library is already here (an
     # install whose server is only unconfigured for now keeps its rows as is)
     return "soulsync" if _standalone_ready(db) else None
+
+
+def _library_is_jellyfins(db) -> bool:
+    """nobody picked a server, jellyfin was the only one and its library was read.
+    connecting plex as well (here or on the music side) doesn't make plex the
+    video server: the library would look empty (#3176)"""
+    try:
+        def has(server):
+            return any(db.titles_on_server(server).values())
+        return db is not None and has("jellyfin") and not has("plex")
+    except Exception:   # noqa: BLE001 - plex stays the guess
+        logger.debug("video sources: could not tell whose the library is", exc_info=True)
+        return False
 
 
 def _standalone_ready(db) -> bool:
@@ -436,19 +454,65 @@ def refresh_video_server_sections(media_type="all"):
     """Tell the active media server to rescan its selected VIDEO sections (so newly
     downloaded files get indexed) — the video twin of music's 'Scan Library'.
     ``media_type`` scopes it to one library ('movie' / 'show'); 'all' (default) nudges
-    both. Returns {ok, sections} or {ok: False, error}."""
+    both. Returns {ok, sections} or {ok: False, error}. with plex and jellyfin linked
+    the other one is told as well (``linked`` names it), whatever this one answers."""
     media_type = normalize_media_type(media_type)
+    linked = refresh_linked_server(media_type)
+    said = _refresh_active(media_type)
+    return {**said, "linked": linked} if linked else said
+
+
+def _refresh_active(media_type) -> dict:
     src = get_active_video_source()
     if src is None:
         return {"ok": False, "error": "No video server configured"}
     if not hasattr(src, "refresh_sections"):
         return {"ok": False, "error": "This server doesn't support a scan trigger"}
     try:
-        return src.refresh_sections(media_type)
+        return src.refresh_sections(media_type) or {"ok": False, "sections": 0}
     except Exception as e:   # noqa: BLE001 - surface any server error to the automation
         logger.exception("video sources: refresh failed")
         invalidate_video_source_cache()
         return {"ok": False, "error": str(e)}
+
+
+def refresh_linked_server(media_type="all", item=None):
+    """tell the second of two linked servers (core/video/server_links.py) that files
+    came or went: it found out on its own schedule only, so an episode was on plex
+    and missing from jellyfin until then (#3177). on a thread of its own, nobody
+    waits for it and its trouble is only logged. ``item``: what was just
+    downloaded, a server that has it already isn't made to look. returns the
+    server's name, None when nothing is linked."""
+    media_type = normalize_media_type(media_type)
+    try:
+        from core.video import server_links
+        db = _vdb()
+        other = server_links.other_server(db) if db is not None and server_links.enabled(db) else None
+    except Exception:   # noqa: BLE001 - never in the way of the video server's own refresh
+        logger.debug("video sources: could not tell the linked server", exc_info=True)
+        return None
+    if not other:
+        return None
+    _aside(lambda: _refresh_linked(other, media_type, item))
+    return other
+
+
+def _aside(job) -> None:
+    threading.Thread(target=job, name="video-linked-refresh", daemon=True).start()
+
+
+def _refresh_linked(server: str, media_type: str, item=None) -> None:
+    try:
+        src = source_for_server(server)
+        if src is None or not hasattr(src, "refresh_sections"):
+            logger.info("video: %s is linked but can't be reached, it isn't told to look for new files", server)
+            return
+        if item and hasattr(src, "has_item") and src.has_item(media_type, item):
+            return
+        said = src.refresh_sections(media_type) or {}
+        logger.info("video: %s told to look for changes too (%s section(s))", server, said.get("sections", 0))
+    except Exception:   # noqa: BLE001 - the video server's own refresh is what counts
+        logger.warning("video: %s could not be told to look for changes", server, exc_info=True)
 
 
 def set_video_poster(server_id, *, image_url=None, image_bytes=None, kind="movie",
@@ -839,7 +903,11 @@ class PlexVideoSource:
                 items = section.search(sort="addedAt:desc", maxresults=100)   # first run: recent window
             for m in items:
                 try:
-                    yield self._movie(m)
+                    d = self._movie(m)
+                    # the library it lives in, as shows have: a collection is one
+                    # library's, and takes no title of another (#2966)
+                    d["library"] = getattr(section, "title", None) or d.get("library")
+                    yield d
                 except Exception:
                     logger.exception("Plex: skipping movie %s", getattr(m, "title", "?"))
 
@@ -1107,9 +1175,11 @@ class PlexVideoSource:
                 "view_offset_ms": offset}
 
     # ── Collections (SoulSync-managed) ────────────────────────────────────────
-    def _collection_section(self, kind: str):
+    def _collection_section(self, kind: str, library=None):
         """The library section collections of a kind live in — the mapped one,
-        else the first section of that kind."""
+        else the first section of that kind. ``library``: that one or none."""
+        if library:
+            return next(iter(self._sections(kind, library)), None)
         names = _title_list(self._movies_lib if kind == "movie" else self._tv_lib)
         # several TV libraries picked: collections live in the MAIN one (first)
         secs = self._sections(kind, names[0]) if names else self._sections(kind)
@@ -1124,8 +1194,17 @@ class PlexVideoSource:
                 logger.debug("Plex: fetchItem %s failed for collection op", i)
         return items
 
-    def find_collection(self, kind: str, name: str):
-        sec = self._collection_section(kind)
+    @staticmethod
+    def _in_section(items, section_id):
+        """Plex takes a title into a collection of its own library only. one film from the
+        4K library in the batch and it refused all of it, the new ones too, every night."""
+        mine = [i for i in items if str(getattr(i, "librarySectionID", None) or section_id) == str(section_id)]
+        if len(mine) < len(items):
+            logger.debug("Plex: %d titles are in another library than the collection", len(items) - len(mine))
+        return mine
+
+    def find_collection(self, kind: str, name: str, library=None):
+        sec = self._collection_section(kind, library)
         if not sec:
             return None
         try:
@@ -1136,13 +1215,16 @@ class PlexVideoSource:
             logger.exception("Plex: find_collection failed")
         return None
 
-    def create_collection(self, kind: str, name: str, member_ids) -> dict:
-        sec = self._collection_section(kind)
+    def create_collection(self, kind: str, name: str, member_ids, library=None) -> dict:
+        sec = self._collection_section(kind, library)
         if not sec:
             return {"ok": False, "error": f"no {kind} library configured on Plex"}
         items = self._fetch_items(member_ids)
         if not items:
             return {"ok": False, "error": "no resolvable items for the collection"}
+        items = self._in_section(items, sec.key)
+        if not items:
+            return {"ok": False, "error": f"none of its titles are in the {sec.title} library on Plex"}
         try:
             col = sec.createCollection(title=name, items=items)
             return {"ok": True, "server_id": str(col.ratingKey)}
@@ -1165,10 +1247,10 @@ class PlexVideoSource:
     def collection_add(self, collection_id, ids) -> dict:
         try:
             col = self._server.fetchItem(int(collection_id))
-            items = self._fetch_items(ids)
+            items = self._in_section(self._fetch_items(ids), getattr(col, "librarySectionID", None))
             if items:
                 col.addItems(items)
-            return {"ok": True}
+            return {"ok": True, "added": len(items)}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: collection_add failed")
             return {"ok": False, "error": str(e)}
@@ -1243,17 +1325,25 @@ class PlexVideoSource:
     def collection_reorder(self, collection_id, ordered_server_ids) -> dict:
         """Arrange the collection's members in the given order (custom sort).
         plexapi moveItem: no ``after`` moves to the front, then each next item
-        is placed after the previous one."""
+        is placed after the previous one. Each move is a request, so one that's
+        in place already isn't moved."""
         try:
             col = self._server.fetchItem(int(collection_id))
             by_key = {str(i.ratingKey): i for i in col.items()}
-            prev = None
-            for sid in ordered_server_ids or []:
-                item = by_key.get(str(sid))
+            # the listing is the hand-made order only while the collection shows it
+            shown = self._PLEX_SORT.get(str(getattr(col, "collectionSort", None))) == "custom"
+            line = list(by_key) if shown else None
+            place, prev = 0, None
+            for sid in dict.fromkeys(map(str, ordered_server_ids or [])):
+                item = by_key.get(sid)
                 if item is None:
                     continue
-                col.moveItem(item, after=prev)
-                prev = item
+                if line is None or line[place] != sid:
+                    col.moveItem(item, after=prev)
+                    if line is not None:
+                        line.remove(sid)
+                        line.insert(place, sid)
+                place, prev = place + 1, item
             return {"ok": True}
         except Exception as e:   # noqa: BLE001
             logger.exception("Plex: collection_reorder failed")
@@ -1291,6 +1381,42 @@ class PlexVideoSource:
                         "labels": labels,
                         "smart": bool(getattr(c, "smart", False)),
                     })
+        return out
+
+    def collection_info(self, collection_id) -> dict | None:
+        """One collection as it is now, or None when it's gone. holds: what's
+        in it (movie, show, season or episode)."""
+        try:
+            c = self._server.fetchItem(int(collection_id))
+        except Exception:   # noqa: BLE001 - gone, or not an id of ours
+            logger.debug("Plex: no collection %s", collection_id, exc_info=True)
+            return None
+        section = getattr(c, "librarySectionTitle", None)
+        if not section:                  # some servers only say its number
+            key = str(getattr(c, "librarySectionID", None) or "")
+            section = next((s.title for s in self._server.library.sections() if str(s.key) == key), None)
+        return {"server_id": str(c.ratingKey), "name": getattr(c, "title", "") or "",
+                "count": int(getattr(c, "childCount", 0) or 0),
+                "smart": bool(getattr(c, "smart", False)),
+                "holds": getattr(c, "subtype", None) or None, "section": section}
+
+    def library_item_ids(self, kind: str) -> dict:
+        """{library name: [ids]} for every library of a kind. For the titles
+        scanned before their library was kept (#2966): just the ids, in pages."""
+        out: dict = {}
+        for sec in self._sections(kind):
+            ids: list = []
+            while True:
+                root = self._server.query(
+                    f"/library/sections/{sec.key}/all?type={1 if kind == 'movie' else 2}"
+                    f"&includeGuids=0&excludeElements={_PLEX_BULKY}&excludeFields=summary,tagline",
+                    headers={"X-Plex-Container-Start": str(len(ids)),
+                             "X-Plex-Container-Size": str(_PLEX_ID_PAGE)})
+                page = [el.attrib["ratingKey"] for el in root if el.attrib.get("ratingKey")]
+                ids += page
+                if len(page) < _PLEX_ID_PAGE:
+                    break
+            out[sec.title] = ids
         return out
 
     def collection_art_index(self) -> dict:
@@ -1482,6 +1608,8 @@ class PlexVideoSource:
             "genres": self._tags(getattr(m, "genres", None)),
             "runtime_minutes": int(dur / 60000) if dur else None,
             "files": self._part_files(m),
+            # only as loaded: getattr would reload a partial item for it
+            "library": (getattr(m, "__dict__", None) or {}).get("librarySectionTitle") or None,
         }
         d["file"] = (d["files"] or [None])[0]
         d.update(_parse_plex_guids(m))
@@ -1907,10 +2035,12 @@ class JellyfinVideoSource:
             return {"ok": False, "error": "Jellyfin not configured"}
         try:
             ticks = max(0, int(position_ms)) * 10_000
+            # not /Sessions/Playing/Stopped: an api key's session is nobody's,
+            # so nobody's place moved. from 10.9 on
             r = requests.post(
-                base + "/Sessions/Playing/Stopped",
-                headers=headers,
-                json={"ItemId": str(server_id), "PositionTicks": ticks},
+                base + f"/UserItems/{server_id}/UserData",
+                headers=headers, params={"userId": self.uid},
+                json={"PlaybackPositionTicks": ticks},
                 timeout=15,
             )
             r.raise_for_status()
@@ -1928,7 +2058,8 @@ class JellyfinVideoSource:
         base = (self._c.base_url or "").rstrip("/")
         return base, jellyfin_auth_headers(self._c.api_key)
 
-    def find_collection(self, kind: str, name: str):
+    def find_collection(self, kind: str, name: str, library=None):
+        # a box set isn't one library's here, so ``library`` says nothing
         resp = self._req(f"/Users/{self.uid}/Items", params={
             "IncludeItemTypes": "BoxSet", "Recursive": "true", "SearchTerm": name}) or {}
         for it in resp.get("Items", []):
@@ -1936,7 +2067,7 @@ class JellyfinVideoSource:
                 return str(it.get("Id"))
         return None
 
-    def create_collection(self, kind: str, name: str, member_ids) -> dict:
+    def create_collection(self, kind: str, name: str, member_ids, library=None) -> dict:
         import requests
         base, headers = self._jf()
         if not base:
@@ -2270,7 +2401,9 @@ class JellyfinVideoSource:
                 items = self._paged(path, params)
             for it in items:
                 try:
-                    yield self._movie(it)
+                    d = self._movie(it)
+                    d["library"] = view.get("Name")
+                    yield d
                 except Exception:
                     logger.exception("Jellyfin: skipping movie %s", it.get("Name", "?"))
 

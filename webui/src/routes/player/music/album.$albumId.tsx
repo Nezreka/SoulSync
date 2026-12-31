@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useState } from 'react';
 
+import { outIn } from '@/lib/out-in';
 import { usePermOn } from '@/platform/shell/my-permissions';
 
 import type { RailCard } from '../-lib/rails';
@@ -9,8 +10,10 @@ import type { LibTrack } from '../-player.types';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { fileQuality, ownedReleases } from '../-lib/music';
-import { albumItems, isLibTrackOwned } from '../-lib/play-items';
+import { albumSongs, isLibTrackOwned } from '../-lib/play-items';
+import { playlistHoldsCard } from '../-lib/playlists';
 import { sharePageLink } from '../-lib/share';
 import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { albumMoreQuery, albumQuery, artistQuery, requestMusicTrack } from '../-player.api';
@@ -19,13 +22,17 @@ import { CopyButton } from '../-ui/copy-button';
 import { DownloadButton } from '../-ui/download-button';
 import { DownloadIcon, LinkIcon, PlusIcon } from '../-ui/icons';
 import { CardRail, Hero, PlayButton, PlayerLink, styles as s } from '../-ui/kit';
-import { LabelLink, MusicGenreLinks } from '../-ui/links';
+import { FromNetwork, LabelLink, MusicGenreLinks } from '../-ui/links';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
+import { LinerNotes, OutsideReviews } from '../-ui/music/credits';
+import { EditionPicker } from '../-ui/music/edition-picker';
+import { FavoriteButton } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList } from '../-ui/music/track-list';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { getEngine, playItems } from '../-ui/playback/use-player';
+import { PluginButton, PluginRows, usePluginHeadings } from '../-ui/plugins/sections';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { HeroRating } from '../-ui/ratings/title-rating';
@@ -93,6 +100,11 @@ function AlbumPage() {
     Record<string, 'sending' | 'wishlist' | 'requested' | 'owned' | 'error'>
   >({});
   const [requestingAll, setRequestingAll] = useState(false);
+  const playsMissing = usePlaysMissing();
+  const headings = usePluginHeadings(
+    id,
+    (album.data?.tracks ?? []).map((t) => (isLibTrackOwned(t) ? Number(t.id) : null)),
+  );
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (album.isLoading)
@@ -110,7 +122,8 @@ function AlbumPage() {
     ...new Set(owned.map((t) => fileQuality(t.file)).filter((q): q is string => !!q)),
   ];
   const albumArtist = a.primary_artist?.name;
-  const queue = albumItems(a);
+  const songs = albumSongs(a, playsMissing);
+  const queue = songs.map((x) => x.item);
 
   const moreByArtist: RailCard[] = ownedReleases([
     ...(artistDetail.data?.albums ?? []),
@@ -128,8 +141,8 @@ function AlbumPage() {
       shape: 'square',
     }));
 
-  const playTrack = (trackId: number | null) => {
-    const at = queue.findIndex((x) => x.id === String(trackId));
+  const playTrack = (track: LibTrack | undefined) => {
+    const at = songs.findIndex((x) => x.track === track);
     if (at >= 0) playItems(queue, at);
   };
 
@@ -190,6 +203,7 @@ function AlbumPage() {
               </PlayerLink>
             ) : null}
             {a.year ? <span>{a.year}</span> : null}
+            {outIn(a.release_date) ? <span>{outIn(a.release_date)}</span> : null}
             <span>
               {owned.length === a.tracks.length
                 ? `${a.tracks.length} tracks`
@@ -198,6 +212,7 @@ function AlbumPage() {
             {totalMs ? <span>{runtime(totalMs / 1000)}</span> : null}
             <MusicGenreLinks genres={(a.genres ?? []).slice(0, 3)} />
             {a.label ? <LabelLink label={a.label} /> : null}
+            <FromNetwork {...a.from_network} />
           </>
         }
         badges={
@@ -237,18 +252,20 @@ function AlbumPage() {
               }
               why="None of this album's tracks are on disk."
             />
-            {queue.length && !sections.visiting ? (
+            {owned.length && !sections.visiting ? (
               <RadioButton from={{ kind: 'album', id: String(a.id) }} title={a.title} />
             ) : null}
+            <FavoriteButton kind="album" id={id} title={a.title} />
             <RateButton
               kind="album"
               id={String(id)}
               meta={{ title: a.title, subtitle: a.primary_artist?.name ?? null }}
             />
-            {queue.length ? (
+            <PluginButton kind="album" id={a.id} title={a.title} />
+            {owned.length ? (
               <CopyButton key={a.id} kind="album" id={String(a.id)} title={a.title} />
             ) : null}
-            {queue.length ? (
+            {owned.length ? (
               <DownloadButton type="album" id={String(a.id)} title={a.title} />
             ) : null}
             <button
@@ -268,7 +285,7 @@ function AlbumPage() {
             >
               {shareNote ?? 'Share'}
             </button>
-            {canShareLinks && queue.length && !sections.visiting ? (
+            {canShareLinks && owned.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}
@@ -287,7 +304,7 @@ function AlbumPage() {
                 One-time link
               </button>
             ) : null}
-            {queue.length && !sections.visiting ? (
+            {owned.length && !sections.visiting ? (
               <button
                 type="button"
                 className={s.btn}
@@ -325,12 +342,15 @@ function AlbumPage() {
         }
       />
 
+      <EditionPicker albumId={id} editions={albumMore.data?.editions ?? []} />
+
       <div className={m.albumTrackCard}>
         <TrackList
           label="Tracks"
           rows={a.tracks.map((track, index) => {
             const artists = trackArtists(track);
             const playable = isLibTrackOwned(track);
+            const missing = playable ? null : (songs.find((x) => x.track === track)?.item ?? null);
             const rowKey = String(track.id ?? `missing-${index}`);
             const st = reqState[rowKey];
             const missingLabel =
@@ -348,6 +368,7 @@ function AlbumPage() {
             const trackQ = playable ? fileQuality(track.file) : null;
             return {
               key: rowKey,
+              above: headings[index],
               // a song the tracklist hasn't named yet reads as its place
               title: track.title?.trim() || `Track ${track.track_number ?? index + 1}`,
               trackId: playable ? Number(track.id) : null,
@@ -358,8 +379,9 @@ function AlbumPage() {
               artist: artists && artists !== albumArtist ? artists : undefined,
               duration: track.duration ? track.duration / 1000 : null,
               explicit: track.explicit,
-              playable,
-              why: playable ? undefined : 'not in your library',
+              playable: playable || !!missing,
+              missing,
+              why: playable ? undefined : 'Not in your library',
               end: playable ? trackQ : undefined,
               // a song without its name yet can't be asked for by name
               onMissingAction:
@@ -384,7 +406,7 @@ function AlbumPage() {
                 : undefined,
             };
           })}
-          onPlay={(i) => playTrack(a.tracks[i]?.id ?? null)}
+          onPlay={(i) => playTrack(a.tracks[i])}
         />
       </div>
 
@@ -419,14 +441,7 @@ function AlbumPage() {
       {(albumMore.data?.featured_on.length ?? 0) > 0 ? (
         <CardRail
           title="Featured on your playlists"
-          cards={(albumMore.data?.featured_on ?? []).map((pl) => ({
-            key: `feat-pl-${pl.id}`,
-            title: pl.name,
-            subtitle: `${pl.matched_tracks} ${pl.matched_tracks === 1 ? 'track' : 'tracks'}`,
-            art: libraryThumb(pl.image_url) ?? remoteImage(pl.image_url),
-            href: `/player/music/playlist/${pl.id}`,
-            shape: 'square' as const,
-          }))}
+          cards={(albumMore.data?.featured_on ?? []).map(playlistHoldsCard)}
         />
       ) : null}
 
@@ -444,6 +459,11 @@ function AlbumPage() {
           }))}
         />
       ) : null}
+
+      <PluginRows place="album" id={a.id} />
+
+      <LinerNotes albumId={id} title={a.title} songCount={a.tracks.length} />
+      <OutsideReviews kind="album" id={id} />
 
       <ServerReviews
         kind="album"

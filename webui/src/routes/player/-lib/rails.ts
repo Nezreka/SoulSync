@@ -67,6 +67,8 @@ export interface RailCard {
   caption?: { show: string; title: string };
   /** a small tag on the art's top corner: "4K" when another copy is 4K */
   chip?: string;
+  /** the friend it's at, on the art. ``away``: not answering right now */
+  from?: { name: string; away?: boolean };
   /** you have it: a small check on the art, the words in its tooltip */
   have?: string;
   /** not yours: the card is dimmed, the words in its tooltip */
@@ -76,6 +78,8 @@ export interface RailCard {
   /** a play button on the art (hover or focus): plays it here, the card still opens its page */
   play?:
     | { kind: 'album' | 'playlist' | 'movie' | 'show'; id: number }
+    /** an album at a friend's whose music is in your lists */
+    | { kind: 'friend-album'; id: number; friend: number }
     /** one of soulsync's discovery playlists (flow, a daily mix) */
     | { kind: 'discover'; key: string };
 }

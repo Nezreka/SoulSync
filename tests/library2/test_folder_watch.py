@@ -514,19 +514,96 @@ def test_running_out_of_watches_while_scheduling_falls_back_to_polling(tmp_path)
     assert "ran out of folder watches" in service.roots[music].note
 
 
+def _network_service(tmp_path, fs="nfs4"):
+    # classify() uses the drive type for a Windows drive-letter path even
+    # when supplied with a Linux mount table.
+    if os.name == "nt":
+        return _service(tmp_path, platform="win32", drive_type=lambda drive: 4)
+    return _service(tmp_path, mounts_reader=lambda: [(str(tmp_path), fs)])
+
+
 def test_a_network_share_is_polled(tmp_path):
-    service, music, _staging, _ = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "cifs")])
+    service, music, _staging, _ = _network_service(tmp_path, "cifs")
     service.refresh(0.0)
     status = {r["path"]: r for r in service.status()["roots"]}
     assert status[music]["mode"] == "polling"
-    assert status[music]["reason"] == "network share (cifs)"
+    assert status[music]["reason"] == ("network drive" if os.name == "nt" else "network share (cifs)")
     assert status[music]["poll_minutes"] == 15
 
 
+def test_pressure_defers_a_library_walk_without_losing_new_folders(tmp_path, monkeypatch):
+    from pathlib import Path
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.never_pauses()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    monkeypatch.setattr(gov, "pressed", lambda cost: "busy")
+    now = time.monotonic()
+    service._poll_due(now)
+    assert state.poller.primed
+    before = state.poller.rounds
+    album = _album(Path(music), "Artist", "Album")
+    state.next_poll = now
+    service._poll_due(now + 1)
+    assert state.next_poll == now and state.poller.rounds == before
+    monkeypatch.setattr(gov, "pressed", lambda cost: None)
+    service._poll_due(now + 2)
+    assert state.poller.rounds == before + 1
+    assert str(album) in state.poller.state
+
+
+def test_a_server_that_is_always_busy_still_gets_its_new_songs(tmp_path, monkeypatch):
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.never_pauses()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    monkeypatch.setattr(gov, "pressed", lambda cost: "the server is busy")
+    now = time.monotonic()
+    service._poll_due(now)
+    before, due = state.poller.rounds, state.next_poll
+    # a second to each side: (due + 3600) - due can come out just under 3600
+    service._poll_due(due + 3599)
+    assert state.poller.rounds == before
+    service._poll_due(due + 3601)
+    assert state.poller.rounds == before + 1
+    # and the next one waits its turn again
+    service._poll_due(due + 3602)
+    assert state.poller.rounds == before + 1
+
+
+@pytest.mark.parametrize("mode", ["night", "idle", "smart", "always"])
+def test_the_library_is_looked_at_by_day_and_while_someone_plays(tmp_path, monkeypatch, mode):
+    from datetime import datetime
+
+    from core.background_work import governor
+
+    service, music, _staging, _calls = _network_service(tmp_path)
+    service.refresh(0.0)
+    state = service.roots[music]
+    gov = governor.Governor(sample=lambda registered, stalled: governor.Pressure(at=time.time(), playing=2),
+                            setting=lambda key, default: mode)
+    monkeypatch.setattr(gov, "_now", lambda: datetime(2026, 12, 26, 15, 0))
+    gov.refresh()
+    monkeypatch.setattr(governor, "current_governor", lambda: gov)
+    now = time.monotonic()
+    service._poll_due(now)
+    before = state.poller.rounds
+    service._poll_due(state.next_poll + 1)
+    assert state.poller.rounds == before + 1
+    # songs of a scan that's writing are its own business
+    gov.pressure.holders.append("scan")
+    service._poll_due(state.next_poll + 1)
+    assert state.poller.rounds == before + 1
+
+
 def test_polling_end_to_end_finds_a_new_album(tmp_path):
-    service, music, _staging, calls = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "nfs4")])
+    service, music, _staging, calls = _network_service(tmp_path)
     service.refresh(0.0)
     service._next_refresh = 10_000
     now = time.monotonic()
@@ -548,8 +625,7 @@ def test_polling_end_to_end_finds_a_new_album(tmp_path):
 def test_a_new_folder_changes_its_parent_whatever_the_mtime_says(tmp_path):
     # a share keeps mtimes in coarse ticks: the root's can read the same
     # after a new artist folder appears in it
-    service, music, _staging, calls = _service(
-        tmp_path, mounts_reader=lambda: [(str(tmp_path), "nfs4")])
+    service, music, _staging, calls = _network_service(tmp_path)
     service.refresh(0.0)
     service._next_refresh = 10_000
     now = time.monotonic()
@@ -757,3 +833,33 @@ def test_real_watchdog_on_windows_ignores_a_read(tmp_path):
         assert calls == []
     finally:
         service.stop()
+
+
+def test_a_share_that_hangs_does_not_stop_the_other_folders(tmp_path, monkeypatch):
+    """a dead nfs mount never answers: it's away, the rest is still watched,
+    and it's back by itself once it answers (#3140)"""
+    import threading
+    service, music, staging, _ = _service(tmp_path)
+    back, questions = threading.Event(), []
+    real = fw._populated
+
+    def hangs(folder):
+        if folder == music:
+            questions.append(folder)
+            back.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(fw, "_populated", hangs)
+    monkeypatch.setattr(fw, "ANSWER_SECONDS", 0.2)
+    try:
+        service.refresh(0.0)
+        service.refresh(30.0)
+        by_path = {r["path"]: r for r in service.status()["roots"]}
+        assert by_path[music]["reachable"] is False and "not reachable" in by_path[music]["note"]
+        assert by_path[staging]["reachable"] is True and by_path[staging]["mode"] == "live"
+        assert len(questions) == 1          # not one more stuck thread every round
+    finally:
+        back.set()
+    fw._asked[music].join(5)
+    service.refresh(60.0)
+    assert {r["path"]: r for r in service.status()["roots"]}[music]["reachable"] is True

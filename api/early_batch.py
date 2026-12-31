@@ -5,30 +5,36 @@ auth probes, worker status. the browser keeps six connections to a host, so
 they went out in waves, and the page's own data queued behind them. for an
 admin the shell sends them here in one request instead, and each answer
 streams back as its own line the moment it's ready, so one slow call holds
-up only itself.
+up only itself. the player sends its own first calls the same way, for every
+profile (PLAYER_URLS), and the rows that can take seconds in a second batch
+(SLOW_URLS) with fewer threads and more time.
 
 each url runs through the whole app as its own GET, with this request's
 cookies and headers: the same session, gates, permissions and refusals as
-if the browser had asked. only the exact urls in SHELL_URLS, each once:
+if the browser had asked. only the exact urls in the lists below, each once:
 this is not a way to reach any other route or query, so a reverse proxy's
 per-path rules still see every other call. never a write.
 
-the work runs on one shared pool of WORKERS threads. a url that can't get a
-thread right away, or isn't done by the deadline, is answered "skipped" and
-its caller asks for itself, so a hung url never grows the thread count.
+the work runs on one shared pool of WORKERS threads, and a url waits its turn
+for one. a url that got none within PATIENCE_S, or isn't done by the deadline,
+is answered "skipped" and its caller asks for itself, so a hung url never grows
+the thread count.
 """
 
 from __future__ import annotations
 
 import json
 import threading
+import zlib
+from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from io import BytesIO
-from time import monotonic
+from time import monotonic, sleep
 
 from flask import Blueprint, Response, current_app, request
 
-from core.profile_context import admin_only
+from core.permissions import signed_in
+from core.profile_context import is_admin_request
 from utils.logging_config import get_logger
 
 logger = get_logger("early_batch")
@@ -42,7 +48,13 @@ MAX_BODY = 2 * 1024 * 1024
 # purpose: a proxy that buffers the stream holds every badge until the end,
 # and past this the browser asking for itself is the faster way
 DEADLINE_S = 3.0
+# no thread for this long: the browser's own six connections are faster
+PATIENCE_S = 1.0
 WORKERS = 6
+# the player's slow rows. nothing else waits for them, so they may take their
+# time: asked again they would only take it twice
+SLOW_DEADLINE_S = 12.0
+SLOW_WORKERS = 3
 
 # the urls the shell asks for on every page (early-data.js SHELL), exactly,
 # query and all. tests/test_early_batch.py checks the two lists match.
@@ -60,6 +72,24 @@ SHELL_URLS = frozenset({
     "/api/video/collections/posters/regenerate/status", "/api/video/bulk/status",
 })
 
+# what a page of the player asks in its first second (early-data.js PLAYER and
+# PLAYER_HOME), and home's rows that can take seconds (PLAYER_SLOW and
+# PLAYER_HOME_SLOW). any profile, each url behind its own route's checks
+PLAYER_URLS = frozenset({
+    "/api/player/settings", "/api/player/setup", "/api/player/libraries", "/api/profiles",
+    "/api/player/plugins", "/api/player/social", "/api/player/presence", "/api/friends",
+    "/api/player/notifications?limit=50", "/api/player/guide/reminders", "/api/player/offline/settings",
+    "/api/player/watchlist", "/api/video/dashboard/continue-watching", "/api/library/v2/recent-albums?limit=50",
+    "/api/podcasts/watchlist", "/api/player/reviews/recent", "/api/video/prefs",
+    "/api/player/guide/premieres", "/api/player/commercials/config?guide=1", "/api/player/social/inbox",
+})
+SLOW_URLS = frozenset({
+    "/api/games/player/catalog", "/api/player/discover-playlists", "/api/player/collections",
+    "/api/audiobooks/library", "/api/player/guide/favorites/now", "/api/video/discover/morelike",
+    "/api/video/discover/list?key=trending_movies_today&pages=1",
+    "/api/video/discover/list?key=popular_movies&pages=3",
+})
+
 # headers a caller may read off the answer
 _KEEP_HEADERS = ("content-type", "cache-control", "etag", "last-modified", "vary")
 
@@ -69,18 +99,26 @@ _DROP = ("HTTP_ACCEPT_ENCODING", "CONTENT_TYPE", "HTTP_CONTENT_TYPE", "werkzeug.
          "werkzeug.debug.preserve_context")
 
 # one pool for every batch. _slots says how many of its threads are free: a
-# url is only handed over when one is, so nothing queues behind a hung call
+# url is only handed over when one is, so nothing sits in the pool's own queue
+# behind a hung call
 _pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="early-batch")
 _slots = threading.BoundedSemaphore(WORKERS)
+_slow_pool = ThreadPoolExecutor(max_workers=SLOW_WORKERS, thread_name_prefix="slow-batch")
+_slow_slots = threading.BoundedSemaphore(SLOW_WORKERS)
+_LOOK_AGAIN_S = 0.02
 
 
 def create_blueprint():
     return bp
 
 
-def allowed_url(url) -> bool:
-    """one of the shell's urls, exactly as written."""
-    return isinstance(url, str) and url in SHELL_URLS
+def allowed_url(url, *, admin=False, slow=False) -> bool:
+    """one of the lists' urls, exactly as written. the shell's are an admin's."""
+    if not isinstance(url, str):
+        return False
+    if slow:
+        return url in SLOW_URLS
+    return url in PLAYER_URLS or (admin and url in SHELL_URLS)
 
 
 def _sub_environ(environ, url):
@@ -142,34 +180,47 @@ def run_one(app, environ, url):
     }
 
 
-def _run_slotted(app, environ, url):
+def _run_slotted(app, environ, url, slots):
     try:
         return run_one(app, environ, url)
     finally:
-        _slots.release()
+        slots.release()
 
 
 def _line(row):
     return json.dumps(row, separators=(",", ":")) + "\n"
 
 
-def _stream(app, environ, urls):
+def _stream(app, environ, urls, slow=False):
+    pool, slots = (_slow_pool, _slow_slots) if slow else (_pool, _slots)
     pending = {}
-    for url in urls:
-        if not _slots.acquire(blocking=False):
-            # every thread is busy (maybe hung): the browser asks for itself
-            yield _line(skipped(url))
+    waiting = deque(urls)
+    begun = monotonic()
+    end = begun + (SLOW_DEADLINE_S if slow else DEADLINE_S)
+    given_up = end if slow else min(begun + PATIENCE_S, end)
+    while waiting or pending:
+        # each as soon as a thread is free. this used to hand over six and skip
+        # the other twenty, and the browser asked for every one of them again
+        while waiting and slots.acquire(blocking=False):
+            url = waiting.popleft()
+            try:
+                pending[pool.submit(_run_slotted, app, environ, url, slots)] = url
+            except RuntimeError:  # the pool is shut down (interpreter exit)
+                slots.release()
+                yield _line(skipped(url))
+        now = monotonic()
+        if waiting and now >= given_up:
+            while waiting:
+                yield _line(skipped(waiting.popleft()))
             continue
-        try:
-            pending[_pool.submit(_run_slotted, app, environ, url)] = url
-        except RuntimeError:  # the pool is shut down (interpreter exit)
-            _slots.release()
-            yield _line(skipped(url))
-    end = monotonic() + DEADLINE_S
-    while pending:
-        left = end - monotonic()
-        if left <= 0:
+        if now >= end:
             break
+        # threads another batch gives back are seen within a moment
+        left = min(end - now, _LOOK_AGAIN_S) if waiting else end - now
+        if not pending:
+            if waiting:
+                sleep(left)
+            continue
         done, _ = wait(list(pending), timeout=left, return_when=FIRST_COMPLETED)
         for future in done:
             pending.pop(future, None)
@@ -182,18 +233,33 @@ def _stream(app, environ, urls):
             yield _line(skipped(url))
 
 
+def _packed(lines):
+    """gzip with every line sent on its own: some of these answers are long"""
+    packer = zlib.compressobj(6, zlib.DEFLATED, 31)
+    for line in lines:
+        yield packer.compress(line.encode("utf-8")) + packer.flush(zlib.Z_SYNC_FLUSH)
+    yield packer.flush()
+
+
 @bp.route(ROUTE, methods=["GET"])
-@admin_only
+@signed_in
 def early_batch():
+    admin = is_admin_request()
+    slow = request.args.get("slow") == "1"
     urls = []
     for url in request.args.getlist("u"):
-        if allowed_url(url) and url not in urls:
+        if allowed_url(url, admin=admin, slow=slow) and url not in urls:
             urls.append(url)
     if not urls:
         return Response("", mimetype="application/x-ndjson")
     app = current_app._get_current_object()
     environ = dict(request.environ)
-    response = Response(_stream(app, environ, urls), mimetype="application/x-ndjson")
+    lines = _stream(app, environ, urls, slow)
+    packed = "gzip" in request.accept_encodings
+    response = Response(_packed(lines) if packed else lines, mimetype="application/x-ndjson")
+    if packed:
+        response.headers["Content-Encoding"] = "gzip"
+    response.headers["Vary"] = "Accept-Encoding"
     response.headers["Cache-Control"] = "no-store"
     # nginx and friends: pass each line on as it comes
     response.headers["X-Accel-Buffering"] = "no"

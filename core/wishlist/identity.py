@@ -101,9 +101,18 @@ def wishlist_key_matches_sql(column: str, value_expr: str) -> str:
     )
 
 
+def wishlist_key_answers(key: str) -> list[str]:
+    """every track id a stored key answers to: itself, and what stands before
+    each ``::``. the same rule as ``wishlist_key_matches_sql``, from the other
+    side, for when the wishlist is the short list of the two."""
+    parts = str(key or "").split(_SEPARATOR)
+    return [a for a in (_SEPARATOR.join(parts[:n]) for n in range(1, len(parts) + 1)) if a]
+
+
 __all__ = [
     "allow_duplicate_wishlist_rows",
     "bare_wishlist_track_id",
+    "wishlist_key_answers",
     "wishlist_key_from_payload",
     "wishlist_key_matches_sql",
     "wishlist_row_key",

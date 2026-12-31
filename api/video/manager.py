@@ -1,6 +1,6 @@
 """The video library manager's API (admin).
 
-GET /api/video/manager/titles          one page of movies or shows, as rows
+GET /api/video/manager/titles          one page of movies, shows or anime, as rows
 GET /api/video/manager/files           one page of video files, as rows
 GET /api/video/manager/facets          what there is to filter by, with counts
 GET /api/video/manager/ids             every id the filters match ("select all")
@@ -75,7 +75,7 @@ def _shelf_life(db, kind: str):
     nothing for that side: a score nobody refreshes would read as a live
     verdict. the manager is the admin's, so this is too."""
     from core.video import shelf_life
-    sl_kind = "show" if kind == "shows" else "movie"
+    sl_kind = "show" if kind in ("shows", "anime") else "movie"
     try:
         from core.video.repair.worker import get_video_repair_worker
         cfg = get_video_repair_worker().job_config("shelf_life")
@@ -143,12 +143,15 @@ def register_routes(bp):
     def video_manager_facets():
         from core.video import library_manager
         from core.video import quality_profile as qp
-        from core.video.libraries import list_libraries
+        from core.video.libraries import ANIME_BUILTINS, list_libraries
         try:
             db, server, watcher = _ctx()
             kind = request.args.get("kind", "movies")
             out = library_manager.facets(db, kind, server_source=server, watcher=watcher)
-            title_kind = "show" if kind == "shows" else "movie"
+            title_kind = "show" if kind in ("shows", "anime") else "movie"
+            # with an anime library usable the page has an Anime tab, and
+            # each tab's library pick lists that side's libraries only
+            anime_on = library_manager.anime_side_on(db)
             try:
                 profiles = [{"id": p.get("id"), "name": p.get("name")}
                             for p in qp.list_profiles(db) if p.get("id")]
@@ -159,11 +162,13 @@ def register_routes(bp):
                 # titles in each library, by where their files sit (#2501): a
                 # movie with a 1080p and a 4K version counts in both
                 libraries = [{"id": x["id"], "name": x["name"], "count": int(counts.get(str(x["id"]), 0))}
-                             for x in list_libraries(db, title_kind) if x.get("usable")]
+                             for x in list_libraries(db, title_kind) if x.get("usable")
+                             and (title_kind == "movie" or not anime_on
+                                  or (x.get("builtin") in ANIME_BUILTINS) == (kind == "anime"))]
             except Exception:   # noqa: BLE001
                 libraries = []
             return jsonify({"success": True, **out, "quality_profiles": profiles,
-                            "libraries": libraries})
+                            "libraries": libraries, "anime_side": anime_on})
         except Exception:
             logger.exception("library manager facets failed")
             return jsonify({"success": False, "error": "Could not load the filters"}), 500
@@ -407,21 +412,31 @@ def register_routes(bp):
 
     @bp.route("/manager/renumber/<int:show_id>", methods=["POST"])
     def video_manager_renumber(show_id):
-        """body {file_ids, season, start_episode, apply}. without apply it
-        answers with the plan and changes nothing."""
-        from core.video import library_actions, library_manager
+        """body {file_ids, season, start_episode, apply}, or {by_order: true,
+        file_ids?, apply} to file them where the order the show's packs are
+        numbered by has them (#3036). without apply it answers with the plan
+        and changes nothing."""
+        from core.video import library_actions, library_manager, pack_numbering
 
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         db = get_video_db()
-        args = (db, show_id, body.get("file_ids") or [], body.get("season"),
-                body.get("start_episode"))
+        if body.get("by_order"):
+            picked = body.get("file_ids")
+            if picked is not None and not (isinstance(picked, list) and all(
+                    isinstance(f, int) and not isinstance(f, bool) for f in picked)):
+                return jsonify({"success": False, "error": "Pick the files to move."}), 400
+            plan_it, do_it, args = pack_numbering.refile_plan, pack_numbering.refile, (db, show_id, picked)
+        else:
+            plan_it, do_it = library_actions.renumber_plan, library_actions.renumber
+            args = (db, show_id, body.get("file_ids") or [], body.get("season"),
+                    body.get("start_episode"))
         if not body.get("apply"):
-            plan = library_actions.renumber_plan(*args)
+            plan = plan_it(*args)
             return jsonify({"success": not plan.get("error"), **plan}), \
                 (409 if plan.get("error") else 200)
         try:
-            res = library_actions.renumber(*args)
+            res = do_it(*args)
         except Exception:
             logger.exception("renumber failed for show %s", show_id)
             return jsonify({"success": False, "error": "Renumber failed. See app.log."}), 500

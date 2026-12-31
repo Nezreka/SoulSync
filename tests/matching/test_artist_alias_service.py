@@ -260,157 +260,65 @@ class TestGetArtistAliases:
 
 
 class TestWorkerAliasEnrichment:
-    def test_matched_artist_triggers_alias_fetch_and_persist(self, temp_db, monkeypatch):
-        """End-to-end: worker matches an artist, immediately fetches
-        + persists aliases. Subsequent verifier calls find them in
-        the library DB without firing live MB."""
+    """the worker's artist step fetches the other names of the page it found"""
+
+    @staticmethod
+    def _process(db, name, *hits, **columns):
         from core.musicbrainz_worker import MusicBrainzWorker
-
-        artist_id = _seed_artist(temp_db, 'Hiroyuki Sawano')
-
+        artist_id = _seed_artist(db, name, **columns)
         worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db  # worker code uses self.db (e.g. provider_id_conflict)
-        worker.mb_service = MagicMock()
-        worker.mb_service.match_artist.return_value = {
-            'mbid': '60d2ea34-1912-425f-bf9c-fc544e4448cd', 'name': 'Hiroyuki Sawano',
-        }
-        worker.mb_service.fetch_artist_aliases.return_value = ['澤野弘之', 'SawanoHiroyuki']
+        worker.database = worker.db = db
         worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
+        service = worker.mb_service = MagicMock()
+        service.artists_found.return_value = [{'id': mbid, 'name': name, 'score': 100} for mbid in hits]
+        service.answers_to.return_value = 'name'
+        service.releases_of.return_value = ([], True)
+        service.fetch_artist_aliases.return_value = ['澤野弘之', 'SawanoHiroyuki']
 
-        # Bypass _get_existing_id (would query DB for prior MBID)
-        worker._get_existing_id = MagicMock(return_value=None)
+        def run():
+            worker._process_item({'type': 'artist', 'id': artist_id, 'name': name})
+            return artist_id, service, worker.stats
+        return run, service
 
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'Hiroyuki Sawano'})
-
-        worker.mb_service.update_artist_mbid.assert_called_once_with(
-            artist_id, '60d2ea34-1912-425f-bf9c-fc544e4448cd', 'matched',
-        )
-        worker.mb_service.fetch_artist_aliases.assert_called_once_with(
-            '60d2ea34-1912-425f-bf9c-fc544e4448cd',
-        )
-        worker.mb_service.update_artist_aliases.assert_called_once_with(
-            artist_id, ['澤野弘之', 'SawanoHiroyuki'],
-        )
+    def test_matched_artist_triggers_alias_fetch_and_persist(self, temp_db):
+        run, _service = self._process(temp_db, 'Hiroyuki Sawano', '60d2ea34-1912-425f-bf9c-fc544e4448cd')
+        artist_id, service, stats = run()
+        service.update_artist_mbid.assert_called_once_with(
+            artist_id, '60d2ea34-1912-425f-bf9c-fc544e4448cd', 'matched')
+        service.fetch_artist_aliases.assert_called_once_with('60d2ea34-1912-425f-bf9c-fc544e4448cd')
+        service.update_artist_aliases.assert_called_once_with(artist_id, ['澤野弘之', 'SawanoHiroyuki'])
+        assert stats['matched'] == 1
 
     def test_no_alias_call_when_artist_not_matched(self, temp_db):
-        """If MB returned no MBID match, don't fetch aliases —
-        nothing to enrich."""
-        from core.musicbrainz_worker import MusicBrainzWorker
-        artist_id = _seed_artist(temp_db, 'Unknown')
-
-        worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db  # worker code uses self.db (e.g. provider_id_conflict)
-        worker.mb_service = MagicMock()
-        worker.mb_service.match_artist.return_value = None
-        worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-        worker._get_existing_id = MagicMock(return_value=None)
-
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'Unknown'})
-
-        worker.mb_service.fetch_artist_aliases.assert_not_called()
-        worker.mb_service.update_artist_aliases.assert_not_called()
+        run, _service = self._process(temp_db, 'Unknown')
+        _artist_id, service, stats = run()
+        service.fetch_artist_aliases.assert_not_called()
+        service.update_artist_aliases.assert_not_called()
+        assert stats['not_found'] == 1
 
     def test_existing_mbid_path_backfills_aliases_when_column_empty(self, temp_db):
-        """Issue #442 perf followup: existing-MBID short-circuit path
-        was skipping alias enrichment entirely. Users with libraries
-        enriched BEFORE this PR shipped have MBIDs but NULL aliases.
-        Worker should fetch aliases on the existing-id path too —
-        one-time backfill on first re-scan post-deploy."""
-        from core.musicbrainz_worker import MusicBrainzWorker
-        artist_id = _seed_artist(temp_db, 'Hiroyuki Sawano')
-
-        worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db  # _artist_aliases_empty uses self.db
-        worker.mb_service = MagicMock()
-        worker.mb_service.fetch_artist_aliases.return_value = ['澤野弘之', 'SawanoHiroyuki']
-        worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-        # Existing MBID path
-        worker._get_existing_id = MagicMock(return_value='mb-existing-id')
-
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'Hiroyuki Sawano'})
-
-        # MBID was preserved
-        worker.mb_service.update_artist_mbid.assert_called_once_with(
-            artist_id, 'mb-existing-id', 'matched',
-        )
-        # Aliases backfilled
-        worker.mb_service.fetch_artist_aliases.assert_called_once_with('mb-existing-id')
-        worker.mb_service.update_artist_aliases.assert_called_once_with(
-            artist_id, ['澤野弘之', 'SawanoHiroyuki'],
-        )
+        """#442: artists matched before the aliases were kept get theirs when
+        they come round again"""
+        run, _service = self._process(temp_db, 'Hiroyuki Sawano', musicbrainz_id='mb-existing-id')
+        artist_id, service, _stats = run()
+        service.update_artist_mbid.assert_called_once_with(artist_id, 'mb-existing-id', 'matched')
+        service.update_artist_aliases.assert_called_once_with(artist_id, ['澤野弘之', 'SawanoHiroyuki'])
 
     def test_existing_mbid_path_skips_backfill_when_aliases_already_set(self, temp_db):
-        """If aliases are already populated, don't re-fetch — re-scan
-        cycles after backfill complete should be no-ops."""
-        from core.musicbrainz_worker import MusicBrainzWorker
-        artist_id = _seed_artist(
-            temp_db, 'X', aliases=json.dumps(['existing-alias']),
-        )
+        run, _service = self._process(temp_db, 'X', musicbrainz_id='mb-x', aliases=json.dumps(['existing-alias']))
+        _artist_id, service, _stats = run()
+        service.fetch_artist_aliases.assert_not_called()
+        service.update_artist_aliases.assert_not_called()
 
-        worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db
-        worker.mb_service = MagicMock()
-        worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-        worker._get_existing_id = MagicMock(return_value='mb-x')
-
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'X'})
-
-        # No alias work — column already populated
-        worker.mb_service.fetch_artist_aliases.assert_not_called()
-        worker.mb_service.update_artist_aliases.assert_not_called()
-
-    def test_existing_mbid_backfill_failure_does_not_break_match(self, temp_db):
-        """Backfill is best-effort — failure to fetch aliases must
-        NOT prevent the MBID-preservation update from happening."""
-        from core.musicbrainz_worker import MusicBrainzWorker
-        artist_id = _seed_artist(temp_db, 'X')
-
-        worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db
-        worker.mb_service = MagicMock()
-        worker.mb_service.fetch_artist_aliases.side_effect = Exception("MB down")
-        worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-        worker._get_existing_id = MagicMock(return_value='mb-x')
-
-        # Should NOT raise
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'X'})
-
-        # MBID still preserved despite alias backfill failure
-        worker.mb_service.update_artist_mbid.assert_called_once_with(
-            artist_id, 'mb-x', 'matched',
-        )
-
-    def test_alias_fetch_failure_does_not_break_match(self, temp_db):
-        """If alias fetch raises (network error, malformed response,
-        whatever), the artist match still gets recorded — alias
-        enrichment is best-effort, not a gate."""
-        from core.musicbrainz_worker import MusicBrainzWorker
-        artist_id = _seed_artist(temp_db, 'X')
-
-        worker = MusicBrainzWorker.__new__(MusicBrainzWorker)
-        worker.database = temp_db
-        worker.db = temp_db  # worker code uses self.db (e.g. provider_id_conflict)
-        worker.mb_service = MagicMock()
-        worker.mb_service.match_artist.return_value = {'mbid': 'mb-x', 'name': 'X'}
-        worker.mb_service.fetch_artist_aliases.side_effect = Exception("boom")
-        worker.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-        worker._get_existing_id = MagicMock(return_value=None)
-
-        worker._process_item({'type': 'artist', 'id': artist_id, 'name': 'X'})
-
-        # MBID still got updated despite alias failure
-        worker.mb_service.update_artist_mbid.assert_called_once_with(
-            artist_id, 'mb-x', 'matched',
-        )
-        # No alias write attempted (fetch raised before update)
-        worker.mb_service.update_artist_aliases.assert_not_called()
-        # And the match was still counted
-        assert worker.stats['matched'] == 1
+    @pytest.mark.parametrize('stored', [None, 'mb-x'])
+    def test_alias_fetch_failure_does_not_break_match(self, temp_db, stored):
+        """the other names are an extra, the match stands without them"""
+        run, service = self._process(temp_db, 'X', 'mb-x', musicbrainz_id=stored)
+        service.fetch_artist_aliases.side_effect = Exception("MB down")
+        artist_id, service, stats = run()
+        service.update_artist_mbid.assert_called_once_with(artist_id, 'mb-x', 'matched')
+        service.update_artist_aliases.assert_not_called()
+        assert stats['errors'] == 0
 
 
 # ---------------------------------------------------------------------------

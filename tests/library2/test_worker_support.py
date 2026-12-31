@@ -68,105 +68,70 @@ class TestTheProviderIdConflictCheck:
     """Whether a differently-named artist already holds this provider id."""
 
     def test_a_free_id_is_no_conflict(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         artist = _artist(conn, "Rone")
 
-        assert provider_id_conflict(
+        assert held_by_another(
             conn, "discogs", "12345", artist, "Rone") is None
 
     def test_an_id_held_by_a_different_artist_is_reported(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         _artist(conn, "Rone Jazz Trio", external_ids={"discogs": "12345"})
         mine = _artist(conn, "Rone")
 
-        assert provider_id_conflict(
-            conn, "discogs", "12345", mine, "Rone") == "Rone Jazz Trio"
+        assert held_by_another(
+            conn, "discogs", "12345", mine, "Rone") [1] == "Rone Jazz Trio"
 
     def test_the_same_named_artist_is_not_a_conflict(self, conn):
         """The same artist indexed on two media servers legitimately shares an
         id — only a *different* artist holding it signals the smear."""
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         _artist(conn, "Rone", external_ids={"discogs": "12345"})
         mine = _artist(conn, "Rone")
 
-        assert provider_id_conflict(
+        assert held_by_another(
             conn, "discogs", "12345", mine, "Rone") is None
 
     def test_the_row_itself_is_not_its_own_conflict(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         mine = _artist(conn, "Rone", external_ids={"discogs": "12345"})
 
-        assert provider_id_conflict(
+        assert held_by_another(
             conn, "discogs", "12345", mine, "Rone") is None
 
     def test_a_promoted_column_is_searched_too(self, conn):
         """Spotify and MusicBrainz live in a real column, not external_ids. A
         check that only read the JSON would pass a smeared Spotify id."""
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         _artist(conn, "Some Other Band", spotify_id="sp-77")
         mine = _artist(conn, "Rone")
 
-        assert provider_id_conflict(
-            conn, "spotify", "sp-77", mine, "Rone") == "Some Other Band"
+        assert held_by_another(
+            conn, "spotify", "sp-77", mine, "Rone") [1] == "Some Other Band"
 
     def test_an_empty_id_is_never_a_conflict(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         mine = _artist(conn, "Rone")
 
-        assert provider_id_conflict(conn, "discogs", "", mine, "Rone") is None
-        assert provider_id_conflict(conn, "discogs", None, mine, "Rone") is None
+        assert held_by_another(conn, "discogs", "", mine, "Rone") is None
+        assert held_by_another(conn, "discogs", None, mine, "Rone") is None
 
     def test_a_different_services_id_does_not_collide(self, conn):
         """Numeric ids repeat across catalogues — Deezer 12345 and Discogs 12345
         are unrelated, and treating them as one would reject good matches."""
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         _artist(conn, "Unrelated", external_ids={"deezer": "12345"})
         mine = _artist(conn, "Rone")
 
-        assert provider_id_conflict(
+        assert held_by_another(
             conn, "discogs", "12345", mine, "Rone") is None
-
-
-class TestTheAcceptanceGate:
-    def test_a_matching_name_on_a_free_id_is_accepted(self, conn):
-        from core.library2.worker_support import accept_artist_match
-
-        artist = _artist(conn, "Rone")
-
-        ok, reason = accept_artist_match(
-            conn, "discogs", "12345", artist, "Rone", "Rone")
-
-        assert ok and reason == ""
-
-    def test_a_name_mismatch_is_rejected(self, conn):
-        from core.library2.worker_support import accept_artist_match
-
-        artist = _artist(conn, "ODESZA")
-
-        ok, reason = accept_artist_match(
-            conn, "discogs", "12345", artist, "ODESZA", "Odessa")
-
-        assert not ok
-        assert "name mismatch" in reason
-
-    def test_a_claimed_id_is_rejected_even_with_a_matching_name(self, conn):
-        from core.library2.worker_support import accept_artist_match
-
-        _artist(conn, "Rone Jazz Trio", external_ids={"discogs": "12345"})
-        mine = _artist(conn, "Rone")
-
-        ok, reason = accept_artist_match(
-            conn, "discogs", "12345", mine, "Rone", "Rone")
-
-        assert not ok
-        assert "Rone Jazz Trio" in reason
 
 
 class TestOwnedAlbumTitles:

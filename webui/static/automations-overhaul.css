@@ -21,7 +21,7 @@
   --automx-fg: var(--text-1);
   --automx-fg-2: var(--fg-a65);
   --automx-fg-3: var(--fg-a45);
-  --automx-capsule: var(--white-a10);
+  --automx-capsule: var(--line-a10);
   --automx-danger: var(--danger-rgb);
   --automx-ease: var(--ease-emphasized);
 }
@@ -212,7 +212,7 @@
   width: 34px;
   height: 20px;
   border-radius: 10px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
   transition: background var(--dur-base);
 }
 .automx .automx-master-sw::after,
@@ -481,7 +481,7 @@
   min-height: 0;
   border: 2px solid var(--bg-primary);
   border-radius: 50%;
-  background: var(--elev-a80);
+  background: var(--line-a80);
   cursor: pointer;
   transition: transform var(--dur-base), background var(--dur-base);
 }
@@ -911,7 +911,11 @@
 }
 .automx .automx-row-when {
   text-align: right;
-  white-space: nowrap;
+  /* a translated caption can be longer than the 104px column (ru "запускалась
+     6 дн. назад"): wrap inside it rather than letting it run over the row */
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 .automx .automx-next {
   font: 500 13px var(--font-mono);

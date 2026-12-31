@@ -36,7 +36,7 @@ from core.connect.device_access import device_playback
 from core.discovery import shelf_store
 from core.discovery.hero import get_discover_hero as _discover_hero_get
 from core.discovery.blocked import (  # noqa: E402
-    ARTISTS, GRAPH, NAMES, WORKS, hide_blocked_in_response as _hide_blocked,
+    ARTISTS, NAMES, WORKS, hide_blocked_in_response as _hide_blocked,
 )
 from core.discovery.explain import (  # noqa: E402
     consensus_confidence as _consensus_confidence, explanation as _explanation,
@@ -78,22 +78,55 @@ def _shelf_database():
         return None
 
 
-def _store_shelf(key, resp, warmed):
+# A TTL alone leaves every profile, query and generation resident until
+# expiry. Bound both payload bytes and the number of keys held per process.
+_MAX_SHELVES = 256
+_MAX_SHELF_BYTES = 32 * 1024 * 1024
+
+
+def shelf_counts():
+    with _discover_shelf_guard:
+        return {"shelves": len(_DISCOVER_SHELF_CACHE),
+                "shelf_bytes": sum(len(v[1][0]) for v in _DISCOVER_SHELF_CACHE.values()),
+                "shelf_builds": len(_discover_shelf_builds)}
+
+
+def _remember_shelf(key, answer):
     now = time.time()
+    cache = _DISCOVER_SHELF_CACHE
+    with _discover_shelf_guard:
+        cache.pop(key, None)
+        for stale in [k for k, v in cache.items() if v[0] <= now]:
+            del cache[stale]
+        size = len(answer[0])
+        if size > _MAX_SHELF_BYTES:
+            return
+        size += sum(len(v[1][0]) for v in cache.values())
+        while cache and (len(cache) >= _MAX_SHELVES or size > _MAX_SHELF_BYTES):
+            size -= len(cache.pop(next(iter(cache)))[1][0])
+        cache[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
+
+
+#: a visit that waited longer than this keeps its answer for a restart too
+_SLOW_SHELF_S = 3.0
+_VISIT_KEPT_S = 2 * 3600.0
+
+
+def _store_shelf(key, resp, warmed, took=0.0):
     if resp.status_code != 200:
         return
-    # keys now carry a generation/source id, so old ones become
-    # unreachable rather than overwritten. drop the expired ones
-    # instead of letting them accumulate for the process's life.
-    for stale in [k for k, v in list(_DISCOVER_SHELF_CACHE.items()) if v[0] <= now]:
-        _DISCOVER_SHELF_CACHE.pop(stale, None)
     answer = (resp.get_data(), resp.status_code, resp.content_type)
-    _DISCOVER_SHELF_CACHE[key] = (now + _DISCOVER_SHELF_TTL_S, answer)
-    if warmed:
-        # only what the warmer asks for: it asks again, so a kept answer is
-        # replaced soon after it is served
-        shelf_store.save(_shelf_database(), f"shelf_{key[0]}", key,
-                         [answer[0].decode("utf-8"), answer[1], answer[2]])
+    _remember_shelf(key, answer)
+    # only what the warmer asks for: it asks again, so a kept answer is
+    # replaced soon after it is served. a slow visit doesn't wait for the
+    # sweep to get there (#2816), but its answer isn't good for days
+    kept = [answer[0].decode("utf-8"), answer[1], answer[2]] if warmed else None
+    if not warmed and took > _SLOW_SHELF_S:
+        from core.discovery.warm_scope import renews
+        if renews(key[1]):
+            kept = [answer[0].decode("utf-8"), answer[1], answer[2], time.time() + _VISIT_KEPT_S]
+    if kept:
+        shelf_store.save(_shelf_database(), f"shelf_{key[0]}", key, kept)
 
 
 def shelf_key(name, path, profile_id, extra, language):
@@ -101,13 +134,14 @@ def shelf_key(name, path, profile_id, extra, language):
     return (name, path, profile_id, extra, language, _SHELF_FORMAT)
 
 
-def _kept_shelf(key):
+def _kept_shelf(key, *, remember=True):
     """The warmer's last answer, from before a restart or a late sweep."""
     kept = shelf_store.load(_shelf_database(), f"shelf_{key[0]}", key)
-    if not kept:
+    if not kept or (len(kept) > 3 and time.time() > kept[3]):
         return None
     answer = (kept[0].encode("utf-8"), kept[1], kept[2])
-    _DISCOVER_SHELF_CACHE[key] = (time.time() + _DISCOVER_SHELF_TTL_S, answer)
+    if remember:
+        _remember_shelf(key, answer)
     return answer
 
 
@@ -123,29 +157,44 @@ def _discover_shelf_cache(key_extra=None):
             key = shelf_key(fn.__name__, request.full_path, get_current_profile_id(), extra,
                             _request_language())
             from core.discovery.warm_refresh import refreshing
-            if refreshing():
-                resp = make_response(fn(*args, **kwargs))
-                _store_shelf(key, resp, warmed=True)
-                return resp
+            warm = refreshing()
 
             def cached():
                 hit = _DISCOVER_SHELF_CACHE.get(key)
-                answer = hit[1] if hit and time.time() < hit[0] else None
-                return answer and Response(answer[0], status=answer[1], content_type=answer[2])
+                return hit[1] if hit and time.time() < hit[0] else None
 
-            found = cached()
-            if found:
-                return found
+            def reply(answer):
+                return Response(answer[0], status=answer[1], content_type=answer[2])
+
+            # A valid answer stays available throughout the warm refresh.
+            initial = cached()
+            if initial and not warm:
+                return reply(initial)
             with _discover_shelf_guard:
                 building = _discover_shelf_builds.setdefault(key, [threading.Lock(), 0])
                 building[1] += 1
             try:
+                if not warm and building[0].locked():
+                    # After a restart, a sweep can already be rebuilding a
+                    # shelf that has a valid disk copy. Do not queue readers
+                    # behind it or overwrite a just-refreshed memory entry.
+                    kept = _kept_shelf(key, remember=False)
+                    if kept:
+                        return reply(cached() or kept)
                 with building[0]:
-                    found = cached() or (_kept_shelf(key) and cached())
-                    if found:
-                        return found
+                    found = cached()
+                    if warm:
+                        # Refresh even inside the TTL, except when a concurrent
+                        # builder already supplied a fresh answer.
+                        if found and found is not initial:
+                            return reply(found)
+                    else:
+                        found = found or _kept_shelf(key)
+                        if found:
+                            return reply(found)
+                    began = time.monotonic()
                     resp = make_response(fn(*args, **kwargs))
-                    _store_shelf(key, resp, warmed=False)
+                    _store_shelf(key, resp, warmed=warm, took=time.monotonic() - began)
                     return resp
             finally:
                 with _discover_shelf_guard:
@@ -165,11 +214,12 @@ def invalidate_discover_shelf_cache(prefix=None):
     exactly like curation having done nothing.
     """
     shelf_store.drop(_shelf_database(), "shelf_*" if prefix is None else f"shelf_{prefix}")
-    if prefix is None:
-        _DISCOVER_SHELF_CACHE.clear()
-        return
-    for key in [k for k in _DISCOVER_SHELF_CACHE if k[0] == prefix]:
-        _DISCOVER_SHELF_CACHE.pop(key, None)
+    with _discover_shelf_guard:
+        if prefix is None:
+            _DISCOVER_SHELF_CACHE.clear()
+            return
+        for key in [k for k in _DISCOVER_SHELF_CACHE if k[0] == prefix]:
+            _DISCOVER_SHELF_CACHE.pop(key, None)
 
 
 def _discover_bylt_key():
@@ -863,7 +913,8 @@ def _autostart_popularity_backfill():
     while True:
         try:
             from core.library2.migration_gate import migration_required
-            if migration_required(get_database()):
+            from core import music_side
+            if migration_required(get_database()) or music_side.is_off():
                 _t.sleep(30)
                 continue
             _popularity_backfill_tick()
@@ -2798,7 +2849,8 @@ def discover_shows_calendar():
 @_hide_blocked({'rows': WORKS})
 def discover_charts():
     """the latest snapshot of a chart (kind songs|albums) for the profile's
-    country (or ?region=), each row with its movement, peak, days at #1 and
+    country (or ?region=, "world" for all of them), one style of it with
+    ?style=, each row with its movement, peak, days at #1 and
     whether you own it. a chart older than 5 h is fetched again in the
     background; the answer says so (refreshing). ?refresh=1 fetches now (the
     page's try again).
@@ -2816,20 +2868,25 @@ def discover_charts():
         region = str(request.args.get('region') or C.profile_region(db, get_current_profile_id())).lower()
         if region not in C.COUNTRIES:
             return jsonify({"success": False, "error": "unknown region"}), 400
+        style = str(request.args.get('style') or '').lower() or None
+        if style and style not in C.STYLES:
+            return jsonify({"success": False, "error": "unknown style"}), 400
+        chart = C.chart_key(region, style)
         force = request.args.get('refresh') in ('1', 'true')
         with db._get_connection() as conn:
-            out = C.read(conn, region, kind)
-        cold = not out["rows"] and not C.fetched(region, kind)
-        started = C.refresh_if_stale(db, region, kind, force=force, interactive=cold or force)
-        if cold and (started or C.is_running(region, kind)):
-            C.wait_for_rows(region, kind)
+            out = C.read(conn, chart, kind)
+        cold = not out["rows"] and not C.fetched(chart, kind)
+        started = C.refresh_if_stale(db, chart, kind, force=force, interactive=cold or force)
+        if cold and (started or C.is_running(chart, kind)):
+            C.wait_for_rows(chart, kind)
             started = False  # it may have finished (or failed) while we waited
             with db._get_connection() as conn:
-                out = C.read(conn, region, kind)
+                out = C.read(conn, chart, kind)
         if not out["rows"]:
-            out = C.fetched(region, kind) or out
+            out = C.fetched(chart, kind) or out
+        out["region"], out["style"] = region, style
         out["country"] = C.COUNTRIES[region]
-        out["refreshing"] = started or C.is_running(region, kind)
+        out["refreshing"] = started or C.is_running(chart, kind)
         out["can_save"] = kind == 'songs' and out.get("source") == 'deezer' and bool(out.get("playlist_id"))
         return jsonify({"success": True, **out})
     except Exception as e:
@@ -2844,6 +2901,7 @@ def discover_chart_regions():
         from core.discovery import charts as C
         db = get_database()
         return jsonify({"success": True, "regions": C.regions(),
+                        "styles": [{"id": key, "name": style[0]} for key, style in C.STYLES.items()],
                         "region": C.profile_region(db, get_current_profile_id())})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
@@ -3406,8 +3464,9 @@ def refresh_mix_recipe(recipe_id):
 @bp.route('/api/discover/recipes/<int:recipe_id>/playlist', methods=['POST', 'DELETE'])
 @requires("music.discover")
 def follow_mix_recipe(recipe_id):
-    """POST keeps the mix as one playlist that renews with it. DELETE stops
-    that: the playlist stays, with the songs it has now."""
+    """POST keeps the mix as one playlist that renews with it, with
+    ``{"kept_apart": true}`` one whose downloads stay out of the library.
+    DELETE stops that: the playlist stays, with the songs it has now."""
     try:
         from core.personalized import recipe_playlist
         database, pid = get_database(), get_current_profile_id()
@@ -3416,7 +3475,10 @@ def follow_mix_recipe(recipe_id):
             if not playlist_id:
                 return jsonify({"success": False, "error": "this mix has no playlist"}), 404
         else:
-            playlist_id = recipe_playlist.follow(database, pid, recipe_id)
+            asked = request.get_json(silent=True)
+            playlist_id = recipe_playlist.follow(
+                database, pid, recipe_id,
+                kept_apart=isinstance(asked, dict) and asked.get('kept_apart') is True)
             if not playlist_id:
                 return jsonify({"success": False, "error": "nothing to keep yet"}), 400
         return jsonify({"success": True, "playlist_id": playlist_id})
@@ -4446,58 +4508,6 @@ def serve_cached_image(cache_key):
         return response
 
 
-from core.artists.map import (
-    _artmap_cache_invalidate,
-    _artmap_cache_get,
-    _artmap_cache_set,
-    get_artist_map_data as _artists_map_get_artist_map_data,
-    get_artist_map_genre_list as _artists_map_get_artist_map_genre_list,
-    get_artist_map_genres as _artists_map_get_artist_map_genres,
-    get_artist_map_explore as _artists_map_get_artist_map_explore,
-)
-
-
-@bp.route('/api/discover/artist-map', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_data():
-    return _artists_map_get_artist_map_data()
-
-
-@bp.route('/api/discover/artist-map/genre-list', methods=['GET'])
-@requires("music.discover")
-def get_artist_map_genre_list():
-    return _artists_map_get_artist_map_genre_list()
-
-
-@bp.route('/api/discover/artist-map/genres', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_genres():
-    return _artists_map_get_artist_map_genres()
-
-
-@bp.route('/api/discover/artist-map/explore', methods=['GET'])
-@requires("music.discover")
-@_hide_blocked({'nodes': GRAPH})
-def get_artist_map_explore():
-    return _artists_map_get_artist_map_explore()
-
-
-@bp.route('/api/discover/artist-map/perf', methods=['POST'])
-@requires("music.discover")
-def log_artist_map_perf():
-    """Debug sink: the artist-map frontend POSTs its render timings here (toggled
-    with 'd' on the map) so they land in app.log — the on-canvas overlay text
-    can't be copied. Used to find the real drag/zoom bottleneck."""
-    try:
-        data = request.get_json(silent=True) or {}
-        logger.info("[ARTMAP-PERF] %s", json.dumps(data, ensure_ascii=False))
-    except Exception as e:
-        logger.debug("artist-map perf log failed: %s", e)
-    return ('', 204)
-
-
 @bp.route('/api/discover/build-playlist/search-artists', methods=['GET'])
 @requires("music.discover")
 @_hide_blocked({'artists': ARTISTS})
@@ -4599,49 +4609,16 @@ def generate_custom_playlist():
         traceback.print_exc()
         return jsonify({"success": False, "error": str(e)}), 500
 
-# served by idx_discovery_pool_profile_release, which covers it: without that
-# every call read each pool row in full to reach release_date (6.9s live)
-AVAILABLE_DECADES_SQL = """
-    SELECT DISTINCT
-        (CAST(SUBSTR(release_date, 1, 4) AS INTEGER) / 10) * 10 as decade,
-        COUNT(*) as track_count
-    FROM discovery_pool
-    WHERE release_date IS NOT NULL
-      AND profile_id = ?
-      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) >= 1950
-      AND CAST(SUBSTR(release_date, 1, 4) AS INTEGER) <= 2029
-    GROUP BY decade
-    HAVING track_count >= 10
-    ORDER BY decade ASC
-"""
-
-
 @bp.route('/api/discover/decades/available', methods=['GET'])
 @requires("music.discover")
 @_discover_shelf_cache()
 def get_available_decades():
     """Get list of decades that have content in discovery pool"""
     try:
-        database = get_database()
+        from core.personalized_playlists import get_personalized_playlists_service
 
-        with database._get_connection() as conn:
-            cursor = conn.cursor()
-
-            # Get distinct decades from discovery pool
-            cursor.execute(AVAILABLE_DECADES_SQL, (get_current_profile_id(),))
-
-            rows = cursor.fetchall()
-            decades = []
-            for row in rows:
-                decades.append({
-                    'year': row[0],
-                    'track_count': row[1]
-                })
-
-            return jsonify({
-                "success": True,
-                "decades": decades
-            })
+        service = get_personalized_playlists_service(get_database(), _spotify_client())
+        return jsonify({"success": True, "decades": service.decade_cards()})
 
     except Exception as e:
         logger.error(f"Error getting available decades: {e}")
@@ -4672,7 +4649,7 @@ def get_discover_decade_playlist(decade):
         spotify_tracks = []
         for track in tracks:
             spotify_tracks.append({
-                'id': track.get('spotify_track_id', track.get('id')),
+                'id': track.get('track_id'),
                 'name': track.get('track_name', track.get('name')),
                 'artists': [track.get('artist_name', 'Unknown')],
                 'album': {
@@ -4742,7 +4719,7 @@ def get_discover_genre_playlist(genre_name):
         spotify_tracks = []
         for track in tracks:
             spotify_tracks.append({
-                'id': track.get('spotify_track_id', track.get('id')),
+                'id': track.get('track_id'),
                 'name': track.get('track_name', track.get('name')),
                 'artists': [track.get('artist_name', 'Unknown')],
                 'album': {

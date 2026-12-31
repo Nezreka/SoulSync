@@ -172,6 +172,46 @@ def test_a_sweep_that_cant_finish_keeps_the_last_ones(mine):
     assert st["swept_at"] == swept_at and "busy" in st["last_error"]
 
 
+def _lb(rid, title, day, *artists, kind="Album", secondary=None):
+    return {"release_group_mbid": rid, "release_name": title, "release_date": day, "artist_mbids": list(artists),
+            "release_group_primary_type": kind, "release_group_secondary_type": secondary}
+
+
+def test_everybodys_list_is_asked_first_and_the_batches_once_a_week(mine, monkeypatch):
+    conn, ids = mine
+    lists = [[_lb("L1", "Announced", "2027-01-15", "x-somebody", ids[3].upper()),
+              _lb("L2", "Not yours", "2026-12-10", "x-somebody"),
+              _lb("L3", "A mix", "2026-12-10", ids[0], secondary="DJ-mix"),
+              _lb("L4", "Far away", "2027-08-01", ids[0]),
+              _lb("L5", "Live", "2026-12-20", ids[1], kind="EP", secondary="Live")]]
+    monkeypatch.setattr("core.listenbrainz_public.fresh_releases", lambda days: lists[-1])
+    client = _Client({(ids[0], 0): {"count": 1, "release-groups": [_rg("m1", "Only there", "2026-12-12", ids[0])]}})
+    kept = lambda: {r[0]: tuple(r[1:]) for r in conn.execute(  # noqa: E731
+        "SELECT release_group_mbid, title, artist_mbid, primary_type, secondary_types, release_date "
+        "FROM music_release_calendar")}
+    assert release_sweep.sweep(conn, client, today=TODAY)["releases"] == 3
+    assert set(kept()) == {"l1", "l5", "m1"} and len(client.calls) == 2
+    assert kept()["l5"] == ("Live", ids[1], "ep", "live", "2026-12-20")
+
+    # the next day: one request, a moved date is moved, and what only MusicBrainz knew stays
+    lists.append([_lb("L1", "Announced", "2027-02-01", ids[3])])
+    out = release_sweep.sweep(conn, client, today=TODAY)
+    assert out["complete"] and out["batches"] == 0 and len(client.calls) == 2
+    assert kept()["l1"][-1] == "2027-02-01" and "m1" in kept()
+
+    # an artist that isn't yours any more takes their releases along
+    monkeypatch.setattr(release_sweep, "artists_to_sweep", lambda c: ids[1:])
+    release_sweep.sweep(conn, client, today=TODAY)
+    assert "m1" not in kept() and "l5" in kept()
+
+    # a week later the batches are asked again. they fail: the list still counts
+    release_sweep._set_meta(conn, "batches_at", "2020-01-01T00:00:00+00:00")
+    out = release_sweep.sweep(conn, _Client({}, fail_on={1, 2}), today=TODAY)
+    assert out["complete"] is False
+    st = release_sweep.status(conn)
+    assert st["last_error"] is None and not release_sweep.is_stale(conn) and "l1" in kept()
+
+
 def test_stale_after_a_day(imported_conn):
     conn = imported_conn
     assert release_sweep.is_stale(conn)

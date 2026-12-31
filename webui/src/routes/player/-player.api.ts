@@ -3,6 +3,7 @@ import type { ResponsePromise } from 'ky';
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query';
 
 import type { FilesDeleted } from '@/features/playlists/files-too';
+import type { PlaylistFolder } from '@/features/playlists/folders';
 import type { SourceProblem } from '@/features/playlists/source-problem';
 
 import { apiClient, readJson, refusalText } from '@/app/api-client';
@@ -48,9 +49,13 @@ import type {
 
 import { decodeCatalog, type CatalogWire } from './-lib/catalog';
 import { albumName } from './-lib/music';
+import { asRoomPlayer, roomPlayer } from './-lib/room-player';
 import { setGuideClock } from './-lib/schedule';
 
 const MINUTE = 60_000;
+
+/** home's rows: the next visit starts with the last answer (app/kept-answers.ts) */
+const KEEP = { keep: true } as const;
 
 // ── progress (the player's own store) ──────────────────────────────────
 
@@ -75,6 +80,7 @@ export const continueQuery = (itemTypes: string[] = []) =>
       return body.items ?? [];
     },
     staleTime: 30_000,
+    meta: KEEP,
   });
 
 export async function removeProgress(itemType: string, itemId: string): Promise<void> {
@@ -136,6 +142,7 @@ export const videoCatalogQuery = () =>
     staleTime: 30_000,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
+    meta: KEEP,
   });
 
 /**
@@ -174,10 +181,13 @@ export const sharedHereQuery = () =>
 // ── music (library v2) ─────────────────────────────────────────────────
 
 export const artistsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
   search?: string;
+  /** a to z, or # for whatever starts with something else */
+  letter?: string;
 }) =>
   queryOptions({
     queryKey: ['player', 'music', 'artists', opts],
@@ -189,6 +199,8 @@ export const artistsQuery = (opts: {
             limit: opts.limit ?? 120,
             sort: opts.sort ?? 'name',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
+            ...(opts.letter ? { letter: opts.letter } : {}),
           },
         })
         .json<{ artists?: LibArtist[]; pagination?: Pagination }>(),
@@ -196,12 +208,14 @@ export const artistsQuery = (opts: {
   });
 
 export const albumsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
   search?: string;
   genre?: string;
   label?: string;
+  letter?: string;
 }) =>
   queryOptions({
     queryKey: ['player', 'music', 'albums', opts],
@@ -213,8 +227,10 @@ export const albumsQuery = (opts: {
             limit: opts.limit ?? 120,
             sort: opts.sort ?? 'added',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
             ...(opts.genre ? { genre: opts.genre } : {}),
             ...(opts.label ? { label: opts.label } : {}),
+            ...(opts.letter ? { letter: opts.letter } : {}),
           },
         })
         .json<{ albums?: LibAlbum[]; pagination?: Pagination }>()
@@ -235,9 +251,11 @@ export const recentAlbumsQuery = (limit = 50) =>
         .get('library/v2/recent-albums', { searchParams: { limit } })
         .json<{ albums?: LibAlbum[] }>(),
     staleTime: 2 * MINUTE,
+    meta: KEEP,
   });
 
 export const songsQuery = (opts: {
+  friends?: '1';
   page?: number;
   limit?: number;
   sort?: string;
@@ -253,6 +271,7 @@ export const songsQuery = (opts: {
             limit: opts.limit ?? 100,
             sort: opts.sort ?? 'title',
             ...(opts.search ? { search: opts.search } : {}),
+            ...(opts.friends ? { friends: opts.friends } : {}),
           },
         })
         .json<{ songs?: LibSong[]; pagination?: Pagination }>(),
@@ -266,8 +285,10 @@ export const seededSongsQuery = (seed: string, count: number) =>
     queryKey: ['player', 'music', 'songs', 'seeded', seed, count],
     queryFn: () =>
       apiClient
-        .get('library/v2/songs/shuffle', { searchParams: { count, seed } })
-        .json<{ songs?: LibSong[] }>(),
+        .get('library/v2/songs/shuffle', { searchParams: { count, seed, view: 'guide' } })
+        .json<{
+          songs?: Pick<LibSong, 'id' | 'title' | 'artist_name' | 'duration' | 'album_id'>[];
+        }>(),
     staleTime: 30 * MINUTE,
   });
 
@@ -278,6 +299,21 @@ export const artistQuery = (id: number) =>
       (await apiClient.get(`library/v2/artists/${id}`).json<{ artist?: LibArtistDetail }>())
         .artist ?? null,
     staleTime: 2 * MINUTE,
+  });
+
+/** an artist's own page: with the releases that aren't in the library, when
+ *  this profile plays those. the server fetches the list in the background */
+export const artistPageQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['player', 'music', 'artist', id, 'page'],
+    queryFn: async () =>
+      (
+        await apiClient
+          .get(`library/v2/artists/${id}`, { searchParams: { resolve: 1 } })
+          .json<{ artist?: LibArtistDetail }>()
+      ).artist ?? null,
+    staleTime: 2 * MINUTE,
+    refetchInterval: (query) => (query.state.data?.listing?.status === 'pending' ? 2000 : false),
   });
 
 export const albumQuery = (id: number) =>
@@ -320,10 +356,14 @@ export interface PlaylistSummary {
   shared_by?: string | null;
   /** why its service won't hand it over any more */
   source_problem?: SourceProblem | null;
+  /** its songs stay out of the library until one is added */
+  kept_apart?: boolean;
   /** you pinned it: it leads your lists */
   pinned?: boolean;
   /** its place among the pinned ones, or in the order you dragged; null: none yet */
   position?: number | null;
+  /** the folder you put it in; null: none */
+  folder_id?: number | null;
 }
 
 export interface PlaylistSong {
@@ -343,6 +383,10 @@ export interface PlaylistSong {
   track_id: number | null;
   /** why it can't play: hidden as explicit for this profile, or not in the library */
   unplayable?: 'explicit' | 'missing' | null;
+  /** it isn't here and plays from this friend (core/friends/merged.py) */
+  friend?: { id: number; name: string; song: number; album_id: number };
+  /** it plays from this server and is kept out of the library (core/playlists/apart.py) */
+  apart?: number;
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -357,12 +401,20 @@ export const playlistsQuery = () =>
   queryOptions({
     queryKey: ['player', 'playlists'],
     queryFn: async () => {
-      const body = await apiClient
-        .get('player/playlists')
-        .json<{ yours?: PlaylistSummary[]; mirrored?: PlaylistSummary[] }>();
-      return { yours: body.yours ?? [], mirrored: body.mirrored ?? [] };
+      const body = await apiClient.get('player/playlists').json<{
+        yours?: PlaylistSummary[];
+        mirrored?: PlaylistSummary[];
+        folders?: PlaylistFolder[];
+      }>();
+      return {
+        yours: body.yours ?? [],
+        mirrored: body.mirrored ?? [],
+        // an older server has none
+        folders: body.folders ?? [],
+      };
     },
     staleTime: 2 * MINUTE,
+    meta: KEEP,
   });
 
 export const playlistQuery = (id: number) =>
@@ -401,6 +453,14 @@ export interface DiscoverDetail extends DiscoverCard {
   songs: DiscoverSong[];
   playable_count: number;
   hides_explicit: boolean;
+  /** who a card of explore is about: yours, and the way on from the others */
+  artists?: {
+    name: string;
+    artist_id: number | null;
+    image_url: string | null;
+    /** the card of the artists around this one */
+    key: string | null;
+  }[];
 }
 
 export const discoverPlaylistsQuery = () =>
@@ -417,6 +477,7 @@ export const discoverPlaylistsQuery = () =>
       return body.sections ?? [];
     },
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const discoverPlaylistQuery = (key: string) =>
@@ -534,6 +595,11 @@ export interface PlayerSettings {
   skip_recap?: SkipMode;
   /** the next episode counts down from where the credits start */
   next_at_credits?: boolean;
+  /** what films and shows start in: a language code, or 'file' for the file's own */
+  audio_language?: string;
+  subtitle_language?: string;
+  /** subtitles on when it's spoken in another language, always, or never */
+  subtitles?: 'auto' | 'always' | 'off';
   /** starting something partway through asks resume or start over (web and the app) */
   ask_resume?: boolean;
   show_movie_ratings: boolean;
@@ -550,6 +616,8 @@ export interface PlayerSettings {
   sidebar_order?: string[];
   /** places left out of the sidebar */
   sidebar_hidden?: string[];
+  /** plugins whose page has a place of its own in the sidebar */
+  sidebar_plugins?: string[];
   /** volume levelling for music (smart: album gain while an album plays in order) */
   loudness_mode?: 'off' | 'track' | 'album' | 'smart';
   /** the loudness levelled music plays at, LUFS */
@@ -598,6 +666,7 @@ export const guideCommercialsQuery = () =>
         .json<CommercialsConfig>(),
     staleTime: 10 * 60_000,
     refetchInterval: 15 * 60_000,
+    meta: KEEP,
   });
 
 /**
@@ -696,10 +765,15 @@ export const playerSettingsQuery = () =>
       apiClient.get('player/settings').json<{
         settings: PlayerSettings;
         about: Record<keyof PlayerSettings, string>;
+        /** what the language settings offer. an older server has none */
+        languages?: { code: string; name: string }[];
+        /** the smaller copies of a song this server makes (kbps). none: it can't */
+        song_kbps?: number[];
         /** what the admin set for everyone (player setup) */
         server?: { name: string; sidebar_order: string[]; sidebar_hidden: string[] };
       }>(),
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export async function savePlayerSettings(changes: Partial<PlayerSettings>) {
@@ -773,7 +847,8 @@ export interface WatchPartyLobbyTrack {
 
 export interface WatchPartyMember {
   profile_id: number;
-  profile: WatchingSession['profile'];
+  /** ``guest_id``: someone who came by the host's link */
+  profile: WatchingSession['profile'] & { guest?: boolean; guest_id?: number };
   status: 'rsvp' | 'joined';
   ready: boolean;
   joined_at: number;
@@ -820,6 +895,9 @@ export interface WatchParty {
   status: 'scheduled' | 'lobby' | 'playing' | 'paused' | 'ended';
   scheduled_for: number | null;
   control_mode: 'host' | 'everyone';
+  /** said to a listening party's host: is there a link for people with no
+   *  account, or may this profile not share */
+  guest_link?: 'no' | 'off' | 'on';
   position: number;
   position_at: number;
   live_position: number;
@@ -844,18 +922,28 @@ export interface PartySong {
   artwork: string | null;
   duration_ms: number;
   added_by: number;
+  /** said to a guest by link, who gets no numbers of people */
+  yours?: boolean;
+  /** 1: somebody added it. 0: the party began with it */
+  asked?: number;
   profile: WatchingSession['profile'];
   may_play: boolean;
 }
 
 /** who adds songs: only the host, others by suggestion, anyone */
 export type PartyAdds = 'host' | 'suggest' | 'everyone';
+/** 'host': a jukebox. only the host's player is heard, the others pick */
+export type PartySound = 'all' | 'host';
 
 export interface PartyMusic {
   /** the song that's on */
   song_id: number;
   adds: PartyAdds;
   can_add: 'yes' | 'suggest' | 'no';
+  /** these two aren't said by an older server: everybody hears it there */
+  sound?: PartySound;
+  /** does it play on the device asking */
+  plays?: boolean;
   /** the last song is over, and nothing comes after it */
   finished: boolean;
   /** changes with the queue: name it, and the songs only come when they're new */
@@ -870,7 +958,11 @@ export const watchPartiesQuery = () =>
   queryOptions({
     queryKey: ['player', 'parties'],
     queryFn: async () =>
-      (await apiClient.get('player/parties?music=1').json<{ parties: WatchParty[] }>()).parties,
+      (
+        await apiClient
+          .get('player/parties?music=1', { headers: asRoomPlayer() })
+          .json<{ parties: WatchParty[] }>()
+      ).parties,
     staleTime: 4_000,
     refetchInterval: 6_000,
   });
@@ -898,7 +990,14 @@ const partyOf = async (call: ResponsePromise<{ party: WatchParty }>): Promise<Wa
 export const watchPartyApi = {
   /** ``rev``: the listening party's queue as it is here already */
   get: (partyId: string, rev?: number): Promise<WatchParty> =>
-    partyOf(apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`))),
+    partyOf(
+      apiClient.get(partyUrl(partyId, rev === undefined ? '' : `?rev=${rev}`), {
+        headers: asRoomPlayer(),
+      }),
+    ),
+  /** the open request that says when to ``get`` again (-lib/party-bell.ts) */
+  events: (partyId: string, signal: AbortSignal): Promise<Response> =>
+    apiClient.get(partyUrl(partyId, '/events'), { signal, timeout: false, throwHttpErrors: false }),
   create: (payload: {
     title?: string;
     item_type: 'movie' | 'episode' | 'youtube';
@@ -916,17 +1015,28 @@ export const watchPartyApi = {
     position: number;
     title?: string;
     adds: PartyAdds;
+    sound?: PartySound;
     control_mode: 'host' | 'everyone';
     invite?: number[];
   }): Promise<WatchParty> =>
-    partyOf(apiClient.post('player/parties', { json: { item_type: 'track', ...payload } })),
+    partyOf(
+      apiClient.post('player/parties', {
+        headers: asRoomPlayer(),
+        json: { item_type: 'track', player: roomPlayer(), ...payload },
+      }),
+    ),
   /** songs for its queue, or up as suggestions. 'now': the first of them plays */
   addSongs: (
     partyId: string,
     tracks: number[],
     where: 'end' | 'next' | 'now',
   ): Promise<{ party: WatchParty; added: 'queue' | 'suggested' }> =>
-    readJson(apiClient.post(partyUrl(partyId, '/songs'), { json: { tracks, where } })),
+    readJson(
+      apiClient.post(partyUrl(partyId, '/songs'), {
+        headers: asRoomPlayer(),
+        json: { tracks, where },
+      }),
+    ),
   changeSong: (
     partyId: string,
     songId: number,
@@ -935,13 +1045,23 @@ export const watchPartyApi = {
   ): Promise<WatchParty> =>
     partyOf(
       apiClient.post(partyUrl(partyId, `/songs/${songId}`), {
+        headers: asRoomPlayer(),
         json: { action, before: before ?? null },
       }),
     ),
   join: (partyId: string, opts?: { ready?: boolean; rsvp?: boolean }): Promise<WatchParty> =>
-    partyOf(apiClient.post(partyUrl(partyId, '/join'), { json: opts ?? {} })),
+    partyOf(
+      apiClient.post(partyUrl(partyId, '/join'), { headers: asRoomPlayer(), json: opts ?? {} }),
+    ),
+  /** tell more people about it. who's there or was told already isn't told again */
+  invite: async (partyId: string, profileIds: number[]): Promise<void> => {
+    await readJson(apiClient.post(partyUrl(partyId, '/invite'), { json: { invite: profileIds } }));
+  },
+  /** someone who came by link has to go */
+  putGuestOut: (partyId: string, guest: number): Promise<WatchParty> =>
+    partyOf(apiClient.delete(partyUrl(partyId, `/guests/${guest}`), { headers: asRoomPlayer() })),
   leave: async (partyId: string): Promise<void> => {
-    await readJson(apiClient.post(partyUrl(partyId, '/leave')));
+    await readJson(apiClient.post(partyUrl(partyId, '/leave'), { headers: asRoomPlayer() }));
   },
   state: (
     partyId: string,
@@ -964,8 +1084,14 @@ export const watchPartyApi = {
       shuffle_lobby_music?: boolean;
       control_mode?: 'host' | 'everyone';
       adds?: PartyAdds;
+      sound?: PartySound;
+      /** the device a jukebox plays on */
+      player?: string;
     },
-  ): Promise<WatchParty> => partyOf(apiClient.post(partyUrl(partyId, '/state'), { json: payload })),
+  ): Promise<WatchParty> =>
+    partyOf(
+      apiClient.post(partyUrl(partyId, '/state'), { headers: asRoomPlayer(), json: payload }),
+    ),
   chat: async (
     partyId: string,
     kind: 'chat' | 'reaction',
@@ -1159,10 +1285,24 @@ export const topTracksQuery = (artistId: number) =>
     staleTime: 5 * MINUTE,
   });
 
+/** your playlists with songs an artist is on */
+export const artistPlaylistsQuery = (artistId: number) =>
+  queryOptions({
+    queryKey: ['player', 'playlists', 'with-artist', artistId],
+    queryFn: async () =>
+      (
+        await readJson<{ playlists: AlbumMorePlaylist[] }>(
+          apiClient.get(`player/music/artist/${artistId}/playlists`),
+        )
+      ).playlists,
+    staleTime: MINUTE,
+  });
+
 export interface AlbumMorePlaylist {
   id: number;
   name: string;
   image_url?: string | null;
+  cover_tiles?: string[];
   track_count: number;
   matched_tracks: number;
 }
@@ -1178,8 +1318,22 @@ export interface AlbumMoreSimilar {
   reason?: 'sonic' | 'genre';
 }
 
+/** the same album as another record: "Deluxe Edition", or "Standard" */
+export interface AlbumEdition {
+  id: number;
+  title: string;
+  label: string;
+  /** what tells two of one label apart: a year, or how long it is */
+  note?: string;
+  year: number | null;
+  songs: number;
+  here: boolean;
+}
+
 export interface AlbumMore {
   album_id: number;
+  /** this album and its others, empty when there's only this one */
+  editions?: AlbumEdition[];
   featured_on: AlbumMorePlaylist[];
   similar_albums: AlbumMoreSimilar[];
 }
@@ -1536,6 +1690,7 @@ export const podcastSubsQuery = () =>
       (await apiClient.get('podcasts/watchlist').json<{ podcasts?: PodcastSub[] }>()).podcasts ??
       [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const podcastShowQuery = (feedUrl: string) =>
@@ -1556,6 +1711,7 @@ export const booksQuery = () =>
     queryFn: async () =>
       (await apiClient.get('audiobooks/library').json<{ books?: OwnedBook[] }>()).books ?? [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 export const catalogBookQuery = (asin: string) =>
@@ -1791,7 +1947,10 @@ export const musicChannelsQuery = () =>
     queryFn: async () =>
       (
         await apiClient
-          .get('player/music-channels')
+          .get('player/music-channels', {
+            timeout: 32_000,
+            retry: { limit: 1, statusCodes: [503] },
+          })
           .json<{ channels?: import('./-lib/channels').ServerMusicChannel[] }>()
       ).channels ?? [],
     staleTime: 5 * MINUTE,
@@ -1992,6 +2151,7 @@ export const serverResumeQuery = () =>
         .items ?? [],
     staleTime: 60_000,
     refetchOnWindowFocus: true,
+    meta: KEEP,
   });
 
 // ── discover: the video side's tmdb lists, owned titles stamped ────────
@@ -2007,6 +2167,7 @@ export const discoverListQuery = (key: string, pages = 2) =>
       ).items ?? [],
     staleTime: 30 * MINUTE,
     retry: false,
+    meta: KEEP,
   });
 
 /** one wall blended from tmdb's picks for titles you own (more votes rank higher) */
@@ -2031,6 +2192,7 @@ export const discoverMoreLikeQuery = () =>
       ).rails ?? [],
     staleTime: 30 * MINUTE,
     retry: false,
+    meta: KEEP,
   });
 
 export interface StudioCollection {
@@ -2090,6 +2252,7 @@ export const studioCollectionsQuery = () =>
           .json<{ collections?: StudioCollection[] }>()
       ).collections ?? [],
     staleTime: 10 * MINUTE,
+    meta: KEEP,
   });
 
 export type MakerSort = 'popular' | 'newest' | 'rated';
@@ -2173,6 +2336,7 @@ export const homeLayoutQuery = (device: string) =>
         catalog?: LayoutCatalog;
       }>(),
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 /** save for this screen, or for every screen of the profile ('*') */
@@ -2275,6 +2439,7 @@ export const playerLibrariesQuery = () =>
       (await apiClient.get('player/libraries').json<{ libraries?: PlayerLibrary[] }>()).libraries ??
       [],
     staleTime: 5 * MINUTE,
+    meta: KEEP,
   });
 
 // ── watchlist (per profile, in player.db) ──────────────────────────────
@@ -2843,6 +3008,7 @@ export const playerGamesCatalogQuery = () =>
     queryFn: async () => apiClient.get('games/player/catalog').json<PlayerGamesCatalog>(),
     staleTime: 30_000,
     retry: false,
+    meta: KEEP,
   });
 
 /** star or unstar a game for this profile */

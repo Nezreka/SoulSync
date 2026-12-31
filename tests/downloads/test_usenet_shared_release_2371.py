@@ -208,3 +208,164 @@ def test_cancelling_the_last_track_on_a_job_still_removes_it(grabs_db, monkeypat
     plugin.active_downloads['t1'].update(job_id='SABnzbd_nzo_1', state='InProgress, Downloading')
     assert asyncio.run(plugin.cancel_download('t1', remove=True)) is True
     assert client.removed == ['SABnzbd_nzo_1']
+
+
+def test_different_indexer_urls_for_same_release_submit_once(monkeypatch, release):
+    """Two tracks picking the same structured release from different indexers
+    (or fresh Prowlarr tokens) share one client job via release_identity."""
+    gate = threading.Event()
+    client = _Client(release, gate=gate)
+    plugin = _plugin(monkeypatch, client)
+    title = 'Example_Artist-Example_Album-WEB-FLAC-2023-GROUP'
+    for did in ('t1', 't2'):
+        plugin.active_downloads[did].update(
+            release_title=title,
+            display_name=title,
+            size=314_572_800,
+            categories=[{'id': 3040}],
+        )
+
+    url_a = 'https://indexer-a.invalid/download?id=111'
+    url_b = 'https://indexer-b.invalid/download?id=222'
+    t1 = threading.Thread(target=plugin._download_thread, args=('t1', url_a))
+    t2 = threading.Thread(target=plugin._download_thread, args=('t2', url_b))
+    t1.start()
+    t2.start()
+    gate.set()
+    t1.join(10)
+    t2.join(10)
+
+    assert len(client.submitted) == 1
+    assert plugin.active_downloads['t1']['job_id'] == 'SABnzbd_nzo_1'
+    assert plugin.active_downloads['t2']['job_id'] == 'SABnzbd_nzo_1'
+    assert plugin.active_downloads['t1']['state'] == 'Completed, Succeeded'
+    assert plugin.active_downloads['t2']['state'] == 'Completed, Succeeded'
+
+
+class _InspectableClient(_Client):
+    def __init__(self, folder, existing):
+        super().__init__(folder)
+        self.existing = list(existing)
+
+    async def get_all(self):
+        return list(self.existing)
+
+
+def test_existing_active_or_on_disk_client_job_is_adopted_without_resubmitting(
+    grabs_db, monkeypatch, release, tmp_path
+):
+    title = 'Example_Artist-Example_Album-WEB-FLAC-2023-GROUP'
+    size = 314_572_800
+    _grab(grabs_db, 'before', job='SABnzbd_nzo_existing')
+    _grab(grabs_db, 'long ago', job='SABnzbd_nzo_stale', status='completed')
+
+    # 1. Active downloading job in client -> adopted without add_nzb
+    live_job = SimpleNamespace(
+        id='SABnzbd_nzo_existing',
+        name=f'{title}.nzb',
+        state='downloading',
+        size=size,
+        save_path=None,
+        removed_by_user=False,
+    )
+    client = _InspectableClient(release, [live_job])
+    plugin = _plugin(monkeypatch, client)
+    plugin.active_downloads['t1'].update(
+        release_title=title, display_name=title, size=size, categories=[{'id': 3040}],
+    )
+    plugin._download_thread('t1', 'https://indexer.invalid/fresh.nzb')
+    assert client.submitted == []
+    assert plugin.active_downloads['t1']['job_id'] == 'SABnzbd_nzo_existing'
+    assert plugin.active_downloads['t1']['state'] == 'Completed, Succeeded'
+
+    # 2. Completed history job whose save_path was deleted from disk -> NOT adopted
+    usenet._shared_jobs.clear()
+    gone_dir = tmp_path / 'deleted_folder'
+    stale_history_job = SimpleNamespace(
+        id='SABnzbd_nzo_stale',
+        name=title,
+        state='completed',
+        size=size,
+        save_path=str(gone_dir),
+        removed_by_user=False,
+    )
+    client2 = _InspectableClient(release, [stale_history_job])
+    plugin2 = _plugin(monkeypatch, client2)
+    plugin2.active_downloads['t1'].update(
+        release_title=title, display_name=title, size=size, categories=[{'id': 3040}],
+    )
+    plugin2._download_thread('t1', 'https://indexer.invalid/fresh2.nzb')
+    assert client2.submitted == ['https://indexer.invalid/fresh2.nzb']
+    assert plugin2.active_downloads['t1']['job_id'] == 'SABnzbd_nzo_1'
+
+
+TITLE = 'Example_Artist-Example_Album-WEB-FLAC-2023-GROUP'
+SIZE = 314_572_800
+
+
+def _job(job_id, state='downloading', folder=None):
+    return SimpleNamespace(id=job_id, name=TITLE, state=state, size=SIZE,
+                           save_path=str(folder) if folder else None, removed_by_user=False)
+
+
+def _asks_for(monkeypatch, client):
+    usenet._shared_jobs.clear()
+    plugin = _plugin(monkeypatch, client)
+    plugin.active_downloads['t1'].update(release_title=TITLE, display_name=TITLE, size=SIZE,
+                                         categories=[{'id': 3040}])
+    plugin._download_thread('t1', NZB)
+    return plugin.active_downloads['t1']
+
+
+def test_a_job_another_program_sent_is_never_followed(grabs_db, monkeypatch, release):
+    """Lidarr on the same client has the same release: following its job would
+    let Remove Completed or a cancel take Lidarr's files."""
+    client = _InspectableClient(release, [_job('lidarrs')])
+    assert _asks_for(monkeypatch, client)['job_id'] == 'SABnzbd_nzo_1'
+    assert client.submitted == [NZB]
+
+
+def test_a_job_that_is_being_cancelled_is_not_followed(grabs_db, monkeypatch, release):
+    _grab(grabs_db, 'before', job='going', status='cancel_pending')
+    client = _InspectableClient(release, [_job('going')])
+    assert _asks_for(monkeypatch, client)['job_id'] == 'SABnzbd_nzo_1'
+
+
+def test_a_finished_job_with_nothing_left_in_its_folder_is_downloaded_again(
+        grabs_db, monkeypatch, release, tmp_path):
+    """an importer moved the files and left the folder: following that job
+    failed on every retry"""
+    _grab(grabs_db, 'before', job='emptied', status='completed')
+    emptied = tmp_path / 'emptied'
+    emptied.mkdir()
+    (emptied / 'cover.jpg').write_bytes(b'x')
+    client = _InspectableClient(release, [_job('emptied', 'completed', emptied)])
+    assert _asks_for(monkeypatch, client)['job_id'] == 'SABnzbd_nzo_1'
+
+    # with the songs still there it's used
+    client = _InspectableClient(release, [_job('emptied', 'completed', release)])
+    assert _asks_for(monkeypatch, client)['job_id'] == 'emptied'
+    assert client.submitted == []
+
+
+def test_an_album_keeps_the_job_while_a_track_still_needs_it(grabs_db, monkeypatch, release):
+    client = _Client(release)
+    monkeypatch.setattr(usenet, 'get_active_usenet_adapter', lambda: client)
+    monkeypatch.setattr(usenet, 'run_async', asyncio.run)
+    monkeypatch.setattr(usenet, '_remove_completed_mode', lambda: 'history')
+    c = grabs_db()
+    record_grab(c, 'the album', 'usenet', title='Artist - Album', context={'flow': 'album_bundle'})
+    update_grab(c, 'the album', external_job_id='SABnzbd_nzo_1', status='completed')
+    c.commit()
+    c.close()
+    _grab(grabs_db, 't1')
+    assert usenet.remove_imported_album_job('SABnzbd_nzo_1') is False
+    assert client.removed == []
+
+    # the album's own row doesn't hold it back
+    c = grabs_db()
+    update_grab(c, 't1', status='failed')
+    c.commit()
+    c.close()
+    assert usenet.remove_imported_album_job('SABnzbd_nzo_1') is True
+    assert client.removed == ['SABnzbd_nzo_1']

@@ -25,13 +25,13 @@ KIND_PERMISSION = {
 # what each kind of app may play (core/player/playable.py's item types). a
 # kind missing here plays nothing; a new kind adds its line beside its permission.
 KIND_ITEM_TYPES = {
-    T.KIND_MUSIC: frozenset({"track"}),
-    T.KIND_PLAYER: frozenset({"track", "movie", "episode", "youtube", "home", "podcast", "audiobook",
+    T.KIND_MUSIC: frozenset({"track", "blend"}),
+    T.KIND_PLAYER: frozenset({"track", "blend", "movie", "episode", "youtube", "home", "podcast", "audiobook",
                                  "commercial"}),
 }
 
 
-_PLAYER_SECTIONS = ("movies.access", "tv.access", "music.access", "podcasts.access", "audiobooks.access")
+_PLAYER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access", "podcasts.access", "audiobooks.access")
 
 
 def may_use(db, profile: Optional[Mapping[str, Any]], kind: str) -> bool:

@@ -10,6 +10,7 @@ attribute escaping); the page's own wiring is pinned by its vitest suites.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -62,7 +63,7 @@ class TestRouting:
         assert "if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }" in _VSIDE_JS
         assert "wsr.navigateToPage('chat', { query: { media: 'video' }" in _VSIDE_JS
         assert "if (path === '/chat') return media === 'video' ? 'video-chat' : null;" in _VSIDE_JS
-        assert "'video-chat': 1 }" in _VSIDE_JS            # HANDED_OFF: no url re-assert
+        assert re.search(r"HANDED_OFF = \{[^}]*'video-chat': 1", _VSIDE_JS)            # HANDED_OFF: no url re-assert
         # CSS reveal: the React host shows on the video side, the video host hides
         assert 'body[data-side="video"][data-video-page="video-chat"] #webui-react-root' in _VSIDE_CSS
         assert ('body[data-side="video"][data-video-page="video-chat"] #video-page-host'
@@ -263,7 +264,8 @@ class TestSlashCommands:
     def test_wiring(self):
         slash = _react("-chat.slash.ts")
         for cmd in ("/play", "/skip", "/tune", "/topic", "/poll", "/pin", "/gif", "/shrug"):
-            assert "{ c: '" + cmd + "'" in slash, cmd
+            assert "c: '" + cmd + "'" in slash, cmd
+            assert "chat.slash." + cmd[1:] in slash, cmd
         # unknown commands are sent as text, not swallowed
         run = _PAGE_TSX[_PAGE_TSX.index("const runSlash = "):]
         assert "if (!slashNames.has(cmd)) return false;" in run[:200]

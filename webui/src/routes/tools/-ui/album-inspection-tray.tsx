@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { FindingAlbumGroup } from '../-tools.api';
 import type { FindingTypeInfo } from '../-tools.groups';
 import type { RepairFinding } from '../-tools.types';
@@ -63,6 +65,7 @@ export function AlbumInspectionTray({
   onRefresh,
   onReopenFinding,
 }: AlbumInspectionTrayProps) {
+  const { t } = useTranslation();
   const [findings, setFindings] = useState<RepairFinding[] | null>(null);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -70,8 +73,9 @@ export function AlbumInspectionTray({
   const [actionError, setActionError] = useState<string | null>(null);
   const [types, setTypes] = useState<FindingTypeInfo[]>([]);
 
-  const albumName = group.album || 'Unknown Album';
-  const artistName = group.artist || 'Unknown Artist';
+  const albumName = group.album || t('tools.tray.unknownAlbum', { defaultValue: 'Unknown Album' });
+  const artistName =
+    group.artist || t('tools.tray.unknownArtist', { defaultValue: 'Unknown Artist' });
   const coverArt = group.album_thumb_url || group.artist_thumb_url;
   const identity = groupIdentity(group);
 
@@ -93,9 +97,16 @@ export function AlbumInspectionTray({
    *  here (review 5 W3-TU-1). the client list only covers the first load. */
   const rowFixLabel = (finding: RepairFinding): string | null => {
     const special = findingRowFixLabel(finding);
-    if (special === 'Open album' || special === 'Delete File') return special;
+    if (
+      special === i18nT('tools.core.openAlbum', { defaultValue: 'Open album' }) ||
+      special === i18nT('tools.core.deleteFile', { defaultValue: 'Delete File' })
+    ) {
+      return special;
+    }
     const info = typeMap.get(finding.finding_type);
-    if (info) return info.fixable ? info.verb || 'Fix' : null;
+    if (info) {
+      return info.fixable ? info.verb || t('tools.tray.fix', { defaultValue: 'Fix' }) : null;
+    }
     return special;
   };
   const isDestructive = (type: string) => {
@@ -111,7 +122,11 @@ export function AlbumInspectionTray({
       // got fixed from this tray
       setFindings([]);
       setTotal(0);
-      setActionError('This group has no artist or album name, so its issues can’t be matched.');
+      setActionError(
+        t('tools.tray.noIdentity', {
+          defaultValue: 'This group has no artist or album name, so its issues can’t be matched.',
+        }),
+      );
       setLoading(false);
       return;
     }
@@ -129,7 +144,10 @@ export function AlbumInspectionTray({
     } catch (err) {
       setFindings([]);
       setTotal(0);
-      setActionError((err as Error).message || 'Failed to load album issues');
+      setActionError(
+        (err as Error).message ||
+          t('tools.tray.error.load', { defaultValue: 'Failed to load album issues' }),
+      );
     } finally {
       setLoading(false);
     }
@@ -178,9 +196,18 @@ export function AlbumInspectionTray({
       }
       await loadAlbumFindings();
       onRefresh();
-      window.showToast?.('Issue reopened and moved back to Pending', 'info');
+      window.showToast?.(
+        t('tools.tray.toast.reopened', {
+          defaultValue: 'Issue reopened and moved back to Pending',
+        }),
+        'info',
+      );
     } catch (err) {
-      window.showToast?.((err as Error).message || 'Failed to reopen issue', 'error');
+      window.showToast?.(
+        (err as Error).message ||
+          t('tools.tray.error.reopen', { defaultValue: 'Failed to reopen issue' }),
+        'error',
+      );
     } finally {
       setBusyIds((prev) => {
         const next = new Set(prev);
@@ -201,9 +228,13 @@ export function AlbumInspectionTray({
 
     if (fixable.some((f) => isDestructive(f.finding_type))) {
       const confirmed = await window.showConfirmDialog?.({
-        title: 'Resolve Album Issues',
-        message: `This album has ${fixable.length} issues, including files that will be moved to quarantine and re-downloaded. Proceed?`,
-        confirmText: 'Resolve & Replace',
+        title: t('tools.tray.confirm.resolveTitle', { defaultValue: 'Resolve Album Issues' }),
+        message: t('tools.tray.confirm.resolveMessage', {
+          count: fixable.length,
+          defaultValue:
+            'This album has {{count}} issues, including files that will be moved to quarantine and re-downloaded. Proceed?',
+        }),
+        confirmText: t('tools.tray.confirm.resolveReplace', { defaultValue: 'Resolve & Replace' }),
         destructive: false,
       });
       if (!confirmed) return;
@@ -226,11 +257,24 @@ export function AlbumInspectionTray({
       const failed = result.failed ?? 0;
       message =
         failed > 0
-          ? `Fixed ${fixed} of ${result.total ?? fixable.length} issues on "${albumName}", ${failed} failed`
-          : `Resolved ${fixed} issue${fixed === 1 ? '' : 's'} on "${albumName}"`;
+          ? t('tools.tray.toast.resolvePartial', {
+              fixed,
+              total: result.total ?? fixable.length,
+              album: albumName,
+              failed,
+              defaultValue: 'Fixed {{fixed}} of {{total}} issues on "{{album}}", {{failed}} failed',
+            })
+          : t('tools.tray.toast.resolved', {
+              count: fixed,
+              album: albumName,
+              defaultValue_one: 'Resolved {{count}} issue on "{{album}}"',
+              defaultValue_other: 'Resolved {{count}} issues on "{{album}}"',
+            });
       if (failed > 0) tone = 'warning';
     } catch (err) {
-      message = (err as Error).message || 'Failed to resolve album issues';
+      message =
+        (err as Error).message ||
+        t('tools.tray.error.resolve', { defaultValue: 'Failed to resolve album issues' });
       tone = 'error';
     }
     setBusyIds(new Set());
@@ -254,9 +298,16 @@ export function AlbumInspectionTray({
         { jobId, findingType },
       );
       const updated = result.updated ?? 0;
-      message = `Dismissed ${updated} issue${updated === 1 ? '' : 's'} on "${albumName}"`;
+      message = t('tools.tray.toast.dismissed', {
+        count: updated,
+        album: albumName,
+        defaultValue_one: 'Dismissed {{count}} issue on "{{album}}"',
+        defaultValue_other: 'Dismissed {{count}} issues on "{{album}}"',
+      });
     } catch (err) {
-      message = (err as Error).message || 'Failed to dismiss album issues';
+      message =
+        (err as Error).message ||
+        t('tools.tray.error.dismiss', { defaultValue: 'Failed to dismiss album issues' });
       tone = 'error';
     }
     setBusyIds(new Set());
@@ -279,7 +330,13 @@ export function AlbumInspectionTray({
     setBusyIds(new Set());
     await loadAlbumFindings();
     onRefresh();
-    window.showToast?.(`Reopened all issues on "${albumName}"`, 'info');
+    window.showToast?.(
+      t('tools.tray.toast.reopenedAll', {
+        album: albumName,
+        defaultValue: 'Reopened all issues on "{{album}}"',
+      }),
+      'info',
+    );
   };
 
   const isRedownloadFinding = (type: string) => {
@@ -297,7 +354,7 @@ export function AlbumInspectionTray({
       className="album-inspection-tray"
       id="album-inspection-tray"
       role="region"
-      aria-label="Album Issue Inspector"
+      aria-label={t('tools.tray.aria', { defaultValue: 'Album Issue Inspector' })}
     >
       <div className="album-tray-header">
         <div className="album-tray-art-wrap">
@@ -318,7 +375,11 @@ export function AlbumInspectionTray({
             ) : null}
             {group.error_count && group.error_count > 0 ? (
               <span className="album-tray-error-badge">
-                {group.error_count} fix{group.error_count === 1 ? '' : 'es'} failed
+                {t('tools.tray.errorCount', {
+                  count: group.error_count,
+                  defaultValue_one: '{{count}} fix failed',
+                  defaultValue_other: '{{count}} fixes failed',
+                })}
               </span>
             ) : null}
           </div>
@@ -333,17 +394,21 @@ export function AlbumInspectionTray({
                 type="button"
                 className="btn btn--sm btn--primary album-tray-btn"
                 onClick={() => void handleFixAllOnAlbum()}
-                title="Automatically resolve all safe issues on this album"
+                title={t('tools.tray.resolveTitle', {
+                  defaultValue: 'Automatically resolve all safe issues on this album',
+                })}
               >
-                Resolve Album
+                {t('tools.tray.resolveAlbum', { defaultValue: 'Resolve Album' })}
               </button>
               <button
                 type="button"
                 className="btn btn--sm btn--secondary album-tray-btn"
                 onClick={() => void handleDismissAllOnAlbum()}
-                title="Dismiss all issues on this album"
+                title={t('tools.tray.dismissAllTitle', {
+                  defaultValue: 'Dismiss all issues on this album',
+                })}
               >
-                Dismiss All
+                {t('tools.tray.dismissAll', { defaultValue: 'Dismiss All' })}
               </button>
             </>
           ) : status === 'resolved' ? (
@@ -359,27 +424,33 @@ export function AlbumInspectionTray({
                 >
                   <polyline points="20 6 9 17 4 12" />
                 </svg>
-                All Resolved
+                {t('tools.tray.allResolved', { defaultValue: 'All Resolved' })}
               </span>
               <button
                 type="button"
                 className="btn btn--sm btn--secondary album-tray-btn"
                 onClick={() => void handleReopenAllOnAlbum()}
-                title="Reopen all resolved issues on this album"
+                title={t('tools.tray.reopenResolvedTitle', {
+                  defaultValue: 'Reopen all resolved issues on this album',
+                })}
               >
-                Reopen Album
+                {t('tools.tray.reopenAlbum', { defaultValue: 'Reopen Album' })}
               </button>
             </>
           ) : status === 'dismissed' ? (
             <>
-              <span className="album-tray-status-tag dismissed">Dismissed</span>
+              <span className="album-tray-status-tag dismissed">
+                {t('tools.tray.statusDismissed', { defaultValue: 'Dismissed' })}
+              </span>
               <button
                 type="button"
                 className="btn btn--sm btn--secondary album-tray-btn"
                 onClick={() => void handleReopenAllOnAlbum()}
-                title="Reopen all dismissed issues on this album"
+                title={t('tools.tray.reopenDismissedTitle', {
+                  defaultValue: 'Reopen all dismissed issues on this album',
+                })}
               >
-                Reopen Album
+                {t('tools.tray.reopenAlbum', { defaultValue: 'Reopen Album' })}
               </button>
             </>
           ) : null}
@@ -387,7 +458,7 @@ export function AlbumInspectionTray({
             type="button"
             className="album-tray-close"
             onClick={onClose}
-            aria-label="Close album tray"
+            aria-label={t('tools.tray.closeTray', { defaultValue: 'Close album tray' })}
           >
             <svg
               width="14"
@@ -415,8 +486,12 @@ export function AlbumInspectionTray({
       {!loading && findings && total > findings.length ? (
         <div className="album-tray-alert note" role="note">
           <span>
-            Showing the first {findings.length} of {total.toLocaleString()} issues. Album actions
-            cover the ones shown.
+            {t('tools.tray.truncated', {
+              shown: findings.length,
+              total: total.toLocaleString(),
+              defaultValue:
+                'Showing the first {{shown}} of {{total}} issues. Album actions cover the ones shown.',
+            })}
           </span>
         </div>
       ) : null}
@@ -425,11 +500,20 @@ export function AlbumInspectionTray({
         {loading ? (
           <div className="album-tray-loading">
             <div className="server-search-spinner" />
-            <span>Auditing issues for {albumName}...</span>
+            <span>
+              {t('tools.tray.auditing', {
+                album: albumName,
+                defaultValue: 'Auditing issues for {{album}}...',
+              })}
+            </span>
           </div>
         ) : !findings || findings.length === 0 ? (
           <div className="album-tray-empty">
-            <span>No issues found on this album for the current filter.</span>
+            <span>
+              {t('tools.tray.empty', {
+                defaultValue: 'No issues found on this album for the current filter.',
+              })}
+            </span>
           </div>
         ) : (
           <div className="album-tray-tracks-list">
@@ -483,17 +567,29 @@ export function AlbumInspectionTray({
                       {f.finding_type === 'corrupt_audio' ? (
                         <div className="album-track-diagnostic corrupt">
                           <span className="diagnostic-text">
-                            <strong>Corrupt Audio:</strong>{' '}
+                            <strong>
+                              {t('tools.tray.corruptAudio', { defaultValue: 'Corrupt Audio:' })}
+                            </strong>{' '}
                             {details.error_type ||
-                              'Frame checksum mismatch or header damage. Re-downloading replaces and quarantines this file.'}
+                              t('tools.tray.corruptFallback', {
+                                defaultValue:
+                                  'Frame checksum mismatch or header damage. Re-downloading replaces and quarantines this file.',
+                              })}
                           </span>
                         </div>
                       ) : f.finding_type === 'fake_lossless' ? (
                         <div className="album-track-diagnostic fake">
                           <span className="diagnostic-text">
-                            <strong>Spectral Transcode:</strong>{' '}
+                            <strong>
+                              {t('tools.tray.spectralTranscode', {
+                                defaultValue: 'Spectral Transcode:',
+                              })}
+                            </strong>{' '}
                             {details.spectral_status ||
-                              'Frequency drops off sharply at 16.0 kHz. File appears to be an upscaled lossy transcode.'}
+                              t('tools.tray.spectralFallback', {
+                                defaultValue:
+                                  'Frequency drops off sharply at 16.0 kHz. File appears to be an upscaled lossy transcode.',
+                              })}
                           </span>
                         </div>
                       ) : null}
@@ -501,7 +597,10 @@ export function AlbumInspectionTray({
                       {f.last_error ? (
                         <div className="album-track-error-callout" role="alert">
                           <span className="error-text">
-                            <strong>Last try failed:</strong> {f.last_error}
+                            <strong>
+                              {t('tools.tray.lastTryFailed', { defaultValue: 'Last try failed:' })}
+                            </strong>{' '}
+                            {f.last_error}
                           </span>
                         </div>
                       ) : null}
@@ -516,7 +615,10 @@ export function AlbumInspectionTray({
                               className="btn btn--xs btn--primary album-action-btn redownload"
                               disabled={busy}
                               onClick={() => onInspectRedownload(f)}
-                              title="Inspect and re-download across Soulseek, Tidal, Qobuz, Deezer, YouTube"
+                              title={t('tools.tray.redownloadTitle', {
+                                defaultValue:
+                                  'Inspect and re-download across Soulseek, Tidal, Qobuz, Deezer, YouTube',
+                              })}
                             >
                               <svg
                                 width="12"
@@ -530,7 +632,7 @@ export function AlbumInspectionTray({
                                 <polyline points="7 10 12 15 17 10" />
                                 <line x1="12" y1="15" x2="12" y2="3" />
                               </svg>
-                              Re-download
+                              {t('tools.tray.redownload', { defaultValue: 'Re-download' })}
                             </button>
                           ) : fixLabel ? (
                             <button
@@ -548,9 +650,11 @@ export function AlbumInspectionTray({
                             className="btn btn--xs btn--secondary album-action-btn dismiss"
                             disabled={busy}
                             onClick={() => void handleDismissOne(f.id)}
-                            title="Dismiss issue"
+                            title={t('tools.tray.dismissIssueTitle', {
+                              defaultValue: 'Dismiss issue',
+                            })}
                           >
-                            Dismiss
+                            {t('tools.tray.dismiss', { defaultValue: 'Dismiss' })}
                           </button>
                         </>
                       ) : f.status === 'resolved' ? (
@@ -566,16 +670,18 @@ export function AlbumInspectionTray({
                             >
                               <polyline points="20 6 9 17 4 12" />
                             </svg>
-                            Fixed
+                            {t('tools.tray.fixed', { defaultValue: 'Fixed' })}
                           </span>
                           <button
                             type="button"
                             className="album-action-reopen-btn"
                             disabled={busy}
                             onClick={() => void handleReopenOne(f.id)}
-                            title="Reopen issue and move back to Pending"
+                            title={t('tools.tray.reopenIssueTitle', {
+                              defaultValue: 'Reopen issue and move back to Pending',
+                            })}
                           >
-                            Reopen
+                            {t('tools.tray.reopen', { defaultValue: 'Reopen' })}
                           </button>
                         </div>
                       ) : (
@@ -586,9 +692,11 @@ export function AlbumInspectionTray({
                             className="album-action-reopen-btn"
                             disabled={busy}
                             onClick={() => void handleReopenOne(f.id)}
-                            title="Reopen issue and move back to Pending"
+                            title={t('tools.tray.reopenIssueTitle', {
+                              defaultValue: 'Reopen issue and move back to Pending',
+                            })}
                           >
-                            Reopen
+                            {t('tools.tray.reopen', { defaultValue: 'Reopen' })}
                           </button>
                         </div>
                       )}

@@ -21,6 +21,8 @@ import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.behind import write_behind
+
 TOKEN_PREFIX = "sdt_"
 PICK_WINDOW = 15 * 60
 SCOPE_PLAYBACK = "playback"
@@ -243,19 +245,21 @@ def sweep_expired(db, *, now: Optional[float] = None) -> int:
 
 
 def touch(db, device_id: int, ip: str, *, now: Optional[float] = None) -> None:
-    """last seen and where, at most every TOUCH_EVERY seconds per device."""
+    """last seen and where, at most every TOUCH_EVERY seconds per device. the
+    request doesn't wait for it (utils/behind.py)"""
     mono = time.monotonic() if now is None else now
     with _touch_lock:
         if mono - _touched.get(int(device_id), -TOUCH_EVERY * 2) < TOUCH_EVERY:
             return
         _touched[int(device_id)] = mono
-    try:
+
+    def note():
         with _conn(db) as conn:
             conn.execute("UPDATE device_tokens SET last_seen_at = CURRENT_TIMESTAMP, last_ip = ? WHERE id = ?",
                          (_clip(ip, 64), int(device_id)))
             conn.commit()
-    except Exception:  # noqa: BLE001, S110 - last seen is a nicety, the request isn't
-        pass
+
+    write_behind(("device token", int(device_id)), note)
 
 
 def public_row(row: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Any]:

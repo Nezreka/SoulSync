@@ -27,6 +27,7 @@
 }
 
 .alphabet {
+  composes: hscroll-fade from global;
   display: flex;
   flex-wrap: wrap;
   gap: 2px;
@@ -56,7 +57,7 @@
 }
 
 .alphabet button.letterActive {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
   font-weight: 750;
 }
@@ -192,7 +193,7 @@
 }
 
 .segmented button[aria-pressed='true'] {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
 }
 
@@ -231,7 +232,7 @@
   width: 36px;
   height: 22px;
   border-radius: var(--radius-pill);
-  background: var(--elev-a14);
+  background: var(--line-a14);
   transition: background var(--dur-fast) ease;
 }
 
@@ -391,7 +392,8 @@
     flex: 1 1 100%;
   }
 
-  .searchWrap input {
+  .searchWrap input,
+  .filterButton {
     width: 100%;
   }
 

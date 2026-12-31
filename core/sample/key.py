@@ -26,6 +26,13 @@ def key_from_chroma(chroma_mean: Sequence[float]) -> Optional[Dict[str, Any]]:
     c = np.asarray(chroma_mean, dtype=np.float64)
     if c.shape != (12,) or not np.all(np.isfinite(c)) or c.sum() <= 1e-9 or c.std() <= 1e-9:
         return None
+    from core.acceleration import key_scores
+
+    native = key_scores(c, (MAJOR_PROFILE, MINOR_PROFILE), studio=True)
+    if native is not None:
+        index, confidence = native
+        mode = "minor" if index % 2 else "major"
+        return {"name": f"{NOTE_NAMES[index // 2]} {mode}", "confidence": confidence}
     best_r = -2.0
     best_name = None
     for mode, profile in (("major", MAJOR_PROFILE), ("minor", MINOR_PROFILE)):

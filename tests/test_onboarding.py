@@ -350,6 +350,17 @@ def test_plex_fingerprint_needs_the_identity_payload():
     assert discovery.discover(["plex"], docker=False, local_ip=None, resolves=lambda n: False, get=get) == {}
 
 
+def test_metasync_is_found_by_its_compose_name_and_nothing_else_on_its_port():
+    get = _fake_get({
+        "http://metasync:8790/health": _Resp(200, text='{"service": "metasync-node", "version": "0.4"}'),
+        "http://localhost:8790/health": _Resp(200, text="<title>something else</title>"),
+    })
+    assert discovery.discover(["metasync"], docker=True, local_ip="192.168.1.5",
+                              resolves=lambda n: n == "metasync", get=get) == {"metasync": "http://metasync:8790"}
+    assert discovery.discover(["metasync"], docker=False, local_ip=None,
+                              resolves=lambda n: False, get=get) == {}
+
+
 def test_unknown_services_are_ignored():
     assert discovery.discover(["nope"], docker=False, local_ip=None, resolves=lambda n: False,
                               get=_fake_get({})) == {}
@@ -366,6 +377,39 @@ def test_checklist_only_lists_what_applies():
     ids = [i["id"] for i in data["items"]]
     assert "slskd_shares" not in ids and "video" not in ids
     assert {"torrent", "spotify", "extension", "invite"} <= set(ids)
+
+
+def test_metasync_is_only_offered_where_it_runs():
+    def row(**values):
+        items = checklist.build(_getter({k.replace("__", "."): v for k, v in values.items()}), profile_count=1)["items"]
+        return next((i["done"] for i in items if i["id"] == "metasync"), None)
+    assert row() is None
+    assert row(setup__metasync_seen=True) is False
+    assert row(metasync__node_url="http://nas:8790") is False
+    assert row(metasync__node_url="http://nas:8790", metasync__local_api_key="k") is True
+
+
+def test_the_card_remembers_metasync_and_the_setup_preview_saves_nothing(monkeypatch):
+    client, cfg = _client(monkeypatch)
+    found = {"metasync": "http://metasync:8790"}
+    monkeypatch.setattr("core.onboarding.discovery.discover", lambda *a, **k: dict(found))
+    ask = {"services": ["metasync"]}
+    assert client.post("/api/onboarding/discover", json=ask).get_json() == {"found": found}
+    assert cfg.values == {}
+    client.post("/api/onboarding/discover", json={**ask, "remember": True})
+    assert cfg.values == {"setup.metasync_seen": True}
+    assert "metasync" in [i["id"] for i in client.get("/api/onboarding/checklist").get_json()["items"]]
+
+
+def test_compose_starts_metasync_only_when_asked():
+    from pathlib import Path
+    made = (Path(__file__).parents[1] / "docker-compose.yml").read_text(encoding="utf-8")
+    services, _, volumes = made.partition("\nvolumes:\n")
+    node = services.split("\n  metasync:\n")[1]
+    assert '\n    profiles: ["metasync"]\n' in node
+    # by its service name, and in a volume that exists
+    assert "\n  soulsync:\n" in services and "SOULSYNC_URL=http://soulsync:8008\n" in node
+    assert "- metasync_data:/data\n" in node and "\n  metasync_data:\n" in "\n" + volumes
 
 
 def test_checklist_detects_done_items_from_config():
@@ -714,3 +758,100 @@ def test_a_read_only_mount_is_named_not_blamed_on_ownership(tmp_path):
                             read_only=lambda p: False, owner_of=lambda p: (1000, 1000),
                             runs_as=lambda: (99, 100))
     assert "read_only" not in perm and "PUID=1000" in perm["message"]
+
+
+# ---- the first day: "Get your first music" ------------------------------
+
+@pytest.fixture()
+def first_day(monkeypatch, tmp_path):
+    """a real, empty library behind the real routes"""
+    from flask import Flask
+
+    import api.onboarding as onboarding_api
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    cfg = _Config()
+    cfg.server = "soulsync"
+    cfg.get_active_media_server = lambda: cfg.server
+    who = {"id": 1, "scanning": False}
+    monkeypatch.setattr(onboarding_api, "get_current_profile_id", lambda: who["id"])
+    onboarding_api.configure(config_manager_=cfg, get_database_=lambda: db,
+                             library_scanning=lambda: who["scanning"])
+    app = Flask(__name__)
+    app.register_blueprint(onboarding_api.create_blueprint())
+    client = app.test_client()
+    client.ask = lambda: client.get("/api/onboarding/first-music").get_json()
+    client.db, client.cfg, client.who = db, cfg, who
+    return client
+
+
+YES, WAIT, NO = ({"show": True, "wait": False}, {"show": False, "wait": True}, {"show": False, "wait": False})
+
+
+@pytest.mark.parametrize("server", ["soulsync", "none", "", None])
+def test_an_empty_library_says_where_to_start(first_day, server):
+    first_day.cfg.server = server
+    assert first_day.ask() == YES
+
+
+def test_one_song_ends_the_first_day(first_day):
+    with first_day.db._get_connection() as conn:
+        conn.execute("INSERT INTO lib2_track_files (path) VALUES ('/music/a.flac')")
+        conn.commit()
+    assert first_day.ask() == NO
+
+
+def test_an_older_library_that_is_not_moved_over_yet_is_not_empty(first_day):
+    """a new install has no `tracks` table, one from before has all its songs
+    there until they are moved over"""
+    with first_day.db._get_connection() as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'tracks'").fetchone()
+        conn.execute("CREATE TABLE tracks (id TEXT PRIMARY KEY, title TEXT)")
+        conn.commit()
+        assert first_day.ask() == YES
+        conn.execute("INSERT INTO tracks VALUES ('t', 'T')")
+        conn.commit()
+    assert first_day.ask() == WAIT
+
+
+def test_a_media_server_is_scanned_first(first_day):
+    """"Scan Now" is the way in with a Plex full of music, not Search"""
+    from core.library.scan_history import record_end, record_start
+    first_day.cfg.server = "plex"
+    assert first_day.ask() == WAIT
+    started = record_start(first_day.db, "plex", "full")
+    first_day.who["scanning"] = True
+    assert first_day.ask() == WAIT
+    first_day.who["scanning"] = False
+    record_end(first_day.db, "plex", "full", started, "failed")
+    assert first_day.ask() == WAIT
+    record_end(first_day.db, "plex", "full", started, "success")
+    assert first_day.ask() == YES      # read, and there was nothing in it
+
+
+def test_its_own_library_waits_for_a_running_scan(first_day):
+    first_day.who["scanning"] = True
+    assert first_day.ask() == WAIT
+
+
+def test_no_card_without_music_in_setup(first_day):
+    first_day.cfg.values["setup.purposes"] = ["video", "games"]
+    assert first_day.ask() == NO
+    first_day.cfg.values["setup.purposes"] = ["video", "music"]
+    assert first_day.ask() == YES
+
+
+def test_not_being_sure_is_no_card(first_day, monkeypatch):
+    def broken():
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(first_day.db, "_get_connection", broken)
+    assert first_day.ask() == NO
+
+
+def test_hiding_it_is_for_one_profile(first_day):
+    assert first_day.post("/api/onboarding/first-music").get_json() == NO
+    first_day.post("/api/onboarding/first-music")
+    assert first_day.ask() == NO and first_day.cfg.values["setup.first_music_hidden"] == [1]
+    first_day.who["id"] = 2
+    assert first_day.ask() == YES

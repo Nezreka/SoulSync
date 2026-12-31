@@ -4,7 +4,7 @@
  * a switch for a page they can't open.
  */
 
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { installFeatures } from '@/shell/features';
@@ -89,7 +89,7 @@ async function openPicker() {
   render(<FeaturePicker />);
   await act(async () => window.openFeaturePicker?.());
   await screen.findByText('Make SoulSync yours');
-  await screen.findByText('Podcasts');
+  await screen.findAllByText('Podcasts');
 }
 
 const switchFor = (name: string) => screen.getByRole('switch', { name });
@@ -263,37 +263,124 @@ describe('reachable', () => {
   });
 });
 
-describe('pausing what nobody uses (admins)', () => {
-  function adminServer(everyoneHid: boolean) {
-    const bgPosts: unknown[] = [];
-    let paused = false;
-    const withBg = (off: string[]) => ({
-      ...payload(off),
-      background: {
-        podcasts: { paused, everyone_hid: everyoneHid },
-        audiobooks: { paused: false, everyone_hid: false },
-      },
+describe('turning a side off for the whole server (admins)', () => {
+  /** the server's switches: which sides it lists, who else uses them */
+  function sideServer(state: Record<string, { off?: boolean; others?: number }>) {
+    const sent: unknown[] = [];
+    const body = () => ({
+      background: Object.fromEntries(
+        Object.entries(state).map(([id, s]) => [
+          id,
+          { paused: !!s.off, everyone_hid: false, off: !!s.off, others: s.others ?? 0 },
+        ]),
+      ),
+      music_only: { on: false, fixed: false, others: 0 },
     });
+    const off = () => Object.keys(state).filter((id) => state[id].off);
     server.use(
-      http.get('*/api/profiles/me/features', () => HttpResponse.json(withBg(['podcasts']))),
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload([]),
+          ...body(),
+          sides_off: off(),
+          hidden_pages: FEATURES.filter((f) => off().includes(f.id)).flatMap((f) => f.pages),
+        }),
+      ),
       http.post('*/api/profiles/me/features/background', async ({ request }) => {
-        const body = (await request.json()) as { paused: boolean };
-        bgPosts.push(body);
-        paused = body.paused;
-        return HttpResponse.json({ success: true, background: withBg(['podcasts']).background });
+        const asked = (await request.json()) as { side: string; on: boolean };
+        sent.push(asked);
+        state[asked.side] = { ...state[asked.side], off: !asked.on };
+        return HttpResponse.json({ success: true, ...body() });
       }),
     );
-    return bgPosts;
+    return sent;
   }
+  const whole = () => within(screen.getByRole('region', { name: 'For the whole server' }));
 
-  it('offers the pause once every profile hid the part', async () => {
-    const posts = adminServer(true);
+  it('#3051: one switch turns a side off for everyone, and back on', async () => {
+    const sent = sideServer({ video: {}, games: {}, podcasts: {} });
     await openPicker();
-    const pause = await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
-    expect(pause).toHaveAttribute('aria-checked', 'false');
-    fireEvent.click(pause);
-    await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: true }]));
-    await waitFor(() => expect(pause).toHaveAttribute('aria-checked', 'true'));
+    // on for me too, in the list below
+    expect(screen.getAllByRole('switch', { name: 'Podcasts' })).toHaveLength(2);
+    fireEvent.click(whole().getByRole('switch', { name: 'Podcasts' }));
+    await waitFor(() => expect(sent).toEqual([{ side: 'podcasts', on: false }]));
+    await whole().findByText('Off for everyone. Nothing of it runs.');
+    // gone from the menu and from my own list, its switch stays up here
+    await waitFor(() =>
+      expect(document.querySelector('[data-page="podcasts"]')).toHaveClass('nav-feature-hidden'),
+    );
+    expect(screen.getAllByRole('switch', { name: 'Podcasts' })).toHaveLength(1);
+    expect(whole().getByRole('switch', { name: 'Movies & TV' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await waitFor(() =>
+      expect(whole().getByRole('switch', { name: 'Podcasts' })).not.toHaveAttribute(
+        'data-disabled',
+      ),
+    );
+    fireEvent.click(whole().getByRole('switch', { name: 'Podcasts' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ side: 'podcasts', on: true });
+    await waitFor(() =>
+      expect(document.querySelector('[data-page="podcasts"]')).not.toHaveClass(
+        'nav-feature-hidden',
+      ),
+    );
+  });
+
+  it('#3051: asks first when someone else uses it, and only when turning it off', async () => {
+    const sent = sideServer({ podcasts: { others: 1 } });
+    const asked: { title: string; message: string }[] = [];
+    let answer = false;
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = async (o: {
+      title: string;
+      message: string;
+    }) => {
+      asked.push(o);
+      return answer;
+    };
+    try {
+      await openPicker();
+      const sw = () => whole().getByRole('switch', { name: 'Podcasts' });
+      fireEvent.click(sw());
+      await waitFor(() => expect(asked).toHaveLength(1));
+      expect(asked[0].title).toBe('Turn off Podcasts for everyone?');
+      expect(asked[0].message).toMatch(/^1 other profile still uses it/);
+      expect(sent).toEqual([]);
+      expect(sw()).toHaveAttribute('aria-checked', 'true');
+      answer = true;
+      fireEvent.click(sw());
+      await waitFor(() => expect(sent).toHaveLength(1));
+      await waitFor(() => expect(sw()).toHaveAttribute('aria-checked', 'false'));
+      await waitFor(() => expect(sw()).not.toHaveAttribute('data-disabled'));
+      fireEvent.click(sw());
+      await waitFor(() => expect(sent).toHaveLength(2));
+      expect(asked).toHaveLength(2);
+    } finally {
+      delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
+    }
+  });
+
+  it('#3051: music has its switch too, and never offers to free its space', async () => {
+    const sent = sideServer({ music: {}, video: {}, podcasts: {} });
+    await openPicker();
+    fireEvent.click(whole().getByRole('switch', { name: 'Music' }));
+    await waitFor(() => expect(sent).toEqual([{ side: 'music', on: false }]));
+    await whole().findByText('Off for everyone. Nothing of it runs.');
+    expect(screen.queryByText(/free up space/i)).toBeNull();
+    // the ready-made picks are music's
+    expect(screen.queryByRole('radiogroup', { name: 'Start from' })).toBeNull();
+  });
+
+  it('#3051: the last one on stays on', async () => {
+    const sent = sideServer({ music: { off: true }, video: {}, podcasts: { off: true } });
+    await openPicker();
+    const last = whole().getByRole('switch', { name: 'Movies & TV' });
+    expect(last).toHaveAttribute('data-disabled');
+    fireEvent.click(last);
+    expect(whole().getByText('The only one on. Turn another one on first.')).toBeTruthy();
+    expect(sent).toEqual([]);
   });
 
   it('offers free up space only once the side is off, and asks first (#2783)', async () => {
@@ -303,6 +390,7 @@ describe('pausing what nobody uses (admins)', () => {
         HttpResponse.json({
           ...payload(['video']),
           background: { video: { paused: true, everyone_hid: true, off: true } },
+          music_only: { on: false, fixed: false, others: 0 },
         }),
       ),
       http.get('*/api/sides/video/space', () =>
@@ -377,6 +465,7 @@ describe('pausing what nobody uses (admins)', () => {
         HttpResponse.json({
           ...payload(['podcasts']),
           background: { podcasts: { paused: true, everyone_hid: true, off: true } },
+          music_only: { on: false, fixed: false, others: 0 },
         }),
       ),
       http.get('*/api/sides/podcasts/backups', () =>
@@ -422,36 +511,10 @@ describe('pausing what nobody uses (admins)', () => {
   });
 
   it('no free up space while the side still runs', async () => {
-    adminServer(true);
+    sideServer({ podcasts: {} });
     await openPicker();
-    await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
+    await waitFor(() => whole().getByRole('switch', { name: 'Podcasts' }));
     expect(screen.queryByRole('button', { name: 'Free up space' })).toBeNull();
-  });
-
-  it('#2783 review M1: off for the server, the switch stays even with the part shown again', async () => {
-    const posts: unknown[] = [];
-    server.use(
-      http.get('*/api/profiles/me/features', () =>
-        HttpResponse.json({
-          ...payload([]),
-          background: { podcasts: { paused: true, everyone_hid: false, off: true } },
-        }),
-      ),
-      http.post('*/api/profiles/me/features/background', async ({ request }) => {
-        posts.push(await request.json());
-        return HttpResponse.json({
-          success: true,
-          background: { podcasts: { paused: false, everyone_hid: false, off: false } },
-        });
-      }),
-    );
-    await openPicker();
-    const back = await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
-    expect(back).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByText(/Only this switch turns it back on/)).toBeTruthy();
-    expect(screen.queryByText(/Other profiles still use podcasts/)).toBeNull();
-    fireEvent.click(back);
-    await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: false }]));
   });
 
   /** music only (#2973): the server's answer to an admin, and what was sent */
@@ -526,9 +589,7 @@ describe('pausing what nobody uses (admins)', () => {
     await openPicker();
     await screen.findByText(/Set by SOULSYNC_MUSIC_ONLY/);
     expect(switchFor('Music only')).toHaveAttribute('data-disabled');
-    expect(
-      screen.getByRole('switch', { name: /Turn it off for the whole server/ }),
-    ).toHaveAttribute('data-disabled');
+    expect(whole().getByRole('switch', { name: 'Podcasts' })).toHaveAttribute('data-disabled');
   });
 
   it("says the server's own reason when it can't switch now", async () => {
@@ -542,13 +603,6 @@ describe('pausing what nobody uses (admins)', () => {
     fireEvent.click(switchFor('Music only'));
     await screen.findByText('A restore is running.');
     expect(switchFor('Music only')).toHaveAttribute('aria-checked', 'true');
-  });
-
-  it('says why not when someone else still uses it', async () => {
-    adminServer(false);
-    await openPicker();
-    await screen.findByText(/Other profiles still use podcasts/);
-    expect(screen.queryByRole('switch', { name: /Turn it off/ })).toBeNull();
   });
 
   it('a profile without the admin view sees neither', async () => {

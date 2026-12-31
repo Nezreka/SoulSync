@@ -101,6 +101,7 @@
 }
 
 .steps {
+  composes: hscroll-fade from global;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -873,7 +874,7 @@ button.stepItem:hover {
   flex-grow: 1;
   height: 1px;
   margin: 0 18px;
-  background: var(--elev-a14);
+  background: var(--line-a14);
 }
 
 .folderRow {

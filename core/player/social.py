@@ -22,6 +22,7 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from core.db_columns import add_columns
 from core.player import notes
 
 # id, noto codepoint (the asset name), the emoji, what it means
@@ -83,10 +84,8 @@ def ensure_schema(db: Any) -> None:
                 tell_sender INTEGER NOT NULL DEFAULT 1,
                 updated_at REAL
             )""")
-        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({PREFS})").fetchall()}
         # "rate it?" after finishing something (core/player/ratings.py)
-        if "rate_prompt" not in cols:
-            conn.execute(f"ALTER TABLE {PREFS} ADD COLUMN rate_prompt INTEGER NOT NULL DEFAULT 1")
+        add_columns(conn, PREFS, [("rate_prompt", "INTEGER NOT NULL DEFAULT 1")])
         conn.execute(f"""
             CREATE TABLE IF NOT EXISTS {NOTE_REACTIONS} (
                 note_id INTEGER NOT NULL,

@@ -27,6 +27,8 @@ webui/static/screensaver/roku/
 database/screensaver-roku/
 database/screensaver-roku.old/
 database/answer_cache/
+# plugins an admin installed, with what they keep
+database/plugins/
 database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
@@ -84,6 +86,7 @@ database/games_saves.zip.backup_*
 database/avatars/
 database/external_cache/
 database/playlist_covers/
+database/_flows/
 database/screensaver-roku-mp3/
 storage/*.migrated/
 
@@ -142,3 +145,10 @@ database/playlist_covers/
 database/screensaver-roku-mp3/
 storage/avatars/
 storage/*.migrated/
+
+# the desktop app (desktop/README.md)
+desktop/node_modules/
+desktop/dist/
+desktop/build/
+desktop/release/
+desktop/smoke/

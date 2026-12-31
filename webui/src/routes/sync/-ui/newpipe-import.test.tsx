@@ -38,6 +38,9 @@ beforeEach(() => {
         expect(init?.body).toBeInstanceOf(FormData);
         return new Response(JSON.stringify(parseBody));
       }
+      // any zip is looked into first (#3156): it can also be full of csv files
+      if (url === '/api/import/playlist-files')
+        return new Response(JSON.stringify({ success: true, newpipe: true }));
       if (url === '/api/mirror-playlist') {
         const body = JSON.parse(init?.body as string);
         mirrored.push(body);
@@ -106,7 +109,7 @@ describe('NewPipe import', () => {
       expect(screen.getByText('this zip has no newpipe.db in it')).toBeInTheDocument(),
     );
     fireEvent.click(screen.getByTitle('Clear and start over'));
-    expect(screen.getByText('Drop your file here')).toBeInTheDocument();
+    expect(screen.getByText('Drop your files here')).toBeInTheDocument();
   });
 
   it('a csv still takes the old path', async () => {

@@ -13,6 +13,7 @@
  * weekly_time, monthly_time) and everything else renders as an event.
  */
 
+import { automationName } from '@/features/automations/names';
 import { t as i18nT } from '@/i18n';
 
 import { automationOutcome } from '../automations/-automations.format';
@@ -252,7 +253,7 @@ export function automationCardRows(
     out.push({
       id: row.id,
       name: String(
-        row.name ||
+        (row.name && automationName(String(row.name))) ||
           i18nT('dashboard.automations.untitled', {
             defaultValue: 'Automation #{{id}}',
             id: row.id,

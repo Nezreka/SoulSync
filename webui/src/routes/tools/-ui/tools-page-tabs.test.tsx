@@ -37,11 +37,25 @@ describe('the pills', () => {
   });
 
   it('offers Findings, Jobs, History, then Tools', () => {
-    const order = ["['findings', 'Findings']", "['jobs', 'Jobs']", "['history', 'History']"];
-    const at = order.map((entry) => PAGE.indexOf(entry));
+    // the ids are the page order; the captions resolve at render so they follow the language
+    expect(PAGE).toContain(
+      "const MAINTENANCE_TABS: ReadonlyArray<ToolsTab> = ['findings', 'jobs', 'history'];",
+    );
+    expect(PAGE).toContain("maintenance ? [...MAINTENANCE_TABS, 'tools'] : ['tools']");
+    for (const [id, label] of [
+      ['findings', 'Findings'],
+      ['jobs', 'Jobs'],
+      ['history', 'History'],
+      ['tools', 'Tools'],
+    ]) {
+      expect(PAGE).toContain(`i18nT('tools.page.tab${label}', { defaultValue: '${label}' })`);
+      expect(PAGE.indexOf(`case '${id}':`)).toBeGreaterThan(PAGE.indexOf('function tabLabel('));
+    }
+    const at = ["case 'findings':", "case 'jobs':", "case 'history':", "case 'tools':"].map((c) =>
+      PAGE.indexOf(c),
+    );
     expect(at.every((index) => index > -1)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
-    expect(PAGE).toContain("[...MAINTENANCE_TABS, ['tools', 'Tools']]");
   });
 
   it('is a real tablist, not a row of buttons', () => {

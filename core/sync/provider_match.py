@@ -28,20 +28,17 @@ import inspect
 import math
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Iterator, List, Optional
 
 # cyrillic to latin the way spotify's own metadata spells it, every table
 # keyed (core.text.cross_script has the tables and why there are three)
 from core.text.cross_script import CYRILLIC_FOLDS as _CYRILLIC_FOLDS
 from core.text.cross_script import CYRILLIC_RE as _CYRILLIC_RE
+from core.matching.recording_length import durations_compatible
 from utils.logging_config import get_logger
 
 logger = get_logger("sync.provider_match")
-
-# the same recording re-tagged differs by well under a second, a different
-# edit by seconds to minutes. 2s leaves room for container slop.
-_DURATION_TOLERANCE_MS = 2000
 
 # loose on purpose, it only has to tell "Kino" from some other band. same bar
 # as the compare view's artist gate (playlist_reconcile).
@@ -128,7 +125,7 @@ def _names_close(a: str, b: str) -> bool:
         for bk in b_keys:
             if ak == bk or (min(len(ak), len(bk)) >= 3 and (ak in bk or bk in ak)):
                 return True
-            if SequenceMatcher(None, ak, bk).ratio() >= _ARTIST_AGREE_THRESHOLD:
+            if sequence_ratio(ak, bk) >= _ARTIST_AGREE_THRESHOLD:
                 return True
     return False
 
@@ -171,17 +168,6 @@ def _as_ms(value: Any) -> Optional[float]:
     return ms if ms > 0 and math.isfinite(ms) else None
 
 
-def durations_agree_ms(source_ms_value: Any, row_ms_value: Any) -> bool:
-    """both durations (ms) within the tolerance. a numeric string counts as
-    its number. anything that isn't a positive finite number is unknown, and
-    unknown is no evidence either way, so it agrees."""
-    source_ms = _as_ms(source_ms_value)
-    row_ms = _as_ms(row_ms_value)
-    if source_ms is None or row_ms is None:
-        return True
-    return abs(source_ms - row_ms) <= _DURATION_TOLERANCE_MS
-
-
 def _row_is_corroborated(row: Any, lookup_id: str, track: Any, db: Any) -> bool:
     row_id = _row_value(row, "id")
     # a real library id is a string or int. anything else is a stub shape
@@ -197,7 +183,7 @@ def _row_is_corroborated(row: Any, lookup_id: str, track: Any, db: Any) -> bool:
         return False
     source_ms = _row_value(track, "duration_ms")
     row_ms = _row_value(row, "duration")
-    if not durations_agree_ms(source_ms, row_ms):
+    if not durations_compatible(source_ms, row_ms):
         return False
     artists = artists_agree(_source_artists_of(track),
                             [_row_value(row, "artist_name"), _row_value(row, "track_artist")])
@@ -362,7 +348,7 @@ def _isrc_row_is_corroborated(row: Any, isrc: str, track: Any, db: Any) -> bool:
         return False
     if not _titles_agree(getattr(track, "name", None), _row_value(row, "title"), db):
         return False
-    if not durations_agree_ms(_row_value(track, "duration_ms"), _row_value(row, "duration")):
+    if not durations_compatible(_row_value(track, "duration_ms"), _row_value(row, "duration")):
         return False
     # an isrc names one recording on every provider, so unlike a spotify id
     # stamped from a name search it needs no duration to cross scripts. it
@@ -432,14 +418,14 @@ def rescue_is_the_provider_row(db: Any, track: Any, provider_row: Any, rescued: 
             and not provider_titles_agree(db, row_names[0], rescued_names[0]):
         return False
     rescued_ms = getattr(rescued, "duration", None)
-    if not (durations_agree_ms(_row_value(track, "duration_ms"), rescued_ms)
-            and durations_agree_ms(_row_value(provider_row, "duration"), rescued_ms)):
+    if not (durations_compatible(_row_value(track, "duration_ms"), rescued_ms)
+            and durations_compatible(_row_value(provider_row, "duration"), rescued_ms)):
         return False
     return not provider_match_rejected(db, profile_id, server_source, track,
                                        getattr(rescued, "ratingKey", None))
 
 
-__all__ = ["artists_agree", "durations_agree_ms", "honorable_provider_rows",
+__all__ = ["artists_agree", "honorable_provider_rows",
            "provider_id_library_match", "provider_id_library_matches",
            "provider_match_rejected", "provider_titles_agree",
            "rescue_is_the_provider_row"]

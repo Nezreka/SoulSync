@@ -114,18 +114,6 @@ class TestTheSharedQueue:
         assert worker._get_next_item()['type'] == 'track'
 
     @pytest.mark.parametrize("name", ["qobuz", "tidal", "deezer"])
-    def test_a_child_item_carries_its_artists_provider_id(self, request, name):
-        """_verify_artist_id compares a child's result against it, so a
-        collaboration cannot stamp the wrong id onto our artist."""
-        worker = request.getfixturevalue(name)
-        worker._update_artist(1, {'id': 'p-artist', 'name': 'Rone'})
-
-        item = worker._get_next_item()
-
-        assert item['type'] == 'album'
-        assert item[f'artist_{name}_id'] == 'p-artist'
-
-    @pytest.mark.parametrize("name", ["qobuz", "tidal", "deezer"])
     def test_pending_and_progress_cover_all_three(self, request, name):
         worker = request.getfixturevalue(name)
 

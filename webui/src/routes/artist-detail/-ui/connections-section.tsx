@@ -6,6 +6,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import {
   type ArtistConnections,
   type BandMember,
@@ -35,6 +37,7 @@ function People<T extends ConnectedPerson>({
   people: T[];
   line: (person: T) => string;
 }) {
+  const { t } = useTranslation();
   const [all, setAll] = useState(false);
   if (!people.length) return null;
   const shown = all ? people : people.slice(0, FIRST);
@@ -60,7 +63,10 @@ function People<T extends ConnectedPerson>({
       </ul>
       {people.length > shown.length ? (
         <button type="button" className={styles.more} onClick={() => setAll(true)}>
-          Show all {people.length}
+          {t('artist.connections.showAll', {
+            defaultValue: 'Show all {{n}}',
+            n: people.length,
+          })}
         </button>
       ) : null}
     </div>
@@ -68,6 +74,7 @@ function People<T extends ConnectedPerson>({
 }
 
 export function ConnectionsSection({ artistName, mbid }: { artistName: string; mbid?: string }) {
+  const { t } = useTranslation();
   const [found, setFound] = useState<ArtistConnections | null>(null);
 
   useEffect(() => {
@@ -86,16 +93,34 @@ export function ConnectionsSection({ artistName, mbid }: { artistName: string; m
   return (
     <section className="artist-concerts-section" data-artist-connections="">
       <h3 className="artist-concerts-title">
-        {found.members.length ? 'Members and related acts' : 'Bands and related acts'}
+        {found.members.length
+          ? t('artist.connections.membersAndRelated', {
+              defaultValue: 'Members and related acts',
+            })
+          : t('artist.connections.bandsAndRelated', {
+              defaultValue: 'Bands and related acts',
+            })}
       </h3>
-      <People title="Members" people={found.members.filter((m) => m.current)} line={memberLine} />
       <People
-        title="Past members"
+        title={t('artist.connections.members', { defaultValue: 'Members' })}
+        people={found.members.filter((m) => m.current)}
+        line={memberLine}
+      />
+      <People
+        title={t('artist.connections.pastMembers', { defaultValue: 'Past members' })}
         people={found.members.filter((m) => !m.current)}
         line={memberLine}
       />
-      <People title="Member of" people={found.member_of} line={memberLine} />
-      <People title="Related" people={found.related} line={(act) => rolesLabel([act.how])} />
+      <People
+        title={t('artist.connections.memberOf', { defaultValue: 'Member of' })}
+        people={found.member_of}
+        line={memberLine}
+      />
+      <People
+        title={t('artist.connections.related', { defaultValue: 'Related' })}
+        people={found.related}
+        line={(act) => rolesLabel([act.how])}
+      />
     </section>
   );
 }

@@ -1,5 +1,8 @@
 import { useState } from 'react';
 
+import { automationGroupName } from '@/features/automations/names';
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AutomationRunState } from '../-automations.progress';
 import type { Automation, AutomationsSearch } from '../-automations.types';
 
@@ -63,24 +66,68 @@ interface Props extends AutomationCardHandlers {
   onClearFilters: () => void;
 }
 
-const SECTION_NOTES: Record<string, string> = {
-  operations: 'The pipeline: wishlist, watchlist, scans, database',
-  maintenance: 'Cleanup, backups and the Tools jobs on a timer',
-  ungrouped: 'Ones you built, not filed into a group',
-};
+/** The section's one-line note: a built-in section, a user group, or the def's own words. */
+function sectionNote(key: string, def: CollectionDef, isGroup: boolean): string {
+  if (key === 'operations')
+    return i18nT('automations.library.sections.operations', {
+      defaultValue: 'The pipeline: wishlist, watchlist, scans, database',
+    });
+  if (key === 'maintenance')
+    return i18nT('automations.library.sections.maintenance', {
+      defaultValue: 'Cleanup, backups and the Tools jobs on a timer',
+    });
+  if (key === 'ungrouped')
+    return i18nT('automations.library.sections.ungrouped', {
+      defaultValue: 'Ones you built, not filed into a group',
+    });
+  return isGroup
+    ? i18nT('automations.library.sections.yours', { defaultValue: 'A group of yours' })
+    : def.description;
+}
 
-const EMPTY_LENS: Record<string, { title: string; text: string }> = {
-  attention: {
-    title: 'Nothing needs attention',
-    text: 'Every automation that is on ran as configured.',
-  },
-  off: { title: 'Nothing switched off', text: 'Every automation is on.' },
-  scheduled: { title: 'No scheduled automations', text: 'Ones on a timer show here.' },
-  events: {
-    title: 'No event-driven automations',
-    text: 'Ones that wait for something to happen show here.',
-  },
-};
+/** The empty state for a lens that holds nothing, or null when the lens has none. */
+function emptyLens(key: string): { title: string; text: string } | null {
+  switch (key) {
+    case 'attention':
+      return {
+        title: i18nT('automations.library.empty.attentionTitle', {
+          defaultValue: 'Nothing needs attention',
+        }),
+        text: i18nT('automations.library.empty.attentionText', {
+          defaultValue: 'Every automation that is on ran as configured.',
+        }),
+      };
+    case 'off':
+      return {
+        title: i18nT('automations.library.empty.offTitle', {
+          defaultValue: 'Nothing switched off',
+        }),
+        text: i18nT('automations.library.empty.offText', {
+          defaultValue: 'Every automation is on.',
+        }),
+      };
+    case 'scheduled':
+      return {
+        title: i18nT('automations.library.empty.scheduledTitle', {
+          defaultValue: 'No scheduled automations',
+        }),
+        text: i18nT('automations.library.empty.scheduledText', {
+          defaultValue: 'Ones on a timer show here.',
+        }),
+      };
+    case 'events':
+      return {
+        title: i18nT('automations.library.empty.eventsTitle', {
+          defaultValue: 'No event-driven automations',
+        }),
+        text: i18nT('automations.library.empty.eventsText', {
+          defaultValue: 'Ones that wait for something to happen show here.',
+        }),
+      };
+    default:
+      return null;
+  }
+}
 
 function SectionHead({
   def,
@@ -96,10 +143,10 @@ function SectionHead({
   actions?: LibraryGroupActions;
 }) {
   const [renaming, setRenaming] = useState<string | null>(null);
+  const { t } = useTranslation();
   const groupName = collectionGroupName(def.key);
   const system = def.key === 'operations' || def.key === 'maintenance';
-  const note =
-    SECTION_NOTES[def.key] ?? (groupName !== null ? 'A group of yours' : def.description);
+  const note = sectionNote(def.key, def, groupName !== null);
 
   const commitRename = () => {
     setRenaming((draft) => {
@@ -122,7 +169,10 @@ function SectionHead({
       ) : (
         <input
           className="automx-rename-input"
-          aria-label={`Rename group ${groupName ?? ''}`}
+          aria-label={t('automations.library.renameGroupInputAria', {
+            group: automationGroupName(groupName ?? ''),
+            defaultValue: 'Rename group {{group}}',
+          })}
           value={renaming}
           autoFocus
           onChange={(e) => setRenaming(e.target.value)}
@@ -138,39 +188,59 @@ function SectionHead({
         />
       )}
       <span className="automx-sec-side">
-        {system ? <span className="automx-chip">System</span> : null}
+        {system ? (
+          <span className="automx-chip">
+            {t('automations.library.systemChip', { defaultValue: 'System' })}
+          </span>
+        ) : null}
         {actions && open ? (
           <>
             <button
               type="button"
               className="automx-cap"
-              title={actions.allEnabled ? 'Disable all' : 'Enable all'}
+              title={
+                actions.allEnabled
+                  ? t('automations.library.disableAll', { defaultValue: 'Disable all' })
+                  : t('automations.library.enableAll', { defaultValue: 'Enable all' })
+              }
               onClick={actions.onBulkToggle}
             >
-              {actions.allEnabled ? 'Disable all' : 'Enable all'}
+              {actions.allEnabled
+                ? t('automations.library.disableAll', { defaultValue: 'Disable all' })
+                : t('automations.library.enableAll', { defaultValue: 'Enable all' })}
             </button>
             <button
               type="button"
               className="automx-cap"
-              title="Rename group"
+              title={t('automations.library.renameGroupTitle', { defaultValue: 'Rename group' })}
               onClick={() => setRenaming(groupName ?? '')}
             >
-              Rename
+              {t('automations.library.renameGroupButton', { defaultValue: 'Rename' })}
             </button>
             <button
               type="button"
               className="automx-cap automx-cap-danger"
-              title="Delete group"
+              title={t('automations.library.deleteGroupTitle', { defaultValue: 'Delete group' })}
               onClick={actions.onDeleteGroup}
             >
-              Delete
+              {t('automations.library.deleteGroupButton', { defaultValue: 'Delete' })}
             </button>
           </>
         ) : null}
         <button
           type="button"
           className="automx-icon-btn automx-chevron"
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${def.label}`}
+          aria-label={
+            open
+              ? t('automations.library.collapseSection', {
+                  name: def.label,
+                  defaultValue: 'Collapse {{name}}',
+                })
+              : t('automations.library.expandSection', {
+                  name: def.label,
+                  defaultValue: 'Expand {{name}}',
+                })
+          }
           aria-expanded={open}
           onClick={onToggle}
         >
@@ -214,6 +284,7 @@ export function AutomationsLibrary({
   // sections the user folded or unfolded by hand; the rest follow the default
   const [folded, setFolded] = useState<Record<string, boolean>>({});
   const [openId, setOpenId] = useState<number | null>(null);
+  const { t } = useTranslation();
 
   const plain = active === 'all' && !filtering;
   const isOpen = (key: string) => folded[key] ?? !(plain && key === 'maintenance');
@@ -223,13 +294,17 @@ export function AutomationsLibrary({
   if (total === 0) {
     return (
       <div className="automx-empty">
-        <div className="automx-empty-title">No automations yet</div>
+        <div className="automx-empty-title">
+          {t('automations.library.empty.title', { defaultValue: 'No automations yet' })}
+        </div>
         <div className="automx-empty-text">
-          Automations watch for things happening and do the tedious work for you: retrying
-          downloads, scanning for new releases, tidying the library.
+          {t('automations.library.empty.text', {
+            defaultValue:
+              'Automations watch for things happening and do the tedious work for you: retrying downloads, scanning for new releases, tidying the library.',
+          })}
         </div>
         <button type="button" className="automx-cap automx-cap-primary" onClick={onNew}>
-          New automation
+          {t('automations.library.newAutomation', { defaultValue: 'New automation' })}
         </button>
       </div>
     );
@@ -238,7 +313,11 @@ export function AutomationsLibrary({
   return (
     <div className="automx-library">
       <div className="automx-bar">
-        <div className="automx-lenses" role="group" aria-label="Show">
+        <div
+          className="automx-lenses"
+          role="group"
+          aria-label={t('automations.library.lensesAria', { defaultValue: 'Show' })}
+        >
           {lenses.map((lens) => (
             <button
               key={lens.key}
@@ -257,8 +336,12 @@ export function AutomationsLibrary({
           <input
             type="search"
             className="automx-search"
-            placeholder="Search automations"
-            aria-label="Search automations"
+            placeholder={t('automations.library.searchPlaceholder', {
+              defaultValue: 'Search automations',
+            })}
+            aria-label={t('automations.library.searchPlaceholder', {
+              defaultValue: 'Search automations',
+            })}
             value={search.q}
             onChange={(e) => setSearch({ q: e.target.value })}
           />
@@ -266,27 +349,35 @@ export function AutomationsLibrary({
             <>
               <select
                 className="automx-select"
-                aria-label="Filter by trigger"
+                aria-label={t('automations.library.filterByTrigger', {
+                  defaultValue: 'Filter by trigger',
+                })}
                 value={search.trigger}
                 onChange={(e) => setSearch({ trigger: e.target.value })}
               >
-                <option value="">All Triggers</option>
-                {filterOptions.triggers.map((t) => (
-                  <option key={t} value={t}>
-                    {formatTrigger(t, {}, cardHandlers.blockLabel)}
+                <option value="">
+                  {t('automations.library.allTriggers', { defaultValue: 'All Triggers' })}
+                </option>
+                {filterOptions.triggers.map((type) => (
+                  <option key={type} value={type}>
+                    {formatTrigger(type, {}, cardHandlers.blockLabel)}
                   </option>
                 ))}
               </select>
               <select
                 className="automx-select"
-                aria-label="Filter by action"
+                aria-label={t('automations.library.filterByAction', {
+                  defaultValue: 'Filter by action',
+                })}
                 value={search.action}
                 onChange={(e) => setSearch({ action: e.target.value })}
               >
-                <option value="">All Actions</option>
-                {filterOptions.actions.map((t) => (
-                  <option key={t} value={t}>
-                    {formatAction(t, cardHandlers.blockLabel)}
+                <option value="">
+                  {t('automations.library.allActions', { defaultValue: 'All Actions' })}
+                </option>
+                {filterOptions.actions.map((type) => (
+                  <option key={type} value={type}>
+                    {formatAction(type, cardHandlers.blockLabel)}
                   </option>
                 ))}
               </select>
@@ -294,7 +385,11 @@ export function AutomationsLibrary({
           ) : null}
           {filtering ? (
             <span className="automx-filter-count">
-              {shown} of {lensTotal}
+              {t('automations.library.filterCount', {
+                shown,
+                total: lensTotal,
+                defaultValue: '{{shown}} of {{total}}',
+              })}
             </span>
           ) : null}
         </div>
@@ -302,16 +397,22 @@ export function AutomationsLibrary({
 
       {shown === 0 && filtering ? (
         <div className="automx-empty automx-empty-small">
-          <div className="automx-empty-title">No matches</div>
-          <div className="automx-empty-text">Nothing in here matches those filters.</div>
+          <div className="automx-empty-title">
+            {t('automations.library.noMatches', { defaultValue: 'No matches' })}
+          </div>
+          <div className="automx-empty-text">
+            {t('automations.library.noMatchesText', {
+              defaultValue: 'Nothing in here matches those filters.',
+            })}
+          </div>
           <button type="button" className="automx-cap" onClick={onClearFilters}>
-            Clear filters
+            {t('automations.library.clearFilters', { defaultValue: 'Clear filters' })}
           </button>
         </div>
-      ) : shown === 0 && EMPTY_LENS[active] ? (
+      ) : shown === 0 && emptyLens(active) ? (
         <div className="automx-empty automx-empty-small">
-          <div className="automx-empty-title">{EMPTY_LENS[active].title}</div>
-          <div className="automx-empty-text">{EMPTY_LENS[active].text}</div>
+          <div className="automx-empty-title">{emptyLens(active)?.title}</div>
+          <div className="automx-empty-text">{emptyLens(active)?.text}</div>
         </div>
       ) : (
         sections.map(({ def, rows }) => {
@@ -349,9 +450,16 @@ export function AutomationsLibrary({
                 <div className="automx-sec-body">
                   {rows.length === 0 ? (
                     <div className="automx-empty automx-empty-small">
-                      <div className="automx-empty-title">Nothing here yet</div>
+                      <div className="automx-empty-title">
+                        {t('automations.library.nothingHereTitle', {
+                          defaultValue: 'Nothing here yet',
+                        })}
+                      </div>
                       <div className="automx-empty-text">
-                        New automation builds one. Drag a row onto a group to file it.
+                        {t('automations.library.nothingHereText', {
+                          defaultValue:
+                            'New automation builds one. Drag a row onto a group to file it.',
+                        })}
                       </div>
                     </div>
                   ) : (

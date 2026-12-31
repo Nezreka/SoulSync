@@ -339,6 +339,14 @@ def _undo_reassign(db, ch: dict) -> Dict[str, Any]:
     if file_id is None:
         return {"success": False, "error": _GONE}
     moved = db.library_move_file(file_id, ch.get("from_episode_id"))
+    if not moved and ch.get("snapshot"):
+        # the episode it came from was only a pack's number and went with it
+        try:
+            was = json.loads(ch["snapshot"])
+        except (TypeError, ValueError):
+            was = None
+        if was and db.restore_vacated_episode(ch.get("item_id"), was):
+            moved = db.library_move_file(file_id, ch.get("from_episode_id"))
     if not moved:
         return {"success": False,
                 "error": "The file or the episode it came from isn't in the library any more."}

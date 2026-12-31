@@ -210,38 +210,38 @@ class TestTheConflictCheckNarrowsInSql:
     """The predicate moved into SQL; what counts as a conflict must not change."""
 
     def test_an_id_stored_only_in_external_ids_is_still_found(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         holder = _artist(conn, "Rone", external_ids=json.dumps({"deezer": "42"}))
         mine = _artist(conn, "Röyksopp")
 
-        assert provider_id_conflict(conn, "deezer", "42", mine, "Röyksopp") == "Rone"
-        assert provider_id_conflict(conn, "deezer", "42", holder, "Rone") is None
+        assert held_by_another(conn, "deezer", "42", mine, "Röyksopp") == (holder, "Rone")
+        assert held_by_another(conn, "deezer", "42", holder, "Rone") is None
 
     def test_a_numeric_json_id_is_still_found(self, conn):
         """`_ids` stringifies; a JSON number must not slip past the SQL filter."""
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
-        _artist(conn, "Rone", external_ids=json.dumps({"deezer": 42}))
+        holder = _artist(conn, "Rone", external_ids=json.dumps({"deezer": 42}))
         mine = _artist(conn, "Röyksopp")
 
-        assert provider_id_conflict(conn, "deezer", "42", mine, "Röyksopp") == "Rone"
+        assert held_by_another(conn, "deezer", "42", mine, "Röyksopp") == (holder, "Rone")
 
     def test_the_promoted_column_is_still_searched(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
-        _artist(conn, "Rone", spotify_id="SP1")
+        holder = _artist(conn, "Rone", spotify_id="SP1")
         mine = _artist(conn, "Röyksopp")
 
-        assert provider_id_conflict(conn, "spotify", "SP1", mine, "Röyksopp") == "Rone"
+        assert held_by_another(conn, "spotify", "SP1", mine, "Röyksopp") == (holder, "Rone")
 
     def test_another_services_id_is_not_a_collision(self, conn):
-        from core.library2.worker_support import provider_id_conflict
+        from core.library2.worker_support import held_by_another
 
         _artist(conn, "Rone", external_ids=json.dumps({"discogs": "42"}))
         mine = _artist(conn, "Röyksopp")
 
-        assert provider_id_conflict(conn, "deezer", "42", mine, "Röyksopp") is None
+        assert held_by_another(conn, "deezer", "42", mine, "Röyksopp") is None
 
 
 # ── LV2-MIG-05 ─────────────────────────────────────────────────────────────
@@ -484,7 +484,7 @@ class TestTheQueueOffersOnlyTheOwnedLibrary:
         assert next_pending(conn, "spotify")["type"] == "album"
 
 
-def test_the_provider_id_conflict_check_is_indexed(conn):
+def test_who_else_holds_an_id_is_indexed(conn):
     """Both halves of the OR, or SQLite scans the whole artist table for it."""
     from core.library2.provider_ids import external_id_sql
 

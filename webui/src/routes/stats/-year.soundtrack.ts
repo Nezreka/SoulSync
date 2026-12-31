@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { PlayableTrack } from './-year.api';
 
 /**
@@ -162,7 +164,10 @@ export class StorySoundtrack {
     this.emit();
     let result: unknown;
     try {
-      result = await this.deps.play([track], 'Your Year');
+      result = await this.deps.play(
+        [track],
+        i18nT('stats.year.soundtrack.playContext', { defaultValue: 'Your Year' }),
+      );
     } catch {
       result = { status: 'error' };
     }

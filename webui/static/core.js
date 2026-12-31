@@ -578,7 +578,7 @@ function observeLazyBackgrounds(container) {
 // ===============================
 let _confirmResolver = null;
 
-function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Confirm', cancelText = 'Cancel', destructive = false } = {}) {
+function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Confirm', cancelText = 'Cancel', destructive = false, altText = '' } = {}) {
     // Resolve any pending dialog as cancelled before opening a new one
     if (_confirmResolver) {
         _confirmResolver(false);
@@ -590,11 +590,19 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
     const messageEl = document.getElementById('confirm-modal-message');
     const confirmBtn = document.getElementById('confirm-modal-confirm');
     const cancelBtn = document.getElementById('confirm-modal-cancel');
+    const altBtn = document.getElementById('confirm-modal-alt');
 
+    if (altBtn) {
+        altBtn.textContent = altText;
+        altBtn.hidden = !altText;
+    }
     titleEl.textContent = title;
     messageEl.textContent = message;
     confirmBtn.textContent = confirmText;
     cancelBtn.textContent = cancelText;
+    // a check that was still running when this opened (showConfirmAfterCheck)
+    confirmBtn.disabled = false;
+    messageEl.classList.remove('is-checking');
 
     // Toggle destructive (red) vs primary (accent) confirm button
     confirmBtn.className = destructive
@@ -606,6 +614,41 @@ function showConfirmDialog({ title = 'Confirm', message = '', confirmText = 'Con
     return new Promise(resolve => {
         _confirmResolver = resolve;
     });
+}
+
+/** a confirm with a second way to go on: 'confirm', 'alt', or null when cancelled */
+function showChoiceDialog(options) {
+    return showConfirmDialog(options).then(answer => (answer === 'alt' ? 'alt' : answer ? 'confirm' : null));
+}
+
+/**
+ * a confirm that opens at once, while what it asks about is still being looked
+ * up (#3104: a minute of nothing after the click). `check` gets `say(text)` to
+ * tell how far it is and `open()`, false once the user is gone, and answers
+ * with the finished `{ message, confirmText }`, or null to close the dialog.
+ * confirm can't be pressed before that.
+ */
+function showConfirmAfterCheck(options, check) {
+    const answer = showConfirmDialog(options);
+    const mine = _confirmResolver;
+    const open = () => _confirmResolver === mine;
+    const messageEl = document.getElementById('confirm-modal-message');
+    const confirmBtn = document.getElementById('confirm-modal-confirm');
+    messageEl.classList.add('is-checking');
+    confirmBtn.disabled = true;
+    const say = text => { if (open()) messageEl.textContent = text; };
+    Promise.resolve().then(() => check({ say, open })).catch(error => {
+        console.error('the check behind a confirm failed', error);
+        return null;
+    }).then(found => {
+        if (!open()) return;
+        if (!found) { resolveConfirmDialog(false); return; }
+        messageEl.classList.remove('is-checking');
+        messageEl.textContent = found.message;
+        confirmBtn.textContent = found.confirmText || confirmBtn.textContent;
+        confirmBtn.disabled = false;
+    });
+    return answer;
 }
 
 function resolveConfirmDialog(result) {
@@ -772,10 +815,9 @@ window.refreshMusicRequestsBadge = refreshMusicRequestsBadge;
 (function () {
     const start = () => {
         setTimeout(refreshMusicRequestsBadge, 3000);
-        setInterval(refreshMusicRequestsBadge, 60000);
+        setInterval(() => { if (!window.managerCovered?.()) refreshMusicRequestsBadge(); }, 60000);
     };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    whenPageReady(start);
     window.addEventListener('ss:webui-profile-context-changed', refreshMusicRequestsBadge);
 })();
 
@@ -875,6 +917,29 @@ async function checkMusicRequestQuota() {
 }
 window.checkMusicRequestQuota = checkMusicRequestQuota;
 
+/**
+ * a server that refuses this page (its address isn't allowed, #3025) answers
+ * the first request and drops the connection right after. socket.io counts
+ * that answer as success and starts again at one second, so every open tab
+ * asked once a second for good. a connection that ends before the server ever
+ * said hello doubles the wait instead, up to a minute.
+ */
+function _slowDownWhenRefused(live) {
+    let unanswered = 0;
+    live.on('connect', () => {
+        unanswered = 0;
+        live.io.reconnectionDelay(1000);
+        live.io.reconnectionDelayMax(10000);
+    });
+    // on the manager this comes before it plans the next try
+    live.io.on('close', () => {
+        const wait = Math.min(60000, 1000 * 2 ** unanswered);
+        unanswered += 1;
+        live.io.reconnectionDelayMax(Math.max(10000, wait));
+        live.io.reconnectionDelay(wait);
+    });
+}
+
 function initializeWebSocket() {
     if (typeof io === 'undefined') {
         console.warn('Socket.IO client not loaded — falling back to HTTP polling');
@@ -900,6 +965,8 @@ function initializeWebSocket() {
         socketConnected = true;
         window._socketConnected = true;
         resubscribeDownloadBatches();
+        // this tab shows the player: the manager's own pushes can wait
+        if (window.managerCovered?.()) socket.emit('manager:rest', { on: true });
         // Re-subscribe to any active sync/discovery rooms after reconnect
         const activeSyncIds = Object.keys(_syncProgressCallbacks);
         if (activeSyncIds.length > 0) {
@@ -920,6 +987,8 @@ function initializeWebSocket() {
             socket.emit('activity:subscribe');
         }
     });
+
+    _slowDownWhenRefused(socket);
 
     socket.on('disconnect', (reason) => {
         console.warn('WebSocket disconnected:', reason);
@@ -1138,6 +1207,19 @@ function initializeWebSocket() {
     socket.on('video:repair:progress', (data) => { window.dispatchEvent(new CustomEvent('ss:video-repair-progress', { detail: data })); });
 }
 
+// the player opened over the manager, or closed (shell/manager-rest.ts). the
+// server stops sending what only the manager shows; when it's back the next
+// push can be ten seconds away, so the numbers in the menu are asked for once
+window.addEventListener('ss:manager-covered', (e) => {
+    if (socket && socketConnected) socket.emit('manager:rest', { on: !!e.detail });
+    if (e.detail) return;
+    fetchAndUpdateServiceStatus(true);
+    updateWatchlistButtonCount(true);
+    updateWishlistCount(true);
+    updateRepairStatus();
+    refreshMusicRequestsBadge();
+});
+
 // ── Quick Actions tiles: animation == gauge ──
 // Each tile's signature background animation SURGES while its subsystem is
 // actually working: the sync EQ dances while a playlist pipeline runs, the
@@ -1162,6 +1244,7 @@ function _qaToolBusy(d) {
 }
 
 setInterval(() => {
+    if (window.managerCovered?.()) return;
     const now = Date.now();
     const map = { sync: '.qa-tile--sync', tools: '.qa-tile--tools', auto: '.qa-tile--auto' };
     for (const ch in map) {

@@ -1,6 +1,10 @@
+import type { TFunction } from 'i18next';
+
 import { useQueryClient } from '@tanstack/react-query';
 import { HTTPError } from 'ky';
 import { useState } from 'react';
+
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { ImportQueueJob, ImportTrackDisposition } from '../-import.types';
 
@@ -41,16 +45,32 @@ export function summarizeQueueEntry(
   total: number,
   dispositions: ImportTrackDisposition[],
   processed: number,
+  t: TFunction = i18nT,
 ): string {
-  if (!dispositions.length) return `${processed} of ${total} imported`;
+  const ofTotal = () =>
+    t('import.shared.ofTotal', {
+      processed,
+      total,
+      defaultValue: '{{processed}} of {{total}} imported',
+    });
+  if (!dispositions.length) return ofTotal();
   const counts: Record<string, number> = {};
   for (const d of dispositions) counts[d.decision] = (counts[d.decision] ?? 0) + 1;
   const parts: string[] = [];
-  if (counts.imported) parts.push(`${counts.imported} imported`);
-  if (counts.upgraded) parts.push(`${counts.upgraded} upgraded`);
-  if (counts.skipped_owned) parts.push(`${counts.skipped_owned} already owned`);
-  if (counts.error) parts.push(`${counts.error} failed`);
-  return parts.length ? parts.join(' · ') : `${processed} of ${total} imported`;
+  if (counts.imported)
+    parts.push(t('import.shared.imported', { n: counts.imported, defaultValue: '{{n}} imported' }));
+  if (counts.upgraded)
+    parts.push(t('import.shared.upgraded', { n: counts.upgraded, defaultValue: '{{n}} upgraded' }));
+  if (counts.skipped_owned)
+    parts.push(
+      t('import.shared.alreadyOwned', {
+        n: counts.skipped_owned,
+        defaultValue: '{{n}} already owned',
+      }),
+    );
+  if (counts.error)
+    parts.push(t('import.shared.failed', { n: counts.error, defaultValue: '{{n}} failed' }));
+  return parts.length ? parts.join(' · ') : ofTotal();
 }
 
 /**
@@ -60,6 +80,7 @@ export function summarizeQueueEntry(
  * "imported by hand" instead of a stale "needs identification".
  */
 export function useImportQueueActions() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { enqueueQueueJob, updateQueueEntry } = useImportQueueWorkflow();
 
@@ -71,11 +92,18 @@ export function useImportQueueActions() {
     for (let index = 0; index < job.items.length; index += 1) {
       const itemName =
         job.type === 'album'
-          ? getTrackDisplayInfo(job.items[index], index).name
-          : job.items[index].title || job.items[index].filename || `File ${index + 1}`;
+          ? getTrackDisplayInfo(job.items[index], index, t).name
+          : job.items[index].title ||
+            job.items[index].filename ||
+            t('import.shared.fileFallback', { number: index + 1, defaultValue: 'File {{number}}' });
 
       updateQueueEntry(entryId, {
-        sublabel: `Importing ${index + 1}/${job.items.length}: ${itemName}`,
+        sublabel: t('import.shared.importingItem', {
+          index: index + 1,
+          total: job.items.length,
+          name: itemName,
+          defaultValue: 'Importing {{index}}/{{total}}: {{name}}',
+        }),
         processed,
         errors: [...errors],
         dispositions: [...dispositions],
@@ -133,8 +161,8 @@ export function useImportQueueActions() {
       status: errors.length > 0 && processed === 0 ? 'error' : 'done',
       sublabel:
         errors.length > 0 && processed === 0
-          ? 'Nothing imported'
-          : summarizeQueueEntry(job.items.length, dispositions, processed),
+          ? t('import.shared.nothingImported', { defaultValue: 'Nothing imported' })
+          : summarizeQueueEntry(job.items.length, dispositions, processed, t),
       processed,
       errors,
       dispositions: [...dispositions],
@@ -194,13 +222,23 @@ export function NoteIcon() {
   );
 }
 
+export function TrashIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9L17.5 7M10.5 11v5M13.5 11v5" />
+    </svg>
+  );
+}
+
 export function fallbackImage(event: { currentTarget: HTMLImageElement }) {
   if (event.currentTarget.src.endsWith(IMPORT_PLACEHOLDER_IMAGE)) return;
   event.currentTarget.src = IMPORT_PLACEHOLDER_IMAGE;
 }
 
 export function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unknown error';
+  return error instanceof Error
+    ? error.message
+    : i18nT('import.shared.unknownError', { defaultValue: 'Unknown error' });
 }
 
 export function isMediaServerNotConnectedError(error: unknown): boolean {
@@ -217,13 +255,20 @@ export async function confirmAction({
   title,
   message,
   confirmText,
+  destructive,
 }: {
   title: string;
   message: string;
   confirmText: string;
+  destructive?: boolean;
 }): Promise<boolean> {
   if (window.showConfirmDialog) {
-    return await window.showConfirmDialog({ title, message, confirmText });
+    return await window.showConfirmDialog({
+      title,
+      message,
+      confirmText,
+      ...(destructive ? { destructive } : {}),
+    });
   }
   return true;
 }

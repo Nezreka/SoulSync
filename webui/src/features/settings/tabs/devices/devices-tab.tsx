@@ -12,6 +12,7 @@
 
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { QrImage } from '@/platform/qr/qr-image';
 
 import type { SettingsTabProps } from '../../host';
@@ -67,11 +68,12 @@ import { MusicAppsCard } from './music-apps';
 import { type NextStep, reachSummary, ReachSummary } from './reach-summary';
 import { RemoteAccessCard } from './remote-access';
 import { groupFingerprint } from './server-fingerprint';
+import { WorkersSection } from './workers';
 
 export const DEVICES_TAB = 'devices';
 
 /** its pills (nav.ts) */
-type DevicesView = 'paired' | 'outside' | 'apps' | 'friends';
+type DevicesView = 'paired' | 'outside' | 'apps' | 'friends' | 'workers';
 
 // where the player app is downloaded, for a phone that doesn't have it yet
 const APP_RELEASES = 'https://github.com/Nezreka/soulsync-mobile-app/releases';
@@ -107,6 +109,7 @@ interface Data {
 }
 
 export function DevicesPage({ opened, active }: SettingsTabProps) {
+  const { t } = useTranslation();
   const me = useViewer();
   const place = useNav();
   const here = place.tab === DEVICES_TAB;
@@ -130,7 +133,11 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
     if (!d.ok || !c.ok) {
       const bad = !d.ok ? d : !c.ok ? c : null;
       if (bad && bad.status === 403) setForbidden(true);
-      setError(bad ? bad.message : "That didn't work.");
+      setError(
+        bad
+          ? bad.message
+          : t('settings.devices.tab.error.unknown', { defaultValue: "That didn't work." }),
+      );
       return;
     }
     setError(null);
@@ -142,7 +149,7 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
     }));
     const sv = await server;
     if (sv.ok) setData((prev) => (prev ? { ...prev, server: sv.data } : prev));
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (me.admin && opened > 0) void reload();
@@ -153,8 +160,8 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
   // again now and then
   useEffect(() => {
     if (!active || (!shown && !waiting)) return;
-    const t = window.setInterval(() => void reload(), 5000);
-    return () => window.clearInterval(t);
+    const timer = window.setInterval(() => void reload(), 5000);
+    return () => window.clearInterval(timer);
   }, [active, shown, waiting, reload]);
   useTick(active && (!!shown || !!data?.codes.length || waiting));
 
@@ -241,13 +248,19 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
                 {reach.title}
               </StatusWords>
               <span className={css.reachGo}>
-                Reach from outside <Icon name="chev" size={14} />
+                {t('settings.devices.tab.page.reachFromOutside', {
+                  defaultValue: 'Reach from outside',
+                })}{' '}
+                <Icon name="chev" size={14} />
               </span>
             </button>
           ) : null}
           <Card
-            title="Paired devices"
-            hint="The SoulSync app on a phone, tablet, TV or car, and your music apps. Each plays as one profile, and can never touch settings, downloads or people."
+            title={t('settings.devices.tab.paired.title', { defaultValue: 'Paired devices' })}
+            hint={t('settings.devices.tab.paired.hint', {
+              defaultValue:
+                'The SoulSync app on a phone, tablet, TV or car, and your music apps. Each plays as one profile, and can never touch settings, downloads or people.',
+            })}
             actions={
               <Btn
                 kind="primary"
@@ -256,7 +269,7 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
                 busy={busy}
                 onClick={() => void add()}
               >
-                Add a device
+                {t('settings.devices.tab.add.button', { defaultValue: 'Add a device' })}
               </Btn>
             }
           >
@@ -271,9 +284,17 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
               />
             ) : null}
             <div className={css.pad}>
-              {!data && !error ? <StatusWords tone="busy">Loading devices…</StatusWords> : null}
+              {!data && !error ? (
+                <StatusWords tone="busy">
+                  {t('settings.devices.tab.page.loading', { defaultValue: 'Loading devices…' })}
+                </StatusWords>
+              ) : null}
               {data && (picking.length || data.codes.length) ? (
-                <Items aria-label="Waiting to be paired">
+                <Items
+                  aria-label={t('settings.devices.tab.paired.waitingAria', {
+                    defaultValue: 'Waiting to be paired',
+                  })}
+                >
                   {picking.map((d) => (
                     <Item key={d.id} data-device={d.id}>
                       <WaitingDevice
@@ -286,15 +307,26 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
                   {data.codes.map((c) => (
                     <Item key={`code-${c.id}`}>
                       <span className={`${itemClass.main} ${css.deviceMain}`}>
-                        {c.note || 'A code waiting to be used'}{' '}
+                        {c.note ||
+                          t('settings.devices.tab.code.waitingNote', {
+                            defaultValue: 'A code waiting to be used',
+                          })}{' '}
                         <span className={itemClass.dim}>
-                          runs out in {clock(left(c.seconds_left, data.at))}
-                          {c.wrong_tries ? ` · ${c.wrong_tries} wrong tries` : ''}
+                          {t('settings.devices.tab.code.runsOut', {
+                            time: clock(left(c.seconds_left, data.at)),
+                            defaultValue: 'runs out in {{time}}',
+                          })}
+                          {c.wrong_tries
+                            ? t('settings.devices.tab.code.wrongTries', {
+                                count: c.wrong_tries,
+                                defaultValue: ' · {{count}} wrong tries',
+                              })
+                            : ''}
                         </span>
                       </span>
                       <span className={itemClass.cells}>
                         <Btn small kind="ghost" onClick={() => void cancel(c.id)}>
-                          Cancel
+                          {t('common.action.cancel', { defaultValue: 'Cancel' })}
                         </Btn>
                       </span>
                     </Item>
@@ -306,18 +338,29 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
               ) : null}
               {data && !data.devices.length ? (
                 <div className={css.empty}>
-                  <b>No devices paired yet.</b> Press Add a device, then type the code into the app
-                  or scan the square.
+                  <b>
+                    {t('settings.devices.tab.paired.emptyTitle', {
+                      defaultValue: 'No devices paired yet.',
+                    })}
+                  </b>{' '}
+                  {t('settings.devices.tab.paired.emptyBody', {
+                    defaultValue:
+                      'Press Add a device, then type the code into the app or scan the square.',
+                  })}
                 </div>
               ) : null}
             </div>
           </Card>
           <p className={css.people}>
-            Someone new?{' '}
+            {t('settings.devices.tab.paired.peopleAsk', { defaultValue: 'Someone new?' })}{' '}
             <button type="button" onClick={() => openPeopleSettings('invites')}>
-              Send them an invite link
+              {t('settings.devices.tab.paired.peopleInvite', {
+                defaultValue: 'Send them an invite link',
+              })}
             </button>{' '}
-            and they make their own profile first.
+            {t('settings.devices.tab.paired.peopleRest', {
+              defaultValue: 'and they make their own profile first.',
+            })}
           </p>
         </>,
       )}
@@ -355,6 +398,7 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
 
       {panel('apps', <MusicAppsCard opened={opened} onMade={() => void reload()} />)}
       {panel('friends', <FriendServersSection opened={opened} active={active && here} />)}
+      {panel('workers', <WorkersSection opened={opened} active={active && here} />)}
     </div>
   );
 }
@@ -376,9 +420,10 @@ export function PairingReadiness({
   connect: PairingStatus;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
-  const home = connect.targets.filter((t) => t.home);
-  const away = connect.targets.filter((t) => !t.home);
+  const home = connect.targets.filter((target) => target.home);
+  const away = connect.targets.filter((target) => !target.home);
   const port = connect.tls_port ?? 8443;
   const upnpOff = connect.upnp ? !connect.upnp.enabled : false;
 
@@ -392,10 +437,19 @@ export function PairingReadiness({
     }
     toast(
       r.data.upnp?.active
-        ? `Remote access open on port ${r.data.upnp.external_port}`
+        ? t('settings.devices.tab.toast.remoteOpen', {
+            port: r.data.upnp.external_port,
+            defaultValue: 'Remote access open on port {{port}}',
+          })
         : r.data.upnp?.waiting_for_certificate
-          ? 'Turned on. The router port opens once the public certificate is issued.'
-          : `Turned on, but no router answered. Forward TCP ${port} yourself.`,
+          ? t('settings.devices.tab.toast.upnpCert', {
+              defaultValue:
+                'Turned on. The router port opens once the public certificate is issued.',
+            })
+          : t('settings.devices.tab.toast.upnpNoRouter', {
+              port,
+              defaultValue: 'Turned on, but no router answered. Forward TCP {{port}} yourself.',
+            }),
       r.data.upnp?.active || r.data.upnp?.waiting_for_certificate ? 'info' : 'error',
     );
     onChanged();
@@ -406,7 +460,9 @@ export function PairingReadiness({
       {connect.ready ? (
         <>
           <StatusWords tone="ok" live>
-            Connected for pairing
+            {t('settings.devices.tab.outside.connectedForPairing', {
+              defaultValue: 'Connected for pairing',
+            })}
           </StatusWords>
           {connect.certificate === 'local' || connect.browser_ready === false ? (
             <div className={itemClass.dim}>
@@ -417,53 +473,86 @@ export function PairingReadiness({
       ) : connect.home_ready ? (
         <>
           <StatusWords tone="ok" live>
-            Home pairing ready
+            {t('settings.devices.tab.outside.homeReady', { defaultValue: 'Home pairing ready' })}
           </StatusWords>
           <Note>
             {connect.words}
-            {connect.error && !connect.public_wait_until ? ` Last error: ${connect.error}.` : ''}
+            {connect.error && !connect.public_wait_until
+              ? t('settings.devices.tab.outside.lastError', {
+                  error: connect.error,
+                  defaultValue: ' Last error: {{error}}.',
+                })
+              : ''}
           </Note>
         </>
       ) : (
         <Note>
-          <b>The app can&apos;t find this server yet.</b> {connect.words}
-          {connect.error && !connect.public_wait_until ? ` Last error: ${connect.error}.` : ''}
+          <b>
+            {t('settings.devices.tab.outside.appCantFind', {
+              defaultValue: "The app can't find this server yet.",
+            })}
+          </b>{' '}
+          {connect.words}
+          {connect.error && !connect.public_wait_until
+            ? t('settings.devices.tab.outside.lastError', {
+                error: connect.error,
+                defaultValue: ' Last error: {{error}}.',
+              })
+            : ''}
         </Note>
       )}
       {connect.ready && !connect.listening ? (
         <Note>
-          {`The app connects on port ${port}, and it isn't open on this server`}
-          {connect.listener_error ? `: ${connect.listener_error}` : ''}. Restart SoulSync, or set
-          another port.
+          {t('settings.devices.tab.outside.portClosed', {
+            port,
+            defaultValue: "The app connects on port {{port}}, and it isn't open on this server",
+          })}
+          {connect.listener_error ? `: ${connect.listener_error}` : ''}
+          {'. '}
+          {t('settings.devices.tab.outside.restartHint', {
+            defaultValue: 'Restart SoulSync, or set another port.',
+          })}
         </Note>
       ) : null}
       {home.length ? (
         <div className={itemClass.dim}>
-          {'After the code, the app connects to '}
+          {t('settings.devices.tab.outside.afterCode', {
+            defaultValue: 'After the code, the app connects to ',
+          })}
           <span className={css.mono}>{home.map(hostPort).join(', ')}</span>
           {away.length ? (
             <>
-              {' at home, or '}
+              {t('settings.devices.tab.outside.atHomeOr', { defaultValue: ' at home, or ' })}
               <span className={css.mono}>{away.map(hostPort).join(', ')}</span>
-              {' away'}
+              {t('settings.devices.tab.outside.away', { defaultValue: ' away' })}
             </>
           ) : null}
-          {`. Keep the phone on the same wifi as this server. In Docker, publish port ${port} (${port}:${port}).`}
+          {t('settings.devices.tab.outside.keepWifiHint', {
+            port,
+            defaultValue:
+              '. Keep the phone on the same wifi as this server. In Docker, publish port {{port}} ({{port}}:{{port}}).',
+          })}
         </div>
       ) : (
         <Note>
-          No home address found for this server, so a phone at home can&apos;t connect. Open this
-          page at the server&apos;s home address (like http://192.168.1.20:8008) and make a new
-          code.
+          {t('settings.devices.tab.outside.noHomeAddress', {
+            defaultValue:
+              "No home address found for this server, so a phone at home can't connect. Open this page at the server's home address (like http://192.168.1.20:8008) and make a new code.",
+          })}
         </Note>
       )}
       {upnpOff ? (
         <FieldLine wrap>
           <span className={itemClass.dim}>
-            {`Away from home, the app needs port ${port} open on your router.`}
+            {t('settings.devices.tab.outside.portNeeded', {
+              port,
+              defaultValue: 'Away from home, the app needs port {{port}} open on your router.',
+            })}
           </span>
           <Btn small busy={busy} onClick={() => void turnOnUpnp()}>
-            Turn on automatic remote access
+            {t('settings.devices.tab.outside.turnOnAuto', {
+              defaultValue: 'Turn on automatic remote access',
+            })}
           </Btn>
         </FieldLine>
       ) : null}
@@ -486,31 +575,50 @@ function ShownCode({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation();
   const secs = left(code.seconds_left, since);
   const fp = typeof code.payload.fingerprint === 'string' ? code.payload.fingerprint : '';
   return (
     <div className={css.pad}>
       {connect ? <PairingReadiness connect={connect} onChanged={onChanged} /> : null}
-      <div className={css.shown} role="region" aria-label="Pairing code">
+      <div
+        className={css.shown}
+        role="region"
+        aria-label={t('settings.devices.tab.code.aria', { defaultValue: 'Pairing code' })}
+      >
         <div className={css.stack}>
           <div>
             <div className={itemClass.dim} role="status">
               {secs > 0
-                ? `Type this into the app, or scan the square. Works once, for ${clock(secs)} more.`
-                : 'This code ran out. Make a new one.'}
+                ? t('settings.devices.tab.code.enter', {
+                    time: clock(secs),
+                    defaultValue:
+                      'Type this into the app, or scan the square. Works once, for {{time}} more.',
+                  })
+                : t('settings.devices.tab.code.expired', {
+                    defaultValue: 'This code ran out. Make a new one.',
+                  })}
             </div>
             <div className={css.code} data-testid="pairing-code">
               {code.code}
             </div>
             <div className={itemClass.dim}>
-              Server fingerprint <span className={css.mono}>{groupFingerprint(fp)}</span>. The app
-              shows it after the code: only go on there if the two match.
+              {t('settings.devices.tab.page.serverFingerprint', {
+                defaultValue: 'Server fingerprint',
+              })}{' '}
+              <span className={css.mono}>{groupFingerprint(fp)}</span>
+              {t('settings.devices.tab.code.fingerprintNote', {
+                defaultValue:
+                  '. The app shows it after the code: only go on there if the two match.',
+              })}
             </div>
           </div>
           <FieldLine>
-            <Btn onClick={onDone}>Done</Btn>
+            <Btn onClick={onDone}>
+              {t('settings.devices.tab.code.done', { defaultValue: 'Done' })}
+            </Btn>
             <Btn kind="ghost" onClick={onCancel}>
-              Cancel this code
+              {t('settings.devices.tab.cancel.thisCode', { defaultValue: 'Cancel this code' })}
             </Btn>
           </FieldLine>
         </div>
@@ -518,11 +626,13 @@ function ShownCode({
           <QrImage
             className={css.qr}
             text={code.qr_text || code.payload_text}
-            label="Pairing QR code"
+            label={t('settings.devices.tab.code.qrLabel', { defaultValue: 'Pairing QR code' })}
           />
           <figcaption className={`${itemClass.dim} ${css.qrNote}`}>
-            Scan with your phone&apos;s camera to open the SoulSync Player app. No app yet? Get it
-            at{' '}
+            {t('settings.devices.tab.code.scanHint', {
+              defaultValue:
+                "Scan with your phone's camera to open the SoulSync Player app. No app yet? Get it at",
+            })}{' '}
             <a href={APP_RELEASES} target="_blank" rel="noopener noreferrer">
               github.com/Nezreka/soulsync-mobile-app/releases
             </a>
@@ -534,9 +644,14 @@ function ShownCode({
 }
 
 function AddressItem({ a }: { a: Address }) {
+  const { t } = useTranslation();
   return (
     <Item>
-      <span className={css.kind}>{a.kind === 'custom' ? 'extra' : a.kind}</span>
+      <span className={css.kind}>
+        {a.kind === 'custom'
+          ? t('settings.devices.tab.outside.addressExtra', { defaultValue: 'extra' })
+          : a.kind}
+      </span>
       <span className={`${itemClass.main} ${css.mono}`}>{a.url}</span>
     </Item>
   );
@@ -549,10 +664,28 @@ function connectPort(server: ServerInfo | null | undefined) {
 
 /** what turning on automatic remote access did, as a toast */
 function upnpWords(upnp: UpnpStatus | undefined, port: number): [string, string] {
-  if (upnp?.active) return [`Remote access open on port ${upnp.external_port}`, 'info'];
+  if (upnp?.active)
+    return [
+      i18nT('settings.devices.tab.toast.remoteOpen', {
+        port: upnp.external_port,
+        defaultValue: 'Remote access open on port {{port}}',
+      }),
+      'info',
+    ];
   if (upnp?.waiting_for_certificate)
-    return ['Turned on. The router port opens once the public certificate is issued.', 'info'];
-  return [`Turned on, but no router answered. Forward TCP ${port} yourself.`, 'error'];
+    return [
+      i18nT('settings.devices.tab.toast.upnpCert', {
+        defaultValue: 'Turned on. The router port opens once the public certificate is issued.',
+      }),
+      'info',
+    ];
+  return [
+    i18nT('settings.devices.tab.toast.upnpNoRouter', {
+      port,
+      defaultValue: 'Turned on, but no router answered. Forward TCP {{port}} yourself.',
+    }),
+    'error',
+  ];
 }
 
 /**
@@ -560,11 +693,12 @@ function upnpWords(upnp: UpnpStatus | undefined, port: number): [string, string]
  * and the manual forward for when it can't.
  */
 function RouterCard({ server, onSaved }: { server: ServerInfo | null; onSaved: () => void }) {
+  const { t } = useTranslation();
   const [upnpBusy, setUpnpBusy] = useState(false);
   if (!server) return null;
   const upnp = server.upnp ?? server.connect?.upnp;
   const port = connectPort(server);
-  const home = server.connect?.targets.filter((t) => t.home) ?? [];
+  const home = server.connect?.targets.filter((target) => target.home) ?? [];
 
   const toggleUpnp = async (enabled: boolean) => {
     setUpnpBusy(true);
@@ -574,49 +708,87 @@ function RouterCard({ server, onSaved }: { server: ServerInfo | null; onSaved: (
       toast(r.message, 'error');
       return;
     }
+    const noRouter = t('settings.devices.tab.toast.forwardingNoRouter', {
+      defaultValue: 'Automatic port forwarding turned on, but no UPnP router answered',
+    });
+    const off = t('settings.devices.tab.toast.forwardingOff', {
+      defaultValue: 'Automatic port forwarding turned off',
+    });
     toast(
       enabled
         ? r.data.upnp?.active
-          ? `Remote access open on port ${r.data.upnp.external_port}`
-          : 'Automatic port forwarding turned on, but no UPnP router answered'
-        : 'Automatic port forwarding turned off',
+          ? t('settings.devices.tab.toast.remoteOpen', {
+              port: r.data.upnp.external_port,
+              defaultValue: 'Remote access open on port {{port}}',
+            })
+          : noRouter
+        : off,
       'info',
     );
     onSaved();
   };
 
   let status: React.ReactNode = (
-    <span className={itemClass.dim}>Off. Only at home, unless you forward the port yourself</span>
+    <span className={itemClass.dim}>
+      {t('settings.devices.tab.outside.upnpOff', {
+        defaultValue: 'Off. Only at home, unless you forward the port yourself',
+      })}
+    </span>
   );
   if (upnp?.enabled && upnp.active) {
+    const address =
+      upnp.external_ip ??
+      t('settings.devices.tab.outside.yourInternetAddress', {
+        defaultValue: 'your internet address',
+      });
     status = (
       <StatusWords tone="ok" className={s.stWrap}>
-        {`Open: ${upnp.external_ip ?? 'your internet address'}:${upnp.external_port} goes to port ${upnp.internal_port} here (${upnp.method === 'natpmp' ? 'NAT-PMP' : 'UPnP'})`}
+        {t('settings.devices.tab.outside.upnpOpen', {
+          address,
+          port: upnp.external_port,
+          internal: upnp.internal_port,
+          method: upnp.method === 'natpmp' ? 'NAT-PMP' : 'UPnP',
+          defaultValue: 'Open: {{address}}:{{port}} goes to port {{internal}} here ({{method}})',
+        })}
       </StatusWords>
     );
   } else if (upnp?.enabled && upnp.waiting_for_certificate) {
     status = (
       <StatusWords tone="busy" className={s.stWrap}>
-        On. The router port opens once the certificate is ready
+        {t('settings.devices.tab.outside.upnpWaiting', {
+          defaultValue: 'On. The router port opens once the certificate is ready',
+        })}
       </StatusWords>
     );
   } else if (upnp?.enabled) {
     status = (
       <StatusWords tone="bad" className={s.stWrap}>
-        {`On, but your router isn't forwarding port ${upnp.internal_port}. Ask it again, or forward TCP ${upnp.internal_port} yourself.`}
+        {t('settings.devices.tab.outside.upnpNotForwarding', {
+          port: upnp.internal_port,
+          defaultValue:
+            "On, but your router isn't forwarding port {{port}}. Ask it again, or forward TCP {{port}} yourself.",
+        })}
       </StatusWords>
     );
   }
 
   return (
     <Card
-      title="Your router"
-      hint="The app gets in from outside through one port on your router. SoulSync can ask the router to open it, or you can forward it yourself."
+      title={t('settings.devices.tab.outside.routerTitle', { defaultValue: 'Your router' })}
+      hint={t('settings.devices.tab.outside.routerHint', {
+        defaultValue:
+          'The app gets in from outside through one port on your router. SoulSync can ask the router to open it, or you can forward it yourself.',
+      })}
     >
       <Row
-        label="Automatic remote access (UPnP / NAT-PMP)"
+        label={t('settings.devices.tab.outside.upnpLabel', {
+          defaultValue: 'Automatic remote access (UPnP / NAT-PMP)',
+        })}
         htmlFor="devices-upnp-toggle"
-        help="Asks your home router to open the port for the app, and keeps asking. Off by default. Leave it off if you forward the port yourself, or use Tailscale or a reverse proxy."
+        help={t('settings.devices.tab.outside.upnpHelp', {
+          defaultValue:
+            'Asks your home router to open the port for the app, and keeps asking. Off by default. Leave it off if you forward the port yourself, or use Tailscale or a reverse proxy.',
+        })}
       >
         <Switch
           id="devices-upnp-toggle"
@@ -630,24 +802,34 @@ function RouterCard({ server, onSaved }: { server: ServerInfo | null; onSaved: (
           {status}
           {upnp?.enabled && !upnp.active && !upnp.waiting_for_certificate ? (
             <Btn small busy={upnpBusy} onClick={() => void toggleUpnp(true)}>
-              Ask again
+              {t('settings.devices.tab.outside.askAgain', { defaultValue: 'Ask again' })}
             </Btn>
           ) : null}
         </div>
         <div className={css.forward}>
-          <span className={css.forwardLabel}>To forward it yourself</span>
+          <span className={css.forwardLabel}>
+            {t('settings.devices.tab.outside.forwardYourself', {
+              defaultValue: 'To forward it yourself',
+            })}
+          </span>
           <span>
-            {'On your router, send '}
+            {t('settings.devices.tab.outside.forwardLead', {
+              defaultValue: 'On your router, send ',
+            })}
             <b className={css.mono}>{`TCP ${port}`}</b>
             {home.length ? (
               <>
-                {' to '}
+                {t('settings.devices.tab.outside.forwardTo', { defaultValue: ' to ' })}
                 <b className={css.mono}>{`${home[0].ip}:${port}`}</b>
               </>
             ) : (
-              ' to this server, same port'
+              t('settings.devices.tab.outside.forwardToServer', {
+                defaultValue: ' to this server, same port',
+              })
             )}
-            {'. In Docker, publish it too '}
+            {t('settings.devices.tab.outside.forwardDocker', {
+              defaultValue: '. In Docker, publish it too ',
+            })}
             <span className={css.mono}>{`(${port}:${port})`}</span>.
           </span>
         </div>
@@ -670,6 +852,7 @@ function AddressCard({
   active: boolean;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [remote, setRemote] = useState('');
   const [extra, setExtra] = useState('');
   const [saving, setSaving] = useState(false);
@@ -694,12 +877,12 @@ function AddressCard({
   const nonce = probe?.nonce;
   useEffect(() => {
     if (!nonce || !active) return;
-    const t = window.setInterval(() => {
+    const timer = window.setInterval(() => {
       void getProbe().then((r) => {
         if (r.ok) setProbe(r.data.probe);
       });
     }, 4000);
-    return () => window.clearInterval(t);
+    return () => window.clearInterval(timer);
   }, [nonce, active]);
 
   if (!server) return null;
@@ -714,7 +897,12 @@ function AddressCard({
         .filter(Boolean),
     );
     setSaving(false);
-    toast(r.ok ? 'Addresses saved' : r.message, r.ok ? 'info' : 'error');
+    toast(
+      r.ok
+        ? t('settings.devices.tab.toast.addressesSaved', { defaultValue: 'Addresses saved' })
+        : r.message,
+      r.ok ? 'info' : 'error',
+    );
     if (r.ok) onSaved();
   };
 
@@ -733,16 +921,30 @@ function AddressCard({
 
   const outside = probe?.hits.filter((h) => h.via === 'outside') ?? [];
   const last = outside[outside.length - 1];
+  const reachedWhere = last
+    ? last.from_home
+      ? t('settings.devices.tab.outside.reachedHome', {
+          defaultValue: ', inside your network: try it with wifi off.',
+        })
+      : t('settings.devices.tab.outside.reachedOutside', {
+          defaultValue: ', outside your network. Devices can reach this server.',
+        })
+    : '';
   return (
     <Card
-      title="Your own address"
-      hint="Only if you run your own domain, reverse proxy or tunnel. Devices try home addresses first, then these."
+      title={t('settings.devices.tab.outside.addressTitle', { defaultValue: 'Your own address' })}
+      hint={t('settings.devices.tab.outside.addressHint', {
+        defaultValue:
+          'Only if you run your own domain, reverse proxy or tunnel. Devices try home addresses first, then these.',
+      })}
     >
       <Row
         field
-        label="Remote address"
+        label={t('settings.devices.tab.outside.remoteAddress', { defaultValue: 'Remote address' })}
         htmlFor="devices-remote-url"
-        help="For outside your home: your own domain, a tunnel or a forwarded port."
+        help={t('settings.devices.tab.outside.remoteAddressHelp', {
+          defaultValue: 'For outside your home: your own domain, a tunnel or a forwarded port.',
+        })}
         warn={server.warnings.length ? server.warnings.join(' ') : undefined}
       >
         <TextField
@@ -757,9 +959,13 @@ function AddressCard({
       </Row>
       <Row
         stack
-        label="Extra addresses"
+        label={t('settings.devices.tab.outside.extraAddresses', {
+          defaultValue: 'Extra addresses',
+        })}
         htmlFor="devices-extra-urls"
-        help="One per line, a Tailscale name, say."
+        help={t('settings.devices.tab.outside.extraAddressesHelp', {
+          defaultValue: 'One per line, a Tailscale name, say.',
+        })}
       >
         <TextArea
           mono
@@ -771,12 +977,14 @@ function AddressCard({
       </Row>
       <Row
         stack
-        label="Reachability"
-        help="This server fetches a one-time link through the remote address."
+        label={t('settings.devices.tab.outside.reachability', { defaultValue: 'Reachability' })}
+        help={t('settings.devices.tab.outside.reachabilityHelp', {
+          defaultValue: 'This server fetches a one-time link through the remote address.',
+        })}
       >
         <FieldLine>
           <Btn id="devices-save-addresses" busy={saving} onClick={() => void save()}>
-            Save addresses
+            {t('settings.devices.tab.outside.saveAddresses', { defaultValue: 'Save addresses' })}
           </Btn>
           <Btn
             id="devices-check-reachability"
@@ -784,7 +992,9 @@ function AddressCard({
             busy={checking}
             onClick={() => void check()}
           >
-            {checking ? 'Checking…' : 'Check reachability'}
+            {checking
+              ? t('settings.devices.tab.outside.checking', { defaultValue: 'Checking…' })
+              : t('settings.devices.tab.outside.check', { defaultValue: 'Check reachability' })}
           </Btn>
         </FieldLine>
       </Row>
@@ -793,32 +1003,54 @@ function AddressCard({
         <div className={css.pad}>
           {result ? (
             <Say tone={result.ok ? 'ok' : 'bad'}>
-              <b>{result.ok ? 'It answered.' : 'It did not answer.'}</b> {result.words}
+              <b>
+                {result.ok
+                  ? t('settings.devices.tab.outside.answered', { defaultValue: 'It answered.' })
+                  : t('settings.devices.tab.outside.noAnswer', {
+                      defaultValue: 'It did not answer.',
+                    })}
+              </b>{' '}
+              {result.words}
               {result.ok
-                ? " That check ran from this server, so it can't prove the internet gets in. Use the phone link below to be sure."
+                ? t('settings.devices.tab.outside.answerNote', {
+                    defaultValue:
+                      " That check ran from this server, so it can't prove the internet gets in. Use the phone link below to be sure.",
+                  })
                 : null}
             </Say>
           ) : null}
 
           {probe?.url ? (
             <div className={css.phone}>
-              <QrImage className={css.phoneQr} text={probe.url} label="Reachability check link" />
+              <QrImage
+                className={css.phoneQr}
+                text={probe.url}
+                label={t('settings.devices.tab.outside.checkLinkLabel', {
+                  defaultValue: 'Reachability check link',
+                })}
+              />
               <div className={css.stack}>
                 <div className={itemClass.dim}>
-                  Turn wifi off on your phone and open this link, or scan the square.
+                  {t('settings.devices.tab.outside.phoneHint', {
+                    defaultValue:
+                      'Turn wifi off on your phone and open this link, or scan the square.',
+                  })}
                 </div>
                 <CopyValue value={probe.url} />
                 {last ? (
                   <StatusWords tone={last.from_home ? 'warn' : 'ok'} live>
-                    {`Reached from ${last.ip}${
-                      last.from_home
-                        ? ', inside your network: try it with wifi off.'
-                        : ', outside your network. Devices can reach this server.'
-                    }`}
+                    {t('settings.devices.tab.outside.reached', {
+                      ip: last.ip,
+                      where: reachedWhere,
+                      defaultValue: 'Reached from {{ip}}{{where}}',
+                    })}
                   </StatusWords>
                 ) : (
                   <StatusWords tone="busy">
-                    {`Waiting for the phone… the link works for ${clock(probe.seconds_left)}.`}
+                    {t('settings.devices.tab.outside.waitingPhone', {
+                      time: clock(probe.seconds_left),
+                      defaultValue: 'Waiting for the phone… the link works for {{time}}.',
+                    })}
                   </StatusWords>
                 )}
               </div>
@@ -826,14 +1058,25 @@ function AddressCard({
           ) : null}
 
           {result && !result.ok ? (
-            <ul className={css.guide} aria-label="Ways in from outside">
+            <ul
+              className={css.guide}
+              aria-label={t('settings.devices.tab.outside.guideAria', {
+                defaultValue: 'Ways in from outside',
+              })}
+            >
               {server.guidance.map((g) => (
                 <li key={g.id}>
                   <b>{g.title}.</b> {g.body}
                 </li>
               ))}
               <li>
-                More in the docs: <a href="#docs/devices-remote">Reaching SoulSync from outside</a>.
+                {t('settings.devices.tab.outside.docsMore', { defaultValue: 'More in the docs: ' })}
+                <a href="#docs/devices-remote">
+                  {t('settings.devices.tab.outside.docsLink', {
+                    defaultValue: 'Reaching SoulSync from outside',
+                  })}
+                </a>
+                .
               </li>
             </ul>
           ) : null}
@@ -849,62 +1092,106 @@ function AddressCard({
  * pairing service said last. Closed until asked for.
  */
 function TechDetails({ server, ra }: { server: ServerInfo | null; ra: RemoteAccess | null }) {
+  const { t } = useTranslation();
   if (!server) return null;
   const c = server.connect;
   const port = connectPort(server);
   return (
     <>
       <Card
-        title="This server"
-        hint="Its fingerprint, every address a device tries, and the ports. For checking by eye, or for support."
+        title={t('settings.devices.tab.page.thisServer', { defaultValue: 'This server' })}
+        hint={t('settings.devices.tab.page.thisServerHint', {
+          defaultValue:
+            'Its fingerprint, every address a device tries, and the ports. For checking by eye, or for support.',
+        })}
       >
-        <More label="Show the details" names="fingerprint, addresses, ports, pairing service">
+        <More
+          label={t('settings.devices.tab.page.showDetails', { defaultValue: 'Show the details' })}
+          names={t('settings.devices.tab.page.detailsNames', {
+            defaultValue: 'fingerprint, addresses, ports, pairing service',
+          })}
+        >
           <Row
-            label="Server fingerprint"
-            help="A paired app shows the same 12 characters, so you can tell it found this server."
+            label={t('settings.devices.tab.page.serverFingerprint', {
+              defaultValue: 'Server fingerprint',
+            })}
+            help={t('settings.devices.tab.page.serverFingerprintHelp', {
+              defaultValue:
+                'A paired app shows the same 12 characters, so you can tell it found this server.',
+            })}
           >
-            <span className={css.mono} title={`Lookup ID ${server.lookup_id}`}>
+            <span
+              className={css.mono}
+              title={t('settings.devices.tab.page.lookupId', {
+                id: server.lookup_id,
+                defaultValue: 'Lookup ID {{id}}',
+              })}
+            >
               {groupFingerprint(server.fingerprint)}
             </span>
           </Row>
-          <Row label="Addresses" stack help="What a device tries, in this order.">
+          <Row
+            label={t('settings.devices.tab.page.addresses', { defaultValue: 'Addresses' })}
+            stack
+            help={t('settings.devices.tab.page.addressesHelp', {
+              defaultValue: 'What a device tries, in this order.',
+            })}
+          >
             {server.addresses.length ? (
-              <Items aria-label="Addresses">
+              <Items
+                aria-label={t('settings.devices.tab.page.addresses', { defaultValue: 'Addresses' })}
+              >
                 {server.addresses.map((a) => (
                   <AddressItem key={a.url} a={a} />
                 ))}
               </Items>
             ) : (
-              <Note info>No addresses found yet. Add the remote address above.</Note>
+              <Note info>
+                {t('settings.devices.tab.page.noAddresses', {
+                  defaultValue: 'No addresses found yet. Add the remote address above.',
+                })}
+              </Note>
             )}
           </Row>
-          <Row label="Ports">
+          <Row label={t('settings.devices.tab.page.ports', { defaultValue: 'Ports' })}>
             <span className={css.ports}>
               <span>
-                <span className={itemClass.dim}>app </span>
+                <span className={itemClass.dim}>
+                  {t('settings.devices.tab.page.portApp', { defaultValue: 'app ' })}
+                </span>
                 <span className={css.mono}>{port}</span>
               </span>
               {ra ? (
                 <span>
-                  <span className={itemClass.dim}>web </span>
+                  <span className={itemClass.dim}>
+                    {t('settings.devices.tab.page.portWeb', { defaultValue: 'web ' })}
+                  </span>
                   <span className={css.mono}>{ra.web_port}</span>
                 </span>
               ) : null}
               {server.upnp?.active && server.upnp.external_port ? (
                 <span>
-                  <span className={itemClass.dim}>router </span>
+                  <span className={itemClass.dim}>
+                    {t('settings.devices.tab.page.portRouter', { defaultValue: 'router ' })}
+                  </span>
                   <span className={css.mono}>{server.upnp.external_port}</span>
                 </span>
               ) : null}
             </span>
           </Row>
           {c ? (
-            <Row label="Pairing service" stack>
+            <Row
+              label={t('settings.devices.tab.page.pairingService', {
+                defaultValue: 'Pairing service',
+              })}
+              stack
+            >
               <div className={css.stack}>
                 <span className={itemClass.dim}>{c.words}</span>
                 {c.error ? (
                   <span className={itemClass.dim}>
-                    Last error: <span className={css.mono}>{c.error}</span>
+                    {t('settings.devices.tab.page.lastError', { defaultValue: 'Last error: ' })}
+                    <span className={css.mono}>{c.error}</span>
                   </span>
                 ) : null}
               </div>

@@ -27,9 +27,6 @@ const YEAR_STORY_CSS = read('src/routes/stats/-ui/year-story.module.css');
 const SEARCH_CSS = read('src/routes/search/-ui/search.module.css');
 const SOURCE_ROW_TSX = read('src/routes/search/-ui/source-row.tsx');
 const MY_ACCOUNTS_TS = read('src/shell/my-accounts.ts');
-const ARTMAP_OVERLAY_TSX = read('src/routes/discover/-ui/artist-map-overlay.tsx');
-const ARTMAP_ASSEMBLY_TSX = read('src/routes/discover/-ui/artist-map-assembly.tsx');
-const ARTMAP_LIFECYCLE_TS = read('src/routes/discover/-discover.artist-map.lifecycle.ts');
 
 /** The block of `css` starting at `marker` up to the next closing brace. */
 function blockAfter(css: string, marker: string): string {
@@ -218,11 +215,8 @@ describe('M-03 — Discover sticky chip bar clears the hamburger', () => {
     expect(blockAfter(PREMIER.slice(at), '.dsc-nav {')).toContain('padding-left: 64px');
   });
 
-  it('the chip scroller gets end padding and a fade', () => {
-    const block = blockAfter(PREMIER, '.dsc-nav-chips {\n        padding-right: 20px;');
-    expect(block).toContain(
-      'mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent)',
-    );
+  it('the chip scroller has no right-only fade of its own (#3046)', () => {
+    expect(blockAfter(PREMIER, '.dsc-nav-chips {')).not.toContain('mask-image');
   });
 });
 
@@ -287,76 +281,19 @@ describe('M-10 — Your Artists is a fluid grid on phones', () => {
   });
 });
 
-describe('M-11 — Artist Map stacks on phones, in CSS and in the canvas maths', () => {
-  it('the content row becomes a column', () => {
-    expect(blockAfter(MOBILE, '.artmap-content-row {')).toContain('flex-direction: column');
-  });
-
-  it('the genre sidebar becomes a capped full-width strip that is a flex column', () => {
-    const block = blockAfter(MOBILE, '.artmap-genre-sidebar {');
-    expect(block).toContain('display: flex');
-    expect(block).toContain('max-height: 38%');
-    expect(block).toContain('min-height: 0');
-  });
-
-  it('the genre list is the scroller inside the capped strip', () => {
-    const block = blockAfter(MOBILE, '.artmap-genre-sidebar-list {');
-    expect(block).toContain('overflow-y: auto');
-    expect(block).toContain('min-height: 0');
-  });
-
-  it('the canvas may shrink to the row (replaced-element min-width trap)', () => {
-    const block = blockAfter(MOBILE, '#artist-map-canvas {');
-    expect(block).toContain('min-width: 0');
-  });
-
-  it('the island nav anchors to the canvas bottom-right', () => {
-    const block = blockAfter(MOBILE, '.artmap-island-nav {');
-    expect(block).toContain('bottom: 12px');
-    expect(block).toContain('right: 12px');
-  });
-
-  it('the island quick-jump menu opens above the nav, inside the viewport', () => {
-    const block = blockAfter(MOBILE, '.artmap-island-menu {');
-    expect(block).toContain('bottom: 76px');
-    expect(block).toContain('right: 12px');
-  });
-
-  it('Artist Web: the toolbar cluster gets its own wrapping row', () => {
-    const block = blockAfter(MOBILE, '#artist-web-container .artmap-nav-right {');
-    expect(block).toContain('flex-wrap: wrap');
-    expect(block).toContain('flex: 1 1 100%');
-    expect(blockAfter(MOBILE, '#artist-web-container .artweb-lens-btn {')).toContain(
-      'font-size: 11px',
-    );
-  });
-
-  it('the hamburger hides while a map or web is open (container is z-100, below it)', () => {
-    expect(MOBILE).toContain('body:has(.artist-map-container) .hamburger-btn');
-  });
-
-  it('the shell float stack and mini player defer while a map or web is open', () => {
-    // The activity button (z-index 999999) sits exactly where the stacked
-    // island nav parks and intercepted its clicks in the visual harness;
-    // the mini player covers the genre strip the same way.
-    expect(MOBILE).toContain('body:has(.artist-map-container) #media-player');
-    expect(MOBILE).toContain('body:has(.artist-map-container) .activity-float-btn');
-    expect(MOBILE).toContain('body:has(.artist-map-container) .helper-float-btn');
-  });
-
-  it('the genre map measures the canvas itself, not the row that also holds the strip', () => {
-    expect(ARTMAP_OVERLAY_TSX).toContain('canvas.clientHeight');
-    expect(ARTMAP_OVERLAY_TSX).not.toContain('row?.clientHeight');
-  });
-
-  it('a resize in the stacked layout costs height, not width (no 120px canvas strip)', () => {
-    expect(ARTMAP_LIFECYCLE_TS).toContain('export function artMapMeasureResizeStacked');
-    expect(ARTMAP_OVERLAY_TSX).toContain('artMapMeasureResizeStacked(');
-    expect(ARTMAP_LIFECYCLE_TS).toContain('containerHeight - (toolbarHeight');
-  });
-
-  it('the chrome variables stop reading the strip width as a left offset when stacked', () => {
-    expect(ARTMAP_ASSEMBLY_TSX).toContain('stacked ? 16 : sidebarW + 16');
+describe('M-11: the artist map covers the page', () => {
+  it('the shell floats on top of it are gone while it is open', () => {
+    // the hamburger, the activity button and the mini player lie above every
+    // page and took the clicks meant for the map's own buttons
+    for (const one of [
+      '.hamburger-btn',
+      '#media-player',
+      '.activity-float-btn',
+      '.helper-float-btn',
+    ]) {
+      expect(MOBILE).toContain(`body:has([data-music-map]) ${one}`);
+    }
+    expect(read('src/routes/discover/-map/map-page.tsx')).toContain('data-music-map');
   });
 });
 

@@ -50,6 +50,9 @@ PROFILE_FACING_EXCEPTIONS = {
 # (the four marked "split literal" were always there: their SQL is split over
 # adjacent string literals, which the token reader saw one piece at a time)
 BACKGROUND_BASELINE = {
+    # what's asked for on release day (#3114): the shared flag and every
+    # profile's rule are both read, and each gets its own wish
+    "core/library2/announced.py": 2,
     # an act a cut had made two of (#2974) takes the shared flag of the half
     # that was followed, and a half somebody follows stays: the shared flag and
     # every profile's rule are both read for that. rules are merged beside it
@@ -62,10 +65,15 @@ BACKGROUND_BASELINE = {
     "core/library2/dedup_repair.py": 1,
     # +1: the shared library's re-expansion follows the shared artist row;
     # members' new releases come from their own watchlist scan (split literal)
-    "core/library2/discography.py": 5,
+    # +1: whether the player may fetch an artist's catalogue (#2994). nobody is
+    # shown it: an artist the shared library or any profile watches is left to
+    # the watch, or a new release would be filed as known and never wished for
+    "core/library2/discography.py": 6,
     # an artist only a stranger's list named (#2974) stays when somebody follows
     # them: the shared flag and every profile's rule are both read for that
-    "core/library2/hand_back.py": 1,
+    # +1: the releases only a namesake's page listed go with it, unless somebody
+    # wants them: the shared flag and every profile's rule again
+    "core/library2/hand_back.py": 2,
     "core/library2/importer.py": 3,
     "core/library2/maintenance_subjects.py": 5,
     "core/library2/mb_reconcile.py": 1,

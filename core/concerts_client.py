@@ -29,6 +29,7 @@ from __future__ import annotations
 import re
 import threading
 import time
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional
 
 import requests
@@ -38,6 +39,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("concerts")
 
+UNNAMED_TOUR_DAYS = 180      # shows this close together are one tour, named or not
 SETLISTFM_API = "https://api.setlist.fm/rest/1.0"
 TICKETMASTER_API = "https://app.ticketmaster.com/discovery/v2"
 
@@ -90,14 +92,15 @@ def setlistfm_configured() -> bool:
     return bool(_cfg("concerts.setlistfm_api_key"))
 
 
-def _setlist_songs(setlist: Dict[str, Any]) -> List[str]:
-    """Flatten a setlist's sets into song titles, in play order.
+def _setlist_track_entries(setlist: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Flatten a setlist's sets into structured song entries in play order.
 
-    Encores are separate sets in the payload and their songs count - a setlist
-    without the encore is not the set that was played. Covers keep their own
-    title; the 'cover' marker is recorded separately by the caller if wanted.
+    Drops walk-on intro tapes (``tape: true``) and preserves original cover
+    attribution (``song.cover.name``) so cover tracks match and download the
+    original recording rather than failing under the touring artist's name.
     """
-    out: List[str] = []
+    headliner = str(((setlist.get("artist") or {}).get("name")) or "").strip()
+    out: List[Dict[str, Any]] = []
     sets = ((setlist.get("sets") or {}).get("set")) or []
     if isinstance(sets, dict):
         sets = [sets]
@@ -106,11 +109,221 @@ def _setlist_songs(setlist: Dict[str, Any]) -> List[str]:
         if isinstance(songs, dict):
             songs = [songs]
         for song in songs:
-            name = str((song or {}).get("name") or "").strip()
-            # A tape (walk-on music) is not something the band played.
-            if name and not (song or {}).get("tape"):
-                out.append(name)
+            if not isinstance(song, dict) or song.get("tape"):
+                continue
+            name = str(song.get("name") or "").strip()
+            if not name:
+                continue
+            cover_obj = song.get("cover") if isinstance(song.get("cover"), dict) else None
+            cover_artist = str((cover_obj or {}).get("name") or "").strip()
+            cover_mbid = str((cover_obj or {}).get("mbid") or "").strip()
+            out.append({
+                "title": name,
+                "artist": cover_artist or headliner,
+                "performed_by": headliner,
+                "is_cover": bool(cover_artist),
+                "cover_artist": cover_artist,
+                "artist_mbid": cover_mbid if cover_artist else str(((setlist.get("artist") or {}).get("mbid")) or "").strip(),
+            })
     return out
+
+
+def _setlist_songs(setlist: Dict[str, Any]) -> List[str]:
+    """Flatten a setlist's sets into song titles, in play order."""
+    return [entry["title"] for entry in _setlist_track_entries(setlist)]
+
+
+_SETLIST_SHOW_RE = re.compile(
+    r"^/setlist/[^/]+/[^/]+/[^/]+-([0-9a-f]{6,16})\.html$",
+    re.IGNORECASE,
+)
+_SETLIST_ARTIST_RE = re.compile(
+    r"^/setlists/([^/]+)-([0-9a-f]{6,16})\.html$",
+    re.IGNORECASE,
+)
+
+
+def parse_setlistfm_url(url: str) -> Optional[Dict[str, str]]:
+    """Parse a setlist.fm URL into ``single_show`` or ``artist_tour`` metadata."""
+    from urllib.parse import urlparse
+    raw = str(url or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host not in ("setlist.fm", "www.setlist.fm"):
+        return None
+    m_show = _SETLIST_SHOW_RE.match(parsed.path or "")
+    if m_show:
+        return {"kind": "single_show", "setlist_id": m_show.group(1), "url": raw}
+    m_artist = _SETLIST_ARTIST_RE.match(parsed.path or "")
+    if m_artist:
+        slug = m_artist.group(1).replace("-", " ").strip()
+        return {"kind": "artist_tour", "artist_slug": slug, "artist_code": m_artist.group(2), "url": raw}
+    return None
+
+
+def _setlistfm_get(path: str, *, params: Optional[Dict[str, Any]] = None, timeout: int = 12) -> Dict[str, Any]:
+    key = _cfg("concerts.setlistfm_api_key")
+    if not key:
+        raise ValueError("Setlist.fm API key is not configured (Settings > Integrations > Concerts)")
+    url = f"{SETLISTFM_API}{path}"
+    headers = {"x-api-key": key, "Accept": "application/json", "User-Agent": "SoulSync"}
+    last_status = 0
+    for attempt in range(2):
+        resp = outage_call("setlistfm", requests.get, url, params=params, headers=headers, timeout=timeout)
+        last_status = resp.status_code
+        if resp.status_code == 429 and attempt == 0:
+            time.sleep(0.65)
+            continue
+        if resp.status_code == 200:
+            return resp.json() or {}
+        if resp.status_code == 404:
+            return {}
+        break
+    raise RuntimeError(f"Setlist.fm returned HTTP {last_status}")
+
+
+def _show_date(item: Dict[str, Any]) -> Optional[date]:
+    try:
+        return datetime.strptime(str(item.get("eventDate") or ""), "%d-%m-%Y").date()
+    except ValueError:
+        return None
+
+
+def _tour_of(item: Dict[str, Any]) -> str:
+    return str(((item.get("tour") or {}).get("name")) or "").strip()
+
+
+def _together(latest: Optional[date], other: Optional[date]) -> bool:
+    return latest is None or other is None or (latest - other).days <= UNNAMED_TOUR_DAYS
+
+
+def fetch_setlist_by_id(setlist_id: str, *, timeout: int = 12) -> Optional[Dict[str, Any]]:
+    """Fetch one show by its Setlist.fm hex ID with cover-attributed tracks."""
+    sid = str(setlist_id or "").strip()
+    if not sid:
+        return None
+    item = _setlistfm_get(f"/setlist/{sid}", timeout=timeout)
+    if not item or not item.get("id"):
+        return None
+    tracks = _setlist_track_entries(item)
+    artist = str(((item.get("artist") or {}).get("name")) or "").strip()
+    venue = str(((item.get("venue") or {}).get("name")) or "").strip()
+    city = str((((item.get("venue") or {}).get("city") or {}).get("name")) or "").strip()
+    date_str = str(item.get("eventDate") or "").strip()
+    tour = str(((item.get("tour") or {}).get("name")) or "").strip()
+    where, played = venue or city, _show_date(item)
+    return {
+        "id": str(item.get("id")),
+        "name": (artist or "Setlist") + (f" at {where}" if where else "") + (
+            f", {played.strftime('%b')} {played.day} {played.year}" if played else ""),
+        "artist": artist,
+        "tour": tour,
+        "date": date_str,
+        "venue": venue,
+        "city": city,
+        "url": str(item.get("url") or ""),
+        "tracks": tracks,
+    }
+
+
+def build_tour_playlist_tracks(setlists: List[Dict[str, Any]]) -> tuple[str, List[Dict[str, Any]]]:
+    """Build a current-tour playlist from newest-first Setlist.fm shows:
+
+    1. Latest non-empty show's songs in exact play order.
+    2. Every other song played across the same tour (or recent shows when
+       unnamed), ordered by descending play count so tour debuts and surprise
+       songs stay live-synced automatically.
+    """
+    non_empty = [s for s in setlists if _setlist_track_entries(s)]
+    if not non_empty:
+        return "", []
+    latest = non_empty[0]
+    tour_name = _tour_of(latest)
+    if tour_name:
+        matching_shows = [s for s in non_empty if _tour_of(s) == tour_name]
+    else:
+        # nobody named it: the shows around the latest one, not ten years of them
+        since = _show_date(latest)
+        matching_shows = [s for s in non_empty if not _tour_of(s) and _together(since, _show_date(s))]
+
+    ordered: List[Dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for entry in _setlist_track_entries(latest):
+        key = (entry["artist"].lower(), entry["title"].lower())
+        if key not in seen_keys:
+            seen_keys.add(key)
+            ordered.append(entry)
+
+    counts: Dict[tuple[str, str], int] = {}
+    exemplars: Dict[tuple[str, str], Dict[str, Any]] = {}
+    for show in matching_shows[1:]:
+        show_seen: set[tuple[str, str]] = set()
+        for entry in _setlist_track_entries(show):
+            key = (entry["artist"].lower(), entry["title"].lower())
+            if key in seen_keys or key in show_seen:
+                continue
+            show_seen.add(key)
+            counts[key] = counts.get(key, 0) + 1
+            exemplars.setdefault(key, entry)
+
+    extras = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][1]))
+    for key, _count in extras:
+        ordered.append(exemplars[key])
+
+    return tour_name, ordered
+
+
+def _artist_behind(slug: str, code: str, *, timeout: int = 12) -> tuple[str, str]:
+    """(name, mbid) of the artist whose page a setlist.fm address is. the
+    address only has the name in small letters, and there are many bands called
+    the same: the code at its end says which one"""
+    data = _setlistfm_get("/search/artists", params={"artistName": slug, "sort": "relevance", "p": 1},
+                          timeout=timeout)
+    for one in data.get("artist") or []:
+        if isinstance(one, dict) and str(one.get("url") or "").lower().endswith(f"-{code.lower()}.html"):
+            return str(one.get("name") or "").strip(), str(one.get("mbid") or "").strip()
+    return "", ""
+
+
+def fetch_artist_current_tour(slug: str, code: str = "", *, max_pages: int = 10,
+                              timeout: int = 12) -> Optional[Dict[str, Any]]:
+    """what an artist plays on their current tour: {name, artist, tour, tracks},
+    from as many pages of shows as the tour is long"""
+    name, mbid = _artist_behind(slug, code, timeout=timeout) if code else ("", "")
+    collected: List[Dict[str, Any]] = []
+    first: Optional[Dict[str, Any]] = None
+    for page in range(1, max(1, min(10, int(max_pages or 10))) + 1):
+        time.sleep(0.6)              # two questions a second is its limit
+        if mbid:
+            data = _setlistfm_get(f"/artist/{mbid}/setlists", params={"p": page}, timeout=timeout)
+        else:
+            data = _setlistfm_get("/search/setlists", params={"artistName": slug, "p": page}, timeout=timeout)
+        raw = data.get("setlist") or []
+        if isinstance(raw, dict):
+            raw = [raw]
+        if not raw:
+            break
+        shows = raw if mbid or not code else [
+            s for s in raw if str(((s.get("artist") or {}).get("url")) or "").lower().endswith(f"-{code.lower()}.html")]
+        collected += shows
+        first = first or next((s for s in collected if _setlist_track_entries(s)), None)
+        # past the start of this tour: the rest is older
+        if first and shows and not any(
+                _tour_of(s) == _tour_of(first) and (_tour_of(first) or _together(_show_date(first), _show_date(s)))
+                for s in shows):
+            break
+    tour, tracks = build_tour_playlist_tracks(collected)
+    if not tracks:
+        return None
+    artist = name or str(((collected[0].get("artist") or {}).get("name")) or "").strip() or slug.title()
+    return {"name": f"{artist}: {tour or 'current tour'}", "artist": artist, "tour": tour, "tracks": tracks}
 
 
 def setlistfm_recent(artist_name: str, *, mbid: str = "", limit: int = 5,

@@ -174,3 +174,33 @@ def test_the_connection_test_still_reads_well_with_no_detail():
 
     assert ok is False
     assert message.endswith("Check URL and API Key.")
+
+
+@pytest.mark.parametrize("views, users_ok, says_no_music", [
+    ([{"Id": "v1", "Name": "Films", "CollectionType": "movies"}], True, True),
+    ([], True, True),
+    (None, True, False),        # the libraries could not be read: that is the reason, not "no music"
+    ([], False, False),         # nor could the users
+])
+def test_a_jellyfin_without_music_is_not_a_wrong_key(monkeypatch, views, users_ok, says_no_music):
+    """#3178: a jellyfin that only holds films said "check url and api key" """
+    from core import connection_test, jellyfin_client as jc
+    monkeypatch.setattr(jc.config_manager, "get_jellyfin_config",
+                        lambda: {"base_url": "http://jf:8096", "api_key": "k"})
+
+    def answer(self, endpoint, params=None):
+        if endpoint == "/System/Info":
+            return {"ServerName": "Films"}
+        if endpoint == "/Users" and users_ok:
+            return [{"Id": "u1", "Name": "ann"}]
+        if endpoint.endswith("/Views") and views is not None:
+            return {"Items": views}
+        self.last_error = f"HTTP 500 from {endpoint}"
+        return None
+    monkeypatch.setattr(jc.JellyfinClient, "_make_request", answer)
+    ok, message = connection_test.run_service_test("jellyfin", {})
+    assert ok is False
+    assert ("Music library" in message) is says_no_music
+    assert ("Check URL and API Key" in message) is not says_no_music
+    if not says_no_music:
+        assert "HTTP 500" in message

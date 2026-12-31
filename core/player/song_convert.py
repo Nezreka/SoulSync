@@ -21,6 +21,10 @@ an mp4, which has an index. nothing is encoded, so it takes a moment.
                                                        copied into one
   lossy a browser can't play (wma, musepack...)     -> aac at 256k
 
+and one more: a player on a slow or metered connection asks for a smaller
+copy of any song (``?kbps=``, SMALLER). that's aac in an m4a, kept like the
+rest. a song that's small enough already comes as it is.
+
 the cache:
   * <data folder>/player-cache/songs, never beside the music (a read only
     library is fine) and never in the system temp folder
@@ -45,11 +49,13 @@ import sqlite3
 import subprocess
 import threading
 import time
+import weakref
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 from core import child_processes
+from core.player import timings
 from utils.logging_config import get_logger
 
 logger = get_logger("player.song_convert")
@@ -67,6 +73,10 @@ WAIT_SECONDS = 600.0
 # a song that failed isn't tried again for this long
 RETRY_AFTER = 600.0
 LOSSY_KBPS = 256
+# the smaller copies a player can ask for (kbps)
+SMALLER = (320, 256, 128)
+# a lossy song is only made smaller when that saves something: made twice, it never sounds better
+WORTH_IT = 1.25
 # dsd is converted to pcm at this rate (dsd64 decodes to 352.8 kHz)
 DSD_RATE = 88200
 
@@ -124,7 +134,9 @@ class Plan:
     copy: bool = False      # the audio copied out, not encoded
     bits: int = 0
     rate: int = 0
-    optional: bool = False  # the file plays as it is too, it only seeks badly
+    optional: bool = False  # the file plays as it is too, it only seeks badly (or is bigger)
+    kbps: int = 0           # an aac's bitrate. 0: LOSSY_KBPS
+    channels: int = 0       # mixed down to this many. 0: as many as it has
 
     @property
     def needed(self) -> bool:
@@ -194,6 +206,30 @@ def plan_from(ext: str, facts: Optional[Facts]) -> Plan:
     return Plan("m4a", name)
 
 
+def smaller(facts: Optional[Facts], size: int, kbps: int) -> Plan:
+    """the plan for a copy at ``kbps`` of a file of ``size`` bytes. NATIVE when
+    the file is about that small already, or nobody can say how big it is"""
+    if kbps not in SMALLER or not facts or not facts.codec or facts.duration <= 0:
+        return NATIVE
+    now = size * 8 / 1000 / facts.duration
+    lossless = facts.codec in LOSSLESS_CODECS or _is_pcm(facts.codec) or _is_dsd(facts.codec)
+    if now <= kbps * (1 if lossless else WORTH_IT):
+        return NATIVE
+    # 96 or 192 kHz would only spend the bits on what nobody hears
+    rate = 0 if facts.rate <= 48000 else 44100 if facts.rate % 44100 == 0 else 48000
+    return Plan("m4a", CODEC_NAMES.get(facts.codec, facts.codec.upper()), rate=rate, optional=True,
+                kbps=kbps, channels=2 if facts.channels > 2 else 0)
+
+
+def wanted_kbps(request: Any) -> int:
+    """the smaller copy whoever asks wants (``?kbps=``). 0: the song as it is"""
+    try:
+        kbps = int(request.args.get("kbps") or 0)
+    except ValueError:
+        return 0
+    return kbps if kbps in SMALLER else 0
+
+
 def seekable(plan: Plan, ext: str) -> Plan:
     """``plan`` for a browser that can't seek in a plain flac: what would be
     one goes in an mp4 instead"""
@@ -227,7 +263,11 @@ def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
         if plan.rate:
             cmd += ["-ar", str(plan.rate)]
     else:
-        cmd += ["-c:a", "aac", "-b:a", f"{LOSSY_KBPS}k"]
+        cmd += ["-c:a", "aac", "-b:a", f"{plan.kbps or LOSSY_KBPS}k"]
+        if plan.rate:
+            cmd += ["-ar", str(plan.rate)]
+        if plan.channels:
+            cmd += ["-ac", str(plan.channels)]
     if plan.target == "fmp4":
         # older ffmpegs only put flac in an mp4 when told they may
         cmd += ["-strict", "experimental"]
@@ -417,6 +457,19 @@ class Song:
         return bool(self.out) and self.out.is_file()
 
 
+def look_smaller(path: str, kbps: int) -> Song:
+    """the copy of this file at ``kbps``. ``plan.needed`` False: it's small enough as it is"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return Song(path, NATIVE)
+    key = _key(path, st.st_size, st.st_mtime_ns)
+    plan = smaller(_facts(path, st.st_size, st.st_mtime_ns, key), st.st_size, kbps)
+    if not plan.needed:
+        return Song(path, plan)
+    return Song(path, plan, f"{key}-{kbps}", _out_path(f"{key}-{kbps}", plan.target))
+
+
 def look(path: str, mp4: bool = False) -> Song:
     """what a browser needs for this file. probes it once (only the kinds
     whose name doesn't say); the answer is remembered by path, size and
@@ -442,6 +495,13 @@ def look(path: str, mp4: bool = False) -> Song:
 # what was just looked at, so a song's range requests don't each read the index
 _memo: Dict[str, tuple] = {}
 MEMO_SIZE = 2000
+_probe_locks = weakref.WeakValueDictionary()
+_probe_guard = threading.Lock()
+
+
+def cache_counts() -> Dict[str, int]:
+    with _lock:
+        return {"song_probes": len(_memo), "song_conversions": len(_running)}
 
 
 def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
@@ -451,6 +511,18 @@ def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
     hit = _memo.get(path)
     if hit and hit[0] == size and hit[1] == mtime_ns:
         return hit[2]
+    # A prefetch and a play can arrive before either has probed the file.
+    # Wait only for this path. The last caller releases the lock object.
+    with _probe_guard:
+        gate = _probe_locks.setdefault(path, threading.Lock())
+    with gate:
+        hit = _memo.get(path)
+        if hit and hit[0] == size and hit[1] == mtime_ns:
+            return hit[2]
+        return _load_facts(path, size, mtime_ns, key)
+
+
+def _load_facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
     facts, old_key = _remembered(path, size, mtime_ns)
     if facts is None:
         ffmpeg = _ffmpeg()
@@ -458,23 +530,30 @@ def _facts(path: str, size: int, mtime_ns: int, key: str) -> Optional[Facts]:
             # ffmpeg may turn up later: nothing remembered
             return None
         from core.player.transcode import ffprobe_for
+        started = timings.perf_counter()
         facts = probe(ffprobe_for(ffmpeg), path) or Facts(codec="")
+        timings.record("song_probe", started)
         _remember(path, size, mtime_ns, facts, key)
         if old_key and old_key != key:
             # the file changed: its old copy is no use to anyone
             _drop_key(old_key)
-    if len(_memo) >= MEMO_SIZE:
-        _memo.clear()
-    _memo[path] = (size, mtime_ns, facts)
+    # Evict only the oldest probe. Clearing the entire memo here forced
+    # unrelated playing songs back through the on-disk index on a seek.
+    with _probe_guard:
+        _memo.pop(path, None)
+        if len(_memo) >= MEMO_SIZE:
+            _memo.pop(next(iter(_memo)))
+        _memo[path] = (size, mtime_ns, facts)
     return facts
 
 
 def _drop_key(key: str) -> None:
-    for target in TARGETS:
-        try:
-            _out_path(key, target).unlink()
-        except OSError:
-            pass
+    for name in (key, *(f"{key}-{kbps}" for kbps in SMALLER)):
+        for target in TARGETS:
+            try:
+                _out_path(name, target).unlink()
+            except OSError:
+                pass
 
 
 # ── converting ────────────────────────────────────────────────────────────
@@ -497,11 +576,11 @@ _gate = None
 
 def _slots():
     global _gate
-    if _gate is None:
-        # the music apps' transcoder's gate: first come first served, waits its turn
-        from core.subsonic.transcode import _Slots
-        _gate = _Slots(JOBS)
-    return _gate
+    with _lock:
+        if _gate is None:
+            from core.subsonic.transcode import _Slots
+            _gate = _Slots(JOBS)
+        return _gate
 
 
 def _forget() -> None:
@@ -524,6 +603,8 @@ def start(song: Song) -> Optional[_Job]:
         job = _running.get(song.key)
         if job is not None:
             return job
+        if song.ready:  # the other converter finished before this lock
+            return None
         failed = _failed.get(song.key)
         if failed and time.monotonic() - failed[0] < RETRY_AFTER:
             raise Failed(failed[1])
@@ -534,6 +615,31 @@ def start(song: Song) -> Optional[_Job]:
         _running[song.key] = job
     threading.Thread(target=_run, args=(ffmpeg, song, job), name="song-convert", daemon=True).start()
     return job
+
+
+# how much of a song is read at once, ahead of ffmpeg
+PIECE = 8 * 1024 * 1024
+_readers = threading.BoundedSemaphore(JOBS)
+
+
+def _read_ahead(path: str, stop: threading.Event) -> None:
+    """read the song in big pieces while ffmpeg works on it, so ffmpeg finds
+    it in memory. ffmpeg asks for a little at a time, and on a drive that's
+    busy (a share scan, downloads) every ask waits in line: a song took 30
+    seconds and more to start, read like this it takes 8"""
+    # A blocked read on a network share may outlive the conversion. Keep
+    # these optional reads bounded without queuing playback behind them.
+    if not _readers.acquire(blocking=False):
+        return
+    try:
+        piece = bytearray(PIECE)
+        with open(path, "rb", buffering=0) as f:
+            while not stop.is_set() and f.readinto(piece):
+                pass
+    except OSError:
+        pass  # ffmpeg says what's wrong with it
+    finally:
+        _readers.release()
 
 
 _ORIG_RUN = subprocess.run
@@ -565,12 +671,19 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
     took = time.monotonic()
     try:
         # a long wait is fine: songs are quick, and the listener is told it's being got ready
+        queued = timings.perf_counter()
         if not gate.acquire(timeout=WAIT_SECONDS):
             raise Failed("The server is busy converting other songs. Try again in a moment.")
+        over = threading.Event()
         try:
+            timings.record("song_slot", queued)
             song.out.parent.mkdir(parents=True, exist_ok=True)
+            threading.Thread(target=_read_ahead, args=(song.path, over), name="song-read-ahead", daemon=True).start()
+            started = timings.perf_counter()
             res = _run_nice(command(ffmpeg, song.path, str(tmp), song.plan), MAX_SECONDS)
+            timings.record("song_ffmpeg", started)
         finally:
+            over.set()
             gate.release()
         if res.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
             tail = (res.stderr or "").strip().splitlines()[-1:] or ["no output"]
@@ -610,8 +723,10 @@ def _run(ffmpeg: str, song: Song, job: _Job) -> None:
 def ready_path(song: Song, wait: float = WAIT_SECONDS) -> Path:
     """the converted file, converting it first (or waiting for the one
     already converting). raises Failed"""
+    started = timings.perf_counter()
     if song.ready:
         touch(song.out)
+        timings.record("song_hit", started)
         return song.out
     job = start(song)
     if job is not None:
@@ -622,6 +737,7 @@ def ready_path(song: Song, wait: float = WAIT_SECONDS) -> Path:
     if not song.ready:
         raise Failed("SoulSync couldn't convert this song for the browser.")
     touch(song.out)
+    timings.record("song_wait", started)
     return song.out
 
 
@@ -706,6 +822,8 @@ def evict(cap: Optional[int] = None, keep: Optional[Path] = None) -> int:
         entries.append((mtime, size, f))
     total = sum(e[1] for e in entries)
     gone = 0
+    if total <= cap:
+        return 0
     for _mtime, size, f in sorted(entries, key=lambda e: e[0]):
         if total <= cap:
             break
@@ -730,5 +848,6 @@ def clear() -> int:
 
 
 __all__ = ["Facts", "Plan", "Song", "Failed", "plan_from", "command", "probe", "look", "start",
-           "ready_path", "kick", "seekable", "wants_mp4", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
+           "ready_path", "kick", "seekable", "wants_mp4", "SMALLER",
+           "smaller", "look_smaller", "wanted_kbps", "available", "for_browser", "usage", "evict", "clear", "touch", "cap_gb",
            "save_cap_gb", "root", "set_root"]

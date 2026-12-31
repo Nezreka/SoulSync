@@ -486,3 +486,107 @@ def test_verification_decision_rejects_an_unknown_decision(tmp_path):
     from core.acquisition.pipeline_callback import notify_verification_decision
 
     assert notify_verification_decision(1, decision="maybe") is False
+
+
+def test_notify_pipeline_import_success_removes_usenet_job_when_whole_bundle_completes(
+    tmp_path, monkeypatch
+):
+    import core.download_plugins.usenet as usenet_plugin
+    from core.acquisition.pipeline_callback import notify_pipeline_import_success
+
+    database_path = tmp_path / "usenet_complete.sqlite"
+
+    def factory():
+        conn = row_conn(database_path)
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    conn = factory()
+    ensure_acquisition_schema(conn)
+    importing, _request = _importing_record(conn)
+    conn.commit()
+    conn.close()
+
+    removed = []
+    monkeypatch.setattr(
+        usenet_plugin,
+        "remove_imported_usenet_job",
+        lambda download_id, **kw: removed.append(download_id) or True,
+    )
+
+    assert notify_pipeline_import_success(
+        {
+            "_acquisition_import_id": importing.id,
+            "_acquisition_relative_path": "01.flac",
+            "_acquisition_track_id": 101,
+            "_final_processed_path": "/library/01.flac",
+        },
+        connection_factory=factory,
+    ) is True
+    assert removed == []
+
+    assert notify_pipeline_import_success(
+        {
+            "_acquisition_import_id": importing.id,
+            "_acquisition_relative_path": "02.flac",
+            "_acquisition_track_id": 102,
+            "_final_processed_path": "/library/02.flac",
+        },
+        connection_factory=factory,
+    ) is True
+    assert removed == [importing.download_id]
+
+
+def test_notify_pipeline_import_success_keeps_usenet_job_when_sibling_files_unmatched(
+    tmp_path, monkeypatch
+):
+    import core.download_plugins.usenet as usenet_plugin
+    from core.acquisition.pipeline_callback import notify_pipeline_import_success
+
+    database_path = tmp_path / "usenet_partial.sqlite"
+
+    def factory():
+        conn = row_conn(database_path)
+        conn.execute("PRAGMA foreign_keys=ON")
+        return conn
+
+    conn = factory()
+    ensure_acquisition_schema(conn)
+    pending, _request, _candidate = _pending_import(conn)
+    record_inventory_result(
+        conn,
+        pending.id,
+        [
+            {"relative_path": "01.flac", "size_bytes": 10},
+            {"relative_path": "02.flac", "size_bytes": 20},
+        ],
+        resolved_path="/resolved",
+    )
+    importing = record_matching_result(
+        conn,
+        pending.id,
+        [{"relative_path": "01.flac", "track_id": 101}],
+        [],
+        decision="import_ready",
+    )
+    conn.commit()
+    conn.close()
+
+    removed = []
+    monkeypatch.setattr(
+        usenet_plugin,
+        "remove_imported_usenet_job",
+        lambda download_id, **kw: removed.append(download_id) or True,
+    )
+
+    assert notify_pipeline_import_success(
+        {
+            "_acquisition_import_id": importing.id,
+            "_acquisition_relative_path": "01.flac",
+            "_acquisition_track_id": 101,
+            "_final_processed_path": "/library/01.flac",
+        },
+        connection_factory=factory,
+    ) is True
+    assert removed == []
+

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { profileAsksFirst } from '@/platform/shell/download-rights';
 import { useMusicAsksLeft } from '@/platform/shell/my-permissions';
 
@@ -105,6 +106,7 @@ export function DiscographyModal({
   /** canonical identity for the watchlist add; null hides the combined button */
   watchlistIdentity?: { id: unknown; name: string; source?: string } | null;
 }) {
+  const { t } = useTranslation();
   const asksLeft = useMusicAsksLeft();
   const [data, setData] = useState<DiscogModalData | null>(null);
   const [filters, setFilters] = useState<DiscogFilters>(DISCOG_DEFAULT_FILTERS);
@@ -124,13 +126,19 @@ export function DiscographyModal({
 
   useEffect(() => {
     let cancelled = false;
-    window.showToast?.('Loading discography...', 'info');
+    window.showToast?.(
+      t('artist.discographyModal.loading', { defaultValue: 'Loading discography...' }),
+      'info',
+    );
     void loadDiscographyForModal(libraryArtistId, artistName, discography, editionSuperseded).then(
       (result) => {
         if (cancelled) return;
         if (!result) {
           window.showToast?.(
-            'No discography found. Try searching this artist from the Search page instead.',
+            t('artist.discographyModal.notFound', {
+              defaultValue:
+                'No discography found. Try searching this artist from the Search page instead.',
+            }),
             'error',
           );
           onClose();
@@ -191,7 +199,10 @@ export function DiscographyModal({
     setPhase('progress');
     const initial: ProgressState = {};
     for (const c of progressCards) {
-      initial[String(c.release.id)] = { status: 'active', text: 'Waiting...' };
+      initial[String(c.release.id)] = {
+        status: 'active',
+        text: t('artist.discographyModal.waiting', { defaultValue: 'Waiting...' }),
+      };
     }
     setProgress(initial);
     setTotals(null);
@@ -212,10 +223,25 @@ export function DiscographyModal({
                     text: discogItemStatus(update),
                   }
                 : update.status === 'error'
-                  ? { status: 'error', text: update.message || 'Error' }
+                  ? {
+                      status: 'error',
+                      text:
+                        update.message ||
+                        t('artist.discographyModal.errorFallback', { defaultValue: 'Error' }),
+                    }
                   : {
                       status: 'active',
-                      text: `Processing ${update.tracks_total ?? '?'} tracks...`,
+                      text:
+                        update.tracks_total == null
+                          ? t('artist.discographyModal.processingUnknown', {
+                              defaultValue: 'Processing {{total}} tracks...',
+                              total: '?',
+                            })
+                          : t('artist.discographyModal.processingTracks', {
+                              count: update.tracks_total,
+                              defaultValue_one: 'Processing {{count}} track...',
+                              defaultValue_other: 'Processing {{count}} tracks...',
+                            }),
                     },
           }));
         },
@@ -226,7 +252,13 @@ export function DiscographyModal({
         },
       );
     } catch (error) {
-      window.showToast?.(`Discography download failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.discographyModal.downloadFailed', {
+          defaultValue: 'Discography download failed: {{message}}',
+          message: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -256,11 +288,27 @@ export function DiscographyModal({
         watchlistIdentity.source,
       )
         .then(({ message }) => {
-          setWatchNote(`👁 Watching ${watchlistIdentity.name}${message ? ` — ${message}` : ''}`);
+          setWatchNote(
+            message
+              ? t('artist.discographyModal.watchNoteWithMessage', {
+                  defaultValue: '👁 Watching {{name}} — {{message}}',
+                  name: watchlistIdentity.name,
+                  message,
+                })
+              : t('artist.discographyModal.watchNote', {
+                  defaultValue: '👁 Watching {{name}}',
+                  name: watchlistIdentity.name,
+                }),
+          );
           if (typeof window.updateWatchlistCount === 'function') window.updateWatchlistCount();
         })
         .catch((error: Error) => {
-          setWatchNote(`👁 Watchlist add failed: ${error.message}`);
+          setWatchNote(
+            t('artist.discographyModal.watchFailed', {
+              defaultValue: '👁 Watchlist add failed: {{message}}',
+              message: error.message,
+            }),
+          );
         });
     });
   };
@@ -310,7 +358,13 @@ export function DiscographyModal({
             <div className="discog-modal-hero-overlay" />
             <div className="discog-modal-hero-content">
               <h2 className="discog-modal-title">
-                {asksFirst ? 'Request Discography' : 'Download Discography'}
+                {asksFirst
+                  ? t('artist.discographyModal.requestTitle', {
+                      defaultValue: 'Request Discography',
+                    })
+                  : t('artist.discographyModal.downloadTitle', {
+                      defaultValue: 'Download Discography',
+                    })}
               </h2>
               <p className="discog-modal-artist">{artistName}</p>
             </div>
@@ -324,12 +378,26 @@ export function DiscographyModal({
               <div className="discog-filters">
                 {(
                   [
-                    ['album', 'Albums'],
-                    ['ep', 'EPs'],
-                    ['single', 'Singles'],
-                    ['live', 'Live'],
-                    ['compilations', 'Compilations'],
-                    ['featured', 'Featured'],
+                    [
+                      'album',
+                      t('artist.discographyModal.filterAlbums', { defaultValue: 'Albums' }),
+                    ],
+                    ['ep', t('artist.discographyModal.filterEps', { defaultValue: 'EPs' })],
+                    [
+                      'single',
+                      t('artist.discographyModal.filterSingles', { defaultValue: 'Singles' }),
+                    ],
+                    ['live', t('artist.discographyModal.filterLive', { defaultValue: 'Live' })],
+                    [
+                      'compilations',
+                      t('artist.discographyModal.filterCompilations', {
+                        defaultValue: 'Compilations',
+                      }),
+                    ],
+                    [
+                      'featured',
+                      t('artist.discographyModal.filterFeatured', { defaultValue: 'Featured' }),
+                    ],
                   ] as [keyof DiscogFilters, string][]
                 ).map(([key, label]) => (
                   <button
@@ -344,14 +412,14 @@ export function DiscographyModal({
               </div>
               <div className="discog-select-actions">
                 <button className="discog-select-btn" type="button" onClick={() => selectAll(true)}>
-                  Select All
+                  {t('artist.discographyModal.selectAll', { defaultValue: 'Select All' })}
                 </button>
                 <button
                   className="discog-select-btn"
                   type="button"
                   onClick={() => selectAll(false)}
                 >
-                  Deselect All
+                  {t('artist.discographyModal.deselectAll', { defaultValue: 'Deselect All' })}
                 </button>
               </div>
             </div>
@@ -392,7 +460,10 @@ export function DiscographyModal({
                     </div>
                     <div className="discog-prog-info">
                       <div className="discog-prog-title">{card.view.albumName}</div>
-                      <div className="discog-prog-status">{state?.text ?? 'Waiting...'}</div>
+                      <div className="discog-prog-status">
+                        {state?.text ??
+                          t('artist.discographyModal.waiting', { defaultValue: 'Waiting...' })}
+                      </div>
                     </div>
                     <div className="discog-prog-icon">
                       {state?.status === 'done' ? (
@@ -416,42 +487,88 @@ export function DiscographyModal({
               <div className="discog-future-head">
                 <span className="discog-future-icon">👁</span>
                 <div>
-                  <div className="discog-future-title">Future releases</div>
+                  <div className="discog-future-title">
+                    {t('artist.discographyModal.futureReleases', {
+                      defaultValue: 'Future releases',
+                    })}
+                  </div>
                   <div className="discog-future-sub">
-                    What the watchlist grabs later — applies to Wishlist + Watchlist
+                    {t('artist.discographyModal.futureSub', {
+                      defaultValue:
+                        'What the watchlist grabs later — applies to Wishlist + Watchlist',
+                    })}
                   </div>
                 </div>
               </div>
               <div className="discog-future-rows">
                 <FuturePillRow
-                  label="Release types"
+                  label={t('artist.discographyModal.releaseTypes', {
+                    defaultValue: 'Release types',
+                  })}
                   options={[
-                    ['include_albums', 'Albums'],
-                    ['include_eps', 'EPs'],
-                    ['include_singles', 'Singles'],
+                    [
+                      'include_albums',
+                      t('artist.discographyModal.pillAlbums', { defaultValue: 'Albums' }),
+                    ],
+                    ['include_eps', t('artist.discographyModal.pillEps', { defaultValue: 'EPs' })],
+                    [
+                      'include_singles',
+                      t('artist.discographyModal.pillSingles', { defaultValue: 'Singles' }),
+                    ],
                   ]}
                   future={future}
                   onToggle={(key) => setFuture((prev) => ({ ...prev, [key]: !prev[key] }))}
                 />
                 <FuturePillRow
-                  label="Include"
+                  label={t('artist.discographyModal.include', { defaultValue: 'Include' })}
                   options={[
-                    ['include_live', 'Live albums'],
-                    ['include_live_tracks', 'Live tracks'],
-                    ['include_remixes', 'Remixes'],
-                    ['include_acoustic', 'Acoustic'],
-                    ['include_compilations', 'Compilations'],
-                    ['include_instrumentals', 'Instrumentals'],
-                    ['include_other_artists', 'Other artists'],
+                    [
+                      'include_live',
+                      t('artist.discographyModal.pillLiveAlbums', { defaultValue: 'Live albums' }),
+                    ],
+                    [
+                      'include_live_tracks',
+                      t('artist.discographyModal.pillLiveTracks', { defaultValue: 'Live tracks' }),
+                    ],
+                    [
+                      'include_remixes',
+                      t('artist.discographyModal.pillRemixes', { defaultValue: 'Remixes' }),
+                    ],
+                    [
+                      'include_acoustic',
+                      t('artist.discographyModal.pillAcoustic', { defaultValue: 'Acoustic' }),
+                    ],
+                    [
+                      'include_compilations',
+                      t('artist.discographyModal.pillCompilations', {
+                        defaultValue: 'Compilations',
+                      }),
+                    ],
+                    [
+                      'include_instrumentals',
+                      t('artist.discographyModal.pillInstrumentals', {
+                        defaultValue: 'Instrumentals',
+                      }),
+                    ],
+                    [
+                      'include_other_artists',
+                      t('artist.discographyModal.pillOtherArtists', {
+                        defaultValue: 'Other artists',
+                      }),
+                    ],
                   ]}
                   future={future}
                   onToggle={(key) => setFuture((prev) => ({ ...prev, [key]: !prev[key] }))}
                 />
                 <div className="discog-future-row">
-                  <span className="discog-future-label">New releases</span>
+                  <span className="discog-future-label">
+                    {t('artist.discographyModal.newReleases', { defaultValue: 'New releases' })}
+                  </span>
                   <select
                     className="discog-future-select"
-                    aria-label="New releases from this artist"
+                    aria-label={t('artist.discographyModal.newReleasesAria', {
+                      defaultValue: 'New releases from this artist',
+                    })}
                     value={future.auto_download_pref ?? ''}
                     onChange={(event) =>
                       setFuture((prev) => ({
@@ -461,9 +578,21 @@ export function DiscographyModal({
                       }))
                     }
                   >
-                    <option value="">Follow global setting</option>
-                    <option value="on">Download automatically</option>
-                    <option value="off">Follow only — I&apos;ll pick</option>
+                    <option value="">
+                      {t('artist.discographyModal.followGlobal', {
+                        defaultValue: 'Follow global setting',
+                      })}
+                    </option>
+                    <option value="on">
+                      {t('artist.discographyModal.downloadAutomatically', {
+                        defaultValue: 'Download automatically',
+                      })}
+                    </option>
+                    <option value="off">
+                      {t('artist.discographyModal.followOnly', {
+                        defaultValue: "Follow only — I'll pick",
+                      })}
+                    </option>
                   </select>
                 </div>
               </div>
@@ -481,39 +610,50 @@ export function DiscographyModal({
               ) : totals ? (
                 <>
                   <div>
-                    Done — {totals.total_added} tracks added, {totals.total_skipped} skipped
+                    {t('artist.discographyModal.doneSummary', {
+                      count: totals.total_added,
+                      added: totals.total_added,
+                      skipped: totals.total_skipped,
+                      defaultValue_one: 'Done — {{added}} track added, {{skipped}} skipped',
+                      defaultValue_other: 'Done — {{added}} tracks added, {{skipped}} skipped',
+                    })}
                   </div>
                   {watchNote ? <div className="discog-watch-note">{watchNote}</div> : null}
                   {totals.failed_releases.length > 0 ? (
                     <div className="discog-failed">
                       <span>
-                        {totals.failed_releases.length} release
-                        {totals.failed_releases.length !== 1 ? 's' : ''} couldn&apos;t be resolved (
-                        {totals.failed_releases
-                          .slice(0, 3)
-                          .map((f) => f.name)
-                          .join(', ')}
-                        {totals.failed_releases.length > 3 ? ', …' : ''})
+                        {t('artist.discographyModal.failedReleases', {
+                          count: totals.failed_releases.length,
+                          names:
+                            totals.failed_releases
+                              .slice(0, 3)
+                              .map((f) => f.name)
+                              .join(', ') + (totals.failed_releases.length > 3 ? ', …' : ''),
+                          defaultValue_one: "{{count}} release couldn't be resolved ({{names}})",
+                          defaultValue_other: "{{count}} releases couldn't be resolved ({{names}})",
+                        })}
                       </span>{' '}
                       <button
                         className="discog-retry-btn"
                         type="button"
                         onClick={() => void retryFailed()}
                       >
-                        Retry
+                        {t('artist.discographyModal.retry', { defaultValue: 'Retry' })}
                       </button>
                     </div>
                   ) : null}
                 </>
               ) : (
-                'Processing... this may take a moment'
+                t('artist.discographyModal.processing', {
+                  defaultValue: 'Processing... this may take a moment',
+                })
               )}
             </div>
             <div className="discog-footer-actions">
               {phase === 'pick' ? (
                 <>
                   <button className="discog-cancel-btn" type="button" onClick={onClose}>
-                    Cancel
+                    {t('artist.discographyModal.cancel', { defaultValue: 'Cancel' })}
                   </button>
                   <button
                     className="discog-submit-btn"
@@ -531,7 +671,10 @@ export function DiscographyModal({
                       id="discog-both-btn"
                       type="button"
                       disabled={footer.disabled}
-                      title="Queue the selected releases and add the artist to the watchlist"
+                      title={t('artist.discographyModal.bothTitle', {
+                        defaultValue:
+                          'Queue the selected releases and add the artist to the watchlist',
+                      })}
                       onClick={() => void start(true)}
                     >
                       <span className="discog-submit-icon">👁</span>
@@ -542,7 +685,7 @@ export function DiscographyModal({
               ) : (
                 <>
                   <button className="discog-cancel-btn" type="button" onClick={onClose}>
-                    Close
+                    {t('artist.discographyModal.close', { defaultValue: 'Close' })}
                   </button>
                   {/* Static home: always mounted for download-capable profiles so
                       Close never shifts when results arrive — enabled once
@@ -555,18 +698,33 @@ export function DiscographyModal({
                       title={
                         totals
                           ? totals.total_added > 0
-                            ? 'Process the wishlist now'
-                            : 'Nothing was added to the wishlist'
-                          : 'Available when processing finishes'
+                            ? t('artist.discographyModal.processWishlistNowTitle', {
+                                defaultValue: 'Process the wishlist now',
+                              })
+                            : t('artist.discographyModal.nothingAddedTitle', {
+                                defaultValue: 'Nothing was added to the wishlist',
+                              })
+                          : t('artist.discographyModal.availableWhenDoneTitle', {
+                              defaultValue: 'Available when processing finishes',
+                            })
                       }
                       onClick={() => {
                         onClose();
                         void fetch('/api/wishlist/process', { method: 'POST' });
-                        window.showToast?.('Wishlist processing started', 'success');
+                        window.showToast?.(
+                          t('artist.discographyModal.wishlistStarted', {
+                            defaultValue: 'Wishlist processing started',
+                          }),
+                          'success',
+                        );
                       }}
                     >
                       <span className="discog-submit-icon">🚀</span>
-                      <span>Process Wishlist Now</span>
+                      <span>
+                        {t('artist.discographyModal.processWishlistNow', {
+                          defaultValue: 'Process Wishlist Now',
+                        })}
+                      </span>
                     </button>
                   ) : null}
                 </>
@@ -594,6 +752,7 @@ function DiscogCard({
   checked: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <label
       className={`discog-card ${view.statusClass}`.trim()}
@@ -632,7 +791,13 @@ function DiscogCard({
         <div className="discog-card-meta">
           {view.year}
           {view.year && view.tracks ? ' · ' : ''}
-          {view.tracks ? `${view.tracks} tracks` : ''}
+          {view.tracks
+            ? t('artist.discographyModal.cardTracks', {
+                count: view.tracks,
+                defaultValue_one: '{{count}} track',
+                defaultValue_other: '{{count}} tracks',
+              })
+            : ''}
           {release._gap_source ? (
             <>
               {' · '}

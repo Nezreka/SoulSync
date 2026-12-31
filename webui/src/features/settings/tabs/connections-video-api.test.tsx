@@ -1,8 +1,8 @@
 /**
  * The video side's API Configuration (SETTINGS_PORT.md, video pass V3a): the
  * markup it replaced, the keys loaded each time the video settings page is
- * shown, a key saved when left and a switch at once (all of them, as
- * saveKeys posted), the Test buttons, and a card opened from its tile (moved
+ * shown, a key saved when left and a switch at once (only what changed,
+ * #3173), the Test buttons, and a card opened from its tile (moved
  * in by its wrapper and still heard there).
  */
 
@@ -136,33 +136,49 @@ describe('the video API Configuration', () => {
     );
   });
 
-  it('a key saves when left, a switch at once, every key each time', async () => {
+  it('a key saves when left, a switch at once, and only what changed', async () => {
     render(<VideoApiGroup />);
     fireEvent.input(el('omdb-api-key'), { target: { value: 'om' } });
     expect(posts()).toHaveLength(0);
     el('omdb-api-key').dispatchEvent(new Event('change', { bubbles: true }));
     await waitFor(() => expect(posts()).toHaveLength(1));
-    expect(posts()[0]).toEqual({
-      tmdb_api_key: '',
-      tvdb_api_key: '',
-      omdb_api_key: 'om',
-      fanart_api_key: '',
-      opensubtitles_api_key: '',
-      subdl_api_key: '',
-      subsource_api_key: '',
-      trakt_api_key: '',
-      mdblist_api_key: '',
-      tvmaze_enabled: true,
-      anilist_enabled: true,
-      wikidata_enabled: true,
-      ryd_enabled: true,
-      sponsorblock_enabled: true,
-      dearrow_enabled: true,
-    });
+    // nothing was read yet: the other keys are blank here, not on the server
+    expect(posts()[0]).toEqual({ omdb_api_key: 'om' });
     expect(shell.showToast).toHaveBeenCalledWith('API keys saved', 'success');
     fireEvent.click(el('video-dearrow-enabled'));
     await waitFor(() => expect(posts()).toHaveLength(2));
-    expect(posts()[1].dearrow_enabled).toBe(false);
+    expect(posts()[1]).toEqual({ dearrow_enabled: false });
+  });
+
+  it('a key emptied by hand is cleared, one emptied before it was read is not', async () => {
+    render(<VideoApiGroup />);
+    act(() => videoKeys.type('tmdb', 'x'));
+    act(() => videoKeys.type('tmdb', ''));
+    await act(() => videoKeys.save());
+    expect(posts()).toEqual([]);
+    shown();
+    await waitFor(() => expect(el('tmdb-api-key').value).toBe('tmdb-k'));
+    act(() => videoKeys.type('tmdb', ''));
+    await act(() => videoKeys.save());
+    expect(posts()).toEqual([{ tmdb_api_key: '' }]);
+  });
+
+  it('a load leaves a key alone that is typed and not saved yet', async () => {
+    render(<VideoApiGroup />);
+    act(() => videoKeys.type('tvdb', 'new'));
+    shown();
+    await waitFor(() => expect(el('tmdb-api-key').value).toBe('tmdb-k'));
+    expect(el('tvdb-api-key').value).toBe('new');
+    await act(() => videoKeys.save());
+    expect(posts()).toEqual([{ tvdb_api_key: 'new' }]);
+  });
+
+  it('a switch flipped twice while the first save is on its way ends as it stands', async () => {
+    render(<VideoApiGroup />);
+    fireEvent.click(el('video-dearrow-enabled'));
+    fireEvent.click(el('video-dearrow-enabled'));
+    await waitFor(() => expect(posts()).toHaveLength(2));
+    expect(posts()).toEqual([{ dearrow_enabled: false }, { dearrow_enabled: true }]);
   });
 
   it('Test saves quietly, then tests; a keyless card tests only what is on', async () => {
@@ -189,15 +205,21 @@ describe('the video API Configuration', () => {
     );
   });
 
-  it('the video side save button posts the keys quietly', async () => {
+  it('the video side save button posts a changed key quietly', async () => {
     render(<VideoApiGroup />);
+    act(() => videoKeys.type('omdb', 'om'));
     const button = document.createElement('button');
     button.id = 'save-settings';
     document.body.append(button);
     document.body.setAttribute('data-side', 'video');
     fireEvent.click(button);
-    await waitFor(() => expect(posts()).toHaveLength(1));
+    await waitFor(() => expect(posts()).toEqual([{ omdb_api_key: 'om' }]));
     expect(shell.showToast).not.toHaveBeenCalledWith('API keys saved', 'success');
+    // nothing changed since: Save has nothing to send
+    fireEvent.click(button);
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(posts()).toHaveLength(1);
+    button.remove();
     document.body.removeAttribute('data-side');
   });
 

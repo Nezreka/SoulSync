@@ -39,10 +39,11 @@ through the podcast side's checked audio proxy.
 
 from __future__ import annotations
 
+import json
 import threading
 from urllib.parse import quote
 
-from flask import Blueprint, g, jsonify, make_response, request, send_file
+from flask import Blueprint, g, jsonify, make_response, redirect, request, send_file
 
 from core.connect.device_access import device_playback
 from core.permissions import public, requires_any
@@ -54,7 +55,7 @@ logger = get_logger("player.stream")
 bp = Blueprint("player_stream", __name__)
 
 # any section that has something to play; the item's own section is checked in resolve
-SECTIONS = ("music.access", "movies.access", "tv.access", "books.access")
+SECTIONS = ("music.access", "movies.access", "tv.access", "anime.access", "books.access")
 
 
 def create_blueprint():
@@ -81,7 +82,7 @@ def _admin_stopped(item_type, item_id):
 
 VIDEO_TYPES = ("movie", "episode", "youtube", "home")
 # what the converter's HLS makes too, at another volume: only sound
-SOUND_TYPES = ("track", "audiobook")
+SOUND_TYPES = ("track", "blend", "audiobook")
 
 
 def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
@@ -204,6 +205,7 @@ TS_VIDEO = frozenset({"h264", "avc", "avc1", "x264", "hevc", "h265", "x265"})
 # browser-declared codecs legal in the fMP4 output (core/player/transcode)
 FMP4_VIDEO = frozenset({"h264", "hevc", "av1", "vp9"})
 FMP4_AUDIO = frozenset({"aac", "mp3", "opus", "flac", "ac3", "eac3"})
+TS_AUDIO = frozenset({"aac", "mp3", "ac3", "eac3"})
 _VIDEO_ALIASES = {
     "h264": ("h264", "avc", "avc1", "x264"),
     "hevc": ("hevc", "h265", "x265"),
@@ -310,6 +312,36 @@ def _requested_gain() -> int:
 
     from core.player import volume
     return volume.clamp(request.args.get("gain")) if has_request_context() else volume.FULL
+
+
+def _requested_sound(item_type) -> dict:
+    """a song's equalizer (?eq=6,4,0,0,0) and the dB it's moved for an even
+    loudness (?level_db=, which its playlist worked out: _song_playlist)"""
+    from core.player import volume
+    if item_type not in ("track", "blend"):
+        return {}
+    return {"eq": volume.curve(request.args.get("eq")), "level": volume.level(request.args.get("level_db"))}
+
+
+def _level_settings(profile_id) -> dict:
+    """how the listener has their songs levelled (the player's settings). one
+    who has it off there and asks for it here gets every song at one loudness"""
+    from core.player import settings
+    from database.music_database import get_database
+    held = settings.get(get_database(), profile_id)
+    return {"mode": "track" if held["loudness_mode"] == "off" else held["loudness_mode"],
+            "target": held["loudness_target"], "preamp": held["loudness_preamp"],
+            "prevent_clipping": held["loudness_prevent_clipping"]}
+
+
+def _level_for(source, profile_id) -> float:
+    """the dB that brings this song to the listener's loudness"""
+    from core import loudness
+    try:
+        return loudness.level_db(_track_loudness(source, bump=True), album_context=False, **_level_settings(profile_id))
+    except Exception:  # noqa: BLE001 - levelling is a nicety: the song plays regardless
+        logger.debug("a song's level was not worked out", exc_info=True)
+        return 0.0
 
 
 def _mark_ts_segments():
@@ -443,7 +475,6 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
         plays = _declared_plays()
         if plays is not None:
             copyable = (plays[1], plays[2])
-            from flask import g
             if getattr(g, "ts_segments", False):
                 # mpeg-ts segments carry h264 and hevc; an av1 or vp9
                 # picture copied into them is a stream a roku can't play,
@@ -451,6 +482,11 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
                 copyable = (plays[1] & TS_VIDEO, plays[2])
         else:
             copyable = _browser_copyable()
+            if getattr(g, "ts_segments", False):
+                # safari: apple's hls takes only h264 in these pieces, and no
+                # opus or flac, whatever it plays from a file
+                h264 = set(_VIDEO_ALIASES["h264"])
+                copyable = (copyable[0] & h264, copyable[1] & TS_AUDIO) if copyable else (h264, {"aac", "mp3"})
     info = source.private
     audio_codec = info.get("audio_codec")
     audio_channels = info.get("audio_channels")
@@ -606,13 +642,16 @@ def playable(item_type, item_id):
     if out["mode"] == "stream":
         out["url"] = _stream_url(item_type, item_id, part if part is not None else source.extra.get("part"))
     if item_type in VIDEO_TYPES:
+        plain = dict(out)
         _offer_transcode(out, source, item_type, item_id, part, quality,
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0, plays=plays)
+        if request.args.get("pick") and out["mode"] == "stream":
+            out["pick"] = _follow_pick(out, plain, source, item_type, item_id, part, quality, plays)
         # the badges every player shows with its controls: resolution, hdr,
         # sound, and direct or converted (core/player/quality_badges)
         try:
             from core.player.quality_badges import block as _quality_block
-            out["quality"] = _quality_block(source, out, _int_arg("audio") or 0)
+            out["quality"] = _quality_block(source, out, _int_arg("audio") or (out.get("pick") or {}).get("audio") or 0)
         except Exception:  # noqa: BLE001 - no badges: it plays regardless
             logger.debug("quality badges failed", exc_info=True)
     elif item_type == "track" and out["mode"] == "stream":
@@ -620,6 +659,7 @@ def playable(item_type, item_id):
     # how loud it is, so the player can level it (null: not known yet)
     if item_type == "track":
         out["loudness"] = _track_loudness(source, bump=True)
+        out["audio"] = _song_facts(source)
         # a played song not analysed yet is next for the analysis job
         try:
             from core.analysis.worker import bump as _analysis_bump
@@ -684,6 +724,10 @@ def _offer_volume(out, item_type, item_id, part):
             out["stream_transcode_url"] = signed
     if out.get("stream_transcode_url"):
         out["gain_max"] = volume.MAX
+        if item_type == "track":
+            # &eq= and &level=1 on the same address
+            out["eq_bands"] = list(volume.EQ_BANDS)
+            out["levels"] = True
 
 
 def _signed_url(url, item_type: str, item_id: str):
@@ -708,8 +752,29 @@ def _signed_url(url, item_type: str, item_id: str):
         return None
     args = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "ct"]
     part = next((v for k, v in args if k == "part"), None) or None
-    ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id())
+    # the visit cap is said only when there is one: everyone else's call is
+    # the call it always was
+    cap = _share_visit_end(int(pid))
+    if cap is None:
+        ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id())
+    else:
+        ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id(), expires=cap)
     return path + "?" + urlencode(args + [("ct", ct)], quote_via=quote, safe="")
+
+
+def _share_visit_end(pid: int):
+    """the end of the visit this answer is minted under, when that visit is
+    a standing playlist link's: the signed address dies with its own visit,
+    not when the last visit the link ever made runs out. None for anyone
+    else — a one-time link's visitor included, whose addresses already die
+    with the link's one visit — so their tokens keep the plain lifetime"""
+    from core.player import share_links
+    if share_links.link_id_of(pid) is None:
+        return None
+    visit = share_links.current()
+    if not visit or visit.get("mode") is None or not visit.get("visit_until"):
+        return None
+    return visit["visit_until"]
 
 
 def _request_device_id():
@@ -738,6 +803,28 @@ def _song_for_browser(source, mp4=False):
     return song if song.plan.needed else None
 
 
+def _smaller_song(source, kbps):
+    """the copy of a song at ``kbps`` (?kbps=), for a player on a slow or
+    metered connection. None: the song as it is, it's no bigger than that,
+    or it can't be made here"""
+    if not kbps or source.mode != "file" or not source.path:
+        return None
+    try:
+        from core.player import song_convert as SC
+        song = SC.look_smaller(source.path, kbps) if SC.available() else None
+    except Exception:  # noqa: BLE001 - can't tell: the file as it is
+        logger.debug("couldn't look at %s for a smaller copy", source.path, exc_info=True)
+        return None
+    return song if song and song.plan.needed else None
+
+
+def _without_kbps():
+    """to the same song in its own size. a redirect and not its bytes: a player
+    that kept half of one file under this address must never go on in the other"""
+    from urllib.parse import urlencode
+    return redirect("?" + urlencode([(k, "0" if k == "kbps" else v) for k, v in request.args.items(multi=True)]))
+
+
 def _offer_song_conversion(out, source):
     """a song a browser can't play: the url of its converted copy, started
     now in the background so it's ready (or nearly) when the player asks.
@@ -745,6 +832,16 @@ def _offer_song_conversion(out, source):
     from core.player import song_convert as SC
     mp4 = SC.wants_mp4(request)
     song = _song_for_browser(source, mp4)
+    small = _smaller_song(source, SC.wanted_kbps(request))
+    if small is not None:
+        # asked for on a slow connection. it plays in every browser; if it can't be
+        # made after all, the same address goes on to what plays without it
+        out["smaller"] = {"kbps": small.plan.kbps, "ready": SC.kick(small)}
+        out["url"] += ("&" if "?" in out["url"] else "?") + f"kbps={small.plan.kbps}"
+        out["mime"] = small.plan.mime
+        if song is not None:
+            out["url"] += "&convert=1" + ("&flac=mp4" if mp4 else "")
+        return
     if song is None:
         return
     if not SC.available():
@@ -892,7 +989,15 @@ def _auto_choice(item_type, item_id, part):
             def too_slow(v):
                 return pace.too_slow(_pace_key(enc_key, v.get("video_codec"), v.get("dynamic_range"),
                                                v.get("height")))
-    choice = AQ.choose(versions, caps, too_slow=too_slow)
+    from core.player import transcode as T
+    heard = versions
+    if len(versions) > 1 and any(v.get("audio_languages") for v in versions):
+        from api.player_tracks import wanted_sound
+        heard = AQ.spoken_in(versions, wanted_sound(item_type, item_id))
+    how = {"too_slow": too_slow, "sound": bool(T.ffmpeg_path())}
+    choice = AQ.choose(heard, caps, **how)
+    if len(heard) < len(versions) and choice.converts and choice.big_conversion and AQ.policy() == "never":
+        choice = AQ.choose(versions, caps, **how)   # a copy in another language over none at all
     if not (choice.converts and choice.big_conversion):
         return choice, None
     rule = AQ.policy()
@@ -995,6 +1100,33 @@ def _track_loudness(source, bump=False):
         return None
 
 
+def _song_facts(source):
+    """what a song's file is, for the quality shown while it plays. None: the
+    library doesn't say (or it's not in it)"""
+    file_id = source.private.get("file_id")
+    if file_id is None:
+        return None
+    # Source resolution already fetched these exact columns for this copy.
+    # Keep the query for other providers and for a replaced file. The public
+    # audio chip normalizes bitrates differently from this wire format.
+    facts = source.private.get("song_facts")
+    if facts and facts[0] == file_id:
+        row = facts[1:]
+    else:
+        try:
+            from database.music_database import get_database
+            with get_database()._get_connection() as conn:
+                row = conn.execute("SELECT format, bitrate, sample_rate, bit_depth, size, quality_tier"
+                                   " FROM lib2_track_files WHERE id = ?", (file_id,)).fetchone()
+        except Exception:  # noqa: BLE001 - a nicety: the song plays regardless
+            logger.debug("song facts lookup failed for file %s", file_id, exc_info=True)
+            return None
+    if row is None or not row[0]:
+        return None
+    return {"format": str(row[0]).upper(), "bitrate_kbps": row[1], "sample_rate": row[2], "bit_depth": row[3],
+            "size_bytes": row[4], "quality_tier": row[5], "lossless": str(row[5] or "").startswith("lossless")}
+
+
 def _video_loudness(source):
     """a video file's measured loudness (core/video/loudness), or None"""
     try:
@@ -1003,6 +1135,38 @@ def _video_loudness(source):
     except Exception:  # noqa: BLE001
         logger.debug("video loudness lookup failed", exc_info=True)
         return None
+
+
+def _follow_pick(out, plain, source, item_type, item_id, part, quality, plays):
+    """for a player that starts before it has the tracks (?pick=1): which ones
+    are this profile's (core/player/track_choice), or None when nothing has to
+    be known yet. a converted stream already has them (``made``); a file that
+    plays as it is stays that way, the device turns to the track itself"""
+    from api.player_tracks import start_pick
+    if _int_arg("audio") is not None or _int_arg("burn") is not None:
+        return None     # asked for these, so nothing to pick
+    converted = "transcode" in out
+    pick = start_pick(item_type, item_id, source, converted)
+    if not pick:
+        return None
+    if pick["burn"] is not None and pick.get("forced") and not converted and not pick.get("by_hand"):
+        pick["burn"] = None     # a film that plays as it is isn't converted for a few lines
+    audio, burn, delay_ms = pick["audio"], pick["burn"], _int_arg("delay") or 0
+    pick["made"] = converted
+    pick["burned"] = converted and burn is not None
+    if audio or burn is not None:
+        made = dict(plain)
+        _offer_transcode(made, source, item_type, item_id, part, quality, audio, burn, delay_ms, plays=plays)
+        if converted:
+            for key in ("url", "mime", "transcode", "fallback_url", "fallback_transcode"):
+                if key in made:
+                    out[key] = made[key]
+        elif "fallback_url" in out:
+            # what it goes to when the device can't play the file after all
+            out["fallback_url"] = made["url"]
+            if "transcode" in made and "fallback_transcode" in out:
+                out["fallback_transcode"] = made["transcode"]
+    return pick
 
 
 def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, burn=None, delay_ms=0,
@@ -1093,7 +1257,9 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
 @requires_any(*SECTIONS)
 @device_playback
 def stream(item_type, item_id):
+    from core.player import timings
     from core.player.playable import Refused, resolve
+    started = timings.perf_counter()
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
@@ -1104,13 +1270,18 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    if item_type == "track":
+        timings.record("track_resolve", started)
     # the limit is about video; a song is small and goes as it is
     over = _over_friend_cap(source) if item_type != "track" else None
     if over is not None:
         return over
     if item_type in VIDEO_TYPES and source.mode == "file" and not _is_preview():
         _note_served(None, item_type, item_id)
-    return _send_source(item_type, source)
+    response = _send_source(item_type, source)
+    if item_type == "track":
+        timings.record("track_response", started)
+    return response
 
 
 def _over_limit(source, cap) -> bool:
@@ -1146,7 +1317,18 @@ def _send_source(item_type, source):
     from core.player.relay import relay
     if source.mode == "file":
         path, mime = source.path, source.mime
-        if item_type == "track" and request.args.get("convert"):
+        small = None
+        if item_type == "track" and request.args.get("kbps"):
+            from core.player import song_convert as SC
+            small = _smaller_song(source, SC.wanted_kbps(request))
+            if small is not None:
+                try:
+                    path, mime = str(SC.ready_path(small)), small.plan.mime
+                except SC.Failed:
+                    return _without_kbps()
+            elif SC.wanted_kbps(request) and not SC.available():
+                return _without_kbps()
+        if item_type == "track" and request.args.get("convert") and small is None:
             # a browser asked: a song it can't play comes from its converted
             # copy, made now if it isn't yet (the player says it's getting it ready)
             from core.player import song_convert as SC
@@ -1162,9 +1344,15 @@ def _send_source(item_type, source):
             resp = send_file(path, mimetype=mime, conditional=True, as_attachment=False)
             if item_type == "track" and not request.headers.get("Range"):
                 # a whole song fetched ahead (the web player's pre-cache) carries
-                # its loudness, so it's levelled without asking again
+                # its loudness, so it's levelled without asking again, and what
+                # it is, so the player can still say so
                 from core.loudness import headers as loudness_headers
                 resp.headers.update(loudness_headers(_track_loudness(source)))
+                facts = _song_facts(source)
+                if facts:
+                    resp.headers["X-Song-Facts"] = json.dumps(facts, separators=(",", ":"))
+                if small is not None:
+                    resp.headers["X-Song-Kbps"] = str(small.plan.kbps)
             return resp
         except OSError:
             logger.exception("stream couldn't open %s", source.path)
@@ -1227,18 +1415,24 @@ def _parse_cast_declaration(body: dict) -> dict | None:
 
 
 def _sign_cast_token(profile_id: int, item_type: str, item_id: str, part: str | None,
-                     device_id: int | None = None, cast_decl: dict | None = None) -> str:
+                     device_id: int | None = None, cast_decl: dict | None = None,
+                     expires: int | None = None) -> str:
     import base64
     import hashlib
     import hmac
     import json
     import time
+    # the token's own end, or sooner when what minted it ends sooner: a
+    # share visit's day, said by the caller, never stretches the token
+    end = int(time.time()) + _CAST_TOKEN_TTL
+    if expires is not None:
+        end = min(end, int(expires))
     claims: dict = {
         "p": int(profile_id),
         "t": item_type,
         "i": str(item_id),
         "r": part or "",
-        "e": int(time.time()) + _CAST_TOKEN_TTL,
+        "e": end,
     }
     if device_id is not None:
         # minted for a paired device: it plays only while that device does
@@ -1529,7 +1723,12 @@ def create_cast_token():
     ct = _sign_cast_token(pid, item_type, item_id, part_str, cast_decl=cast_decl)
     lan_origin = _cast_lan_http_origin()
     _, _, dur_sec = _probe_cast_media(source)
-    pick_audio = int(body["audio"]) if body.get("audio") not in (None, "") else 0
+    if body.get("audio") not in (None, ""):
+        pick_audio = int(body["audio"])
+    else:
+        # nobody picked one: the profile's language, as everywhere
+        from api.player_tracks import start_pick
+        pick_audio = (start_pick(item_type, item_id, source) or {}).get("audio") or 0 if item_type in VIDEO_TYPES else 0
     pick_burn = int(body["burn"]) if body.get("burn") not in (None, "") else None
     pick_delay = int(body["delay"]) if body.get("delay") not in (None, "") else 0
     needs_tx = (
@@ -1930,12 +2129,18 @@ def _send_transcode(item_type, item_id, source):
                     headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+def _tab() -> str:
+    """which player tab is asking (?ps=), or nothing"""
+    import re
+    ps = request.args.get("ps") or ""
+    return ps if re.fullmatch(r"[A-Za-z0-9-]{6,64}", ps) else ""
+
+
 def _screen():
     """which screen is asking: this profile's player tab (?ps=). its new
     conversion stops its last one"""
-    import re
-    ps = request.args.get("ps") or ""
-    if not re.fullmatch(r"[A-Za-z0-9-]{6,64}", ps):
+    ps = _tab()
+    if not ps:
         return None
     from core.profile_context import get_current_profile_id
     return f"{get_current_profile_id()}:{ps}"
@@ -2023,9 +2228,10 @@ _HLS_DROP_ARGS = ("t",)
 _SONG_TAIL = 0.15
 
 
-def _hls_query() -> str:
+def _hls_query(drop=(), **more) -> str:
     from urllib.parse import urlencode
-    args = [(k, v) for k, v in request.args.items(multi=True) if k not in _HLS_DROP_ARGS]
+    args = [(k, v) for k, v in request.args.items(multi=True) if k not in _HLS_DROP_ARGS and k not in drop]
+    args += more.items()
     return urlencode(args, quote_via=quote, safe="")
 
 
@@ -2047,13 +2253,18 @@ def _hls_text_subtitles(source) -> list:
         return []
 
 
-def _song_playlist(source):
-    """a song's or a book's playlist: the whole of it, like a video's"""
+def _song_playlist(source, item_type, profile_id):
+    """a song's or a book's playlist: the whole of it, like a video's. its even
+    loudness is worked out here, once: a song measured while it plays would
+    change its level in the middle"""
     from core.player.hls_cast import render_vod_playlist, sound_segment_seconds
     seconds = _song_seconds(source)
     if not seconds:
         return jsonify({"success": False, "error": "unknown_duration"}), 404
-    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(),
+    level = {}
+    if item_type == "track" and _truthy(request.args.get("level")):
+        level = {"level_db": _level_for(source, profile_id)}
+    resp = make_response(render_vod_playlist(seconds, query_string=_hls_query(("level", "level_db"), **level),
                                              seg_sec=sound_segment_seconds(seconds)), 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
@@ -2090,7 +2301,7 @@ def token_transcode_hls(item_type, item_id):
     if stopped:
         return stopped
     if item_type in SOUND_TYPES:
-        return _song_playlist(source)
+        return _song_playlist(source, item_type, _pid)
     _mark_ts_segments()
     if _is_preview():
         refused = _preview_refused()
@@ -2288,7 +2499,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
             return refused
         preview_end_seg = last + 1
     if item_type in SOUND_TYPES:
-        p = T.sound_plan(_requested_gain(), _song_seconds(source))
+        p = T.sound_plan(_requested_gain(), _song_seconds(source), **_requested_sound(item_type))
     else:
         refused = _four_k_refused(source, quality, audio, burn, delay)
         if refused is not None:
@@ -2301,10 +2512,20 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         prefix = f"token-hls-preview:{pid}:"
     else:
         prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
+        if _tab():
+            # safari: each tab has its own, and what it watched before stops. two
+            # people on one shared link are one profile, and took turns moving
+            # the same conversion to their own place in the film
+            prefix = f"token-hls:{pid}:tab-{_tab()}:"
     part_key = part or request.args.get("part") or ""
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
-           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}")
+           if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
+           + (f":{p.eq}:{p.level}" if p.eq or p.level else ""))
+    if _tab():
+        key += f":{item_type}:{item_id}"
+    if request.args.get("vcopy") == "0":
+        key += ":whole"   # asked for because the copied picture didn't play
     H.close_others(prefix, key)
     kw = dict(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.can_tonemap(ffmpeg),
@@ -2395,7 +2616,8 @@ def converting_settings_put():
         video = {
             k: body[k]
             for k in ("slots", "gpu", "device", "four_k", "speed", "segment_cache_gb",
-                      "remote_bitrate_mbps", "browser_remux", "hls_throttle", "cast_declarations")
+                      "remote_bitrate_mbps", "browser_remux", "hls_throttle", "cast_declarations",
+                      "wake_drives")
             if k in body
         }
         if "song_cache_gb" in body:
@@ -2445,7 +2667,7 @@ def converting_test():
         result = hwaccel.full_test(ffmpeg, enc)
         if not result["ok"] and result.get("hw_decode"):
             # decoding on the card failed: decode on the CPU, encode on the card
-            hwaccel.mark_failed(ffmpeg, enc, ("h264", 8), result.get("reason") or "")
+            hwaccel.mark_failed(ffmpeg, enc, ("h264", 8), result.get("reason") or "", tested=True)
             again = hwaccel.full_test(ffmpeg, enc)
             if again["ok"]:
                 result = {**again, "note": "Decoding on the CPU: " + (result.get("reason") or "")}

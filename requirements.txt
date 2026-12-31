@@ -5,7 +5,7 @@
 # Core web framework
 Flask==3.1.3
 # brotli responses and the image's precompressed static files (gzip without it)
-Brotli==1.2.0
+Brotli==1.2.1
 Flask-Limiter==4.1.1
 
 # Music service APIs
@@ -14,14 +14,18 @@ PlexAPI==4.18.1
 
 # HTTP and async support
 requests==2.33.1
-aiohttp==3.13.5
+aiohttp==3.14.5
 
 # Security and encryption
-cryptography==48.0.0
+cryptography==50.0.2; sys_platform != "darwin" or platform_machine != "x86_64"
+# the last one with a build for a mac with an intel chip
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
+# libsodium: messages between friends are sealed with it (core/social/boxes.py)
+PyNaCl==1.6.2
 
 # Media metadata handling
 mutagen==1.47.0
-Pillow==12.2.0
+Pillow==13.0.0
 
 # Sample Studio audio analysis (server-side DSP)
 librosa==0.11.0
@@ -90,6 +94,10 @@ tidalapi==0.8.11
 
 # WebSocket server for real-time UI updates
 flask-socketio==5.6.1
+# the two it stands on. left to pip, an update of theirs reached people with
+# no change of ours (#3025)
+python-socketio==5.20.0
+python-engineio==4.16.0
 gunicorn==26.0.0
 simple-websocket==1.1.0
 

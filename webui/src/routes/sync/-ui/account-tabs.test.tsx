@@ -144,6 +144,21 @@ describe('SpotifyTab', () => {
     await waitFor(() => expect(screen.queryByText('In SoulSync')).not.toBeInTheDocument());
   });
 
+  it('shows the last list with the reason while the service is busy (#3157)', async () => {
+    stubFetch();
+    let stale: unknown = { reason: 'Spotify is busy.', at: 1766000000 };
+    responder = (url) =>
+      url === '/api/spotify/playlists' ? { playlists: SPOTIFY_ROWS, stale } : {};
+    renderTab(<SpotifyTab />);
+    await waitFor(() => expect(screen.getByText('Late Night Drive')).toBeInTheDocument());
+    const note = screen.getByText(/Spotify is busy\. These are your playlists as of .*2025/);
+    expect(note).toHaveAttribute('role', 'status');
+    stale = undefined;
+    fireEvent.click(document.querySelector('#spotify-refresh-btn')!);
+    await waitFor(() => expect(screen.queryByText(/Spotify is busy/)).not.toBeInTheDocument());
+    expect(screen.getByText('Late Night Drive')).toBeInTheDocument();
+  });
+
   it('an empty account shows the empty copy', async () => {
     stubFetch();
     responder = (url) => (url === '/api/spotify/playlists' ? [] : {});

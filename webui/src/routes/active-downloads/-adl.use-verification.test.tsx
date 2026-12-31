@@ -22,11 +22,15 @@ function stubConfig(config: Record<string, unknown>) {
 
 /** Stub the quarantine list and count how many times it is actually hit. */
 function stubQuarantine(entries: AdlQuarantineEntry[] = [], delayMs = 0) {
-  const state = { calls: 0 };
+  const state = { calls: 0, most: 0 };
+  let now = 0;
   server.use(
     http.get('/api/quarantine/list', async () => {
       state.calls += 1;
+      now += 1;
+      state.most = Math.max(state.most, now);
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      now -= 1;
       return HttpResponse.json({ success: true, entries });
     }),
   );
@@ -163,7 +167,9 @@ describe('loading the quarantine', () => {
     expect(quar.calls).toBe(2);
   });
 
-  it('allows only one request in flight', async () => {
+  // forced while one is in flight: that one may be from before the change, so
+  // the list is read once more after it, never twice at a time (#3182)
+  it('allows only one request in flight, and one more for what changed meanwhile', async () => {
     const quar = stubQuarantine([entry()], 30);
     const { result } = renderHook(() => useAdlVerification());
     await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
@@ -175,7 +181,8 @@ describe('loading the quarantine', () => {
         result.current.loadQuarantine(true),
       ]);
     });
-    expect(quar.calls).toBe(1);
+    expect(quar.calls).toBe(2);
+    expect(quar.most).toBe(1);
   });
 
   it('marks itself loaded even when the list comes back empty', async () => {
@@ -234,26 +241,6 @@ describe('paged loading', () => {
     expect(result.current.state.quarantine).toHaveLength(102);
   });
 
-  it('loadAll pages through to the total and returns the full list', async () => {
-    const all = Array.from({ length: 102 }, (_, i) => entry({ id: `q${i}` }));
-    stubPaged(all);
-    const { result } = renderHook(() => useAdlVerification());
-    await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
-    await act(async () => {
-      await result.current.loadQuarantine(true);
-    });
-    let returned: { entries: AdlQuarantineEntry[]; complete: boolean } = {
-      entries: [],
-      complete: false,
-    };
-    await act(async () => {
-      returned = await result.current.loadAllQuarantine();
-    });
-    expect(returned.entries).toHaveLength(102);
-    expect(returned.complete).toBe(true);
-    expect(result.current.state.quarantine).toHaveLength(102);
-  });
-
   it('loadMore de-duplicates an overlapping page and advances past it', async () => {
     const all = Array.from({ length: 104 }, (_, i) => entry({ id: `q${i}` }));
     const offsets: number[] = [];
@@ -295,74 +282,6 @@ describe('paged loading', () => {
     expect(offsets).toEqual([0, 100]);
   });
 
-  it('loadAll reports incomplete when a page fetch errors mid-paging', async () => {
-    const all = Array.from({ length: 102 }, (_, i) => entry({ id: `q${i}` }));
-    server.use(
-      http.get('/api/quarantine/list', ({ request }) => {
-        const url = new URL(request.url);
-        const limit = Number(url.searchParams.get('limit') ?? all.length);
-        const offset = Number(url.searchParams.get('offset') ?? 0);
-        if (offset >= 100) {
-          return HttpResponse.json({ success: false, error: 'boom' });
-        }
-        return HttpResponse.json({
-          success: true,
-          entries: all.slice(offset, offset + limit),
-          total: all.length,
-          limit,
-          offset,
-        });
-      }),
-    );
-    const { result } = renderHook(() => useAdlVerification());
-    await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
-    await act(async () => {
-      await result.current.loadQuarantine(true);
-    });
-    let returned: { entries: AdlQuarantineEntry[]; complete: boolean } = {
-      entries: [],
-      complete: true,
-    };
-    await act(async () => {
-      returned = await result.current.loadAllQuarantine();
-    });
-    expect(returned.complete).toBe(false);
-    expect(returned.entries).toHaveLength(100);
-  });
-
-  it('loadAll reports incomplete when the total changes mid-load', async () => {
-    const all = Array.from({ length: 102 }, (_, i) => entry({ id: `q${i}` }));
-    server.use(
-      http.get('/api/quarantine/list', ({ request }) => {
-        const url = new URL(request.url);
-        const limit = Number(url.searchParams.get('limit') ?? all.length);
-        const offset = Number(url.searchParams.get('offset') ?? 0);
-        // Page 1 says 102 total; page 2 says 100. The entries we hold now
-        // number 102, which would "complete" against the drifted total —
-        // loadAll must not claim coverage of a queue that changed mid-load.
-        const total = offset === 0 ? 102 : 100;
-        return HttpResponse.json({
-          success: true,
-          entries: all.slice(offset, offset + limit),
-          total,
-          limit,
-          offset,
-        });
-      }),
-    );
-    const { result } = renderHook(() => useAdlVerification());
-    await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
-    let returned: { entries: AdlQuarantineEntry[]; complete: boolean } = {
-      entries: [],
-      complete: true,
-    };
-    await act(async () => {
-      returned = await result.current.loadAllQuarantine();
-    });
-    expect(returned.complete).toBe(false);
-    expect(result.current.state.quarantineTotal).toBe(100);
-  });
-
   it('publishes the raw offset after duplicate-heavy paging', async () => {
     // 180 entries total. Page 2 (requested at offset 100) overlaps page 1
     // by 20, so it returns 100 raw rows of which only 80 are new: the
@@ -395,47 +314,6 @@ describe('paged loading', () => {
     expect(result.current.state.quarantine).toHaveLength(180);
     expect(result.current.state.quarantineOffset).toBe(200);
     expect(result.current.state.quarantineTotal).toBe(180);
-  });
-
-  it('loadAll reports incomplete while a load is already in flight', async () => {
-    const all = Array.from({ length: 102 }, (_, i) => entry({ id: `q${i}` }));
-    stubPaged(all);
-    const { result } = renderHook(() => useAdlVerification());
-    await waitFor(() => expect(result.current.state.acoustidEnabled).toBe(true));
-    await act(async () => {
-      await result.current.loadQuarantine(true);
-    });
-    expect(result.current.state.quarantine).toHaveLength(100);
-    // Replace the stub with a delayed one so the forced reload stays in flight.
-    server.use(
-      http.get('/api/quarantine/list', async ({ request }) => {
-        await new Promise((r) => setTimeout(r, 40));
-        const url = new URL(request.url);
-        const limit = Number(url.searchParams.get('limit') ?? all.length);
-        const offset = Number(url.searchParams.get('offset') ?? 0);
-        return HttpResponse.json({
-          success: true,
-          entries: all.slice(offset, offset + limit),
-          total: all.length,
-          limit,
-          offset,
-        });
-      }),
-    );
-    let returned: { entries: AdlQuarantineEntry[]; complete: boolean } = {
-      entries: [],
-      complete: true,
-    };
-    await act(async () => {
-      const pending = result.current.loadQuarantine(true);
-      returned = await result.current.loadAllQuarantine();
-      await pending;
-    });
-    expect(returned.complete).toBe(false);
-    expect(returned.entries).toHaveLength(100);
-    expect(returned.entries.map((e) => e.id)).toEqual(
-      result.current.state.quarantine.map((e) => e.id),
-    );
   });
 });
 

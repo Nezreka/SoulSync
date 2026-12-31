@@ -17,6 +17,8 @@
  * only; a member's own things live in My Account (ACCOUNT_ENTRIES).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { nav, resolveTab } from './nav';
 import { TAB_TITLES } from './shell';
 
@@ -28,10 +30,11 @@ export type SettingsTab =
   | 'discovery'
   | 'people'
   | 'devices'
+  | 'plugins'
   | 'appearance'
   | 'advanced';
 
-export type Anchor = { id: string } | { heading: string };
+export type Anchor = { id: string } | { heading: string; key?: string };
 
 export type PeoplePart = 'people' | 'policy' | 'templates' | 'invites' | 'activity';
 
@@ -64,1426 +67,2758 @@ function slug(text: string): string {
 }
 
 function entries(rows: Row[]): SettingsEntry[] {
-  return rows.map((r) => ({
-    ...r,
-    id:
+  return rows.map((r) => {
+    // copy the own descriptors: label and hint are getters that resolve the
+    // language when read, and a spread would freeze them at import
+    const entry = Object.defineProperties({}, Object.getOwnPropertyDescriptors(r)) as SettingsEntry;
+    entry.id =
       r.id ??
       `setting:${r.tab}:${'id' in r.anchor ? r.anchor.id : slug(r.anchor.heading)}${
         r.side ? `:${r.side}` : ''
-      }`,
-  }));
+      }`;
+    return entry;
+  });
 }
 
 const id = (value: string): Anchor => ({ id: value });
-const heading = (value: string): Anchor => ({ heading: value });
+const heading = (value: string, key?: string): Anchor => ({ heading: value, key });
 
 export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
   // ── Connections: media server ──
   {
-    label: 'Media server',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.mediaServer', {
+        defaultValue: 'Media server',
+      });
+    },
     tab: 'connections',
-    anchor: heading('Server connections'),
+    anchor: heading('Server connections', 'settings.page.headings.serverConnections'),
     file: 'connections-servers.tsx',
-    hint: 'Plex, Jellyfin, Navidrome or none',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.plexJellyfinNavidromeOrNoneHint', {
+        defaultValue: 'Plex, Jellyfin, Navidrome or none',
+      });
+    },
     keywords: 'plex jellyfin emby navidrome music assistant standalone server connect',
     side: 'music',
   },
   {
-    label: 'Plex server URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.plexServerUrl', {
+        defaultValue: 'Plex server URL',
+      });
+    },
     tab: 'connections',
     anchor: id('plex-url'),
     file: 'connections-servers.tsx',
-    hint: 'Plex',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.plexHint', { defaultValue: 'Plex' });
+    },
     keywords: 'plex address host',
     side: 'music',
   },
   {
-    label: 'Plex token',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.plexToken', {
+        defaultValue: 'Plex token',
+      });
+    },
     tab: 'connections',
     anchor: id('plex-token'),
     file: 'connections-servers.tsx',
-    hint: 'Plex',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.plexHint', { defaultValue: 'Plex' });
+    },
     keywords: 'plex sign in link',
     side: 'music',
   },
   {
-    label: 'Plex music library',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.plexMusicLibrary', {
+        defaultValue: 'Plex music library',
+      });
+    },
     tab: 'connections',
     anchor: id('plex-music-library'),
     file: 'connections-servers.tsx',
-    hint: 'which Plex library is music',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.whichPlexLibraryIsMusicHint', {
+        defaultValue: 'which Plex library is music',
+      });
+    },
     keywords: 'plex section',
     side: 'music',
   },
   {
-    label: 'Jellyfin server URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinServerUrl', {
+        defaultValue: 'Jellyfin server URL',
+      });
+    },
     tab: 'connections',
     anchor: id('jellyfin-url'),
     file: 'connections-servers.tsx',
-    hint: 'Jellyfin',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinHint', {
+        defaultValue: 'Jellyfin',
+      });
+    },
     keywords: 'jellyfin emby address host',
     side: 'music',
   },
   {
-    label: 'Jellyfin API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinApiKey', {
+        defaultValue: 'Jellyfin API key',
+      });
+    },
     tab: 'connections',
     anchor: id('jellyfin-api-key'),
     file: 'connections-servers.tsx',
-    hint: 'Jellyfin',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinHint', {
+        defaultValue: 'Jellyfin',
+      });
+    },
     keywords: 'jellyfin emby token',
     side: 'music',
   },
   {
-    label: 'Jellyfin user',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinUser', {
+        defaultValue: 'Jellyfin user',
+      });
+    },
     tab: 'connections',
     anchor: id('jellyfin-user'),
     file: 'connections-servers.tsx',
-    hint: 'whose library to scan',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.whoseLibraryToScanHint', {
+        defaultValue: 'whose library to scan',
+      });
+    },
     keywords: 'jellyfin emby account library to scan',
     side: 'music',
   },
   {
-    label: 'Jellyfin music library',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinMusicLibrary', {
+        defaultValue: 'Jellyfin music library',
+      });
+    },
     tab: 'connections',
     anchor: id('jellyfin-music-library'),
     file: 'connections-servers.tsx',
-    hint: 'Jellyfin',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinHint', {
+        defaultValue: 'Jellyfin',
+      });
+    },
     keywords: 'jellyfin emby library',
     side: 'music',
   },
   {
-    label: 'Jellyfin API timeout',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.jellyfinApiTimeout', {
+        defaultValue: 'Jellyfin API timeout',
+      });
+    },
     tab: 'connections',
     anchor: id('jellyfin-timeout'),
     file: 'connections-servers.tsx',
-    hint: 'seconds before giving up',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.secondsBeforeGivingUpHint', {
+        defaultValue: 'seconds before giving up',
+      });
+    },
     keywords: 'jellyfin slow',
     side: 'music',
   },
   {
-    label: 'Navidrome server URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.navidromeServerUrl', {
+        defaultValue: 'Navidrome server URL',
+      });
+    },
     tab: 'connections',
     anchor: id('navidrome-url'),
     file: 'connections-servers.tsx',
-    hint: 'Navidrome',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.navidromeHint', {
+        defaultValue: 'Navidrome',
+      });
+    },
     keywords: 'navidrome subsonic address',
     side: 'music',
   },
   {
-    label: 'Navidrome login',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.navidromeLogin', {
+        defaultValue: 'Navidrome login',
+      });
+    },
     tab: 'connections',
     anchor: id('navidrome-username'),
     file: 'connections-servers.tsx',
-    hint: 'username and password',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.usernameAndPasswordHint', {
+        defaultValue: 'username and password',
+      });
+    },
     keywords: 'navidrome subsonic user password',
     side: 'music',
   },
   {
-    label: 'Navidrome music library',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.navidromeMusicLibrary', {
+        defaultValue: 'Navidrome music library',
+      });
+    },
     tab: 'connections',
     anchor: id('navidrome-music-folder'),
     file: 'connections-servers.tsx',
-    hint: 'Navidrome',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.navidromeHint', {
+        defaultValue: 'Navidrome',
+      });
+    },
     keywords: 'navidrome folder',
     side: 'music',
   },
   {
-    label: 'Navidrome playlist account',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.navidromePlaylistAccount', {
+        defaultValue: 'Navidrome playlist account',
+      });
+    },
     tab: 'connections',
     anchor: id('navidrome-playlist-username'),
     file: 'connections-servers.tsx',
-    hint: 'who owns synced playlists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.whoOwnsSyncedPlaylistsHint', {
+        defaultValue: 'who owns synced playlists',
+      });
+    },
     keywords: 'navidrome playlists owner',
     side: 'music',
   },
   {
-    label: 'Music Assistant URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.musicAssistantUrl', {
+        defaultValue: 'Music Assistant URL',
+      });
+    },
     tab: 'connections',
     anchor: id('music_assistant-url'),
     file: 'connections-servers.tsx',
-    hint: 'Music Assistant',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.musicAssistantHint', {
+        defaultValue: 'Music Assistant',
+      });
+    },
     keywords: 'home assistant',
     side: 'music',
   },
   {
-    label: 'Video server',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.videoServer', {
+        defaultValue: 'Video server',
+      });
+    },
     tab: 'connections',
     anchor: id('stg-video-server-card'),
     file: 'connections-video-server.tsx',
-    hint: 'Plex or Jellyfin for movies and TV',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.plexOrJellyfinForMoviesAndTvHint', {
+        defaultValue: 'Plex or Jellyfin for movies and TV',
+      });
+    },
     keywords: 'plex jellyfin emby movies tv shows server connect',
     side: 'video',
   },
   {
-    label: 'Server Activity',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.serverActivity', {
+        defaultValue: 'Server Activity',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Now playing'),
+    anchor: heading('Now playing', 'settings.page.headings.nowPlaying'),
     file: 'server-activity-settings.tsx',
-    hint: 'who is playing what, upload speed',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.whoIsPlayingWhatUploadSpeedHint', {
+        defaultValue: 'who is playing what, upload speed',
+      });
+    },
     keywords: 'tautulli streams now playing bandwidth',
   },
   {
-    label: 'Server Activity upload speed',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.serverActivityUploadSpeed', {
+        defaultValue: 'Server Activity upload speed',
+      });
+    },
     tab: 'advanced',
     anchor: id('sa-upload-mbps'),
     file: 'server-activity-settings.tsx',
-    hint: 'Mbps',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.mbpsHint', { defaultValue: 'Mbps' });
+    },
     keywords: 'bandwidth upload',
   },
   {
-    label: 'Keep play history for',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.keepPlayHistoryFor', {
+        defaultValue: 'Keep play history for',
+      });
+    },
     tab: 'advanced',
     anchor: id('sa-retention'),
     file: 'server-activity-settings.tsx',
-    hint: 'Server Activity',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.serverActivityHint', {
+        defaultValue: 'Server Activity',
+      });
+    },
     keywords: 'retention plays history',
   },
 
   // ── Connections: metadata and services ──
   {
-    label: 'Primary metadata source',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.primaryMetadataSource', {
+        defaultValue: 'Primary metadata source',
+      });
+    },
     tab: 'connections',
     anchor: id('metadata-fallback-source'),
     file: 'connections-metadata.tsx',
-    hint: 'where artist and album details come from',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.connections.whereArtistAndAlbumDetailsComeFromHint',
+        { defaultValue: 'where artist and album details come from' },
+      );
+    },
     keywords: 'spotify deezer itunes apple musicbrainz discogs default source fallback',
     side: 'music',
   },
   {
-    label: 'Library discography source',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.libraryDiscographySource', {
+        defaultValue: 'Library discography source',
+      });
+    },
     tab: 'connections',
     anchor: id('library-discography-source'),
     file: 'connections-metadata.tsx',
-    hint: 'whose discography the library shows',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.whoseDiscographyTheLibraryShowsHint', {
+        defaultValue: 'whose discography the library shows',
+      });
+    },
     keywords: 'albums releases metadata',
     side: 'music',
   },
   {
-    label: 'Spotify client ID and secret',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.spotifyClientIdAndSecret', {
+        defaultValue: 'Spotify client ID and secret',
+      });
+    },
     tab: 'connections',
     anchor: id('spotify-client-id'),
     file: 'connections-metadata.tsx',
-    hint: 'Spotify',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.spotifyHint', {
+        defaultValue: 'Spotify',
+      });
+    },
     keywords: 'spotify api app credentials oauth',
     side: 'music',
     open: { service: 'spotify' },
   },
   {
-    label: 'Tidal client ID',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.tidalClientId', {
+        defaultValue: 'Tidal client ID',
+      });
+    },
     tab: 'connections',
     anchor: id('tidal-client-id'),
     file: 'connections-metadata.tsx',
-    hint: 'Tidal playlists and metadata',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.tidalPlaylistsAndMetadataHint', {
+        defaultValue: 'Tidal playlists and metadata',
+      });
+    },
     keywords: 'tidal api credentials',
     side: 'music',
     open: { service: 'tidal' },
   },
   {
-    label: 'Discogs token',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.discogsToken', {
+        defaultValue: 'Discogs token',
+      });
+    },
     tab: 'connections',
     anchor: id('discogs-token'),
     file: 'connections-metadata.tsx',
-    hint: 'Discogs',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.discogsHint', {
+        defaultValue: 'Discogs',
+      });
+    },
     keywords: 'discogs personal access token',
     side: 'music',
     open: { service: 'discogs' },
   },
   {
-    label: 'Qobuz token',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.qobuzToken', {
+        defaultValue: 'Qobuz token',
+      });
+    },
     tab: 'connections',
     anchor: id('qobuz-connection-token'),
     file: 'connections-metadata.tsx',
-    hint: 'Qobuz metadata and enrichment',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.qobuzMetadataAndEnrichmentHint', {
+        defaultValue: 'Qobuz metadata and enrichment',
+      });
+    },
     keywords: 'qobuz login',
     side: 'music',
     open: { service: 'qobuz' },
   },
   {
-    label: 'MusicBrainz server URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.musicbrainzServerUrl', {
+        defaultValue: 'MusicBrainz server URL',
+      });
+    },
     tab: 'connections',
     anchor: id('musicbrainz-base-url'),
     file: 'connections-metadata.tsx',
-    hint: 'MusicBrainz, or your own mirror',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.musicbrainzOrYourOwnMirrorHint', {
+        defaultValue: 'MusicBrainz, or your own mirror',
+      });
+    },
     keywords: 'musicbrainz mirror local',
     side: 'music',
     open: { service: 'musicbrainz' },
   },
   {
-    label: 'MusicBrainz request rate',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.musicbrainzRequestRate', {
+        defaultValue: 'MusicBrainz request rate',
+      });
+    },
     tab: 'connections',
     anchor: id('musicbrainz-rate-mode'),
     file: 'connections-metadata.tsx',
-    hint: 'requests per second',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.requestsPerSecondHint', {
+        defaultValue: 'requests per second',
+      });
+    },
     keywords: 'musicbrainz rate limit speed',
     side: 'music',
     open: { service: 'musicbrainz' },
   },
   {
-    label: 'Hydrabase',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.hydrabase', {
+        defaultValue: 'Hydrabase',
+      });
+    },
     tab: 'connections',
     anchor: id('hydrabase-url'),
     file: 'connections-metadata.tsx',
-    hint: 'WebSocket URL and API key',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.websocketUrlAndApiKeyHint', {
+        defaultValue: 'WebSocket URL and API key',
+      });
+    },
     keywords: 'hydrabase',
     side: 'music',
     open: { service: 'hydrabase' },
   },
   {
-    label: 'Last.fm API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.lastFmApiKey', {
+        defaultValue: 'Last.fm API key',
+      });
+    },
     tab: 'connections',
     anchor: id('lastfm-api-key'),
     file: 'connections-extras.tsx',
-    hint: 'Last.fm',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.lastFmHint', {
+        defaultValue: 'Last.fm',
+      });
+    },
     keywords: 'lastfm last fm scrobble secret',
     side: 'music',
     open: { service: 'lastfm' },
   },
   {
-    label: 'Scrobble to Last.fm',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.scrobbleToLastFm', {
+        defaultValue: 'Scrobble to Last.fm',
+      });
+    },
     tab: 'connections',
     anchor: id('lastfm-scrobble-enabled'),
     file: 'connections-extras.tsx',
-    hint: 'Last.fm',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.lastFmHint', {
+        defaultValue: 'Last.fm',
+      });
+    },
     keywords: 'lastfm scrobbling plays',
     side: 'music',
     open: { service: 'lastfm' },
   },
   {
-    label: 'ListenBrainz token',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.listenbrainzToken', {
+        defaultValue: 'ListenBrainz token',
+      });
+    },
     tab: 'connections',
     anchor: id('listenbrainz-token'),
     file: 'connections-extras.tsx',
-    hint: 'ListenBrainz',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.listenbrainzHint', {
+        defaultValue: 'ListenBrainz',
+      });
+    },
     keywords: 'listenbrainz scrobble user token',
     side: 'music',
     open: { service: 'listenbrainz' },
   },
   {
-    label: 'ListenBrainz address (self-hosted, Maloja, Koito)',
+    get label() {
+      return i18nT(
+        'settings.page.searchEntries.connections.listenbrainzAddressSelfHostedMalojaKoito',
+        { defaultValue: 'ListenBrainz address (self-hosted, Maloja, Koito)' },
+      );
+    },
     tab: 'connections',
     anchor: id('listenbrainz-base-url'),
     file: 'connections-extras.tsx',
-    hint: 'ListenBrainz',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.listenbrainzHint', {
+        defaultValue: 'ListenBrainz',
+      });
+    },
     keywords: 'listenbrainz maloja koito self-hosted scrobbler api base url server',
     side: 'music',
     open: { service: 'listenbrainz' },
   },
   {
-    label: 'Genius access token',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.geniusAccessToken', {
+        defaultValue: 'Genius access token',
+      });
+    },
     tab: 'connections',
     anchor: id('genius-access-token'),
     file: 'connections-extras.tsx',
-    hint: 'lyrics and annotations',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.lyricsAndAnnotationsHint', {
+        defaultValue: 'lyrics and annotations',
+      });
+    },
     keywords: 'genius lyrics',
     side: 'music',
     open: { service: 'genius' },
   },
   {
-    label: 'Link your AcoustID account',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.linkYourAcoustidAccount', {
+        defaultValue: 'Link your AcoustID account',
+      });
+    },
     tab: 'connections',
     anchor: id('acoustid-link-row'),
     file: 'connections-extras.tsx',
-    hint: 'needed for lookups from 2027',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.neededForLookupsFrom2027Hint', {
+        defaultValue: 'needed for lookups from 2027',
+      });
+    },
     keywords: 'acoustid account link user key fingerprint',
     side: 'music',
     open: { service: 'acoustid' },
   },
   {
-    label: 'AcoustID user key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.acoustidUserKey', {
+        defaultValue: 'AcoustID user key',
+      });
+    },
     tab: 'connections',
     anchor: id('acoustid-user-key'),
     file: 'connections-extras.tsx',
-    hint: 'your own AcoustID key',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.yourOwnAcoustidKeyHint', {
+        defaultValue: 'your own AcoustID key',
+      });
+    },
     keywords: 'acoustid user api key account',
     side: 'music',
     open: { service: 'acoustid' },
   },
   {
-    label: 'AcoustID API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.acoustidApiKey', {
+        defaultValue: 'AcoustID API key',
+      });
+    },
     tab: 'connections',
     anchor: id('acoustid-api-key'),
     file: 'connections-extras.tsx',
-    hint: 'fingerprint verification',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.fingerprintVerificationHint', {
+        defaultValue: 'fingerprint verification',
+      });
+    },
     keywords: 'acoustid fingerprint chromaprint verify',
     side: 'music',
     open: { service: 'acoustid' },
   },
   {
-    label: "Approve songs AcoustID doesn't know",
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.approveSongsAcoustidDoesnTKnow', {
+        defaultValue: "Approve songs AcoustID doesn't know",
+      });
+    },
     tab: 'connections',
     anchor: id('acoustid-approve-unknown'),
     file: 'connections-extras.tsx',
-    hint: 'by MusicBrainz ID and length',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.byMusicbrainzIdAndLengthHint', {
+        defaultValue: 'by MusicBrainz ID and length',
+      });
+    },
     keywords: 'acoustid not found unverified review approve automatically musicbrainz',
     side: 'music',
     open: { service: 'acoustid' },
   },
   {
-    label: 'Pollinations API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.pollinationsApiKey', {
+        defaultValue: 'Pollinations API key',
+      });
+    },
     tab: 'connections',
     anchor: id('pollinations-api-key'),
     file: 'connections-extras.tsx',
-    hint: 'playlist cover art',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.playlistCoverArtHint', {
+        defaultValue: 'playlist cover art',
+      });
+    },
     keywords: 'pollinations ai cover art',
     side: 'music',
     open: { service: 'pollinations' },
   },
   {
-    label: 'fanart.tv API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.fanartTvApiKey', {
+        defaultValue: 'fanart.tv API key',
+      });
+    },
     tab: 'connections',
     anchor: id('artist-fanart-api-key'),
     file: 'connections-extras.tsx',
-    hint: 'artist artwork',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.artistArtworkHint', {
+        defaultValue: 'artist artwork',
+      });
+    },
     keywords: 'fanart artist images',
     side: 'music',
     open: { service: 'artist-fanart' },
   },
   {
-    label: 'Concerts near you',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.concertsNearYou', {
+        defaultValue: 'Concerts near you',
+      });
+    },
     tab: 'connections',
     anchor: id('concerts-country'),
     file: 'connections-extras.tsx',
-    hint: 'Ticketmaster and Setlist.fm',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.ticketmasterAndSetlistFmHint', {
+        defaultValue: 'Ticketmaster and Setlist.fm',
+      });
+    },
     keywords: 'concerts gigs tours ticketmaster setlist country',
     side: 'music',
     open: { service: 'concerts' },
   },
   {
-    label: 'MetaSync',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.metasync', {
+        defaultValue: 'MetaSync',
+      });
+    },
     tab: 'connections',
     anchor: { id: 'metasync-node-url' },
     file: 'connections-metasync.tsx',
-    hint: 'the shared metadata network',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.theSharedMetadataNetworkHint', {
+        defaultValue: 'the shared metadata network',
+      });
+    },
     keywords: 'metasync node pool network',
   },
   {
-    label: 'Give back to MusicBrainz and AcoustID',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.giveBackToMusicbrainzAndAcoustid', {
+        defaultValue: 'Give back to MusicBrainz and AcoustID',
+      });
+    },
     tab: 'connections',
     anchor: { id: 'giveback-acoustid' },
     file: 'connections-giveback.tsx',
-    hint: 'send fingerprints, ISRCs and missing albums',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.connections.sendFingerprintsIsrcsAndMissingAlbumsHint',
+        { defaultValue: 'send fingerprints, ISRCs and missing albums' },
+      );
+    },
     keywords: 'give back contribute musicbrainz acoustid isrc fingerprint submit release add album',
   },
   {
-    label: 'TMDB',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.tmdb', { defaultValue: 'TMDB' });
+    },
     tab: 'connections',
     anchor: heading('TMDB'),
     file: 'connections-video-api.tsx',
-    hint: 'movie and show details',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.movieAndShowDetailsHint', {
+        defaultValue: 'movie and show details',
+      });
+    },
     keywords: 'tmdb themoviedb api key',
     side: 'video',
     open: { service: 'tmdb', kind: 'video' },
   },
   {
-    label: 'TVDB',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.tvdb', { defaultValue: 'TVDB' });
+    },
     tab: 'connections',
     anchor: heading('TVDB'),
     file: 'connections-video-api.tsx',
-    hint: 'episode numbering',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.episodeNumberingHint', {
+        defaultValue: 'episode numbering',
+      });
+    },
     keywords: 'tvdb thetvdb api key anime',
     side: 'video',
     open: { service: 'tvdb', kind: 'video' },
   },
   {
-    label: 'OpenSubtitles',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.opensubtitles', {
+        defaultValue: 'OpenSubtitles',
+      });
+    },
     tab: 'connections',
-    anchor: heading('OpenSubtitles (Subtitles)'),
+    anchor: heading('OpenSubtitles (Subtitles)', 'settings.page.headings.openSubtitles'),
     file: 'connections-video-api.tsx',
-    hint: 'subtitles',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.subtitlesHint', {
+        defaultValue: 'subtitles',
+      });
+    },
     keywords: 'subtitles subs opensubtitles login',
     side: 'video',
     open: { service: 'opensubtitles', kind: 'video' },
   },
   {
-    label: 'OMDb',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.omdb', { defaultValue: 'OMDb' });
+    },
     tab: 'connections',
-    anchor: heading('OMDb (Ratings)'),
+    anchor: heading('OMDb (Ratings)', 'settings.page.headings.omdb'),
     file: 'connections-video-api.tsx',
-    hint: 'IMDb and Rotten Tomatoes ratings',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.imdbAndRottenTomatoesRatingsHint', {
+        defaultValue: 'IMDb and Rotten Tomatoes ratings',
+      });
+    },
     keywords: 'omdb imdb rotten tomatoes ratings',
     side: 'video',
     open: { service: 'omdb', kind: 'video' },
   },
   {
-    label: 'Trakt',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.trakt', { defaultValue: 'Trakt' });
+    },
     tab: 'connections',
-    anchor: heading('Trakt (Audience Rating)'),
+    anchor: heading('Trakt (Audience Rating)', 'settings.page.headings.trakt'),
     file: 'connections-video-api.tsx',
-    hint: 'audience rating',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.audienceRatingHint', {
+        defaultValue: 'audience rating',
+      });
+    },
     keywords: 'trakt',
     side: 'video',
     open: { service: 'trakt', kind: 'video' },
   },
   {
-    label: 'Notifications',
+    get label() {
+      return i18nT('settings.page.searchEntries.connections.notifications', {
+        defaultValue: 'Notifications',
+      });
+    },
     tab: 'connections',
-    anchor: heading('Notifications'),
+    anchor: heading('Notifications', 'settings.page.headings.notifications'),
     file: 'video-row-lists.tsx',
-    hint: 'Discord, Telegram, ntfy and more',
+    get hint() {
+      return i18nT('settings.page.searchEntries.connections.discordTelegramNtfyAndMoreHint', {
+        defaultValue: 'Discord, Telegram, ntfy and more',
+      });
+    },
     keywords: 'notify discord telegram pushbullet gotify ntfy webhook alerts',
   },
 
   // ── Sources ──
   {
-    label: 'Soulseek (slskd) URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.soulseekSlskdUrl', {
+        defaultValue: 'Soulseek (slskd) URL',
+      });
+    },
     tab: 'downloads',
     anchor: id('soulseek-url'),
     file: 'source-panels.tsx',
-    hint: 'slskd',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.slskdHint', { defaultValue: 'slskd' });
+    },
     keywords: 'slskd soulseek address host',
     open: { source: 'soulseek' },
   },
   {
-    label: 'Soulseek (slskd) API key',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.soulseekSlskdApiKey', {
+        defaultValue: 'Soulseek (slskd) API key',
+      });
+    },
     tab: 'downloads',
     anchor: id('soulseek-api-key'),
     file: 'source-panels.tsx',
-    hint: 'slskd',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.slskdHint', { defaultValue: 'slskd' });
+    },
     keywords: 'slskd soulseek key',
     open: { source: 'soulseek' },
   },
   {
-    label: 'Minimum peer upload speed',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.minimumPeerUploadSpeed', {
+        defaultValue: 'Minimum peer upload speed',
+      });
+    },
     tab: 'downloads',
     anchor: id('soulseek-min-peer-speed'),
     file: 'source-panels.tsx',
-    hint: 'Soulseek',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.soulseekHint', {
+        defaultValue: 'Soulseek',
+      });
+    },
     keywords: 'slskd slow uploaders speed',
     open: { source: 'soulseek' },
   },
   {
-    label: 'Max peer queue length',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.maxPeerQueueLength', {
+        defaultValue: 'Max peer queue length',
+      });
+    },
     tab: 'downloads',
     anchor: id('soulseek-max-peer-queue'),
     file: 'source-panels.tsx',
-    hint: 'Soulseek',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.soulseekHint', {
+        defaultValue: 'Soulseek',
+      });
+    },
     keywords: 'slskd queued uploaders',
     open: { source: 'soulseek' },
   },
   {
-    label: 'slskd cleanup scope',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.slskdCleanupScope', {
+        defaultValue: 'slskd cleanup scope',
+      });
+    },
     tab: 'downloads',
     anchor: id('soulseek-cleanup-scope'),
     file: 'source-panels.tsx',
-    hint: 'Soulseek',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.soulseekHint', {
+        defaultValue: 'Soulseek',
+      });
+    },
     keywords: 'slskd clear finished transfers',
     open: { source: 'soulseek' },
   },
   {
-    label: 'Lidarr URL',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.lidarrUrl', {
+        defaultValue: 'Lidarr URL',
+      });
+    },
     tab: 'downloads',
     anchor: id('lidarr-url'),
     file: 'source-panels.tsx',
-    hint: 'Lidarr',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.lidarrHint', { defaultValue: 'Lidarr' });
+    },
     keywords: 'lidarr api key',
     open: { source: 'lidarr' },
   },
   {
-    label: 'Qobuz download token',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.qobuzDownloadToken', {
+        defaultValue: 'Qobuz download token',
+      });
+    },
     tab: 'downloads',
     anchor: id('qobuz-download-token'),
     file: 'source-panels.tsx',
-    hint: 'Qobuz downloads',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.qobuzDownloadsHint', {
+        defaultValue: 'Qobuz downloads',
+      });
+    },
     keywords: 'qobuz login hires',
     open: { source: 'qobuz' },
   },
   {
-    label: 'SoundCloud OAuth token',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.soundcloudOauthToken', {
+        defaultValue: 'SoundCloud OAuth token',
+      });
+    },
     tab: 'downloads',
     anchor: id('soundcloud-download-oauth-token'),
     file: 'source-panels.tsx',
-    hint: 'SoundCloud',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.soundcloudHint', {
+        defaultValue: 'SoundCloud',
+      });
+    },
     keywords: 'soundcloud go',
     open: { source: 'soundcloud' },
   },
   {
-    label: 'YouTube browser cookies',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.youtubeBrowserCookies', {
+        defaultValue: 'YouTube browser cookies',
+      });
+    },
     tab: 'downloads',
     anchor: id('youtube-cookies-browser'),
     file: 'source-panels-more.tsx',
-    hint: 'YouTube',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.youtubeHint', {
+        defaultValue: 'YouTube',
+      });
+    },
     keywords: 'youtube cookies sign in bot age restricted yt-dlp',
     open: { source: 'youtube' },
   },
   {
-    label: 'yt-dlp release channel',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.ytDlpReleaseChannel', {
+        defaultValue: 'yt-dlp release channel',
+      });
+    },
     tab: 'downloads',
     anchor: id('ytdlp-channel'),
     file: 'source-panels-more.tsx',
-    hint: 'YouTube',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.youtubeHint', {
+        defaultValue: 'YouTube',
+      });
+    },
     keywords: 'ytdlp youtube nightly stable update',
     open: { source: 'youtube' },
   },
   {
-    label: 'Keep yt-dlp up to date',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.keepYtDlpUpToDate', {
+        defaultValue: 'Keep yt-dlp up to date',
+      });
+    },
     tab: 'downloads',
     anchor: id('ytdlp-auto-update'),
     file: 'source-panels-more.tsx',
-    hint: 'YouTube',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.youtubeHint', {
+        defaultValue: 'YouTube',
+      });
+    },
     keywords: 'ytdlp youtube update daily automatic 403 forbidden',
     open: { source: 'youtube' },
   },
   {
-    label: 'Download whole albums from YouTube Music',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.downloadWholeAlbumsFromYoutubeMusic', {
+        defaultValue: 'Download whole albums from YouTube Music',
+      });
+    },
     tab: 'downloads',
     anchor: id('youtube-album-bundle'),
     file: 'source-panels-more.tsx',
-    hint: 'YouTube',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.youtubeHint', {
+        defaultValue: 'YouTube',
+      });
+    },
     keywords: 'youtube music album',
     open: { source: 'youtube' },
   },
   {
-    label: 'Prowlarr',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.prowlarr', { defaultValue: 'Prowlarr' });
+    },
     tab: 'downloads',
     anchor: id('prowlarr-url'),
     file: 'source-panels-more.tsx',
-    hint: 'Indexers for torrents and usenet',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.indexersForTorrentsAndUsenetHint', {
+        defaultValue: 'Indexers for torrents and usenet',
+      });
+    },
     keywords: 'prowlarr indexers jackett api key flaresolverr rate limit',
   },
   {
-    label: 'Jackett',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.jackett', { defaultValue: 'Jackett' });
+    },
     tab: 'downloads',
     anchor: id('jackett-url'),
     file: 'source-panels-more.tsx',
-    hint: 'Torrent indexers, instead of or as well as Prowlarr',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.downloads.torrentIndexersInsteadOfOrAsWellAsProwlarrHint',
+        { defaultValue: 'Torrent indexers, instead of or as well as Prowlarr' },
+      );
+    },
     keywords: 'jackett torznab indexers torrent api key',
   },
   {
-    label: 'Download clients',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.downloadClients', {
+        defaultValue: 'Download clients',
+      });
+    },
     tab: 'downloads',
     anchor: id('download-clients'),
     file: 'downloads/clients-view.tsx',
-    hint: 'Torrent & Usenet client connections',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.torrentUsenetClientConnectionsHint', {
+        defaultValue: 'Torrent & Usenet client connections',
+      });
+    },
     keywords: 'clients qbittorrent deluge transmission aria2 sabnzbd nzbget multiple',
   },
   {
-    label: 'Library Downloads',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.libraryDownloads', {
+        defaultValue: 'Library Downloads',
+      });
+    },
     tab: 'downloads',
     anchor: id('library-downloads-view'),
     file: 'downloads/library-downloads-view.tsx',
-    hint: 'Per-library clients, indexers, categories and paths',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.downloads.perLibraryClientsIndexersCategoriesAndPathsHint',
+        { defaultValue: 'Per-library clients, indexers, categories and paths' },
+      );
+    },
     keywords: 'library downloads routing override effective config category save path',
   },
   {
-    label: 'Minimum seeders & stalled torrents',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.minimumSeedersStalledTorrents', {
+        defaultValue: 'Minimum seeders & stalled torrents',
+      });
+    },
     tab: 'downloads',
     anchor: id('torrent-min-seeders'),
     file: 'source-panels-more.tsx',
-    hint: 'Policies > Shared',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesSharedHint', {
+        defaultValue: 'Policies > Shared',
+      });
+    },
     keywords: 'seeders stall timeout abandon pause dead torrent policy',
   },
   {
-    label: 'Music torrent seeding goals',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.musicTorrentSeedingGoals', {
+        defaultValue: 'Music torrent seeding goals',
+      });
+    },
     tab: 'downloads',
     anchor: id('music-seed-ratio'),
     file: 'source-panels-more.tsx',
-    hint: 'Policies > Music',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesMusicHint', {
+        defaultValue: 'Policies > Music',
+      });
+    },
     keywords: 'seed ratio hours remove torrent retention music policy',
   },
   {
-    label: 'Video torrent seeding & per-indexer goals',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.videoTorrentSeedingPerIndexerGoals', {
+        defaultValue: 'Video torrent seeding & per-indexer goals',
+      });
+    },
     tab: 'downloads',
     anchor: id('video-seed-ratio'),
     file: 'video-source-blocks.tsx',
-    hint: 'Policies > Video',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesVideoHint', {
+        defaultValue: 'Policies > Video',
+      });
+    },
     keywords: 'seed ratio hours pack tracker indexer override video policy',
   },
   {
-    label: 'Audiobook torrent seeding & cleanup',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.audiobookTorrentSeedingCleanup', {
+        defaultValue: 'Audiobook torrent seeding & cleanup',
+      });
+    },
     tab: 'downloads',
     anchor: id('audiobook-seed-ratio'),
     file: 'source-panels-more.tsx',
-    hint: 'Policies > Audiobooks',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesAudiobooksHint', {
+        defaultValue: 'Policies > Audiobooks',
+      });
+    },
     keywords: 'audiobook seed ratio hours private tracker mam retention usenet cleanup',
   },
   {
-    label: 'Torrent client',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.torrentClient', {
+        defaultValue: 'Torrent client',
+      });
+    },
     tab: 'downloads',
     anchor: id('torrent-client-url'),
     file: 'source-panels-more.tsx',
-    hint: 'qBittorrent, Transmission, Deluge',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.qbittorrentTransmissionDelugeHint', {
+        defaultValue: 'qBittorrent, Transmission, Deluge',
+      });
+    },
     keywords: 'torrent qbittorrent transmission deluge client',
     open: { source: 'torrent' },
   },
   {
-    label: 'Torrent download folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.torrentDownloadFolder', {
+        defaultValue: 'Torrent download folder',
+      });
+    },
     tab: 'downloads',
     anchor: id('torrent-download-path'),
     file: 'source-panels-more.tsx',
-    hint: 'where the client saves',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.whereTheClientSavesHint', {
+        defaultValue: 'where the client saves',
+      });
+    },
     keywords: 'torrent path save folder',
     open: { source: 'torrent' },
   },
   {
-    label: 'Usenet client',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.usenetClient', {
+        defaultValue: 'Usenet client',
+      });
+    },
     tab: 'downloads',
     anchor: id('usenet-client-url'),
     file: 'source-panels-more.tsx',
-    hint: 'SABnzbd or NZBGet',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.sabnzbdOrNzbgetHint', {
+        defaultValue: 'SABnzbd or NZBGet',
+      });
+    },
     keywords: 'usenet sabnzbd nzbget nzb client',
     open: { source: 'usenet' },
   },
   {
-    label: 'Usenet download folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.usenetDownloadFolder', {
+        defaultValue: 'Usenet download folder',
+      });
+    },
     tab: 'downloads',
     anchor: id('usenet-download-path'),
     file: 'source-panels-more.tsx',
-    hint: 'where the client saves',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.whereTheClientSavesHint', {
+        defaultValue: 'where the client saves',
+      });
+    },
     keywords: 'usenet sabnzbd path folder',
     open: { source: 'usenet' },
   },
 
   // ── Downloads ──
   {
-    label: 'Download Behaviour',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.whenYouApproveARequest', {
+        defaultValue: 'When you approve a request',
+      });
+    },
     tab: 'downloads',
-    anchor: heading('Download behaviour'),
+    anchor: id('stg-approval-music'),
+    file: 'downloads/approval-card.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesMusicHint', {
+        defaultValue: 'Policies > Music',
+      });
+    },
+    keywords: 'approval approve requests pick release manual automatic hold music',
+  },
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.whenYouApproveARequest', {
+        defaultValue: 'When you approve a request',
+      });
+    },
+    tab: 'downloads',
+    anchor: id('stg-approval-video'),
+    file: 'downloads/approval-card.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesVideoHint', {
+        defaultValue: 'Policies > Video',
+      });
+    },
+    keywords: 'approval approve requests pick release manual automatic hold movies tv',
+  },
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.whenYouApproveARequest', {
+        defaultValue: 'When you approve a request',
+      });
+    },
+    tab: 'downloads',
+    anchor: id('stg-approval-audiobooks'),
+    file: 'downloads/approval-card.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.policiesAudiobooksHint', {
+        defaultValue: 'Policies > Audiobooks',
+      });
+    },
+    keywords: 'approval approve requests pick release manual automatic hold audiobooks books',
+  },
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.downloadBehaviour', {
+        defaultValue: 'Download Behaviour',
+      });
+    },
+    tab: 'downloads',
+    anchor: heading('Download behaviour', 'settings.page.headings.downloadBehaviour'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'concurrency, timeouts, preview source',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.concurrencyTimeoutsPreviewSourceHint', {
+        defaultValue: 'concurrency, timeouts, preview source',
+      });
+    },
     keywords: 'downloads queue',
   },
   {
-    label: 'Concurrent downloads',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.concurrentDownloads', {
+        defaultValue: 'Concurrent downloads',
+      });
+    },
     tab: 'downloads',
     anchor: id('max-concurrent-downloads'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'how many at once',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.howManyAtOnceHint', {
+        defaultValue: 'how many at once',
+      });
+    },
     keywords: 'parallel simultaneous at once',
   },
   {
-    label: 'Source search timeout',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.sourceSearchTimeout', {
+        defaultValue: 'Source search timeout',
+      });
+    },
     tab: 'downloads',
     anchor: id('source-search-timeout'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'seconds per source',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.secondsPerSourceHint', {
+        defaultValue: 'seconds per source',
+      });
+    },
     keywords: 'search slow timeout',
   },
   {
-    label: 'Stream and preview source',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.streamAndPreviewSource', {
+        defaultValue: 'Stream and preview source',
+      });
+    },
     tab: 'downloads',
     anchor: id('stream-source'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'what plays a preview',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.whatPlaysAPreviewHint', {
+        defaultValue: 'what plays a preview',
+      });
+    },
     keywords: 'preview play stream',
   },
   {
-    label: 'Retry Logic',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.retryLogic', {
+        defaultValue: 'Retry Logic',
+      });
+    },
     tab: 'downloads',
-    anchor: heading('Retry logic'),
+    anchor: heading('Retry logic', 'settings.page.headings.retryLogic'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'next-best candidate, exhaustive retry',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.nextBestCandidateExhaustiveRetryHint', {
+        defaultValue: 'next-best candidate, exhaustive retry',
+      });
+    },
     keywords: 'retry retries failed mismatch exhaustive',
   },
   {
-    label: 'Album Publishing',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.albumPublishing', {
+        defaultValue: 'Album Publishing',
+      });
+    },
     tab: 'downloads',
-    anchor: heading('Album publishing'),
+    anchor: heading('Album publishing', 'settings.page.headings.albumPublishing'),
     file: 'downloads/behaviour-view.tsx',
-    hint: 'publish albums only when complete',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.publishAlbumsOnlyWhenCompleteHint', {
+        defaultValue: 'publish albums only when complete',
+      });
+    },
     keywords: 'atomic complete albums partial',
   },
   {
-    label: 'Filtering',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.filtering', {
+        defaultValue: 'Filtering',
+      });
+    },
     tab: 'downloads',
-    anchor: heading('Explicit content'),
+    anchor: heading('Explicit content', 'settings.page.headings.explicitContent'),
     file: 'downloads/filtering-view.tsx',
-    hint: 'explicit, size, genres',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.explicitSizeGenresHint', {
+        defaultValue: 'explicit, size, genres',
+      });
+    },
     keywords: 'filter block',
   },
   {
-    label: 'Allow explicit content',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.allowExplicitContent', {
+        defaultValue: 'Allow explicit content',
+      });
+    },
     tab: 'downloads',
     anchor: id('allow-explicit'),
     file: 'downloads/filtering-view.tsx',
-    hint: 'Filtering',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.filteringHint', {
+        defaultValue: 'Filtering',
+      });
+    },
     keywords: 'explicit clean parental',
   },
   {
-    label: 'Maximum music download size',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.maximumMusicDownloadSize', {
+        defaultValue: 'Maximum music download size',
+      });
+    },
     tab: 'downloads',
     anchor: id('music-max-mb-per-minute'),
     file: 'downloads/filtering-view.tsx',
-    hint: 'MB per minute',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.mbPerMinuteHint', {
+        defaultValue: 'MB per minute',
+      });
+    },
     keywords: 'size limit large files',
   },
   {
-    label: 'Preferred version',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.preferredVersion', {
+        defaultValue: 'Preferred version',
+      });
+    },
     tab: 'downloads',
     anchor: id('preferred-version'),
     file: 'downloads/filtering-view.tsx',
-    hint: 'remaster, deluxe, original',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.remasterDeluxeOriginalHint', {
+        defaultValue: 'remaster, deluxe, original',
+      });
+    },
     keywords: 'version remaster deluxe live',
   },
   {
-    label: 'Genre whitelist',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.genreWhitelist', {
+        defaultValue: 'Genre whitelist',
+      });
+    },
     tab: 'downloads',
     anchor: id('genre-whitelist-enabled'),
     file: 'downloads/filtering-view.tsx',
-    hint: 'strict genre filtering',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.strictGenreFilteringHint', {
+        defaultValue: 'strict genre filtering',
+      });
+    },
     keywords: 'genres allow list',
   },
   {
-    label: 'Download source order',
+    get label() {
+      return i18nT('settings.page.searchEntries.downloads.downloadSourceOrder', {
+        defaultValue: 'Download source order',
+      });
+    },
     tab: 'downloads',
-    anchor: heading('Download order'),
+    anchor: heading('Download order', 'settings.page.headings.downloadOrder'),
     file: 'downloads/sources-view.tsx',
-    hint: 'which source is tried first',
+    get hint() {
+      return i18nT('settings.page.searchEntries.downloads.whichSourceIsTriedFirstHint', {
+        defaultValue: 'which source is tried first',
+      });
+    },
     keywords: 'chain hybrid priority order fallback sources',
   },
 
   // ── Quality ──
   {
-    label: 'Music quality profile',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.musicQualityProfile', {
+        defaultValue: 'Music quality profile',
+      });
+    },
     tab: 'quality',
-    anchor: heading('Quality profiles'),
+    anchor: heading('Quality profiles', 'settings.page.headings.qualityProfiles'),
     file: 'quality-tab.tsx',
-    hint: 'formats, bit depth, bitrate',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.formatsBitDepthBitrateHint', {
+        defaultValue: 'formats, bit depth, bitrate',
+      });
+    },
     keywords: 'flac mp3 lossless hires bitrate profile quality',
   },
   {
-    label: 'Upgrade until cutoff',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.upgradeUntilCutoff', {
+        defaultValue: 'Upgrade until cutoff',
+      });
+    },
     tab: 'quality',
     anchor: id('quality-upgrade-cutoff'),
     file: 'quality-tab.tsx',
-    hint: 'keep upgrading until this',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.keepUpgradingUntilThisHint', {
+        defaultValue: 'keep upgrading until this',
+      });
+    },
     keywords: 'upgrade cutoff better quality',
   },
   {
-    label: 'Accept off-list quality',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.acceptOffListQuality', {
+        defaultValue: 'Accept off-list quality',
+      });
+    },
     tab: 'quality',
     anchor: id('quality-fallback-enabled'),
     file: 'quality-tab.tsx',
-    hint: 'when nothing on the list exists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.whenNothingOnTheListExistsHint', {
+        defaultValue: 'when nothing on the list exists',
+      });
+    },
     keywords: 'fallback quality',
   },
   {
-    label: 'Replace lower quality files on import',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.replaceLowerQualityFilesOnImport', {
+        defaultValue: 'Replace lower quality files on import',
+      });
+    },
     tab: 'quality',
     anchor: id('import-replace-lower-quality'),
     file: 'quality-tab.tsx',
-    hint: 'Quality on Import',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.qualityOnImportHint', {
+        defaultValue: 'Quality on Import',
+      });
+    },
     keywords: 'upgrade replace import',
   },
   {
-    label: 'Downsample Hi-Res FLAC',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.downsampleHiResFlac', {
+        defaultValue: 'Downsample Hi-Res FLAC',
+      });
+    },
     tab: 'quality',
     anchor: id('downsample-hires'),
     file: 'quality-tab.tsx',
-    hint: 'to CD quality',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.toCdQualityHint', {
+        defaultValue: 'to CD quality',
+      });
+    },
     keywords: '24 bit 16 bit 44.1 hires downsample',
   },
   {
-    label: 'Lossy copy of FLAC downloads',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.lossyCopyOfFlacDownloads', {
+        defaultValue: 'Lossy copy of FLAC downloads',
+      });
+    },
     tab: 'quality',
     anchor: id('lossy-copy-enabled'),
     file: 'quality-tab.tsx',
-    hint: 'Post-Download Conversion',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.postDownloadConversionHint', {
+        defaultValue: 'Post-Download Conversion',
+      });
+    },
     keywords: 'mp3 opus aac convert transcode lossy copy',
   },
   {
-    label: 'Only AcoustID-verified tracks',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.onlyAcoustidVerifiedTracks', {
+        defaultValue: 'Only AcoustID-verified tracks',
+      });
+    },
     tab: 'quality',
     anchor: id('acoustid-require-verified'),
     file: 'quality-tab.tsx',
-    hint: 'Audio Verification',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.audioVerificationHint', {
+        defaultValue: 'Audio Verification',
+      });
+    },
     keywords: 'acoustid fingerprint verify wrong song',
   },
   {
-    label: 'Try the next copy when a longer file cannot be confirmed',
+    get label() {
+      return i18nT(
+        'settings.page.searchEntries.quality.tryTheNextCopyWhenALongerFileCannotBeConfirmed',
+        { defaultValue: 'Try the next copy when a longer file cannot be confirmed' },
+      );
+    },
     tab: 'quality',
     anchor: id('acoustid-reject-longer-unconfirmed'),
     file: 'quality-tab.tsx',
-    hint: 'Audio Verification',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.audioVerificationHint', {
+        defaultValue: 'Audio Verification',
+      });
+    },
     keywords: 'acoustid longer live version unconfirmed next candidate',
   },
   {
-    label: 'Verify real audio with ffmpeg',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.verifyRealAudioWithFfmpeg', {
+        defaultValue: 'Verify real audio with ffmpeg',
+      });
+    },
     tab: 'quality',
     anchor: id('audio-completeness-check'),
     file: 'quality-tab.tsx',
-    hint: 'Audio Verification',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.audioVerificationHint', {
+        defaultValue: 'Audio Verification',
+      });
+    },
     keywords: 'truncated broken files ffmpeg',
   },
   {
-    label: 'Check every download for damage',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.checkEveryDownloadForDamage', {
+        defaultValue: 'Check every download for damage',
+      });
+    },
     tab: 'quality',
     anchor: id('verify-decode'),
     file: 'quality-tab.tsx',
-    hint: 'Audio Verification',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.audioVerificationHint', {
+        defaultValue: 'Audio Verification',
+      });
+    },
     keywords: 'damaged corrupt broken cut off truncated decode flac mp3',
   },
   {
-    label: 'Video quality profiles',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.videoQualityProfiles', {
+        defaultValue: 'Video quality profiles',
+      });
+    },
     tab: 'quality',
     anchor: id('vq-profile-select'),
     file: 'video-quality.tsx',
-    hint: 'resolutions, sources, custom formats',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.resolutionsSourcesCustomFormatsHint', {
+        defaultValue: 'resolutions, sources, custom formats',
+      });
+    },
     keywords: '1080p 2160p 4k remux bluray web quality profile movies tv',
   },
   {
-    label: 'Custom formats',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.customFormats', {
+        defaultValue: 'Custom formats',
+      });
+    },
     tab: 'quality',
-    anchor: heading('Custom formats'),
+    anchor: heading('Custom formats', 'settings.page.headings.customFormats'),
     file: 'video-quality.tsx',
-    hint: 'scores for release tags',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.scoresForReleaseTagsHint', {
+        defaultValue: 'scores for release tags',
+      });
+    },
     keywords: 'custom formats score hdr dolby vision x265',
   },
   {
-    label: 'YouTube quality',
+    get label() {
+      return i18nT('settings.page.searchEntries.quality.youtubeQuality', {
+        defaultValue: 'YouTube quality',
+      });
+    },
     tab: 'quality',
     anchor: id('yq-resolution'),
     file: 'video-quality.tsx',
-    hint: 'channel downloads',
+    get hint() {
+      return i18nT('settings.page.searchEntries.quality.channelDownloadsHint', {
+        defaultValue: 'channel downloads',
+      });
+    },
     keywords: 'youtube resolution',
   },
 
   // ── Library ──
   {
-    label: 'Download path',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.downloadPath', {
+        defaultValue: 'Download path',
+      });
+    },
     tab: 'library',
     anchor: id('download-path'),
     file: 'library-folders.tsx',
-    hint: 'where downloads arrive (input)',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereDownloadsArriveInputHint', {
+        defaultValue: 'where downloads arrive (input)',
+      });
+    },
     keywords: 'download folder input slskd downloads path docker',
   },
   {
-    label: 'Music library folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.musicLibraryFolder', {
+        defaultValue: 'Music library folder',
+      });
+    },
     tab: 'library',
     anchor: id('transfer-path'),
     file: 'library-folders.tsx',
-    hint: 'where finished music is filed (output)',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereFinishedMusicIsFiledOutputHint', {
+        defaultValue: 'where finished music is filed (output)',
+      });
+    },
     keywords: 'transfer library folder output music path destination',
   },
   {
-    label: 'Secondary library',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.secondaryLibrary', {
+        defaultValue: 'Secondary library',
+      });
+    },
     tab: 'library',
     anchor: id('secondary-enabled'),
     file: 'library-secondary.tsx',
-    hint: 'holiday music in a folder of its own',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.holidayMusicInAFolderOfItsOwnHint', {
+        defaultValue: 'holiday music in a folder of its own',
+      });
+    },
     keywords:
       'secondary library holiday christmas xmas kids folder route rules second library navidrome',
   },
   {
-    label: 'Import folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.importFolder', {
+        defaultValue: 'Import folder',
+      });
+    },
     tab: 'library',
     anchor: id('staging-path'),
     file: 'library-folders.tsx',
-    hint: 'files to import',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.filesToImportHint', {
+        defaultValue: 'files to import',
+      });
+    },
     keywords: 'import staging folder path',
   },
   {
-    label: 'Music videos folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.musicVideosFolder', {
+        defaultValue: 'Music videos folder',
+      });
+    },
     tab: 'library',
     anchor: id('music-videos-path'),
     file: 'library-folders.tsx',
-    hint: 'Folders',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.foldersHint', { defaultValue: 'Folders' });
+    },
     keywords: 'music videos path',
   },
   {
-    label: 'Podcasts folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.podcastsFolder', {
+        defaultValue: 'Podcasts folder',
+      });
+    },
     tab: 'library',
     anchor: id('podcasts-path'),
     file: 'library-folders.tsx',
-    hint: 'where episodes live',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereEpisodesLiveHint', {
+        defaultValue: 'where episodes live',
+      });
+    },
     keywords: 'podcasts path',
   },
   {
-    label: 'Audiobooks folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.audiobooksFolder', {
+        defaultValue: 'Audiobooks folder',
+      });
+    },
     tab: 'library',
     anchor: id('audiobooks-path'),
     file: 'library-audiobooks.tsx',
-    hint: 'where finished books live',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereFinishedBooksLiveHint', {
+        defaultValue: 'where finished books live',
+      });
+    },
     keywords: 'audiobooks path',
   },
   {
-    label: 'M3U path prefix rewrite',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.m3uPathPrefixRewrite', {
+        defaultValue: 'M3U path prefix rewrite',
+      });
+    },
     tab: 'library',
     anchor: id('m3u-entry-base-path'),
     file: 'library-folders.tsx',
-    hint: 'playlist paths for your player',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.playlistPathsForYourPlayerHint', {
+        defaultValue: 'playlist paths for your player',
+      });
+    },
     keywords: 'm3u playlist path prefix',
   },
   {
-    label: 'Video library folders',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.videoLibraryFolders', {
+        defaultValue: 'Video library folders',
+      });
+    },
     tab: 'library',
-    anchor: heading("Your library's folders"),
+    anchor: heading("Your library's folders", 'settings.page.headings.videoLibraryFolders'),
     file: 'library-video-folders.tsx',
-    hint: 'paths for movies and TV',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.pathsForMoviesAndTvHint', {
+        defaultValue: 'paths for movies and TV',
+      });
+    },
     keywords: 'movies tv shows folders path drives docker',
   },
   {
-    label: 'Video download folder',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.videoDownloadFolder', {
+        defaultValue: 'Video download folder',
+      });
+    },
     tab: 'library',
     anchor: id('video-download-path'),
     file: 'library-video-folders.tsx',
-    hint: 'where video downloads arrive',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereVideoDownloadsArriveHint', {
+        defaultValue: 'where video downloads arrive',
+      });
+    },
     keywords: 'movies tv download path',
   },
   {
-    label: '4K libraries',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.n4kLibraries', {
+        defaultValue: '4K libraries',
+      });
+    },
     tab: 'library',
-    anchor: heading('4K libraries'),
+    anchor: heading('4K libraries', 'settings.page.headings.fourKLibraries'),
     file: 'library-video-folders.tsx',
-    hint: 'a second copy in 4K',
-    keywords: '4k uhd 2160p library',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.aSecondCopyIn4kHint', {
+        defaultValue: 'a second copy in 4K',
+      });
+    },
+    keywords: '4k uhd 2160p library anime',
   },
   {
-    label: 'Extra video folders',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.extraVideoFolders', {
+        defaultValue: 'Extra video folders',
+      });
+    },
     tab: 'library',
-    anchor: heading('Extra folders'),
+    anchor: heading('Extra folders', 'settings.page.headings.extraFolders'),
     file: 'library-video-folders.tsx',
-    hint: 'more movie and TV folders to manage',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.moreMovieAndTvFoldersToManageHint', {
+        defaultValue: 'more movie and TV folders to manage',
+      });
+    },
     keywords: 'additional extra movies tv folders second drive standalone',
   },
   {
-    label: 'Album path template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.albumPathTemplate', {
+        defaultValue: 'Album path template',
+      });
+    },
     tab: 'library',
     anchor: id('template-album-path'),
     file: 'library-organization.tsx',
-    hint: 'how files are named',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howFilesAreNamedHint', {
+        defaultValue: 'how files are named',
+      });
+    },
     keywords: 'naming template folder structure rename organize',
   },
   {
-    label: 'Single path template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.singlePathTemplate', {
+        defaultValue: 'Single path template',
+      });
+    },
     tab: 'library',
     anchor: id('template-single-path'),
     file: 'library-organization.tsx',
-    hint: 'how singles are named',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howSinglesAreNamedHint', {
+        defaultValue: 'how singles are named',
+      });
+    },
     keywords: 'naming template singles',
   },
   {
-    label: 'Compilation path template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.compilationPathTemplate', {
+        defaultValue: 'Compilation path template',
+      });
+    },
     tab: 'library',
     anchor: id('template-compilation-path'),
     file: 'library-organization.tsx',
-    hint: 'various artists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.variousArtistsHint', {
+        defaultValue: 'various artists',
+      });
+    },
     keywords: 'naming template compilations various artists',
   },
   {
-    label: 'Playlist path template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.playlistPathTemplate', {
+        defaultValue: 'Playlist path template',
+      });
+    },
     tab: 'library',
     anchor: id('template-playlist-path'),
     file: 'library-organization.tsx',
-    hint: 'playlist folders',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.playlistFoldersHint', {
+        defaultValue: 'playlist folders',
+      });
+    },
     keywords: 'naming template playlists',
   },
   {
-    label: 'Multi-disc folder label',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.multiDiscFolderLabel', {
+        defaultValue: 'Multi-disc folder label',
+      });
+    },
     tab: 'library',
     anchor: id('disc-label'),
     file: 'library-organization.tsx',
-    hint: 'Disc, CD, or no automatic disc folders',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.discCdOrNoAutomaticDiscFoldersHint', {
+        defaultValue: 'Disc, CD, or no automatic disc folders',
+      });
+    },
     keywords: 'disc cd multi flatten disable',
   },
   {
-    label: 'Artist tag separator',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.artistTagSeparator', {
+        defaultValue: 'Artist tag separator',
+      });
+    },
     tab: 'library',
     anchor: id('artist-separator'),
     file: 'library-organization.tsx',
-    hint: 'how several artists are joined',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howSeveralArtistsAreJoinedHint', {
+        defaultValue: 'how several artists are joined',
+      });
+    },
     keywords: 'featuring feat multiple artists tags',
   },
   {
-    label: 'Collaborative album artist',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.collaborativeAlbumArtist', {
+        defaultValue: 'Collaborative album artist',
+      });
+    },
     tab: 'library',
     anchor: id('collab-artist-mode'),
     file: 'library-organization.tsx',
-    hint: 'albums by two artists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.albumsByTwoArtistsHint', {
+        defaultValue: 'albums by two artists',
+      });
+    },
     keywords: 'collab collaboration album artist',
   },
   {
-    label: 'Titles shown as',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.titlesShownAs', {
+        defaultValue: 'Titles shown as',
+      });
+    },
     tab: 'library',
     anchor: id('video-library-title'),
     file: 'library-video-prefs.tsx',
-    hint: 'original or localized movie and show titles',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.library.originalOrLocalizedMovieAndShowTitlesHint',
+        { defaultValue: 'original or localized movie and show titles' },
+      );
+    },
     keywords: 'title language original localized translated french country name display',
   },
   {
-    label: 'Movie naming template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.movieNamingTemplate', {
+        defaultValue: 'Movie naming template',
+      });
+    },
     tab: 'library',
     anchor: id('vo-movie-template'),
     file: 'library-video-organization.tsx',
-    hint: 'how movie files are named',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howMovieFilesAreNamedHint', {
+        defaultValue: 'how movie files are named',
+      });
+    },
     keywords: 'naming template rename movies',
   },
   {
-    label: 'Episode naming template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.episodeNamingTemplate', {
+        defaultValue: 'Episode naming template',
+      });
+    },
     tab: 'library',
     anchor: id('vo-episode-template'),
     file: 'library-video-organization.tsx',
-    hint: 'how episodes are named',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howEpisodesAreNamedHint', {
+        defaultValue: 'how episodes are named',
+      });
+    },
     keywords: 'naming template rename tv episodes',
   },
   {
-    label: 'Anime episode naming template',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.animeEpisodeNamingTemplate', {
+        defaultValue: 'Anime episode naming template',
+      });
+    },
     tab: 'library',
     anchor: id('vo-anime-episode-template'),
     file: 'library-video-organization.tsx',
-    hint: 'how anime episodes are named',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.howAnimeEpisodesAreNamedHint', {
+        defaultValue: 'how anime episodes are named',
+      });
+    },
     keywords: 'naming template rename anime absolute episodes',
   },
   {
-    label: 'Recycle deleted video files',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.recycleDeletedVideoFiles', {
+        defaultValue: 'Recycle deleted video files',
+      });
+    },
     tab: 'library',
     anchor: id('vo-recycle'),
     file: 'library-video-organization.tsx',
-    hint: 'instead of erasing them',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.insteadOfErasingThemHint', {
+        defaultValue: 'instead of erasing them',
+      });
+    },
     keywords: 'recycle bin trash delete',
   },
   {
-    label: 'Download subtitles',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.downloadSubtitles', {
+        defaultValue: 'Download subtitles',
+      });
+    },
     tab: 'library',
     anchor: id('vo-subs-dl'),
     file: 'library-video-organization.tsx',
-    hint: 'subtitles for movies and TV',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.subtitlesForMoviesAndTvHint', {
+        defaultValue: 'subtitles for movies and TV',
+      });
+    },
     keywords: 'subtitles subs srt languages',
   },
   {
-    label: 'Post-Processing',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.postProcessing', {
+        defaultValue: 'Post-Processing',
+      });
+    },
     tab: 'library',
     anchor: id('metadata-enabled'),
     file: 'library-processing.tsx',
-    hint: 'tagging, artwork, lyrics',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.taggingArtworkLyricsHint', {
+        defaultValue: 'tagging, artwork, lyrics',
+      });
+    },
     keywords: 'tags tagging cover art lyrics replaygain',
   },
   {
-    label: 'Generate synced lyrics locally with Whisper',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.generateSyncedLyricsLocallyWithWhisper', {
+        defaultValue: 'Generate synced lyrics locally with Whisper',
+      });
+    },
     tab: 'library',
     anchor: id('whisper-lyrics-enabled'),
     file: 'library-processing.tsx',
-    hint: 'Post-Processing, local lyrics transcription',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.library.postProcessingLocalLyricsTranscriptionHint',
+        { defaultValue: 'Post-Processing, local lyrics transcription' },
+      );
+    },
     keywords: 'whisper lyrics lrc transcribe automatic generate speech',
   },
   {
-    label: 'Import',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.import', { defaultValue: 'Import' });
+    },
     tab: 'library',
     anchor: id('import-folder-artist-override'),
     file: 'library-processing.tsx',
-    hint: 'auto-import and matching',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.autoImportAndMatchingHint', {
+        defaultValue: 'auto-import and matching',
+      });
+    },
     keywords: 'auto import match',
   },
   {
-    label: 'Import default search source',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.importDefaultSearchSource', {
+        defaultValue: 'Import default search source',
+      });
+    },
     tab: 'library',
     anchor: id('import-default-search-source'),
     file: 'library-processing.tsx',
-    hint: 'where Import searches first',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.whereImportSearchesFirstHint', {
+        defaultValue: 'where Import searches first',
+      });
+    },
     keywords: 'import search source musicbrainz default identify match any source',
   },
   {
-    label: 'Duration tolerance',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.durationTolerance', {
+        defaultValue: 'Duration tolerance',
+      });
+    },
     tab: 'library',
     anchor: id('duration-tolerance-seconds'),
     file: 'library-processing.tsx',
-    hint: 'seconds a match may differ',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.secondsAMatchMayDifferHint', {
+        defaultValue: 'seconds a match may differ',
+      });
+    },
     keywords: 'length duration match tolerance',
   },
   {
-    label: 'Audible marketplace',
+    get label() {
+      return i18nT('settings.page.searchEntries.library.audibleMarketplace', {
+        defaultValue: 'Audible marketplace',
+      });
+    },
     tab: 'library',
     anchor: id('audiobook-marketplace'),
     file: 'library-audiobooks.tsx',
-    hint: 'Audiobooks',
+    get hint() {
+      return i18nT('settings.page.searchEntries.library.audiobooksHint', {
+        defaultValue: 'Audiobooks',
+      });
+    },
     keywords: 'audible region country',
   },
 
   // ── Discovery ──
   {
-    label: 'Playlist sync mode',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.playlistSyncMode', {
+        defaultValue: 'Playlist sync mode',
+      });
+    },
     tab: 'discovery',
     anchor: id('playlist-sync-mode'),
     file: 'discovery-tab.tsx',
-    hint: 'Playlists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.playlistsHint', {
+        defaultValue: 'Playlists',
+      });
+    },
     keywords: 'sync mirror playlists',
   },
   {
-    label: 'Add missing tracks to the wishlist during sync',
+    get label() {
+      return i18nT(
+        'settings.page.searchEntries.discovery.addMissingTracksToTheWishlistDuringSync',
+        { defaultValue: 'Add missing tracks to the wishlist during sync' },
+      );
+    },
     tab: 'discovery',
     anchor: id('playlist-sync-wishlist-missing'),
     file: 'discovery-tab.tsx',
-    hint: 'Playlists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.playlistsHint', {
+        defaultValue: 'Playlists',
+      });
+    },
     keywords: 'wishlist missing sync',
   },
   {
-    label: 'Auto-save M3U files',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.autoSaveM3uFiles', {
+        defaultValue: 'Auto-save M3U files',
+      });
+    },
     tab: 'discovery',
     anchor: id('m3u-export-enabled'),
     file: 'discovery-tab.tsx',
-    hint: 'Playlists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.playlistsHint', {
+        defaultValue: 'Playlists',
+      });
+    },
     keywords: 'm3u export playlist file',
   },
   {
-    label: 'Listening stats',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.listeningStats', {
+        defaultValue: 'Listening stats',
+      });
+    },
     tab: 'discovery',
-    anchor: heading('Listening stats'),
+    anchor: heading('Listening stats', 'settings.page.headings.listeningStats'),
     file: 'discovery-tab.tsx',
-    hint: 'poll your server for plays',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.pollYourServerForPlaysHint', {
+        defaultValue: 'poll your server for plays',
+      });
+    },
     keywords: 'listening history plays stats scrobbles',
   },
   {
-    label: 'Discovery lookback period',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.discoveryLookbackPeriod', {
+        defaultValue: 'Discovery lookback period',
+      });
+    },
     tab: 'discovery',
     anchor: id('discovery-lookback-period'),
     file: 'discovery-tab.tsx',
-    hint: 'how far back to scan',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.howFarBackToScanHint', {
+        defaultValue: 'how far back to scan',
+      });
+    },
     keywords: 'new releases lookback discover',
     side: 'music',
   },
   {
-    label: 'Hemisphere',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.keepSongsFor', {
+        defaultValue: 'Keep songs for',
+      });
+    },
+    tab: 'discovery',
+    anchor: id('discover-pool-keep-days'),
+    file: 'discovery-tab.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.howLongTheDiscoveryPoolKeepsASongHint', {
+        defaultValue: 'how long the discovery pool keeps a song',
+      });
+    },
+    keywords: 'discovery pool days retention database size cleanup backup',
+    side: 'music',
+  },
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.hemisphere', {
+        defaultValue: 'Hemisphere',
+      });
+    },
     tab: 'discovery',
     anchor: id('discovery-hemisphere'),
     file: 'discovery-tab.tsx',
-    hint: 'seasonal playlists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.seasonalPlaylistsHint', {
+        defaultValue: 'seasonal playlists',
+      });
+    },
     keywords: 'seasons north south',
     side: 'music',
   },
   {
-    label: 'Holiday music in mixes',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.holidayMusicInMixes', {
+        defaultValue: 'Holiday music in mixes',
+      });
+    },
     tab: 'discovery',
     anchor: id('holiday-music-mode'),
     file: 'discovery-tab.tsx',
-    hint: 'christmas songs only in season',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.christmasSongsOnlyInSeasonHint', {
+        defaultValue: 'christmas songs only in season',
+      });
+    },
     keywords: 'christmas xmas holiday season mixes radio december',
     side: 'music',
   },
   {
-    label: 'Write a Holiday genre to your files',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.writeAHolidayGenreToYourFiles', {
+        defaultValue: 'Write a Holiday genre to your files',
+      });
+    },
     tab: 'discovery',
     anchor: id('holiday-write-tag'),
     file: 'discovery-tab.tsx',
-    hint: 'for Navidrome and AudioMuse',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.forNavidromeAndAudiomuseHint', {
+        defaultValue: 'for Navidrome and AudioMuse',
+      });
+    },
     keywords: 'christmas holiday genre tag navidrome audiomuse',
     side: 'music',
   },
   {
-    label: 'Adventurousness',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.adventurousness', {
+        defaultValue: 'Adventurousness',
+      });
+    },
     tab: 'discovery',
     anchor: id('discover-adventurousness'),
     file: 'discovery-tab.tsx',
-    hint: 'safe or surprising picks',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.safeOrSurprisingPicksHint', {
+        defaultValue: 'safe or surprising picks',
+      });
+    },
     keywords: 'recommendations discover',
   },
   {
-    label: 'Import lists',
+    get label() {
+      return i18nT('settings.page.searchEntries.discovery.importLists', {
+        defaultValue: 'Import lists',
+      });
+    },
     tab: 'discovery',
-    anchor: heading('Import lists'),
+    anchor: heading('Import lists', 'settings.common.videoRowLists.cardTitleImport'),
     file: 'video-row-lists.tsx',
-    hint: 'Trakt, IMDb, Letterboxd lists',
+    get hint() {
+      return i18nT('settings.page.searchEntries.discovery.traktImdbLetterboxdListsHint', {
+        defaultValue: 'Trakt, IMDb, Letterboxd lists',
+      });
+    },
     keywords: 'lists trakt imdb letterboxd mdblist import',
     side: 'video',
   },
 
   // ── Appearance ──
   {
-    label: 'Theme',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.theme', { defaultValue: 'Theme' });
+    },
     tab: 'appearance',
     anchor: id('profile-theme-picker'),
     file: 'appearance-tab.tsx',
-    hint: 'system, light, dim, dark or oled',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.systemLightDimDarkOrOledHint', {
+        defaultValue: 'system, light, dim, dark or oled',
+      });
+    },
     keywords: 'theme light mode dark mode dim oled system appearance',
   },
   {
-    label: 'Accent color',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.accentColor', {
+        defaultValue: 'Accent color',
+      });
+    },
     tab: 'appearance',
     anchor: id('accent-preset'),
     file: 'appearance-tab.tsx',
-    hint: 'the app color',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.theAppColorHint', {
+        defaultValue: 'the app color',
+      });
+    },
     keywords: 'theme colour color accent',
   },
   {
-    label: 'Sidebar visualizer',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.sidebarVisualizer', {
+        defaultValue: 'Sidebar visualizer',
+      });
+    },
     tab: 'appearance',
     anchor: id('sidebar-visualizer-type'),
     file: 'appearance-tab.tsx',
-    hint: 'audio reactive edge',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.audioReactiveEdgeHint', {
+        defaultValue: 'audio reactive edge',
+      });
+    },
     keywords: 'visualizer animation',
   },
   {
-    label: 'Background particles',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.backgroundParticles', {
+        defaultValue: 'Background particles',
+      });
+    },
     tab: 'appearance',
     anchor: id('particles-enabled'),
     file: 'appearance-tab.tsx',
-    hint: 'eye candy',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.eyeCandyHint', {
+        defaultValue: 'eye candy',
+      });
+    },
     keywords: 'particles animation gpu',
   },
   {
-    label: 'Reduce visual effects',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.reduceVisualEffects', {
+        defaultValue: 'Reduce visual effects',
+      });
+    },
     tab: 'appearance',
     anchor: id('reduce-effects-enabled'),
     file: 'appearance-tab.tsx',
-    hint: 'calmer and faster',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.calmerAndFasterHint', {
+        defaultValue: 'calmer and faster',
+      });
+    },
     keywords: 'animations motion performance slow',
   },
   {
-    label: 'Maximum performance',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.maximumPerformance', {
+        defaultValue: 'Maximum performance',
+      });
+    },
     tab: 'appearance',
     anchor: id('max-performance-enabled'),
     file: 'appearance-tab.tsx',
-    hint: 'every effect off',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.everyEffectOffHint', {
+        defaultValue: 'every effect off',
+      });
+    },
     keywords: 'performance slow lag fast',
   },
   {
-    label: 'Sidebar weather',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.sidebarWeather', {
+        defaultValue: 'Sidebar weather',
+      });
+    },
     tab: 'appearance',
     anchor: id('sw-enabled'),
     file: 'appearance-tab.tsx',
-    hint: 'live weather behind the sidebar',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.liveWeatherBehindTheSidebarHint', {
+        defaultValue: 'live weather behind the sidebar',
+      });
+    },
     keywords: 'weather rain snow location holidays',
   },
   {
-    label: 'Show only what you use',
+    get label() {
+      return i18nT('settings.page.searchEntries.appearance.showOnlyWhatYouUse', {
+        defaultValue: 'Show only what you use',
+      });
+    },
     tab: 'appearance',
-    anchor: heading('Show only what you use'),
+    anchor: heading('Show only what you use', 'settings.page.headings.showOnlyWhatYouUse'),
     file: 'appearance-tab.tsx',
-    hint: 'hide pages you never open',
+    get hint() {
+      return i18nT('settings.page.searchEntries.appearance.hidePagesYouNeverOpenHint', {
+        defaultValue: 'hide pages you never open',
+      });
+    },
     keywords: 'customize sidebar hide features pages music only lightweight turn off video games',
   },
 
   // ── System ──
   {
-    label: 'Autosave',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.autosave', { defaultValue: 'Autosave' });
+    },
     tab: 'advanced',
     anchor: id('settings-autosave-enabled'),
     file: 'system-tab.tsx',
-    hint: 'General',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.generalHint', { defaultValue: 'General' });
+    },
     keywords: 'save automatically',
   },
   {
-    label: 'Log level',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.logLevel', { defaultValue: 'Log level' });
+    },
     tab: 'advanced',
     anchor: id('log-level-select'),
     file: 'system-tab.tsx',
-    hint: 'General, Logging',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.generalLoggingHint', {
+        defaultValue: 'General, Logging',
+      });
+    },
     keywords: 'debug verbose logging logs',
   },
   {
-    label: 'Concurrent workers',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.concurrentWorkers', {
+        defaultValue: 'Concurrent workers',
+      });
+    },
     tab: 'advanced',
     anchor: id('max-workers'),
     file: 'system-tab.tsx',
-    hint: 'General, Database updates',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.generalDatabaseUpdatesHint', {
+        defaultValue: 'General, Database updates',
+      });
+    },
     keywords: 'workers threads database',
   },
   {
-    label: 'Background tasks',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.backgroundTasks', {
+        defaultValue: 'Background tasks',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Outside services'),
+    anchor: heading('Outside services', 'settings.page.headings.outsideServices'),
     file: 'system/tasks-view.tsx',
-    hint: 'Tasks: every worker, stuck runs, paused services',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.advanced.tasksEveryWorkerStuckRunsPausedServicesHint',
+        { defaultValue: 'Tasks: every worker, stuck runs, paused services' },
+      );
+    },
     keywords: 'tasks workers jobs running stuck paused outage down resume services enrichment',
   },
   {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:database-maintenance',
-    label: 'Database maintenance',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.databaseMaintenance', {
+        defaultValue: 'Database maintenance',
+      });
+    },
     tab: 'advanced',
     anchor: id('db-maintenance-info'),
     file: 'system-tab.tsx',
-    hint: 'size, tidy up, biggest tables',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.sizeTidyUpBiggestTablesHint', {
+        defaultValue: 'size, tidy up, biggest tables',
+      });
+    },
     keywords: 'database vacuum sqlite size compact wal tidy tables',
   },
   {
-    label: 'Compact the database',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.compactTheDatabase', {
+        defaultValue: 'Compact the database',
+      });
+    },
     tab: 'advanced',
     anchor: id('db-vacuum-btn'),
     file: 'system-tab.tsx',
-    hint: 'Maintenance, danger zone',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.maintenanceDangerZoneHint', {
+        defaultValue: 'Maintenance, danger zone',
+      });
+    },
     keywords: 'vacuum compact shrink database',
   },
   {
-    label: 'Clear quarantine',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.clearQuarantine', {
+        defaultValue: 'Clear quarantine',
+      });
+    },
     tab: 'advanced',
     anchor: id('quarantine-clear-btn'),
     file: 'system-tab.tsx',
-    hint: 'Maintenance, danger zone',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.maintenanceDangerZoneHint', {
+        defaultValue: 'Maintenance, danger zone',
+      });
+    },
     keywords: 'quarantine acoustid failed downloads delete',
   },
   {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:soulsync-api',
-    label: 'API keys',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.apiKeys', { defaultValue: 'API keys' });
+    },
     tab: 'advanced',
-    anchor: heading('API keys'),
+    anchor: heading('API keys', 'settings.page.headings.apiKeys'),
     file: 'system-tab.tsx',
-    hint: 'REST keys and inbound endpoints',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.restKeysAndInboundEndpointsHint', {
+        defaultValue: 'REST keys and inbound endpoints',
+      });
+    },
     keywords: 'api key rest token lidarr seerr overseerr jellyseerr webhook radarr sonarr mcp',
   },
   {
-    label: 'Artwork cache',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.artworkCache', {
+        defaultValue: 'Artwork cache',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Artwork cache'),
+    anchor: heading('Artwork cache', 'settings.page.headings.artworkCache'),
     file: 'system-tab.tsx',
-    hint: 'local copies of cover art',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.localCopiesOfCoverArtHint', {
+        defaultValue: 'local copies of cover art',
+      });
+    },
     keywords: 'image cache artwork covers posters size',
   },
   {
-    label: 'Developer mode',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.developerMode', {
+        defaultValue: 'Developer mode',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Developer mode'),
+    anchor: heading('Developer mode', 'settings.page.headings.developerMode'),
     file: 'system-tab.tsx',
-    hint: 'advanced log viewer',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.advancedLogViewerHint', {
+        defaultValue: 'advanced log viewer',
+      });
+    },
     keywords: 'developer debug',
   },
   {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:security-access',
-    label: 'Security and access',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.securityAndAccess', {
+        defaultValue: 'Security and access',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Sign-in'),
+    anchor: heading('Sign-in', 'settings.page.headings.signIn'),
     file: 'system-security.tsx',
-    hint: 'PIN, passwords, sign-in',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.pinPasswordsSignInHint', {
+        defaultValue: 'PIN, passwords, sign-in',
+      });
+    },
     keywords: 'security pin password login lock sign in',
   },
   {
-    label: 'Admin PIN',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.adminPin', { defaultValue: 'Admin PIN' });
+    },
     tab: 'advanced',
     anchor: id('security-new-pin'),
     file: 'system-security.tsx',
-    hint: 'Security, Lock with a PIN',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.securityLockWithAPinHint', {
+        defaultValue: 'Security, Lock with a PIN',
+      });
+    },
     keywords: 'pin lock code',
   },
   {
-    label: 'Login password',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.loginPassword', {
+        defaultValue: 'Login password',
+      });
+    },
     tab: 'advanced',
     anchor: id('security-login-password'),
     file: 'system-security.tsx',
-    hint: 'Security, Sign-in',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.securitySignInHint', {
+        defaultValue: 'Security, Sign-in',
+      });
+    },
     keywords: 'password login sign in',
   },
   {
     // the id it had before settings-bic phase 6: recents remember it
     id: 'setting:advanced:security-oidc-issuer',
-    label: 'Single sign-on (OIDC)',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.singleSignOnOidc', {
+        defaultValue: 'Single sign-on (OIDC)',
+      });
+    },
     tab: 'advanced',
     anchor: id('security-oidc-signin'),
     file: 'system-security.tsx',
-    hint: 'Authentik, Authelia, Keycloak',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.authentikAutheliaKeycloakHint', {
+        defaultValue: 'Authentik, Authelia, Keycloak',
+      });
+    },
     keywords: 'oidc sso openid authentik authelia keycloak',
   },
   {
-    label: 'Reverse proxy auth header',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.reverseProxyAuthHeader', {
+        defaultValue: 'Reverse proxy auth header',
+      });
+    },
     tab: 'advanced',
     anchor: id('security-auth-proxy-header'),
     file: 'system-security.tsx',
-    hint: 'trusted header sign-in',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.trustedHeaderSignInHint', {
+        defaultValue: 'trusted header sign-in',
+      });
+    },
     keywords: 'reverse proxy remote user header nginx traefik',
   },
   {
-    label: 'Allowed WebSocket origins',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.allowedWebsocketOrigins', {
+        defaultValue: 'Allowed WebSocket origins',
+      });
+    },
     tab: 'advanced',
     anchor: id('security-cors-origins'),
     file: 'system-security.tsx',
-    hint: 'CORS',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.corsHint', { defaultValue: 'CORS' });
+    },
     keywords: 'cors websocket origin domain',
   },
   {
-    label: 'Experimental features',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.experimentalFeatures', {
+        defaultValue: 'Experimental features',
+      });
+    },
     tab: 'advanced',
-    anchor: heading('Experimental'),
+    anchor: heading('Experimental', 'settings.connections.metadata.experimentalTitle'),
     file: 'connections-metadata.tsx',
-    hint: 'JioSaavn, Bandcamp',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.jiosaavnBandcampHint', {
+        defaultValue: 'JioSaavn, Bandcamp',
+      });
+    },
     keywords: 'experimental preview jiosaavn bandcamp',
     side: 'music',
   },
@@ -1491,162 +2826,330 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
   // ── People (#2166): the parts along the top of the tab. a part's own
   // pane id where it has one, else its button (people-tab.tsx PILLS) ──
   {
-    label: 'People',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.people', { defaultValue: 'People' });
+    },
     tab: 'people',
     anchor: id('ppl-pill-people'),
     file: 'people/people-tab.tsx',
     open: { people: 'people' },
-    hint: 'everyone who uses SoulSync here',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.everyoneWhoUsesSoulsyncHereHint', {
+        defaultValue: 'everyone who uses SoulSync here',
+      });
+    },
     keywords: 'people profiles users members family manage add person edit access permissions',
   },
   {
-    label: 'Global policy',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.globalPolicy', {
+        defaultValue: 'Global policy',
+      });
+    },
     tab: 'people',
     anchor: id('ppl-pol-pane'),
     file: 'people/policy-screen.tsx',
     open: { people: 'policy' },
-    hint: 'the most any member can have',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.theMostAnyMemberCanHaveHint', {
+        defaultValue: 'the most any member can have',
+      });
+    },
     keywords: 'policy ceiling limit everyone members cap permissions',
   },
   {
-    label: 'Templates',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.templates', { defaultValue: 'Templates' });
+    },
     tab: 'people',
     anchor: id('ppl-tpl-pane'),
     file: 'people/templates-screen.tsx',
     open: { people: 'templates' },
-    hint: 'Adult, Teen, Kids, Guest and your own',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.adultTeenKidsGuestAndYourOwnHint', {
+        defaultValue: 'Adult, Teen, Kids, Guest and your own',
+      });
+    },
     keywords: 'template preset adult teen kids guest presets permissions sidebar look',
   },
   {
     id: 'setting:people:signup-template',
-    label: 'New people start as',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.newPeopleStartAs', {
+        defaultValue: 'New people start as',
+      });
+    },
     tab: 'people',
     anchor: id('ppl-tpl-pane'),
     file: 'people/templates-screen.tsx',
     open: { people: 'templates' },
-    hint: 'the template for Plex and OIDC sign-ups',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.theTemplateForPlexAndOidcSignUpsHint', {
+        defaultValue: 'the template for Plex and OIDC sign-ups',
+      });
+    },
     keywords: 'signup sign up register new profiles plex oidc default template start',
   },
   {
     id: 'setting:people:moderator',
-    label: 'Moderator',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.moderator', { defaultValue: 'Moderator' });
+    },
     tab: 'people',
     anchor: id('ppl-tpl-pane'),
     file: 'people/templates-screen.tsx',
     open: { people: 'templates' },
-    hint: 'Requests & moderation, in a template or a person',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.people.requestsModerationInATemplateOrAPersonHint',
+        { defaultValue: 'Requests & moderation, in a template or a person' },
+      );
+    },
     keywords: 'moderator moderate approve decline requests issues see everyone',
   },
   {
     id: 'setting:people:request-quality',
-    label: 'Request quality',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.requestQuality', {
+        defaultValue: 'Request quality',
+      });
+    },
     tab: 'people',
     anchor: id('ppl-pol-pane'),
     file: 'people/policy-screen.tsx',
     open: { people: 'policy' },
-    hint: 'quality members may pick, 4K always asks',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.qualityMembersMayPick4kAlwaysAsksHint', {
+        defaultValue: 'quality members may pick, 4K always asks',
+      });
+    },
     keywords: 'quality 4k request ask needs my ok starts on movies tv profile',
   },
   {
-    label: 'Import from Plex',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.importFromPlex', {
+        defaultValue: 'Import from Plex',
+      });
+    },
     tab: 'people',
     anchor: id('ppl-plex-import'),
     file: 'people/people-home.tsx',
     open: { people: 'people' },
-    hint: 'profiles for everyone your Plex server is shared with',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.people.profilesForEveryoneYourPlexServerIsSharedWithHint',
+        { defaultValue: 'profiles for everyone your Plex server is shared with' },
+      );
+    },
     keywords: 'import plex users friends shared home users bulk add sign in seerr',
   },
   {
-    label: 'Invites',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.invites', { defaultValue: 'Invites' });
+    },
     tab: 'people',
     anchor: id('ppl-pill-invites'),
     file: 'people/people-tab.tsx',
     open: { people: 'invites' },
-    hint: 'links that let someone join',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.linksThatLetSomeoneJoinHint', {
+        defaultValue: 'links that let someone join',
+      });
+    },
     keywords: 'invite link join share token',
   },
   {
-    label: 'Activity',
+    get label() {
+      return i18nT('settings.page.searchEntries.people.activity', { defaultValue: 'Activity' });
+    },
     tab: 'people',
     anchor: id('ppl-pill-activity'),
     file: 'people/people-tab.tsx',
     open: { people: 'activity' },
-    hint: 'who changed what',
+    get hint() {
+      return i18nT('settings.page.searchEntries.people.whoChangedWhatHint', {
+        defaultValue: 'who changed what',
+      });
+    },
     keywords: 'activity audit log history changes',
   },
 
   // ── Devices: listen anywhere (devices/devices-tab.tsx) ──
   {
-    label: 'Add a device',
+    get label() {
+      return i18nT('settings.page.searchEntries.devices.addADevice', {
+        defaultValue: 'Add a device',
+      });
+    },
     tab: 'devices',
     anchor: id('devices-add'),
     file: 'devices/devices-tab.tsx',
-    hint: 'pair a phone, car or speaker app with a code',
+    get hint() {
+      return i18nT('settings.page.searchEntries.devices.pairAPhoneCarOrSpeakerAppWithACodeHint', {
+        defaultValue: 'pair a phone, car or speaker app with a code',
+      });
+    },
     keywords:
       'device devices pair pairing code qr phone app car speaker listen anywhere unpair revoke',
   },
   {
-    label: 'Set up a music app',
+    get label() {
+      return i18nT('settings.page.searchEntries.devices.setUpAMusicApp', {
+        defaultValue: 'Set up a music app',
+      });
+    },
     tab: 'devices',
     anchor: id('music-app-set-up'),
     file: 'devices/music-apps.tsx',
-    hint: 'play your library in a Subsonic or OpenSubsonic app',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.devices.playYourLibraryInASubsonicOrOpensubsonicAppHint',
+        { defaultValue: 'play your library in a Subsonic or OpenSubsonic app' },
+      );
+    },
     keywords:
       'music app apps subsonic opensubsonic app password api key username server stream offline symfonium feishin amperfy',
   },
   {
-    label: "Stream files SoulSync can't read through your media server",
+    get label() {
+      return i18nT(
+        'settings.page.searchEntries.devices.streamFilesSoulsyncCanTReadThroughYourMediaServe',
+        { defaultValue: "Stream files SoulSync can't read through your media server" },
+      );
+    },
     tab: 'devices',
     anchor: id('music-app-format'),
     file: 'devices/music-apps.tsx',
-    hint: 'music apps: convert to mp3 or opus, and play through plex, jellyfin or navidrome',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.devices.musicAppsConvertToMp3OrOpusAndPlayThroughPlexJelHint',
+        {
+          defaultValue:
+            'music apps: convert to mp3 or opus, and play through plex, jellyfin or navidrome',
+        },
+      );
+    },
     keywords:
       'transcode convert mp3 opus bitrate bridge media server plex jellyfin navidrome cant read',
   },
   {
-    label: 'Songs converted at once',
+    get label() {
+      return i18nT('settings.page.searchEntries.devices.songsConvertedAtOnce', {
+        defaultValue: 'Songs converted at once',
+      });
+    },
     tab: 'devices',
     anchor: id('music-app-slots'),
     file: 'devices/music-apps.tsx',
-    hint: 'music apps: how many songs convert together, one past that waits its turn',
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.devices.musicAppsHowManySongsConvertTogetherOnePastThatWHint',
+        {
+          defaultValue: 'music apps: how many songs convert together, one past that waits its turn',
+        },
+      );
+    },
     keywords: 'transcode convert slots ffmpeg cpu busy at once mobile data wait',
   },
   {
     id: 'setting:devices:remote-address',
-    label: 'Remote address',
+    get label() {
+      return i18nT('settings.page.searchEntries.devices.remoteAddress', {
+        defaultValue: 'Remote address',
+      });
+    },
     tab: 'devices',
     anchor: id('devices-remote-url'),
     file: 'devices/devices-tab.tsx',
-    hint: 'how devices reach this server from outside',
+    get hint() {
+      return i18nT('settings.page.searchEntries.devices.howDevicesReachThisServerFromOutsideHint', {
+        defaultValue: 'how devices reach this server from outside',
+      });
+    },
     keywords:
       'remote address domain tunnel port forward reachability reachable outside https tailscale',
   },
   {
-    label: 'Ways in without opening a port',
+    get label() {
+      return i18nT('settings.page.searchEntries.devices.waysInWithoutOpeningAPort', {
+        defaultValue: 'Ways in without opening a port',
+      });
+    },
     tab: 'devices',
     anchor: id('devices-ways-in'),
     file: 'devices/remote-access.tsx',
-    hint: "why the app can't get in from outside, and two free ways around it",
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.devices.whyTheAppCanTGetInFromOutsideAndTwoFreeWaysArounHint',
+        { defaultValue: "why the app can't get in from outside, and two free ways around it" },
+      );
+    },
     keywords:
       'reach from anywhere remote access outside away cgnat carrier nat port forward blocked isp tailscale tailnet magicdns cloudflare tunnel cloudflared reachable',
   },
   {
     id: 'setting:advanced:server-fingerprint',
-    label: 'Server fingerprint',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.serverFingerprint', {
+        defaultValue: 'Server fingerprint',
+      });
+    },
     tab: 'advanced',
     anchor: id('security-server-fingerprint'),
     file: 'devices/server-fingerprint.tsx',
-    hint: "this server's own ID, shown in paired apps",
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.thisServerSOwnIdShownInPairedAppsHint', {
+        defaultValue: "this server's own ID, shown in paired apps",
+      });
+    },
     keywords: 'fingerprint server identity lookup id key server_key',
+  },
+
+  // ── Plugins (plugins/plugins-tab.tsx) ──
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.plugins.addAPlugin', {
+        defaultValue: 'Add a plugin',
+      });
+    },
+    tab: 'plugins',
+    anchor: id('plugins-source'),
+    file: 'plugins/plugins-tab.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.plugins.fromGithubOrAZipFileHint', {
+        defaultValue: 'from GitHub or a zip file',
+      });
+    },
+    keywords: 'plugin plugins extension addon add-on install github zip custom sdk',
+  },
+  {
+    get label() {
+      return i18nT('settings.page.searchEntries.plugins.safeMode', { defaultValue: 'Safe mode' });
+    },
+    tab: 'plugins',
+    anchor: id('plugins-safe-mode'),
+    file: 'plugins/plugins-tab.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.plugins.turnsEveryPluginOffAtOnceHint', {
+        defaultValue: 'turns every plugin off at once',
+      });
+    },
+    keywords: 'plugin plugins off broken disable all safe mode',
   },
 
   // ── Logs ──
   {
-    label: 'Live logs',
+    get label() {
+      return i18nT('settings.page.searchEntries.advanced.liveLogs', { defaultValue: 'Live logs' });
+    },
     tab: 'advanced',
     anchor: id('log-viewer-autoscroll'),
     file: 'logs-tab.tsx',
-    hint: 'streaming log viewer',
+    get hint() {
+      return i18nT('settings.page.searchEntries.advanced.streamingLogViewerHint', {
+        defaultValue: 'streaming log viewer',
+      });
+    },
     keywords: 'logs errors debug console viewer',
   },
 ]);
@@ -1667,36 +3170,76 @@ export interface AccountEntry {
 export const ACCOUNT_ENTRIES: AccountEntry[] = [
   {
     id: 'account:server',
-    label: 'Your media server login',
-    hint: 'My Account',
+    get label() {
+      return i18nT('settings.page.searchEntries.account.yourMediaServerLogin', {
+        defaultValue: 'Your media server login',
+      });
+    },
+    get hint() {
+      return i18nT('settings.page.searchEntries.account.myAccountHint', {
+        defaultValue: 'My Account',
+      });
+    },
     keywords: 'plex jellyfin navidrome user library account login who am i',
     anchor: 'ma-server-h',
   },
   {
     id: 'account:services',
-    label: 'Your music services',
-    hint: 'My Account · Spotify, Tidal, ListenBrainz, Last.fm',
+    get label() {
+      return i18nT('settings.page.searchEntries.account.yourMusicServices', {
+        defaultValue: 'Your music services',
+      });
+    },
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.account.myAccountSpotifyTidalListenbrainzLastFmHint',
+        { defaultValue: 'My Account · Spotify, Tidal, ListenBrainz, Last.fm' },
+      );
+    },
     keywords: 'spotify tidal listenbrainz lastfm last fm scrobble connect playlists',
     anchor: 'ma-services-h',
   },
   {
     id: 'account:signin',
-    label: 'Sign-in',
-    hint: 'My Account',
+    get label() {
+      return i18nT('settings.page.searchEntries.account.signIn', { defaultValue: 'Sign-in' });
+    },
+    get hint() {
+      return i18nT('settings.page.searchEntries.account.myAccountHint', {
+        defaultValue: 'My Account',
+      });
+    },
     keywords: 'sso oidc login password',
     anchor: 'ma-signin-h',
   },
   {
     id: 'account:weather',
-    label: 'Your sidebar weather',
-    hint: 'My Account',
+    get label() {
+      return i18nT('settings.page.searchEntries.account.yourSidebarWeather', {
+        defaultValue: 'Your sidebar weather',
+      });
+    },
+    get hint() {
+      return i18nT('settings.page.searchEntries.account.myAccountHint', {
+        defaultValue: 'My Account',
+      });
+    },
     keywords: 'weather location rain snow',
     anchor: 'ma-weather-h',
   },
   {
     id: 'account:listening',
-    label: 'Your listening',
-    hint: 'My Account · share listening, private session',
+    get label() {
+      return i18nT('settings.page.searchEntries.account.yourListening', {
+        defaultValue: 'Your listening',
+      });
+    },
+    get hint() {
+      return i18nT(
+        'settings.page.searchEntries.account.myAccountShareListeningPrivateSessionHint',
+        { defaultValue: 'My Account · share listening, private session' },
+      );
+    },
     keywords: 'share listening blend private session privacy scrobble history',
     anchor: 'ma-privacy-h',
   },
@@ -1745,12 +3288,15 @@ export function findAnchor(anchor: Anchor, root: ParentNode = document): HTMLEle
     return el as HTMLElement | null;
   }
   const want = anchor.heading.toLowerCase();
+  const wanted = anchor.key
+    ? [want, i18nT(anchor.key, { defaultValue: anchor.heading }).toLowerCase()]
+    : [want];
   const heads = Array.from(
     root.querySelectorAll<HTMLElement>(
       '#settings-page h3, #settings-page h4, #settings-page .service-title, [role="dialog"] h3, [role="dialog"] h4',
     ),
   );
-  return heads.find((h) => textOf(h) === want) ?? null;
+  return heads.find((h) => wanted.includes(textOf(h))) ?? null;
 }
 
 function visible(el: HTMLElement): boolean {

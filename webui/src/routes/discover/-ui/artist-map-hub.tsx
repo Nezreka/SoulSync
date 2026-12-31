@@ -1,17 +1,19 @@
 /**
- * The Artist Map hub — the three cards that open the map.
- *
- * Transcribed from `webui/index.html` 4306-4362. The classes are unchanged
- * because `style.css` still owns the look; only the `onclick` attributes become
- * props.
+ * the two groups of cards at the bottom of Discover that open the map
+ * (../-map): three views of what's around you, three of your own library.
+ * style.css still owns the look.
  */
+
+import { useEffect, useRef } from 'react';
 
 import { useTranslation } from '@/i18n';
 
-export interface ArtistMapHubProps {
-  onOpenWatchlist: () => void;
-  onOpenGenre: () => void;
-  onOpenExplorer: () => void;
+import type { MapView } from '../-map/scene';
+
+import { useEarlyMap } from '../-map/map-api';
+
+export interface HubProps {
+  onOpen: (view: MapView) => void;
 }
 
 const ARROW = (
@@ -29,7 +31,7 @@ const ARROW = (
   </svg>
 );
 
-export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: ArtistMapHubProps) {
+export function ArtistMapHub({ onOpen }: HubProps) {
   const { t } = useTranslation();
   return (
     <div className="artmap-hub">
@@ -67,7 +69,7 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
           </div>
         </div>
         <div className="artmap-hub-cards">
-          <button type="button" className="artmap-hub-card" onClick={onOpenWatchlist}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('watchlist')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"
@@ -90,7 +92,7 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
             </div>
             {ARROW}
           </button>
-          <button type="button" className="artmap-hub-card" onClick={onOpenGenre}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('genres')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"
@@ -115,7 +117,7 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
             </div>
             {ARROW}
           </button>
-          <button type="button" className="artmap-hub-card" onClick={onOpenExplorer}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('explore')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"
@@ -147,21 +149,26 @@ export function ArtistMapHub({ onOpenWatchlist, onOpenGenre, onOpenExplorer }: A
   );
 }
 
-/**
- * The Artist WEB hub — the second `.artmap-hub` (index.html 4424-4452), a
- * sibling of the map hub with its own three lens cards. It was MISSED in the
- * first page assembly ("artist web is gone entirely" — the live smoke test),
- * which is why it exists as its own export rather than a variant flag: the two
- * hubs are separate markup blocks in the vanilla and stay separate here.
- */
-export function ArtistWebHub({
-  onOpenLens,
-}: {
-  onOpenLens: (lens: 'genre' | 'community' | 'discovery') => void;
-}) {
+/** about to be seen: the library's map is fetched, so it's there when a card is clicked */
+export function ArtistWebHub({ onOpen }: HubProps) {
   const { t } = useTranslation();
+  const early = useEarlyMap();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!ref.current || typeof IntersectionObserver === 'undefined') return undefined;
+    const seen = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry?.isIntersecting) return;
+        seen.disconnect();
+        early();
+      },
+      { rootMargin: '400px' },
+    );
+    seen.observe(ref.current);
+    return () => seen.disconnect();
+  }, [early]);
   return (
-    <div className="artmap-hub">
+    <div className="artmap-hub" ref={ref}>
       <div className="artmap-hub-bg" />
       <div className="artmap-hub-content">
         <div className="artmap-hub-header">
@@ -196,7 +203,7 @@ export function ArtistWebHub({
           </div>
         </div>
         <div className="artmap-hub-cards">
-          <button type="button" className="artmap-hub-card" onClick={() => onOpenLens('genre')}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('genre')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"
@@ -228,7 +235,7 @@ export function ArtistWebHub({
             </div>
             {ARROW}
           </button>
-          <button type="button" className="artmap-hub-card" onClick={() => onOpenLens('community')}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('near')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"
@@ -257,7 +264,7 @@ export function ArtistWebHub({
             </div>
             {ARROW}
           </button>
-          <button type="button" className="artmap-hub-card" onClick={() => onOpenLens('discovery')}>
+          <button type="button" className="artmap-hub-card" onClick={() => onOpen('new')}>
             <div className="artmap-hub-card-icon">
               <svg
                 width="32"

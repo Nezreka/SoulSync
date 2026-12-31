@@ -2,16 +2,18 @@
  * One release on the calendar: its cover, artist, date and where it stands,
  * and what you can do about it. A release the library knows can be wanted
  * (the wishlist gets it, on release day for one that isn't out) or opened;
- * one only MusicBrainz has opens its artist and MusicBrainz.
+ * one only MusicBrainz has can be wanted too, and opens its artist and
+ * MusicBrainz.
  */
 
 import { useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
+import { outIn } from '@/lib/out-in';
 
 import type { CalendarRelease } from '../../calendar/-calendar.types';
 
-import { setReleaseWanted } from '../-releases.api';
+import { setReleaseWanted, wantAnnounced } from '../-releases.api';
 import { MO_FULL, WD_FULL, parseISO } from '../../calendar/-calendar.model';
 import { Art } from '../../calendar/-ui/art';
 import { RELEASE_WHY, releaseTypeLabel } from '../../calendar/-ui/calendar-views';
@@ -40,11 +42,15 @@ export function ReleaseModal({
   const known = typeof release.id === 'number';
   const out = release.date <= today;
 
+  const wantable = known || !!release.musicbrainz_release_group_id;
+
   const want = async (wanted: boolean) => {
-    if (typeof release.id !== 'number') return;
     setBusy(true);
     try {
-      const r = await setReleaseWanted(release.id, wanted);
+      const r =
+        typeof release.id === 'number'
+          ? await setReleaseWanted(release.id, wanted)
+          : await wantAnnounced(release.musicbrainz_release_group_id ?? '');
       if (r.success === false) throw new Error(r.error || 'failed');
       toast(
         wanted
@@ -87,6 +93,7 @@ export function ReleaseModal({
               <div className={styles.modalWhen}>
                 {out ? 'Out ' : 'Out on '}
                 {longDate(release.date)}
+                {outIn(release.date) ? <strong> · {outIn(release.date)}</strong> : null}
               </div>
               <div className={styles.modalState}>
                 <StatePill state={release.acq} large />
@@ -99,8 +106,7 @@ export function ReleaseModal({
               )}
               {!known && (
                 <p className={styles.modalOvNone}>
-                  From MusicBrainz. Your library adds it once the artist&apos;s discography
-                  refreshes; it can be wanted from there.
+                  From MusicBrainz. Your library doesn&apos;t list it yet; wanting it adds it.
                 </p>
               )}
             </div>
@@ -124,7 +130,7 @@ export function ReleaseModal({
               On MusicBrainz
             </a>
           ) : null}
-          {known && release.state !== 'owned' ? (
+          {wantable && release.state !== 'owned' ? (
             release.state === 'wanted' ? (
               <button
                 type="button"

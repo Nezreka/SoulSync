@@ -62,6 +62,7 @@ import requests
 from flask import Blueprint, jsonify, request
 
 from core.profile_context import admin_only
+from core.settings_i18n import text
 from utils.logging_config import get_logger
 
 logger = get_logger("metasync_settings")
@@ -220,8 +221,8 @@ def _detect_candidates():
     """Where the node might live, best guess first, deduplicated.
 
     SSRF posture: this list is fixed by construction — the stored URL, the
-    host of this very request, two loopback aliases and the Docker host
-    alias, all on the node's one fixed port. Nothing user-supplied reaches
+    host of this very request, two loopback aliases, the Docker host alias
+    and the compose service's name, all on the node's one fixed port. Nothing user-supplied reaches
     it: the detect endpoint takes no URL or host input in its body.
     """
     candidates = []
@@ -241,6 +242,8 @@ def _detect_candidates():
         _add(f"http://{host}:{_NODE_PORT}")
     _add(f"http://localhost:{_NODE_PORT}")
     _add(f"http://127.0.0.1:{_NODE_PORT}")
+    # both in our docker-compose.yml: containers know each other by name
+    _add(f"http://metasync:{_NODE_PORT}")
     # SoulSync in Docker, MetaSync on the host machine.
     _add(f"http://host.docker.internal:{_NODE_PORT}")
     return candidates
@@ -282,19 +285,25 @@ def post_pair_request():
     node_url = _node_url(body)
     if not node_url:
         return jsonify({"success": False,
-                        "error": "Enter the MetaSync URL first."}), 400
+                        "error": text('settings.server.metasync.enterUrl',
+                                     "Enter the MetaSync URL first.")}), 400
     _cfg().set("metasync.node_url", node_url)
     try:
         status, payload = _node_request("POST", node_url, "/local/pair/request")
     except _NodeUnreachable:
         return jsonify({"success": False,
-                        "error": f"MetaSync is unreachable at {node_url}. "
-                                 "Is it running?"}), 200
+                        "error": text('settings.server.metasync.unreachableIsItRunning',
+                                     f"MetaSync is unreachable at {node_url}. "
+                                     "Is it running?", url=node_url)}), 200
     if status != 200 or not payload.get("session_id"):
-        error = payload.get("error") or f"MetaSync answered HTTP {status}."
+        error = payload.get("error") or text(
+            'settings.server.metasync.answeredHttp',
+            f"MetaSync answered HTTP {status}.", status=status)
         if error == "pairing_unavailable":
-            error = ("MetaSync already has a pairing in progress — approve or "
-                     "reject it in the MetaSync dashboard, then try again.")
+            error = text(
+                'settings.server.metasync.pairingInProgress',
+                "MetaSync already has a pairing in progress — approve or "
+                "reject it in the MetaSync dashboard, then try again.")
         return jsonify({"success": False, "error": error}), 200
     with _pairing_lock:
         _pending_pairing = {
@@ -318,7 +327,8 @@ def post_pair_claim():
         pairing = dict(_pending_pairing) if _pending_pairing else None
     if not pairing:
         return jsonify({"success": False,
-                        "error": "No pairing in progress — request a code first."}), 400
+                        "error": text('settings.server.metasync.noPairing',
+                                     "No pairing in progress — request a code first.")}), 400
     node_url = pairing.get("node_url") or _node_url()
     cfg = _cfg()
 
@@ -346,18 +356,21 @@ def post_pair_claim():
         # successful claim or a disconnect revokes it instead.
         cfg.set("metasync.soulsync_key_id", record["id"])
         return jsonify({"success": False,
-                        "error": f"MetaSync at {node_url} did not answer. The "
-                                 "claim may or may not have completed — check "
-                                 "the MetaSync dashboard before retrying."}), 200
+                        "error": text('settings.server.metasync.claimNoAnswer',
+                                     f"MetaSync at {node_url} did not answer. The "
+                                     "claim may or may not have completed — check "
+                                     "the MetaSync dashboard before retrying.",
+                                     url=node_url)}), 200
     if status != 200 or not payload.get("local_api_key"):
         # The node answered and said no (not approved yet, code expired, ...).
         # It stored nothing, so the minted key is dead weight — revoke it.
         key_store.revoke_key(cfg, record["id"])
         return jsonify({"success": False,
-                        "error": "MetaSync did not accept the claim. Approve "
-                                 "the code in the MetaSync dashboard first — "
-                                 "and request a new code if this one expired "
-                                 "(codes last 10 minutes)."}), 200
+                        "error": text('settings.server.metasync.claimRefused',
+                                     "MetaSync did not accept the claim. Approve "
+                                     "the code in the MetaSync dashboard first — "
+                                     "and request a new code if this one expired "
+                                     "(codes last 10 minutes).")}), 200
 
     # Success: the node stored the key we just minted. Retire the previous
     # pairing's key, if any — the node now holds the new one.
@@ -389,14 +402,16 @@ def post_handoff():
     local_key = str(_stored("local_api_key"))
     if not local_key:
         return jsonify({"success": False,
-                        "error": "Connect MetaSync first (pairing or a pasted "
-                                 "local API key) — there is nothing to hand "
-                                 "the pool key to yet."}), 400
+                        "error": text('settings.server.metasync.connectFirst',
+                                     "Connect MetaSync first (pairing or a pasted "
+                                     "local API key) — there is nothing to hand "
+                                     "the pool key to yet.")}), 400
     pool_url = str(body.get("pool_url") or _stored("pool_url")).strip().rstrip("/")
     pool_key = str(body.get("pool_key") or "").strip() or str(_stored("pool_key"))
     if not pool_url or not pool_key:
         return jsonify({"success": False,
-                        "error": "Enter the pool URL and your pool key first."}), 400
+                        "error": text('settings.server.metasync.enterPoolUrlKey',
+                                     "Enter the pool URL and your pool key first.")}), 400
     # SoulSync is the source of truth for the pool key: persist what was used.
     cfg.set("metasync.pool_url", pool_url)
     cfg.set("metasync.pool_key", pool_key)
@@ -412,18 +427,22 @@ def post_handoff():
                        "pool_api_key": pool_key})
     except _NodeUnreachable:
         return jsonify({"success": False,
-                        "error": f"MetaSync is unreachable at {node_url}. "
-                                 "The pool key was saved here but not handed "
-                                 "over."}), 200
+                        "error": text('settings.server.metasync.handoffUnreachable',
+                                     f"MetaSync is unreachable at {node_url}. "
+                                     "The pool key was saved here but not handed "
+                                     "over.", url=node_url)}), 200
     if status == 401:
         return jsonify({"success": False,
-                        "error": "MetaSync rejected the stored local key. "
-                                 "Reconnect (pair again or paste a fresh local "
-                                 "API key)."}), 200
+                        "error": text('settings.server.metasync.rejectedLocalKey',
+                                     "MetaSync rejected the stored local key. "
+                                     "Reconnect (pair again or paste a fresh local "
+                                     "API key).")}), 200
     if status != 200 or not payload.get("ok"):
         return jsonify({"success": False,
                         "error": payload.get("error") or
-                                 f"MetaSync answered HTTP {status}."}), 200
+                                 text('settings.server.metasync.answeredHttp',
+                                      f"MetaSync answered HTTP {status}.",
+                                      status=status)}), 200
     return jsonify({
         "success": True,
         "exchange_status": payload.get("exchange_status"),
@@ -439,26 +458,122 @@ def get_metasync_status():
     local_key = str(_stored("local_api_key"))
     if not node_url:
         return jsonify({"success": False, "connected": False,
-                        "error": "MetaSync URL is not set yet."})
+                        "error": text('settings.server.metasync.urlNotSet',
+                                     "MetaSync URL is not set yet.")})
     if not local_key:
         return jsonify({"success": False, "connected": False,
-                        "error": "Not connected — no local API key stored. "
-                                 "Pair with MetaSync or paste its local key."})
+                        "error": text('settings.server.metasync.notConnectedNoKey',
+                                     "Not connected — no local API key stored. "
+                                     "Pair with MetaSync or paste its local key.")})
     try:
         status, payload = _node_request("GET", node_url, "/local/status",
                                         local_key=local_key)
     except _NodeUnreachable:
         return jsonify({"success": False, "connected": False,
-                        "error": f"MetaSync is unreachable at {node_url}."})
+                        "error": text('settings.server.metasync.unreachableAt',
+                                     f"MetaSync is unreachable at {node_url}.",
+                                     url=node_url)})
     if status == 401:
         return jsonify({"success": False, "connected": False,
-                        "error": "MetaSync rejected the stored local key. "
-                                 "Reconnect (pair again or paste a fresh local "
-                                 "API key)."})
+                        "error": text('settings.server.metasync.rejectedLocalKey',
+                                     "MetaSync rejected the stored local key. "
+                                     "Reconnect (pair again or paste a fresh local "
+                                     "API key).")})
     if status != 200:
         return jsonify({"success": False, "connected": False,
-                        "error": f"MetaSync answered HTTP {status}."})
+                        "error": text('settings.server.metasync.answeredHttp',
+                                     f"MetaSync answered HTTP {status}.",
+                                     status=status)})
     return jsonify({"success": True, "connected": True, "status": payload})
+
+
+# Hear: which song is playing? the fingerprints and the network ask are this
+# server's settings (hear.*). answering other people is MetaSync's, because it's
+# the one that answers: read from it and written to it.
+
+def _hear_on(value) -> bool:
+    from core.hear.worker import _on
+    return _on(value)
+
+
+def _hear_view():
+    from core.hear import client as hear_client
+    from core.hear import worker as hear_worker
+    cfg = _cfg()
+    configured = hear_client.configured(cfg)
+    chosen = cfg.get(hear_worker.ENABLED_KEY, None)
+    songs = _hear_library_count() if configured or chosen is not None else None
+    big = songs is not None and songs > hear_worker.ON_BY_ITSELF
+    view = {
+        "success": True,
+        "compute_enabled": _hear_on(chosen) if chosen is not None else configured and songs is not None and not big,
+        # nobody chose yet, and the library is too big to just start
+        "asks_first": chosen is None and configured and big,
+        "network_ask_enabled": _hear_on(cfg.get("hear.network_ask_enabled", False)),
+        "node_configured": configured,
+        "answering_enabled": None,
+        "node_status": None,
+        "node_error": None,
+        "library_tracks": songs,
+        "estimated_bytes": None if songs is None else songs * hear_worker.BYTES_PER_SONG,
+    }
+    if configured:
+        ok, answer = hear_client.node_status(cfg)
+        if ok:
+            view["node_status"] = answer
+            view["answering_enabled"] = answer.get("answering_enabled")
+        else:
+            old = hear_client.said_no(answer) == hear_client.NO_HEAR
+            view["node_error"] = "too_old" if old else "not_there"
+    return view
+
+
+def _hear_library_count():
+    from core.hear.worker import library_songs
+    from database.music_database import get_database
+    try:
+        with get_database()._get_connection() as conn:
+            return library_songs(conn)
+    except Exception:  # noqa: BLE001 - the page still has its switches
+        logger.debug("couldn't count the songs for Hear", exc_info=True)
+        return None
+
+
+@bp.route("/api/metasync/hear", methods=["GET"])
+@admin_only
+def get_hear_settings():
+    return jsonify(_hear_view())
+
+
+@bp.route("/api/metasync/hear", methods=["PUT"])
+@admin_only
+def put_hear_settings():
+    from core.hear import client as hear_client
+    from core.hear import worker as hear_worker
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    # a switch is on or off. anything else is refused before the first is saved
+    for name in ("compute_enabled", "network_ask_enabled", "answering_enabled"):
+        if name in body and str(body[name]).strip().lower() not in ("true", "false"):
+            return jsonify({"success": False,
+                            "error": text('settings.server.metasync.mustBeTrueOrFalse',
+                                         f"{name} must be true or false", name=name)}), 400
+    cfg = _cfg()
+    if "compute_enabled" in body:
+        cfg.set(hear_worker.ENABLED_KEY, _hear_on(body["compute_enabled"]))
+        job = hear_worker.get_worker()
+        if job is not None:
+            job.wake()
+    if "network_ask_enabled" in body:
+        cfg.set("hear.network_ask_enabled", _hear_on(body["network_ask_enabled"]))
+    if "answering_enabled" in body:
+        ok, answer = hear_client.node_config(cfg, answering_enabled=_hear_on(body["answering_enabled"]))
+        if not ok:
+            logger.info("MetaSync didn't take the answering switch: %s", hear_client.said_no(answer))
+            return jsonify({"success": False,
+                            "error": text('settings.server.metasync.didNotTakeChange',
+                                         "MetaSync didn't take the change")}), 200
+    return jsonify(_hear_view())
 
 
 @bp.route("/api/metasync/disconnect", methods=["POST"])

@@ -58,6 +58,9 @@ class _FakeJioSaavnClient:
             return {"id": "alb-1", "name": "Test Album", "label": "Label", "total_tracks": 10}
         return None
 
+    def get_artist(self, artist_id):
+        return None
+
     def get_track_details(self, track_id):
         if track_id == "trk-1":
             return {"id": "trk-1", "name": "Test Track", "album_id": "alb-1"}

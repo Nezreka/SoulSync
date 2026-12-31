@@ -340,13 +340,13 @@ export function PosterGrid({
               <p className={s.cardMeta}>
                 {[
                   row.year,
-                  side === 'shows' ? `${owned}/${total} episodes` : null,
+                  side !== 'movies' ? `${owned}/${total} episodes` : null,
                   formatSize(row.size_bytes),
                 ]
                   .filter(Boolean)
                   .join(' · ')}
               </p>
-              {side === 'shows' && total ? (
+              {side !== 'movies' && total ? (
                 <div className={s.progress} aria-hidden="true">
                   <span style={{ width: `${Math.min(100, Math.round((100 * owned) / total))}%` }} />
                 </div>
@@ -539,13 +539,15 @@ const COLUMNS: Column[] = [
 
 /** the columns this side can show, the Shelf Life one only while it has scores */
 function columnsFor(side: Side, shelfThreshold: number | null): Column[] {
+  // anime is shows underneath: it has the shows' columns
+  const as: Side = side === 'anime' ? 'shows' : side;
   return COLUMNS.filter(
-    (c) => (!c.sides || c.sides.includes(side)) && (!c.shelfLife || shelfThreshold != null),
+    (c) => (!c.sides || c.sides.includes(as)) && (!c.shelfLife || shelfThreshold != null),
   );
 }
 
 export function defaultColumns(side: Side): ColumnId[] {
-  return side === 'shows'
+  return side !== 'movies'
     ? ['episodes', 'missing', 'quality', 'size', 'drive', 'shelf_life']
     : ['year', 'quality', 'video', 'audio', 'subtitles', 'size', 'drive', 'shelf_life'];
 }
@@ -833,7 +835,7 @@ export function FilesTable({
               <Check checked={allPicked} label="Select this page" onChange={onTogglePage} />
             </th>
             <SortHead
-              label={side === 'shows' ? 'Episode' : 'Movie'}
+              label={side !== 'movies' ? 'Episode' : 'Movie'}
               sortKey="title"
               sort={sort}
               onSort={onSort}

@@ -180,6 +180,12 @@ export const GridIcon = () => (
   </Icon>
 );
 
+export const LanguageIcon = () => (
+  <Icon>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18M12 3c3 2.6 4.4 5.6 4.4 9S15 18.4 12 21c-3-2.6-4.4-5.6-4.4-9S9 5.6 12 3z" />
+  </Icon>
+);
 export const ListIcon = () => (
   <Icon>
     <path d="M9 6h11M9 12h11M9 18h11" />
@@ -193,6 +199,25 @@ export const InfoIcon = () => (
   <Icon>
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5.5M12 7.5v.01" />
+  </Icon>
+);
+
+export const FolderIcon = () => (
+  <Icon>
+    <path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2.2h7.4a2 2 0 0 1 2 2v7.3a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+  </Icon>
+);
+
+export const TagIcon = () => (
+  <Icon>
+    <path d="M12.6 3.5H20a.5.5 0 0 1 .5.5v7.4L12 20 4 12z" />
+    <path d="M16 8v.01" />
+  </Icon>
+);
+
+export const PuzzleIcon = () => (
+  <Icon>
+    <path d="M4.3 6.7h4.2a2.3 2.3 0 1 1 4.6 0h4.2v4.2a2.3 2.3 0 1 1 0 4.6v4.2h-13v-4.2a2.3 2.3 0 1 0 0-4.6z" />
   </Icon>
 );
 
@@ -375,6 +400,14 @@ export const SendIcon = () => (
   <Icon>
     <path d="M21 3 10.5 13.5" />
     <path d="m21 3-6.5 18-4-7.5L3 9.5z" />
+  </Icon>
+);
+
+/** write to a friend: a speech bubble with two lines */
+export const MessageIcon = () => (
+  <Icon>
+    <path d="M20.5 14.5a2 2 0 0 1-2 2H8l-4.5 4v-15a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z" />
+    <path d="M8 8.2h8M8 11.8h5" />
   </Icon>
 );
 

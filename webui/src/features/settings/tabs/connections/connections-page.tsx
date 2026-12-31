@@ -14,6 +14,8 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SettingsTabProps } from '../../host';
 
 import { useNav } from '../../nav';
@@ -61,6 +63,7 @@ function useSide(): 'music' | 'video' {
 
 export function ConnectionsPage(props: SettingsTabProps) {
   const { store, opened } = props;
+  const { t } = useTranslation();
   const state = useNav();
   const side = useSide();
   const here = state.tab === TAB;
@@ -109,11 +112,25 @@ export function ConnectionsPage(props: SettingsTabProps) {
     <div data-stg-new={TAB} hidden={!here}>
       <ViewPanel tab={TAB} view="services" open={view === 'services'}>
         <div hidden={side === 'video'} data-media-server="music">
-          <SectionLabel title="Media server" hint="Where your library is played from" />
+          <SectionLabel
+            title={t('settings.connections.page.mediaServerTitle', {
+              defaultValue: 'Media server',
+            })}
+            hint={t('settings.connections.page.mediaServerHint', {
+              defaultValue: 'Where your library is played from',
+            })}
+          />
           <ServerConnections store={store} host={host} onView={(s) => setViewing(s)} />
         </div>
         <div hidden={side !== 'video'} data-media-server="video">
-          <SectionLabel title="Media server" hint="The server your movies and shows play from" />
+          <SectionLabel
+            title={t('settings.connections.page.mediaServerTitle', {
+              defaultValue: 'Media server',
+            })}
+            hint={t('settings.connections.page.videoMediaServerHint', {
+              defaultValue: 'The server your movies and shows play from',
+            })}
+          />
           <VideoServerConnection onView={() => setVideoSheet(true)} />
           <Sheet
             open={videoSheet && side === 'video'}
@@ -122,10 +139,12 @@ export function ConnectionsPage(props: SettingsTabProps) {
             bodyClass="src-modal-open"
             title={videoServerName(video.active)}
             titleId="video-server-sheet-title"
-            sub="The video side's media server"
+            sub={t('settings.connections.page.videoSheetSub', {
+              defaultValue: "The video side's media server",
+            })}
             mark={
               video.active ? (
-                <img src={SERVER_LOOK[video.active].logo} alt="" width={40} height={40} />
+                <img src={SERVER_LOOK[video.active].logo} alt="" className={s.serverLogo} />
               ) : null
             }
             status={<StatusWords tone={videoState.tone}>{videoState.text}</StatusWords>}
@@ -141,7 +160,9 @@ export function ConnectionsPage(props: SettingsTabProps) {
                     void videoServer.test(video.active)
                   }
                 >
-                  Test connection
+                  {t('settings.connections.page.testConnection', {
+                    defaultValue: 'Test connection',
+                  })}
                 </Btn>
                 <SheetFootSay>
                   <StatusWords
@@ -152,7 +173,7 @@ export function ConnectionsPage(props: SettingsTabProps) {
                   </StatusWords>
                 </SheetFootSay>
                 <Btn kind="primary" onClick={() => setVideoSheet(false)}>
-                  Done
+                  {t('settings.connections.page.done', { defaultValue: 'Done' })}
                 </Btn>
               </>
             }
@@ -171,11 +192,15 @@ export function ConnectionsPage(props: SettingsTabProps) {
           open={viewing !== null}
           onClose={close}
           id="server-config-sheet"
-          title={viewing ? serverName(viewing) : 'Media server'}
+          title={
+            viewing
+              ? serverName(viewing)
+              : t('settings.connections.page.mediaServerTitle', { defaultValue: 'Media server' })
+          }
           titleId="server-sheet-title"
-          sub="Media server"
+          sub={t('settings.connections.page.mediaServerTitle', { defaultValue: 'Media server' })}
           mark={
-            viewing ? <img src={SERVER_LOOK[viewing].logo} alt="" width={40} height={40} /> : null
+            viewing ? <img src={SERVER_LOOK[viewing].logo} alt="" className={s.serverLogo} /> : null
           }
           status={
             viewingNow ? <StatusWords tone={viewingNow.tone}>{viewingNow.text}</StatusWords> : null
@@ -190,7 +215,13 @@ export function ConnectionsPage(props: SettingsTabProps) {
                   id="server-sheet-test"
                   onClick={() => void testConnection(viewing, store)}
                 >
-                  {viewing === 'soulsync' ? 'Verify music library folder' : 'Test connection'}
+                  {viewing === 'soulsync'
+                    ? t('settings.connections.page.verifyFolder', {
+                        defaultValue: 'Verify music library folder',
+                      })
+                    : t('settings.connections.page.testConnection', {
+                        defaultValue: 'Test connection',
+                      })}
                 </Btn>
               ) : null}
               <SheetFootSay>
@@ -199,7 +230,7 @@ export function ConnectionsPage(props: SettingsTabProps) {
                 </StatusWords>
               </SheetFootSay>
               <Btn kind="primary" onClick={close}>
-                Done
+                {t('settings.connections.page.done', { defaultValue: 'Done' })}
               </Btn>
             </>
           }

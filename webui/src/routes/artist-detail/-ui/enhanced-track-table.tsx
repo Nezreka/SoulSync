@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 
 import { AddToPlaylistButton, openAddToPlaylist } from '@/features/playlists/add-to-playlist';
+import { useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 
 import type { EnhancedAlbum, EnhancedTrack } from '../-artist-detail.enhanced';
@@ -90,6 +91,7 @@ export function EnhancedTrackTable({
   onAlbumPatched,
   onReload,
 }: Props) {
+  const { t } = useTranslation();
   const [sort, setSort] = useState<TrackSort | undefined>(undefined);
   const [matching, setMatching] = useState<{ track: EnhancedTrack; service: string } | null>(null);
   const [tagPreview, setTagPreview] = useState<EnhancedTrack | null>(null);
@@ -108,7 +110,11 @@ export function EnhancedTrackTable({
   const rows = sortedTrackRows(getAlbumTrackRows(album), sort);
 
   if (rows.length === 0) {
-    return <div className="enhanced-no-tracks">No tracks in database</div>;
+    return (
+      <div className="enhanced-no-tracks">
+        {t('artist.enhancedTrackTable.noTracks', { defaultValue: 'No tracks in database' })}
+      </div>
+    );
   }
 
   const columns = trackColumns(isAdmin);
@@ -161,7 +167,13 @@ export function EnhancedTrackTable({
       next.delete(String(track.id));
       onSelectedChange(next);
     } catch (error) {
-      window.showToast?.(`Delete failed: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.enhancedTrackTable.deleteFailed', {
+          defaultValue: 'Delete failed: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -179,7 +191,9 @@ export function EnhancedTrackTable({
                 <input
                   type="checkbox"
                   className="enhanced-track-checkbox"
-                  aria-label="Select all tracks"
+                  aria-label={t('artist.enhancedTrackTable.selectAll', {
+                    defaultValue: 'Select all tracks',
+                  })}
                   checked={allSelected}
                   onChange={toggleAll}
                 />
@@ -347,6 +361,7 @@ function TrackRow({
   onMissingManage: () => void;
   onReidentify: () => void;
 }) {
+  const { t } = useTranslation();
   const [rgBusy, setRgBusy] = useState(false);
   const couldBeBetter = track.quality_upgrade as { current?: string; queued?: boolean } | undefined;
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -377,6 +392,10 @@ function TrackRow({
   };
 
   const trackTitle = String(track.title || 'Unknown');
+  const upgradeTitle =
+    typeof track.title === 'string' && track.title
+      ? track.title
+      : t('artist.enhancedTrackTable.thisTrack', { defaultValue: 'this track' });
   const play = () => {
     if (track.file_path) {
       getShellBridge()?.playLibraryTrack(track as never, String(album.title || ''), artistName);
@@ -397,7 +416,10 @@ function TrackRow({
             <input
               type="checkbox"
               className="enhanced-track-checkbox"
-              aria-label={`Select ${trackTitle}`}
+              aria-label={t('artist.enhancedTrackTable.selectTrack', {
+                defaultValue: 'Select {{title}}',
+                title: trackTitle,
+              })}
               checked={selected}
               onChange={onToggle}
             />
@@ -409,8 +431,19 @@ function TrackRow({
         <button
           type="button"
           className="enhanced-play-btn"
-          title={track.file_path ? 'Play track' : 'No file available'}
-          aria-label={track.file_path ? `Play ${trackTitle}` : 'No file available'}
+          title={
+            track.file_path
+              ? t('artist.enhancedTrackTable.playTrack', { defaultValue: 'Play track' })
+              : t('artist.enhancedTrackTable.noFile', { defaultValue: 'No file available' })
+          }
+          aria-label={
+            track.file_path
+              ? t('artist.enhancedTrackTable.playTrackAria', {
+                  defaultValue: 'Play {{title}}',
+                  title: trackTitle,
+                })
+              : t('artist.enhancedTrackTable.noFile', { defaultValue: 'No file available' })
+          }
           disabled={!track.file_path}
           onClick={act(play)}
         >
@@ -459,17 +492,50 @@ function TrackRow({
             data-queued={couldBeBetter.queued ? 'true' : undefined}
             title={
               couldBeBetter.queued
-                ? `Upgrade queued${couldBeBetter.current ? ` (now ${couldBeBetter.current})` : ''}. It's on the Downloads page now.`
-                : `Could be better${couldBeBetter.current ? ` (now ${couldBeBetter.current})` : ''}. Find a copy that reaches your quality profile.`
+                ? t('artist.enhancedTrackTable.upgradeQueuedTitle', {
+                    defaultValue: "Upgrade queued{{now}}. It's on the Downloads page now.",
+                    now: couldBeBetter.current
+                      ? t('artist.enhancedTrackTable.upgradeNow', {
+                          defaultValue: ' (now {{quality}})',
+                          quality: couldBeBetter.current,
+                        })
+                      : '',
+                  })
+                : t('artist.enhancedTrackTable.upgradeBetterTitle', {
+                    defaultValue:
+                      'Could be better{{now}}. Find a copy that reaches your quality profile.',
+                    now: couldBeBetter.current
+                      ? t('artist.enhancedTrackTable.upgradeNow', {
+                          defaultValue: ' (now {{quality}})',
+                          quality: couldBeBetter.current,
+                        })
+                      : '',
+                  })
             }
-            aria-label={`${couldBeBetter.queued ? 'Upgrade queued for' : 'Upgrade'} ${typeof track.title === 'string' && track.title ? track.title : 'this track'}`}
+            aria-label={
+              couldBeBetter.queued
+                ? t('artist.enhancedTrackTable.upgradeQueuedAria', {
+                    defaultValue: 'Upgrade queued for {{title}}',
+                    title: upgradeTitle,
+                  })
+                : t('artist.enhancedTrackTable.upgradeAria', {
+                    defaultValue: 'Upgrade {{title}}',
+                    title: upgradeTitle,
+                  })
+            }
             onClick={act(() => onUpgrade())}
           >
-            {couldBeBetter.queued ? '↑ queued' : '↑'}
+            {couldBeBetter.queued
+              ? t('artist.enhancedTrackTable.queuedBadge', { defaultValue: '↑ queued' })
+              : '↑'}
           </button>
         ) : null}
         <span className="lib-track-title">{trackTitle}</span>
-        {missing ? <span className="enhanced-missing-track-badge">Missing</span> : null}
+        {missing ? (
+          <span className="enhanced-missing-track-badge">
+            {t('artist.enhancedTrackTable.missing', { defaultValue: 'Missing' })}
+          </span>
+        ) : null}
       </EditableCell>
 
       <td className="col-duration">{formatDurationMs(track.duration)}</td>
@@ -527,8 +593,20 @@ function TrackRow({
               <button
                 type="button"
                 className="enhanced-playnext-btn lib-row-btn"
-                title={missing ? 'Download automatically and play next' : 'Play next'}
-                aria-label={missing ? 'Download automatically and play next' : 'Play next'}
+                title={
+                  missing
+                    ? t('artist.enhancedTrackTable.downloadPlayNext', {
+                        defaultValue: 'Download automatically and play next',
+                      })
+                    : t('artist.enhancedTrackTable.playNext', { defaultValue: 'Play next' })
+                }
+                aria-label={
+                  missing
+                    ? t('artist.enhancedTrackTable.downloadPlayNext', {
+                        defaultValue: 'Download automatically and play next',
+                      })
+                    : t('artist.enhancedTrackTable.playNext', { defaultValue: 'Play next' })
+                }
                 onClick={act(() => enqueue(true))}
               >
                 <PlayNextIcon size={15} />
@@ -536,8 +614,20 @@ function TrackRow({
               <button
                 type="button"
                 className="enhanced-queue-btn lib-row-btn"
-                title={missing ? 'Add to queue and download automatically' : 'Add to queue'}
-                aria-label={missing ? 'Add to queue and download automatically' : 'Add to queue'}
+                title={
+                  missing
+                    ? t('artist.enhancedTrackTable.downloadAddToQueue', {
+                        defaultValue: 'Add to queue and download automatically',
+                      })
+                    : t('artist.enhancedTrackTable.addToQueue', { defaultValue: 'Add to queue' })
+                }
+                aria-label={
+                  missing
+                    ? t('artist.enhancedTrackTable.downloadAddToQueue', {
+                        defaultValue: 'Add to queue and download automatically',
+                      })
+                    : t('artist.enhancedTrackTable.addToQueue', { defaultValue: 'Add to queue' })
+                }
                 onClick={act(() => enqueue(false))}
               >
                 <PlusIcon size={15} />
@@ -561,10 +651,12 @@ function TrackRow({
               type="button"
               className="enhanced-missing-manage-btn"
               data-action="manage-missing"
-              title="Manage this missing album track"
+              title={t('artist.enhancedTrackTable.manageMissingTitle', {
+                defaultValue: 'Manage this missing album track',
+              })}
               onClick={act(() => onMissingManage())}
             >
-              Manage
+              {t('artist.enhancedTrackTable.manage', { defaultValue: 'Manage' })}
             </button>
           ) : (
             <ActionMenu
@@ -576,14 +668,22 @@ function TrackRow({
                         key: 'tags',
                         className: 'enhanced-write-tag-btn',
                         icon: <TagIcon />,
-                        label: 'Write tags to file',
+                        label: t('artist.enhancedTrackTable.writeTags', {
+                          defaultValue: 'Write tags to file',
+                        }),
                         onSelect: onTagPreview,
                       },
                       {
                         key: 'rg',
                         className: 'enhanced-rg-btn',
                         icon: <WaveIcon />,
-                        label: rgBusy ? 'Analyzing ReplayGain…' : 'Analyze ReplayGain',
+                        label: rgBusy
+                          ? t('artist.enhancedTrackTable.analyzingRg', {
+                              defaultValue: 'Analyzing ReplayGain…',
+                            })
+                          : t('artist.enhancedTrackTable.analyzeRg', {
+                              defaultValue: 'Analyze ReplayGain',
+                            }),
                         disabled: rgBusy,
                         onSelect: () => {
                           // Synchronous on the server (~1-3s); the row shows a
@@ -600,42 +700,55 @@ function TrackRow({
                   key: 'source',
                   className: 'enhanced-source-info-btn',
                   icon: <InfoIcon />,
-                  label: 'Where this file came from',
+                  label: t('artist.enhancedTrackTable.sourceInfo', {
+                    defaultValue: 'Where this file came from',
+                  }),
                   onSelect: () => onSourceInfo(moreRef.current),
                 },
                 {
                   key: 'reidentify',
                   className: 'enhanced-reidentify-btn',
                   icon: <SwapIcon />,
-                  label: 'Re-identify…',
-                  title: 'File this track under a different release',
+                  label: t('artist.enhancedTrackTable.reidentify', {
+                    defaultValue: 'Re-identify…',
+                  }),
+                  title: t('artist.enhancedTrackTable.reidentifyTitle', {
+                    defaultValue: 'File this track under a different release',
+                  }),
                   onSelect: onReidentify,
                 },
                 {
                   key: 'redownload',
                   className: 'enhanced-redownload-btn',
                   icon: <DownloadIcon />,
-                  label: 'Redownload…',
+                  label: t('artist.enhancedTrackTable.redownload', { defaultValue: 'Redownload…' }),
                   onSelect: onRedownload,
                 },
                 {
                   key: 'delete',
                   className: 'enhanced-delete-btn',
                   icon: <TrashIcon />,
-                  label: 'Delete from library…',
+                  label: t('artist.enhancedTrackTable.deleteFromLibrary', {
+                    defaultValue: 'Delete from library…',
+                  }),
                   danger: true,
                   onSelect: onDelete,
                 },
               ]}
-              trigger={(t) => (
+              trigger={(triggerProps) => (
                 <button
                   type="button"
                   className={`lib-row-btn lib-row-more${rgBusy ? ' busy' : ''}`}
-                  title="More actions"
-                  aria-label={`More actions for ${trackTitle}`}
-                  {...t}
+                  title={t('artist.enhancedTrackTable.moreActions', {
+                    defaultValue: 'More actions',
+                  })}
+                  aria-label={t('artist.enhancedTrackTable.moreActionsFor', {
+                    defaultValue: 'More actions for {{title}}',
+                    title: trackTitle,
+                  })}
+                  {...triggerProps}
                   ref={(el) => {
-                    t.ref(el);
+                    triggerProps.ref(el);
                     moreRef.current = el;
                   }}
                 >
@@ -654,14 +767,19 @@ function TrackRow({
               data-action="manage-missing"
               onClick={act(() => onMissingManage())}
             >
-              Manage
+              {t('artist.enhancedTrackTable.manage', { defaultValue: 'Manage' })}
             </button>
           ) : (
             <button
               type="button"
               className="enhanced-track-report-btn lib-row-btn"
-              title="Report issue with this track"
-              aria-label={`Report an issue with ${trackTitle}`}
+              title={t('artist.enhancedTrackTable.reportIssue', {
+                defaultValue: 'Report issue with this track',
+              })}
+              aria-label={t('artist.enhancedTrackTable.reportIssueAria', {
+                defaultValue: 'Report an issue with {{title}}',
+                title: trackTitle,
+              })}
               onClick={act(() =>
                 window.showReportIssueModal?.(
                   'track',
@@ -683,8 +801,11 @@ function TrackRow({
         <button
           type="button"
           className="enhanced-mobile-actions-btn"
-          title="Actions"
-          aria-label={`Actions for ${trackTitle}`}
+          title={t('artist.enhancedTrackTable.actions', { defaultValue: 'Actions' })}
+          aria-label={t('artist.enhancedTrackTable.actionsFor', {
+            defaultValue: 'Actions for {{title}}',
+            title: trackTitle,
+          })}
           onClick={act(() => setMobileOpen(true))}
         >
           <MoreIcon size={16} />

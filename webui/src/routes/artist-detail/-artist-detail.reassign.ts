@@ -16,6 +16,8 @@
  * exactly as a single-track re-identify does (#889).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface ReassignArtist {
   id: string;
   name: string;
@@ -122,17 +124,34 @@ export function describeMapping(preview: ReassignPreview): string {
   const mapped = preview.mapped_count ?? 0;
   const unmapped = preview.unmapped_count ?? 0;
   const total = mapped + unmapped;
-  if (!total) return 'Nothing to line up';
-  if (!unmapped) return `All ${total} tracks line up`;
-  return `${mapped} of ${total} tracks line up — ${unmapped} would stay with the current artist`;
+  if (!total)
+    return i18nT('artist.reassign.nothingToLineUp', { defaultValue: 'Nothing to line up' });
+  if (!unmapped)
+    return i18nT('artist.reassign.allLineUp', {
+      count: total,
+      defaultValue_one: 'All {{count}} tracks line up',
+      defaultValue_other: 'All {{count}} tracks line up',
+    });
+  return i18nT('artist.reassign.partialLineUp', {
+    count: mapped,
+    mapped,
+    total,
+    unmapped,
+    defaultValue_one:
+      '{{mapped}} of {{total}} tracks line up — {{unmapped}} would stay with the current artist',
+    defaultValue_other:
+      '{{mapped}} of {{total}} tracks line up — {{unmapped}} would stay with the current artist',
+  });
 }
 
 /** Why a pairing was proposed, in words. Blank when it was not matched. */
 export function describeMatch(pairing: ReassignPairing): string {
-  if (!pairing.mapped) return 'no match';
-  if (pairing.matched_by === 'track_number') return 'by track number';
-  if (pairing.matched_by === 'title') return 'by title';
-  return 'matched';
+  if (!pairing.mapped) return i18nT('artist.reassign.matchNone', { defaultValue: 'no match' });
+  if (pairing.matched_by === 'track_number')
+    return i18nT('artist.reassign.matchByNumber', { defaultValue: 'by track number' });
+  if (pairing.matched_by === 'title')
+    return i18nT('artist.reassign.matchByTitle', { defaultValue: 'by title' });
+  return i18nT('artist.reassign.matched', { defaultValue: 'matched' });
 }
 
 /** The album row's subtitle: "2019 · album · 12 tracks", skipping blanks. */
@@ -140,7 +159,13 @@ export function albumBits(album: ReassignAlbum): string {
   return [
     album.year ? String(album.year).slice(0, 4) : '',
     album.album_type || '',
-    album.total_tracks ? `${album.total_tracks} tracks` : '',
+    album.total_tracks
+      ? i18nT('artist.reassign.trackCount', {
+          count: album.total_tracks,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        })
+      : '',
   ]
     .filter(Boolean)
     .join(' · ');

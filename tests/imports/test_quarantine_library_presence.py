@@ -379,7 +379,8 @@ def test_recording_identifier_lookups_do_not_scan_the_catalogue(env, monkeypatch
 def test_the_artist_name_maps_are_kept_between_opens_of_the_list(env, monkeypatch):
     """nov 13 2026: every open of the quarantine list read every artist and
     every credited track to build two name maps (~3s of cpu on a 30k-artist
-    library). they are kept while no artist or file was added."""
+    library). dec 30: a new file threw them away, and on a busy server there's
+    always one. now what's new is added."""
     monkeypatch.setattr(databases.MusicDatabase, '_QUARANTINE_NAME_MAPS_TTL', 300.0)
     databases.MusicDatabase._quarantine_name_maps.clear()
     candidate(env)
@@ -392,7 +393,7 @@ def test_the_artist_name_maps_are_kept_between_opens_of_the_list(env, monkeypatc
 
     def counting():
         conn = real()
-        conn.set_trace_callback(lambda sql: reads.append(sql) if 'FROM lib2_artists' in sql and 'SELECT id,name' in sql else None)
+        conn.set_trace_callback(lambda sql: reads.append(sql) if sql == 'SELECT id, name FROM lib2_artists' else None)
         return conn
 
     monkeypatch.setattr(env.db, '_get_connection', counting)
@@ -410,5 +411,5 @@ def test_the_artist_name_maps_are_kept_between_opens_of_the_list(env, monkeypatc
         track = conn.execute("INSERT INTO lib2_tracks(album_id,title) VALUES(2,'Julie and Candy')").lastrowid
         conn.execute("INSERT INTO lib2_track_files(track_id,path,is_primary,format) VALUES(?,?,1,'flac')", (track, str(path)))
     assert len(ask('Boards of Canada', 'Julie and Candy')) == 1
-    assert len(reads) == 2
+    assert len(reads) == 1
     databases.MusicDatabase._quarantine_name_maps.clear()

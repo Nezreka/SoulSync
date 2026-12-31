@@ -14,18 +14,22 @@ import {
   GridIcon,
   GuideIcon,
   InfoIcon,
+  LanguageIcon,
+  LaptopIcon,
   LinkIcon,
   ListIcon,
   MusicIcon,
   PeopleIcon,
   PhoneIcon,
   PlayIcon,
+  PuzzleIcon,
   SparkIcon,
   TvIcon,
 } from '../icons';
 
 export type SectionId =
   | 'playback'
+  | 'languages'
   | 'picture'
   | 'subtitles'
   | 'music'
@@ -35,7 +39,9 @@ export type SectionId =
   | 'watchlist'
   | 'sharing'
   | 'share-links'
+  | 'plugins'
   | 'link'
+  | 'computer'
   | 'setup'
   | 'downloads'
   | 'converting'
@@ -60,6 +66,7 @@ export interface SectionInfo {
 
 export const SECTION_IDS: readonly SectionId[] = [
   'playback',
+  'languages',
   'picture',
   'subtitles',
   'music',
@@ -69,10 +76,13 @@ export const SECTION_IDS: readonly SectionId[] = [
   'watchlist',
   'sharing',
   'share-links',
+  'plugins',
   'link',
+  'computer',
   'setup',
   'downloads',
   'converting',
+  'live-tv',
   'guide',
   'issues',
 ];
@@ -91,6 +101,15 @@ const YOU: SectionInfo[] = [
     inside: 'Autoplay, still watching, sharing',
     description:
       'What happens when an episode ends, and whether others can see what you are playing.',
+    scope: 'All screens',
+  },
+  {
+    id: 'languages',
+    group: 'you',
+    icon: <LanguageIcon />,
+    title: 'Languages',
+    inside: 'Audio and subtitles',
+    description: 'What films and shows are spoken in, and when subtitles come on by themselves.',
     scope: 'All screens',
   },
   {
@@ -117,7 +136,7 @@ const YOU: SectionInfo[] = [
     group: 'you',
     icon: <MusicIcon />,
     title: 'Music',
-    inside: 'Crossfade, gapless, visuals',
+    inside: 'Quality, crossfade, gapless, visuals',
     description: 'How songs run into each other, what loads ahead, and the Now Playing backdrop.',
     scope: 'This screen',
   },
@@ -261,16 +280,48 @@ const SHARE_LINKS: SectionInfo = {
   group: 'you',
   icon: <LinkIcon />,
   title: 'Shared links',
-  inside: 'One-time links you made',
+  inside: 'Links you gave people',
   description:
-    'Links you gave people with no account. Each opens once and lasts a day. End one here and it stops playing for them.',
+    'Links you gave people with no account. A one-time link opens once and lasts a day, one to a playlist stays until you end it. End one here and it stops playing for them.',
   scope: 'This profile',
 };
 
-export function sectionsFor(isAdmin: boolean, canShareLinks = isAdmin): SectionInfo[] {
-  const you = canShareLinks
-    ? YOU.flatMap((x) => (x.id === 'sharing' ? [x, SHARE_LINKS] : [x]))
-    : YOU;
+/** when there are any */
+const PLUGINS: SectionInfo = {
+  id: 'plugins',
+  group: 'you',
+  icon: <PuzzleIcon />,
+  title: 'Plugins',
+  inside: 'On or off for you, and what they need to know',
+  description:
+    'Switch one off and it is gone for you: its rows, its page, its entries in menus and search. It doesn’t hear about your downloads, your playlists or what you play either. Others keep it.',
+  scope: 'This profile',
+};
+
+/** the desktop app's own, only inside of it */
+const COMPUTER: SectionInfo = {
+  id: 'computer',
+  group: 'you',
+  icon: <LaptopIcon />,
+  title: 'This computer',
+  inside: 'Server, closing, updates',
+  description:
+    'The desktop app: which SoulSync it opens, what it does when you close it, and its updates.',
+  scope: 'This computer',
+};
+
+export function sectionsFor(
+  isAdmin: boolean,
+  canShareLinks = isAdmin,
+  plugins = false,
+  inApp = false,
+): SectionInfo[] {
+  const you = YOU.flatMap((x) =>
+    x.id === 'sharing'
+      ? [x, ...(canShareLinks ? [SHARE_LINKS] : []), ...(plugins ? [PLUGINS] : [])]
+      : [x],
+  );
+  if (inApp) you.push(COMPUTER);
   return isAdmin ? [...you, ...SERVER] : [...you, MY_REPORTS];
 }
 

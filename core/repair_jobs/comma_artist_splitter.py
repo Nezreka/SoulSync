@@ -135,13 +135,14 @@ def custom_split_parts(combined: str, edited: str) -> tuple:
 # the tokenizer itself decides (core/matching/artist_credit.py)
 _CANDIDATE_LIKES = ('%,%', '%;%', '%/%', '%&%', '%|%', '%+%', '%×%', '% and %', '% feat%',
                     '% ft.%', '% ft %', '% featuring %', '% x %', '% vs%', '% with %',
-                    '% w/ %', '% pres%', '% meets %')
+                    '% w/ %', '% pres%', '% meets %', '% • %')
 
 
 def _separator_switch(kind: str, raw: str) -> str:
     """the setting a kernel separator falls under ('' = always a list): the
     four switches cover the separators that can be part of a name; a guest
-    marker (feat., x, vs., with, pres.) and a spaced "|" always separate artists"""
+    marker (feat., x, vs., with, pres.), a spaced "|" and a spaced "•" always
+    separate artists"""
     text = raw.strip()
     if kind == 'comma':
         return ','
@@ -382,6 +383,8 @@ class CommaArtistSplitterJob(RepairJob):
             if capped and rest:
                 from core.repair_worker import request_artist_split
                 request_artist_split(rest, reason='Split Artists, the rest of a request')
+        elif allowed is not None:
+            pass        # a run on some files leaves the library walk where it was
         elif capped:
             if walk['last'] is not None:    # else: stopped at its first artist, stays put
                 _gap_cursor(context, _CURSOR_KEY, walk['last'])
@@ -577,7 +580,8 @@ class CommaArtistSplitterJob(RepairJob):
         """the finding for one combined artist, None to leave it alone.
 
         Reads the catalogue only. A split is confirmed when the providers
-        credit every part on one of its tracks (``split_confirmed``). When the
+        credit every part on one of its tracks (``split_confirmed``), or when
+        "A • B" stands next to an A and a B of their own. When the
         stored lists neither confirm a split nor keep the name whole, the
         credit fetcher is asked for a few of the tracks, looking them up under
         the proposed artists too, and the lists are read again. A split names

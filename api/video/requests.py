@@ -8,7 +8,9 @@ single episodes are wished directly, and YouTube videos join the YouTube
 wishlist — the drain/RSS take it from there.
 
 Permissions (#2166, #2168) come from the effective map through access.py:
-filing needs that kind's access and a mode above "can't request"; the
+filing needs that kind's access and a mode above "can't request" (a show or
+episode of an anime show is held to the anime rows, access.ask_kind, and is
+still filed as a show or an episode); the
 quality goes through resolve_request_quality (only what the person may pick
 for that kind, the default when they don't, a refusal for anything else);
 "download right away" members may ask for a straight get (``get: true``),
@@ -63,13 +65,26 @@ def _profiles_by_id() -> dict:
         return {}
 
 
-def _kind_ok(kind) -> bool:
+def _kind_ok(kind, anime: bool = False) -> bool:
     """may this profile see requests of this kind (a tv-only profile never
-    sees a movie ask, even with see-everyone's on)?"""
+    sees a movie ask, even with see-everyone's on)? ``anime``: the show or
+    episode ask is of an anime show, held to anime's access."""
     from . import access
     if kind == "youtube":
         return access.any_side()
+    if anime and kind in ("show", "episode"):
+        return access.has_kind("anime")
     return access.has_kind(kind)
+
+
+def _req_kind(db, req) -> str:
+    """the kind whose rows hold a filed request (access.ask_kind)."""
+    from . import access
+    return access.ask_kind(db, req.get("kind"), req.get("tmdb_id"))
+
+
+def _req_ok(db, req) -> bool:
+    return _kind_ok(req.get("kind"), _req_kind(db, req) == "anime")
 
 
 def _server():
@@ -104,13 +119,15 @@ def _used(db, quota, kind) -> int:
 
 
 def _quota_states(db) -> dict:
-    """{"movies": state, "tv": state} for the kinds this profile can ask for
-    that are limited (state: {kind, limit, days, used, remaining})."""
+    """{"movies": state, "tv": state, "anime": state} for the kinds this
+    profile can ask for that are limited (state: {kind, limit, days, used,
+    remaining}); anime only while its rows are live."""
     from core.requests.quota import quota_state
 
     from . import access
     out = {}
-    for kind, probe in (("movies", "movie"), ("tv", "show")):
+    kinds = (("movies", "movie"), ("tv", "show")) + ((("anime", "anime"),) if access.anime_live() else ())
+    for kind, probe in kinds:
         if not access.has_kind(probe):
             continue
         quota = _quota(probe)
@@ -214,8 +231,9 @@ def _approve_quality(db, req, claim_pids, picked):
     if _is_admin():
         return _quality_profile(picked), None
     chosen = None
+    kind = _req_kind(db, req)
     for pid in claim_pids:
-        d = access.resolve(db, req["kind"], picked, context=_requester_context(pid))
+        d = access.resolve(db, kind, picked, context=_requester_context(pid), tmdb_id=req.get("tmdb_id"))
         if d.refused:
             return None, access.quality_refusal(d)
         chosen = d.profile_id
@@ -238,8 +256,8 @@ def _moderation_refusal(db, req):
         return None
     if not access.is_moderator():
         return jsonify({"success": False, "error": "Admin only."}), 403
-    if not _kind_ok(req.get("kind")):
-        return access.kind_refusal(req.get("kind"))
+    if not _req_ok(db, req):
+        return access.kind_refusal(_req_kind(db, req))
     if _own_claim(db, req):
         return jsonify({"success": False, "error": "own_request",
                         "message": "You asked for this one, so someone else decides it."}), 403
@@ -260,7 +278,30 @@ def _search_now(req, pids):
         return False
 
 
-def _land(db, req, claim_pids, body, held=False):
+def _follow_of(body):
+    """the ask's own word on new episodes (#3082), None when it has none"""
+    follow = (body or {}).get("follow")
+    return bool(follow) if isinstance(follow, (bool, int)) else None
+
+
+def _watch(db, req, pids, follow=None) -> bool:
+    """an approved show joins its askers' watchlists, or stays off them for
+    those who asked for just these seasons (#3082). ``follow``: {profile:
+    bool}; one that isn't in it goes by the request itself."""
+    ok, only = True, []
+    for pid in pids:
+        wants = (follow or {}).get(pid, req.get("follow"))
+        if wants is None or wants:
+            ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
+                                     poster_url=req.get("poster_url"), profile_id=pid) and ok
+        else:
+            only.append(pid)
+    if only:
+        db.only_picked_episodes(req["tmdb_id"], only)
+    return ok
+
+
+def _land(db, req, claim_pids, body, held=False, follow=None):
     """put an approved (or straight-got) title into acquisition for every
     claimant: movie → wishlist, episode → that episode wished, youtube → the
     youtube wishlist, show → watchlist + the monitor policy expanded.
@@ -324,10 +365,7 @@ def _land(db, req, claim_pids, body, held=False):
     else:
         ok = True
         if not held:
-            for pid in claim_pids:
-                ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                         poster_url=req.get("poster_url"),
-                                         profile_id=pid) and ok
+            ok = _watch(db, req, claim_pids, follow)
         monitor = (monitor_for_new_request("show", body.get("monitor")) if body.get("monitor")
                    else str(req.get("monitor") or "all").lower())
         if ok and monitor != "future":
@@ -440,21 +478,33 @@ def file_request(body):
     from . import access, get_video_db
     body = body if isinstance(body, dict) else {}
     kind = body.get("kind")
+    db = get_video_db()
+    if kind == "anime":
+        # a way of asking (W-D9 R7): an anime show is filed as the show, or
+        # as its episode when one is named; naming a tv show anime is refused
+        from .anime_kind import refuse_unless_anime
+        refused = refuse_unless_anime(db, [body.get("tmdb_id")], ask_tmdb=True)
+        if refused:
+            return refused
+        kind = "episode" if body.get("season") is not None or body.get("episode") is not None else "show"
+        body = dict(body, kind=kind)
     if kind not in _KINDS:
         return jsonify({"success": False, "error": "kind, tmdb_id and title are required"}), 400
-    db = get_video_db()
+    # the rows that hold this ask: an anime show's (or its episode's) are
+    # anime's, its access, get mode, rating, limit and quality alike
+    rk = access.ask_kind(db, kind, body.get("tmdb_id")) if kind in ("show", "episode") else kind
     # what this profile may ask for at all (#2166): the kind's own access
     # and a mode above "can't request"; youtube rides on its own row
     if kind == "youtube":
         if not access.can("video.youtube"):
             return access.refusal("video.youtube")
-    elif not access.has_kind(kind):
-        return access.kind_refusal(kind)
-    mode = access.mode(None if kind == "youtube" else kind)
+    elif not access.has_kind(rk):
+        return access.kind_refusal(rk)
+    mode = access.mode(None if kind == "youtube" else rk)
     if mode == "none":
-        return access.get_refusal(None if kind == "youtube" else kind)
+        return access.get_refusal(None if kind == "youtube" else rk)
 
-    season = episode = None
+    season = episode = follow = None
     youtube_id = None
     channel = {}
     if kind == "episode":
@@ -502,6 +552,8 @@ def file_request(body):
         # episodes, which is a legitimate ask (the list annotates
         # in_library so the admin sees it)
         monitor = monitor_for_new_request(kind, body.get("monitor"))
+        # "only new episodes" without them would be nothing at all
+        follow = _follow_of(body) if kind == "show" and monitor != "future" else None
         title = meta["title"]
         year, poster_url = meta["year"], meta["poster_url"]
     # a kids profile asks only for what its rating cap allows (the title
@@ -518,7 +570,7 @@ def file_request(body):
     quality = None
     needs_ok = mode != "download"
     if kind != "youtube":
-        decision = access.resolve(db, kind, body.get("quality_profile_id"))
+        decision = access.resolve(db, rk, body.get("quality_profile_id"), tmdb_id=tmdb_id)
         if decision.refused:
             return access.quality_refusal(decision)
         quality, needs_ok = decision.profile_id, decision.needs_approval
@@ -539,7 +591,7 @@ def file_request(body):
                             "error": "That's already on the way."}), 409
     if straight:
         req = {"kind": kind, "tmdb_id": tmdb_id, "title": title, "year": year,
-               "poster_url": poster_url, "monitor": monitor, "season_number": season,
+               "poster_url": poster_url, "monitor": monitor, "follow": follow, "season_number": season,
                "episode_number": episode, "youtube_id": youtube_id,
                "channel_youtube_id": str(channel.get("youtube_id") or "").strip() or None,
                "channel_title": str(channel.get("title") or "").strip()[:300] or None}
@@ -558,19 +610,19 @@ def file_request(body):
         return jsonify({"success": True, "got": True, "wished": wished, "quality_profile_id": quality})
     # a limited profile's quota (asks per window, any outcome counts)
     # each kind has its own: a movie spends the movie limit, a show, an
-    # episode or a youtube video the TV one
+    # episode or a youtube video the TV one, an anime show or episode anime's
     from core.requests.quota import over_quota, quota_message, quota_state
     try:
-        quota = _quota(kind)
+        quota = _quota(rk)
     except Exception:  # noqa: BLE001 - can't read the limit, so no ask goes through uncounted
         logger.warning("request limit lookup failed for profile %s", _me(), exc_info=True)
         return jsonify({"success": False,
                         "error": "Couldn't check your request limit. Try again in a moment."}), 503
     if quota:
-        used = _used(db, quota, kind)
+        used = _used(db, quota, rk)
         if over_quota(quota, used) and not joining and not _already_pending(
                 db, kind, tmdb_id, season, episode, youtube_id):
-            limit_kind = access.limit_kind(kind)
+            limit_kind = access.limit_kind(rk)
             return jsonify({"success": False, "error": quota_message(quota, limit_kind),
                             "quota": dict(quota_state(quota, used), kind=limit_kind)}), 429
     qp = quality
@@ -588,7 +640,7 @@ def file_request(body):
         episode_number=episode, youtube_id=youtube_id,
         channel_youtube_id=(str(channel.get("youtube_id") or "").strip() or None),
         channel_title=(str(channel.get("title") or "").strip()[:300] or None),
-        source=req_source, requested_seasons=req_seasons)
+        source=req_source, requested_seasons=req_seasons, follow=follow)
     if rid is None:
         return jsonify({"success": False, "error": "Could not file the request."}), 500
     if created:
@@ -693,8 +745,7 @@ def settle_manual(db) -> int:
         if _held_rows_for(db, r):
             continue
         if r.get("kind") == "show":
-            db.add_to_watchlist("show", r["tmdb_id"], r["title"], poster_url=r.get("poster_url"),
-                                profile_id=int(r.get("profile_id") or 1))
+            _watch(db, r, [int(r.get("profile_id") or 1)])
         settled += db.set_video_requests_acquisition([r["id"]], "auto")
     return settled
 
@@ -721,10 +772,10 @@ def _annotate_held(db, rows) -> None:
 
 def _may_pick(req) -> bool:
     """admins any; a moderator anyone's but their own, in a kind they see."""
-    from . import access
+    from . import access, get_video_db
     if _is_admin():
         return True
-    if not access.is_moderator() or not _kind_ok(req.get("kind")):
+    if not access.is_moderator() or not _req_ok(get_video_db(), req):
         return False
     return int(req.get("profile_id") or 0) != _me()
 
@@ -756,10 +807,15 @@ def awaiting_queue(db) -> list:
                 t["held"].append({"season_number": h.get("season_number"),
                                   "episode_number": h.get("episode_number"),
                                   "episode_title": h.get("episode_title")})
+    # an anime show's titles say so (one lookup for the queue)
+    from . import access
+    anime_ids = access.anime_tmdb_ids(db, {t["tmdb_id"] for t in titles.values()
+                                           if t["kind"] in ("show", "episode")})
     out = []
     for t in titles.values():
         if not t["held"]:
             continue      # every held row landed or was taken off: nothing left to pick
+        t["anime"] = t["kind"] in ("show", "episode") and int(t["tmdb_id"] or 0) in anime_ids
         seasons: dict = {}
         for h in t["held"]:
             if h.get("season_number") is not None:
@@ -779,6 +835,8 @@ def register_routes(bp):
         - movie/show: {kind, tmdb_id, title, year?, poster_url?, note?, monitor?}
         - episode: {kind: 'episode', tmdb_id (the show), season, episode, note?}
         - youtube: {kind: 'youtube', youtube_id, title, channel?, note?}
+        - anime: {kind: 'anime', tmdb_id, season?, episode?, ...}, filed as
+          the show (or the episode); a show that isn't anime is refused
         Idempotent per identity while pending (episode scopes to the episode,
         youtube to the video id)."""
         return file_request(request.get_json(silent=True) or {})
@@ -791,20 +849,33 @@ def register_routes(bp):
         for each kind (the buttons). With ?kind=movie|show: that kind's
         qualities (only the ones this profile may pick, its default first
         picked, "asks" on the ones that need an OK), the quota line, and
-        who gets asked. No quality blobs, ever."""
+        who gets asked. No quality blobs, ever. While the anime rows are
+        live, ``modes`` has ``anime`` too, and ?kind=anime (or ?kind=show
+        with the show's ?tmdb_id= when it is anime) answers from the anime
+        rows, with ``kind`` still 'show'."""
         from . import access, get_video_db
         db = get_video_db()
-        modes = {k: (access.mode(k) if access.has_kind(k) else "none") for k in ("movie", "show")}
+        kinds = ("movie", "show") + (("anime",) if access.anime_live() else ())
+        modes = {k: (access.mode(k) if access.has_kind(k) else "none") for k in kinds}
         youtube = "none"
         if access.can("video.youtube"):
             youtube = access.mode(None)
-        out = {"success": True, "modes": dict(modes, youtube=youtube),
+        # follow: an ask can leave new episodes out here (#3082), so the apps
+        # know to offer it
+        out = {"success": True, "modes": dict(modes, youtube=youtube), "follow": True,
                "admin": _is_admin(), "moderator": access.is_moderator()}
-        kind = access.title_kind(request.args.get("kind"))
+        raw = request.args.get("kind")
+        kind = "anime" if raw == "anime" and "anime" in modes else access.title_kind(raw)
+        if kind == "show" and request.args.get("tmdb_id"):
+            kind = access.ask_kind(db, "show", request.args.get("tmdb_id"))
+            kind = kind if kind in modes else "show"
         if kind:
-            out["kind"] = kind
+            out["kind"] = "show" if kind == "anime" else kind
+            # the server placed the show: the dialog words itself from this
+            out["anime"] = kind == "anime"
             out["mode"] = modes[kind]
-            out["qualities"] = access.allowed_qualities(db, kind) if modes[kind] != "none" else []
+            out["qualities"] = (access.allowed_qualities(db, kind, tmdb_id=request.args.get("tmdb_id"))
+                                if modes[kind] != "none" else [])
             from core.requests.quota import quota_state
             try:
                 quota = _quota(kind) if not _is_admin() else None
@@ -830,13 +901,25 @@ def register_routes(bp):
         scope = None if access.may_see_all_requests() else _me()
         rows = db.list_video_requests(profile_id=scope, status=status)
         counts = db.video_requests_status_counts(scope)
-        if not _is_admin() and not all(access.has_kind(k) for k in ("movie", "show")):
-            # a kind this profile can't see stays out, counts included
-            rows = [r for r in rows if _kind_ok(r.get("kind"))]
-            seen = [r for r in db.list_video_requests(profile_id=scope, limit=1000)
-                    if _kind_ok(r.get("kind"))]
+        if not _is_admin() and not all(access.has_kind(k) for k in ("movie", "show", "anime")):
+            # a kind this profile can't see stays out, counts included. an
+            # anime show's asks are anime's (one lookup for the page)
+            seen = db.list_video_requests(profile_id=scope, limit=1000)
+            anime = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in list(rows) + list(seen)
+                                               if r.get("kind") in ("show", "episode")})
+
+            def _ok(r):
+                return _kind_ok(r.get("kind"), int(r.get("tmdb_id") or 0) in anime)
+            rows = [r for r in rows if _ok(r)]
+            seen = [r for r in seen if _ok(r)]
             counts = {k: sum(1 for r in seen if r.get("status") == k)
                       for k in ("pending", "approved", "denied")}
+        # an anime show's asks say so (stored as show / episode, placed by
+        # the anime rule; one lookup for the page)
+        anime_ids = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in rows
+                                               if r.get("kind") in ("show", "episode")})
+        for r in rows:
+            r["anime"] = r.get("kind") in ("show", "episode") and int(r.get("tmdb_id") or 0) in anime_ids
         db.annotate_requests_in_library(rows)
         db.annotate_request_progress(rows)
         _annotate_held(db, rows)
@@ -868,16 +951,24 @@ def register_routes(bp):
     def video_request_counts():
         """The nav badge: pending requests (all for admins, own for members).
         active is the ones on the way: the button stays while there are any
-        (#2593), the badge counts only what waits for an answer."""
+        (#2593), the badge counts only what waits for an answer. while there
+        is an anime side, ``anime``: how many of the pending are anime asks
+        (the anime badge; the requests badge shows the rest)."""
         from . import access, get_video_db
         sweep_arrivals()
         scope = None if access.may_see_all_requests() else _me()
         db = get_video_db()
         # moderator: these are asks waiting on this profile, the badge goes
         # amber (#2821). see_all alone only watches
-        return jsonify({"success": True, "pending": db.video_requests_pending_count(scope),
-                        "active": db.video_requests_active_count(scope),
-                        "moderator": access.is_moderator()})
+        out = {"success": True, "pending": db.video_requests_pending_count(scope),
+               "active": db.video_requests_active_count(scope),
+               "moderator": access.is_moderator()}
+        if access.anime_live():
+            rows = [r for r in db.list_video_requests(profile_id=scope, status="pending", limit=1000)
+                    if r.get("kind") in ("show", "episode")]
+            anime_ids = access.anime_tmdb_ids(db, {r.get("tmdb_id") for r in rows})
+            out["anime"] = sum(1 for r in rows if int(r.get("tmdb_id") or 0) in anime_ids)
+        return jsonify(out)
 
     @bp.route("/requests/awaiting", methods=["GET"])
     def video_request_awaiting():
@@ -910,9 +1001,7 @@ def register_routes(bp):
             scope = {"season_number": req.get("season_number"), "episode_number": req.get("episode_number")}
         released = db.release_held_wishlist(req["kind"], req["tmdb_id"], profile_ids=pids, **scope)
         if req.get("kind") == "show":
-            for pid in pids:
-                db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                    poster_url=req.get("poster_url"), profile_id=pid)
+            _watch(db, req, pids, {int(r.get("profile_id") or 1): r.get("follow") for r in same})
         db.set_video_requests_acquisition([r["id"] for r in same], "auto")
         if hasattr(db, "record_video_request_event"):
             db.record_video_request_event(
@@ -977,13 +1066,21 @@ def register_routes(bp):
         # dedupes to a single download.
         claim_pids = sorted({int(r.get("profile_id") or 1) for r in claimed})
         # automatic, or held for a release pick (#2199): the approver's
-        # choice, else the kind's setting. youtube has nothing to pick
+        # choice, else the kind's setting (anime's for a show the anime rule
+        # places, read after its type is stored above). youtube has nothing
+        # to pick
         from core.requests import acquisition
-        vkind = acquisition.video_kind(req["kind"])
+        vkind = acquisition.video_kind(req["kind"], anime=_req_kind(db, req) == "anime")
         held = vkind is not None and acquisition.resolve(
             vkind, acquisition.override_from(body)) == acquisition.MANUAL
+        # new episodes too, or not (#3082): the approver's word, else each asker's
+        over_follow = _follow_of(body) if req["kind"] == "show" else None
+        if over_follow is not None and body.get("monitor") == "future":
+            over_follow = True      # nothing but new episodes, so with them
+        follow = {int(r.get("profile_id") or 1): r.get("follow") if over_follow is None else over_follow
+                  for r in claimed}
         try:
-            ok, wished = _land(db, req, claim_pids, body, held=held)
+            ok, wished = _land(db, req, claim_pids, body, held=held, follow=follow)
             if ok and held and not _anything_held(db, req, claim_pids):
                 # nothing landed to pick between (a show followed for its
                 # future episodes, every wanted one unaired or filtered
@@ -991,10 +1088,7 @@ def register_routes(bp):
                 # approval is an automatic one
                 held = False
                 if req["kind"] == "show":
-                    for pid in claim_pids:
-                        ok = db.add_to_watchlist("show", req["tmdb_id"], req["title"],
-                                                 poster_url=req.get("poster_url"),
-                                                 profile_id=pid) and ok
+                    ok = _watch(db, req, claim_pids, follow) and ok
         except Exception:  # noqa: BLE001 - the claim already landed; put it back
             logger.exception("request approve: acquisition failed for request %s", request_id)
             try:
@@ -1013,11 +1107,11 @@ def register_routes(bp):
         _stamp_quality(db, req, claim_pids, qp, series=picked)
         if hasattr(db, "update_video_requests_metadata"):
             over_mon = body.get("monitor") if req["kind"] == "show" and body.get("monitor") else None
-            if picked or over_mon:
+            if picked or over_mon or over_follow is not None:
                 db.update_video_requests_metadata(
                     [r["id"] for r in claimed],
                     quality_profile_id=qp if picked else None,
-                    monitor=over_mon)
+                    monitor=over_mon, follow=over_follow)
         if held:
             db.set_video_requests_acquisition([r["id"] for r in claimed], "manual")
         else:
@@ -1035,6 +1129,7 @@ def register_routes(bp):
         except Exception:   # noqa: BLE001 - events never disturb the approval
             logger.exception("request-approved event publish failed")
         return jsonify({"success": True, "wished": wished, "kind": req["kind"],
+                        "following": any(f is None or f for f in follow.values()),
                         "approved": len(claimed), "acquisition": "manual" if held else "auto"})
 
     @bp.route("/requests/<int:request_id>/search", methods=["POST"])

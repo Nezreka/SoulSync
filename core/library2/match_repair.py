@@ -8,6 +8,8 @@ knows already. No network, no file is touched. What goes is looked for again.
 ``hand_back_releases``: albums whose stored list of songs is another artist's
 release. ``take_isrcs_from_files``: songs whose isrc isn't the one in their
 file.
+
+The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
 
 from __future__ import annotations

@@ -5,6 +5,7 @@
  * the one personal part: each SoulSync asks its OWN video library whether it
  * has the title, and plays its own copy, steered to the room's position.
  */
+import { t as i18nT } from '@/i18n';
 
 export interface WatchEntry {
   key: string;
@@ -168,9 +169,19 @@ export function driftFix(o: {
 
 /** the card's head line */
 export function watchHeadline(st: WatchState): string {
-  if (st.now) return 'showing now';
+  if (st.now) return i18nT('chat.watch.showingNow', { defaultValue: 'showing now' });
   const v = st.tally.total;
-  return `${st.noms.length} nominated · ${v} vote${v === 1 ? '' : 's'}`;
+  const nominated = i18nT('chat.watch.nominated', {
+    count: st.noms.length,
+    defaultValue_one: '{{count}} nominated',
+    defaultValue_other: '{{count}} nominated',
+  });
+  const votes = i18nT('chat.watch.votes', {
+    count: v,
+    defaultValue_one: '{{count}} vote',
+    defaultValue_other: '{{count}} votes',
+  });
+  return `${nominated} · ${votes}`;
 }
 
 export interface PlayVerdict {
@@ -183,7 +194,15 @@ export function stageWarning(
   play: PlayVerdict | null,
   err: string,
 ): { text: string; hard: boolean } {
-  if (err) return { text: `Your browser refused this file. ${err}`, hard: false };
+  if (err) {
+    return {
+      text: i18nT('chat.watch.stageRefused', {
+        defaultValue: 'Your browser refused this file. {{error}}',
+        error: err,
+      }),
+      hard: false,
+    };
+  }
   if (play && (play.verdict === 'no' || play.verdict === 'maybe') && play.reasons?.length) {
     return {
       text: `${play.verdict === 'no' ? '⚠ ' : ''}${play.reasons.join(' · ')}`,

@@ -6,6 +6,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { LibrarySong } from './-library-v2.songs';
 
@@ -85,7 +86,7 @@ export function previewSlotMove(
   return post<SlotMovePreview>(
     `library/v2/tracks/${missingTrackId}/move-into/preview`,
     sourceTrackId,
-    'Could not preview the move',
+    i18nT('library.slotMove.previewFailed', { defaultValue: 'Could not preview the move' }),
   );
 }
 
@@ -96,7 +97,7 @@ export function applySlotMove(
   return post<SlotMoveResult>(
     `library/v2/tracks/${missingTrackId}/move-into`,
     sourceTrackId,
-    'Could not move the track',
+    i18nT('library.slotMove.moveFailed', { defaultValue: 'Could not move the track' }),
   );
 }
 
@@ -110,7 +111,10 @@ export async function searchSlotMoveCandidates(
       searchParams: { search: query, page: 1, limit: 25, owned_only: '1' },
     }),
   );
-  if (payload.success === false) throw new Error(payload.error || 'Search failed');
+  if (payload.success === false)
+    throw new Error(
+      payload.error || i18nT('library.slotMove.searchFailed', { defaultValue: 'Search failed' }),
+    );
   return (payload.songs ?? []).filter(
     (song) =>
       (missingTrackId === undefined || Number(song.track_id) !== missingTrackId) &&

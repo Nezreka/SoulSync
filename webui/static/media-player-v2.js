@@ -132,43 +132,6 @@ function npv2FormatExt(path) {
 }
 
 // ---------------------------------------------------------------------------
-// Equalizer: bands, presets (pure data — unit tested)
-// ---------------------------------------------------------------------------
-
-const NPV2_EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-const NPV2_EQ_RANGE_DB = 12;
-
-const NPV2_EQ_PRESETS = {
-    'Flat':          [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    'Bass Booster':  [6, 5, 4, 2, 0, 0, 0, 0, 1, 2],
-    'Treble Booster':[-1, 0, 0, 0, 0, 1, 2, 3, 4, 5],
-    'Vocal':         [-2, -1, 0, 1, 3, 4, 4, 2, 0, -1],
-    'Dance':         [5, 4, 3, 1, 0, -1, 1, 2, 3, 4],
-    'Rock':          [4, 3, 2, 1, 0, 0, 1, 2, 3, 4],
-    'Jazz':          [3, 2, 1, 0, 0, 0, 1, 2, 3, 2],
-    'Classical':     [3, 2, 1, 0, 0, 0, -1, 1, 2, 3],
-    'Acoustic':      [2, 1, 0, 1, 2, 2, 1, 0, 1, 2],
-    'Electronic':    [4, 3, 2, 0, -1, 0, 1, 2, 3, 4],
-    'Podcast':       [-3, -2, -1, 0, 2, 3, 3, 2, 0, -2],
-};
-
-function npv2EqPresetGains(name) {
-    const g = NPV2_EQ_PRESETS[name];
-    return Array.isArray(g) && g.length === NPV2_EQ_FREQS.length ? g.slice() : null;
-}
-
-function npv2EqPresetNames() {
-    return Object.keys(NPV2_EQ_PRESETS);
-}
-
-// Clamp + round a dB value to the slider step.
-function npv2ClampDb(v) {
-    const n = Number(v);
-    if (!isFinite(n)) return 0;
-    return Math.max(-NPV2_EQ_RANGE_DB, Math.min(NPV2_EQ_RANGE_DB, Math.round(n * 2) / 2));
-}
-
-// ---------------------------------------------------------------------------
 // Visual themes — the Windows Media Player throwback collection + modern vibes
 //
 // Every painter receives (ctx, w, h, S) where S = {
@@ -2059,7 +2022,7 @@ const NPV2 = {
     reduceMotion: false,    // slow the visuals down for sensitive viewers
     speed: 1,
     loop: { mode: 'off', a: 0, b: 0 },
-    eq: { attached: false, level: null, bands: null, comp: null, fade: null, on: false, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], preset: 'Flat', normalize: false, compress: false },
+    eq: { attached: false, synced: false, level: null, chain: null, comp: null, fade: null, normalize: false, compress: false },
     wake: false,
     wakeLock: null,
     tab: 'queue',
@@ -2388,7 +2351,8 @@ function npv2MiniState() {
     let el = null;
     try { el = document.getElementById('media-player'); } catch (e) {}
     let hidden = false;
-    try { hidden = !!document.hidden; } catch (e) {}
+    // under the player the mini player's glow has nobody to shine for
+    try { hidden = !!document.hidden || !!window.managerCovered?.(); } catch (e) {}
     return {
         el,
         present: !!el,
@@ -2471,6 +2435,7 @@ function npv2MiniInit() {
         const a = npv2AudioEl();
         if (a) ['play', 'playing', 'pause', 'ended'].forEach((ev) => a.addEventListener(ev, () => setTimeout(npv2MiniKick, 0)));
         document.addEventListener('visibilitychange', npv2MiniKick);
+        window.addEventListener('ss:manager-covered', npv2MiniKick);
         setInterval(npv2MiniKick, 1000);
         npv2MiniKick();
     } catch (e) {}
@@ -2906,47 +2871,40 @@ function npv2RefreshPalette() {
 }
 
 // ---------------------------------------------------------------------------
-// Equalizer (Web Audio) — inserts into v1's analyser graph
+// Equalizer (Web Audio): inserts into v1's analyser graph. the equalizer is
+// /player's own, one for both (src/features/equalizer/dock.ts)
 // ---------------------------------------------------------------------------
 
 function npv2AttachAudioGraph() {
-    if (NPV2.eq.attached) { npv2ApplyEq(); return true; }
+    if (NPV2.eq.attached) { npv2ApplyCompress(); return true; }
     let AC, src, analyser;
     try {
         AC = (typeof npAudioContext !== 'undefined' && npAudioContext) || null;
         src = (typeof npMediaSource !== 'undefined' && npMediaSource) || null;
         analyser = (typeof npAnalyser !== 'undefined' && npAnalyser) || null;
     } catch (e) { return false; }
-    if (!AC || !src || !analyser) return false;
+    if (!AC || !src || !analyser || !window.SoulSyncEqualizer) return false;
     try {
-        const bands = NPV2_EQ_FREQS.map((f) => {
-            const bq = AC.createBiquadFilter();
-            bq.type = 'peaking';
-            bq.frequency.value = f;
-            bq.Q.value = 1.0;
-            bq.gain.value = 0;
-            return bq;
-        });
+        const chain = window.SoulSyncEqualizer.attach(AC);
         const level = AC.createGain();
         const comp = AC.createDynamicsCompressor();
         comp.threshold.value = 0;   // transparent until compression is on
         comp.ratio.value = 1;
         comp.attack.value = 0.003;
         comp.release.value = 0.25;
-        // Rewire: source -> level -> bands -> compressor -> analyser -> destination.
+        // Rewire: source -> level -> equalizer -> compressor -> analyser -> destination.
         // v1 connected source->analyser directly; disconnect() with no args
         // drops only that edge (it has no other outgoing connections).
         src.disconnect();
         src.connect(level);
-        level.connect(bands[0]);
-        for (let i = 0; i < bands.length - 1; i++) bands[i].connect(bands[i + 1]);
-        bands[bands.length - 1].connect(comp);
+        level.connect(chain.input);
+        chain.output.connect(comp);
         comp.connect(analyser);
         NPV2.eq.attached = true;
         NPV2.eq.level = level;
-        NPV2.eq.bands = bands;
+        NPV2.eq.chain = chain;
         NPV2.eq.comp = comp;
-        npv2ApplyEq();
+        npv2ApplyCompress();
         return true;
     } catch (e) {
         // If we disconnected the source but failed to rebuild the chain,
@@ -2957,17 +2915,12 @@ function npv2AttachAudioGraph() {
     }
 }
 
-function npv2ApplyEq() {
+function npv2ApplyCompress() {
     const E = NPV2.eq;
-    if (!E.attached || !E.bands) return;
+    if (!E.comp) return;
     try {
-        for (let i = 0; i < E.bands.length; i++) {
-            E.bands[i].gain.value = E.on ? npv2ClampDb(E.gains[i]) : 0;
-        }
-        if (E.comp) {
-            E.comp.threshold.value = E.compress ? -18 : 0;
-            E.comp.ratio.value = E.compress ? 4 : 1;
-        }
+        E.comp.threshold.value = E.compress ? -18 : 0;
+        E.comp.ratio.value = E.compress ? 4 : 1;
     } catch (e) {}
 }
 
@@ -3045,76 +2998,47 @@ function npv2LevelFade(el, track) {
         if (!E.fade) {
             E.fade = npAudioContext.createGain();
             npAudioContext.createMediaElementSource(el).connect(E.fade);
-            E.fade.connect(E.bands[0]);
+            E.fade.connect(E.chain.input);
         }
         npv2SetLevel(E.fade, track, false);
     } catch (e) { /* it plays on its own, as loud as it is */ }
 }
 
-function npv2LoadEqSettings() {
+function npv2LoadSoundSettings() {
     const E = NPV2.eq;
-    E.on = npv2Get('eq-on', '0') === '1';
     E.normalize = npv2Get('eq-normalize', '0') === '1';
     E.compress = npv2Get('eq-compress', '0') === '1';
-    E.preset = npv2Get('eq-preset', 'Flat') || 'Flat';
-    try {
-        const saved = JSON.parse(npv2Get('eq-gains', '[]') || '[]');
-        if (Array.isArray(saved) && saved.length === NPV2_EQ_FREQS.length) {
-            E.gains = saved.map(npv2ClampDb);
-        } else {
-            const p = npv2EqPresetGains(E.preset);
-            E.gains = p || E.gains.slice();
-        }
-    } catch (e) {}
 }
 
-function npv2PersistEq() {
+function npv2PersistSound() {
     const E = NPV2.eq;
-    npv2Set('eq-on', E.on ? '1' : '0');
     npv2Set('eq-normalize', E.normalize ? '1' : '0');
     npv2Set('eq-compress', E.compress ? '1' : '0');
-    npv2Set('eq-preset', E.preset);
-    npv2Set('eq-gains', JSON.stringify(E.gains));
 }
 
-function npv2SetEqBand(i, db) {
+// the equalizer may come after this script: called when both are there
+function npv2SyncEqualizer() {
+    const eq = window.SoulSyncEqualizer;
     const E = NPV2.eq;
-    if (i < 0 || i >= NPV2_EQ_FREQS.length) return;
-    E.gains[i] = npv2ClampDb(db);
-    E.preset = 'Custom';
-    if (!E.on) E.on = true;
-    npv2AttachAudioGraph(); // builds the chain on first touch, then applies
-    npv2ApplyEq();
-    npv2PersistEq();
-    npv2RenderEqUI();
-}
-
-function npv2SetEqPreset(name) {
-    const gains = npv2EqPresetGains(name);
-    if (!gains) return;
-    const E = NPV2.eq;
-    E.gains = gains;
-    E.preset = name;
-    if (!E.on && name !== 'Flat') E.on = true;
-    npv2AttachAudioGraph();
-    npv2ApplyEq();
-    npv2PersistEq();
-    npv2RenderEqUI();
-}
-
-function npv2SetEqOn(on) {
-    NPV2.eq.on = !!on;
-    npv2AttachAudioGraph();
-    npv2ApplyEq();
-    npv2PersistEq();
-    npv2RenderEqUI();
-    npv2SyncEqBtn();
+    if (!eq || E.synced) return;
+    E.synced = true;
+    // the theater had ten sliders of its own once
+    try {
+        const gains = JSON.parse(npv2Get('eq-gains', '[]') || '[]');
+        if (Array.isArray(gains)) eq.adopt({ on: npv2Get('eq-on', '0') === '1', gains });
+        ['eq-on', 'eq-preset', 'eq-gains'].forEach((k) => localStorage.removeItem(npv2Key(k)));
+    } catch (e) {}
+    eq.subscribe(() => {
+        if (eq.isHeard()) npv2AttachAudioGraph();
+        npv2RenderSoundUI();
+    });
+    npv2RenderSoundUI();
 }
 
 function npv2SetNormalize(on) {
     NPV2.eq.normalize = !!on;
-    npv2PersistEq();
-    npv2RenderEqUI();
+    npv2PersistSound();
+    npv2RenderSoundUI();
     if (on) void npv2LevelTrack(currentTrack, true);
     else npv2SetLevel(NPV2.eq.level, null, true);
     npv2Toast(on ? 'Volume levelling on' : 'Volume levelling off', 'info');
@@ -3123,20 +3047,9 @@ function npv2SetNormalize(on) {
 function npv2SetCompress(on) {
     NPV2.eq.compress = !!on;
     npv2AttachAudioGraph();
-    npv2ApplyEq();
-    npv2PersistEq();
-    npv2RenderEqUI();
+    npv2PersistSound();
+    npv2RenderSoundUI();
     npv2Toast(on ? 'Compression on' : 'Compression off', 'info');
-}
-
-function npv2SyncEqBtn() {
-    try {
-        const b = document.getElementById('np-v2-eq-btn');
-        if (b) {
-            b.classList.toggle('active', NPV2.eq.on);
-            b.setAttribute('aria-pressed', NPV2.eq.on ? 'true' : 'false');
-        }
-    } catch (e) {}
 }
 
 // ---------------------------------------------------------------------------
@@ -3645,65 +3558,25 @@ function npv2BuildThemePicker() {
     } catch (e) {}
 }
 
-function npv2BuildEqUI() {
-    try {
-        const wrap = document.getElementById('np-v2-eq-sliders');
-        if (!wrap || wrap.children.length) return;
-        NPV2_EQ_FREQS.forEach((f, i) => {
-            const row = npv2El('div', 'npv2-eq-row');
-            const lab = npv2El('span', 'npv2-eq-freq', f >= 1000 ? (f / 1000) + 'k' : String(f));
-            const slider = document.createElement('input');
-            slider.type = 'range';
-            slider.min = String(-NPV2_EQ_RANGE_DB);
-            slider.max = String(NPV2_EQ_RANGE_DB);
-            slider.step = '0.5';
-            slider.value = String(NPV2.eq.gains[i] || 0);
-            slider.className = 'npv2-eq-slider';
-            slider.setAttribute('aria-label', 'EQ ' + f + ' Hz');
-            slider.addEventListener('input', () => npv2SetEqBand(i, Number(slider.value)));
-            slider.addEventListener('dblclick', () => npv2SetEqBand(i, 0));
-            const val = npv2El('span', 'npv2-eq-val', (NPV2.eq.gains[i] > 0 ? '+' : '') + (NPV2.eq.gains[i] || 0));
-            val.id = 'npv2-eq-val-' + i;
-            row.appendChild(lab); row.appendChild(slider); row.appendChild(val);
-            wrap.appendChild(row);
-        });
-    } catch (e) {}
-}
-
-function npv2RenderEqUI() {
-    try {
-        const E = NPV2.eq;
-        const tgl = document.getElementById('np-v2-eq-toggle');
-        if (tgl) tgl.checked = E.on;
-        const norm = document.getElementById('np-v2-normalize-toggle');
-        if (norm) norm.checked = E.normalize;
-        const compress = document.getElementById('np-v2-compress-toggle');
-        if (compress) compress.checked = E.compress;
-        const preset = document.getElementById('np-v2-eq-preset');
-        if (preset) {
-            if (!preset.options.length) {
-                npv2EqPresetNames().forEach((n) => {
-                    const o = document.createElement('option');
-                    o.value = n; o.textContent = n;
-                    preset.appendChild(o);
-                });
-                const custom = document.createElement('option');
-                custom.value = 'Custom'; custom.textContent = 'Custom';
-                preset.appendChild(custom);
-            }
-            preset.value = E.preset;
-        }
-        const wrap = document.getElementById('np-v2-eq-sliders');
-        if (wrap) {
-            const sliders = wrap.querySelectorAll('.npv2-eq-slider');
-            sliders.forEach((s, i) => {
-                s.value = String(E.gains[i] || 0);
-                const val = document.getElementById('npv2-eq-val-' + i);
-                if (val) val.textContent = (E.gains[i] > 0 ? '+' : '') + (E.gains[i] || 0);
-            });
-            wrap.classList.toggle('disabled', !E.on);
-        }
-    } catch (e) {}
+function npv2RenderSoundUI() {
+    const E = NPV2.eq;
+    const eq = window.SoulSyncEqualizer;
+    const on = !!(eq && eq.isOn());
+    const check = (id, value) => {
+        const el = document.getElementById(id);
+        if (el) el.checked = value;
+    };
+    check('np-v2-eq-toggle', on);
+    check('np-v2-normalize-toggle', E.normalize);
+    check('np-v2-compress-toggle', E.compress);
+    const name = document.getElementById('np-v2-eq-name');
+    if (name && eq) name.textContent = eq.name();
+    const btn = document.getElementById('np-v2-eq-btn');
+    if (btn) {
+        const heard = !!(eq && eq.isHeard()); // an effect alone, too
+        btn.classList.toggle('active', heard);
+        btn.setAttribute('aria-pressed', heard ? 'true' : 'false');
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3770,7 +3643,7 @@ function npv2OnTrackChanged(track) {
         if (NPV2.vizAutocycle === 'track' && npv2ModalOpen() && NPV2.bgOn) npv2CycleTheme(true);
         // The Web Audio context is created lazily on first play; if EQ was
         // switched on before that, this is where the graph finally exists.
-        if (NPV2.eq.on || NPV2.eq.compress) npv2AttachAudioGraph();
+        if (window.SoulSyncEqualizer?.isHeard() || NPV2.eq.compress) npv2AttachAudioGraph();
         // Palette follows the album-art glow v1 extracts (may lag one frame).
         setTimeout(npv2RefreshPalette, 350);
     } catch (e) {}
@@ -3809,6 +3682,7 @@ function npv2WatchModal() {
                 npv2MiniKick();
                 npv2ToggleShortcuts(false);
                 npv2UpdateWakeLock();
+                window.SoulSyncEqualizer?.close();
                 // closing the theater backs out of immersive mode too
                 if (NPV2.visualsMode) npv2SetVisualsMode(false);
             }
@@ -3842,10 +3716,12 @@ function npv2WireTransport() {
         npv2ToggleSpeedMenu();
     });
     on('np-v2-eq-btn', (e) => {
-        // click toggles the EQ; shift+click opens Settings for fine-tuning
-        if (e && e.shiftKey) { npv2SelectTab('settings'); return; }
-        npv2SetEqOn(!NPV2.eq.on);
+        const eq = window.SoulSyncEqualizer;
+        if (!eq) return;
+        if (e && e.shiftKey) eq.setOn(!eq.isOn());
+        else void eq.toggle();
     });
+    on('np-v2-eq-open', () => void window.SoulSyncEqualizer?.toggle());
     on('np-v2-ab-btn', npv2AbToggle);
     on('np-v2-visual-btn', (e) => {
         // click opens the visual chooser in Settings; shift+click quick-cycles
@@ -3879,6 +3755,7 @@ function npv2WireTransport() {
                 if (k && k.indexOf('soulsync-npv2-') === 0) drop.push(k);
             }
             drop.forEach((k) => localStorage.removeItem(k));
+            window.SoulSyncEqualizer?.reset();
         } catch (e) {}
         location.reload();
     });
@@ -3896,7 +3773,7 @@ function npv2WireTransport() {
         } catch (e) {}
     };
     bindToggle('np-v2-bg-toggle', (on) => npv2SetBgOn(on));
-    bindToggle('np-v2-eq-toggle', (on) => npv2SetEqOn(on));
+    bindToggle('np-v2-eq-toggle', (on) => window.SoulSyncEqualizer?.setOn(on));
     bindToggle('np-v2-normalize-toggle', (on) => npv2SetNormalize(on));
     bindToggle('np-v2-compress-toggle', (on) => npv2SetCompress(on));
     bindToggle('np-v2-missing-toggle', (on) => void npv2SetMissingSongs(on));
@@ -3934,8 +3811,6 @@ function npv2WireTransport() {
     } catch (e) {}
 
     try {
-        const preset = document.getElementById('np-v2-eq-preset');
-        if (preset) preset.addEventListener('change', () => npv2SetEqPreset(preset.value));
         const xfade = document.getElementById('np-v2-xfade-secs');
         if (xfade) {
             xfade.value = npv2GetG('crossfade-secs', '6');
@@ -3979,6 +3854,8 @@ function npv2WireTransport() {
 }
 
 function npv2HandleKeys(event) {
+    // a popover over the player owns its own keys, Esc too (as in v1)
+    if (document.activeElement?.closest?.('[data-popover-layer]')) return;
     // v2 shortcuts only live while the theater is open (v1 owns the global
     // space/arrows/m/n/p set). '?' overlay gets Esc-first-close via capture.
     if (event.type === 'keydown' && event.key === 'Escape') {
@@ -4079,12 +3956,12 @@ function npv2Init() {
         NPV2.vizDim = npv2ClampVizDim(npv2GetG('viz-dim', '0'));
         NPV2.vizAutocycle = npv2GetG('viz-autocycle', 'off');
         NPV2.reduceMotion = npv2GetG('reduce-motion', '0') === '1';
-        npv2LoadEqSettings();
+        npv2LoadSoundSettings();
 
         npv2BuildThemePicker();
         npv2SyncMilkdrop();
-        npv2BuildEqUI();
-        npv2RenderEqUI();
+        npv2SyncEqualizer();
+        npv2RenderSoundUI();
         npv2WireTransport();
         npv2SelectTab('queue');
         npv2SetBgOn(NPV2.bgOn);
@@ -4095,7 +3972,6 @@ function npv2Init() {
         npv2SetVizAutocycle(NPV2.vizAutocycle);
         npv2SetReduceMotion(NPV2.reduceMotion);
         npv2SyncVisualBtn();
-        npv2SyncEqBtn();
         npv2SetSpeed(NPV2.speed, { silent: true });
         try {
             const wt = document.getElementById('np-v2-wake-toggle');
@@ -4139,7 +4015,7 @@ function npv2Init() {
         const eqPoll = setInterval(() => {
             try {
                 eqPollTries++;
-                if (NPV2.eq.attached || (!NPV2.eq.on && !NPV2.eq.compress) || eqPollTries > 60) {
+                if (NPV2.eq.attached || (!window.SoulSyncEqualizer?.isHeard() && !NPV2.eq.compress) || eqPollTries > 60) {
                     clearInterval(eqPoll);
                     return;
                 }
@@ -4156,7 +4032,6 @@ function npv2Init() {
             cycleTheme: npv2CycleTheme,
             prevTheme: npv2PrevTheme,
             setSpeed: npv2SetSpeed,
-            setEqPreset: npv2SetEqPreset,
             selectTab: npv2SelectTab,
             attachAudioGraph: npv2AttachAudioGraph,
             themeIds: npv2ThemeIds,
@@ -4176,10 +4051,4 @@ function npv2Init() {
     }
 }
 
-if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', npv2Init);
-    } else {
-        npv2Init();
-    }
-}
+if (typeof whenPageReady === 'function') whenPageReady(npv2Init);

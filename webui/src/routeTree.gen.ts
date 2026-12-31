@@ -39,11 +39,13 @@ import { Route as AutomationsRouteRouteImport } from './routes/automations/route
 import { Route as AudiobooksRouteRouteImport } from './routes/audiobooks/route'
 import { Route as ActiveDownloadsRouteRouteImport } from './routes/active-downloads/route'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as SocialIndexRouteImport } from './routes/social/index'
 import { Route as PodcastsIndexRouteImport } from './routes/podcasts/index'
 import { Route as PlayerIndexRouteImport } from './routes/player/index'
 import { Route as ImportIndexRouteImport } from './routes/import/index'
 import { Route as GamesIndexRouteImport } from './routes/games/index'
 import { Route as AudiobooksIndexRouteImport } from './routes/audiobooks/index'
+import { Route as SocialHandleRouteImport } from './routes/social/$handle'
 import { Route as PodcastsPodcastIdRouteImport } from './routes/podcasts/$podcastId'
 import { Route as PlayerWatchlistRouteImport } from './routes/player/watchlist'
 import { Route as PlayerWatchingRouteImport } from './routes/player/watching'
@@ -73,7 +75,9 @@ import { Route as AudiobooksLibraryRouteImport } from './routes/audiobooks/libra
 import { Route as AudiobooksAsinRouteImport } from './routes/audiobooks/$asin'
 import { Route as PlayerYoutubeIndexRouteImport } from './routes/player/youtube/index'
 import { Route as PlayerTvIndexRouteImport } from './routes/player/tv/index'
+import { Route as PlayerSocialIndexRouteImport } from './routes/player/social/index'
 import { Route as PlayerPodcastsIndexRouteImport } from './routes/player/podcasts/index'
+import { Route as PlayerPluginsIndexRouteImport } from './routes/player/plugins/index'
 import { Route as PlayerMusicIndexRouteImport } from './routes/player/music/index'
 import { Route as PlayerMoviesIndexRouteImport } from './routes/player/movies/index'
 import { Route as PlayerGamesIndexRouteImport } from './routes/player/games/index'
@@ -81,12 +85,16 @@ import { Route as PlayerCollectionsIndexRouteImport } from './routes/player/coll
 import { Route as PlayerAudiobooksIndexRouteImport } from './routes/player/audiobooks/index'
 import { Route as GamesLibraryIndexRouteImport } from './routes/games/library/index'
 import { Route as GamesSystemIndexRouteImport } from './routes/games/$system.index'
+import { Route as SocialMessagesHandleRouteImport } from './routes/social/messages/$handle'
 import { Route as PlayerYoutubeChannelIdRouteImport } from './routes/player/youtube/$channelId'
 import { Route as PlayerTvShowIdRouteImport } from './routes/player/tv/$showId'
+import { Route as PlayerSocialHandleRouteImport } from './routes/player/social/$handle'
 import { Route as PlayerSharesShareIdRouteImport } from './routes/player/shares.$shareId'
 import { Route as PlayerPodcastsPodcastIdRouteImport } from './routes/player/podcasts/$podcastId'
+import { Route as PlayerPluginsPluginIdRouteImport } from './routes/player/plugins/$pluginId'
 import { Route as PlayerPersonPersonIdRouteImport } from './routes/player/person.$personId'
 import { Route as PlayerMusicPlaylistsRouteImport } from './routes/player/music/playlists'
+import { Route as PlayerMusicFavoritesRouteImport } from './routes/player/music/favorites'
 import { Route as PlayerMoviesMovieIdRouteImport } from './routes/player/movies/$movieId'
 import { Route as PlayerKeywordNameRouteImport } from './routes/player/keyword.$name'
 import { Route as PlayerCollectionsCollectionIdRouteImport } from './routes/player/collections.$collectionId'
@@ -102,10 +110,13 @@ import { Route as AudiobooksAuthorNameRouteImport } from './routes/audiobooks/au
 import { Route as ArtistDetailSourceIdRouteImport } from './routes/artist-detail/$source/$id'
 import { Route as PlayerTvNetworkNameRouteImport } from './routes/player/tv/network.$name'
 import { Route as PlayerTitleKindTmdbIdRouteImport } from './routes/player/title.$kind.$tmdbId'
+import { Route as PlayerSocialMessagesHandleRouteImport } from './routes/player/social/messages/$handle'
+import { Route as PlayerMusicSharedFollowIdRouteImport } from './routes/player/music/shared.$followId'
 import { Route as PlayerMusicPlaylistPlaylistIdRouteImport } from './routes/player/music/playlist.$playlistId'
 import { Route as PlayerMusicLabelNameRouteImport } from './routes/player/music/label.$name'
 import { Route as PlayerMusicGenreNameRouteImport } from './routes/player/music/genre.$name'
 import { Route as PlayerMusicDiscoverKeyRouteImport } from './routes/player/music/discover.$key'
+import { Route as PlayerMusicCreditMbidRouteImport } from './routes/player/music/credit.$mbid'
 import { Route as PlayerMusicArtistArtistIdRouteImport } from './routes/player/music/artist.$artistId'
 import { Route as PlayerMusicAlbumAlbumIdRouteImport } from './routes/player/music/album.$albumId'
 import { Route as PlayerMoviesStudioNameRouteImport } from './routes/player/movies/studio.$name'
@@ -114,6 +125,8 @@ import { Route as PlayerGamesWatchSessionIdRouteImport } from './routes/player/g
 import { Route as PlayerGamesPlayGameIdRouteImport } from './routes/player/games/play.$gameId'
 import { Route as PlayerGamesSystemTitleIdRouteImport } from './routes/player/games/$system.$titleId'
 import { Route as PlayerTvShowIdEpisodeEpisodeIdRouteImport } from './routes/player/tv/$showId_.episode.$episodeId'
+import { Route as PlayerMusicFriendFriendIdArtistArtistIdRouteImport } from './routes/player/music/friend.$friendId.artist.$artistId'
+import { Route as PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport } from './routes/player/music/friend.$friendId.album.$albumId'
 
 const LibraryV2Route = LibraryV2RouteImport.update({
   id: '/library-v2',
@@ -265,6 +278,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SocialIndexRoute = SocialIndexRouteImport.update({
+  id: '/social/',
+  path: '/social/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PodcastsIndexRoute = PodcastsIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -289,6 +307,11 @@ const AudiobooksIndexRoute = AudiobooksIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => AudiobooksRouteRoute,
+} as any)
+const SocialHandleRoute = SocialHandleRouteImport.update({
+  id: '/social/$handle',
+  path: '/social/$handle',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const PodcastsPodcastIdRoute = PodcastsPodcastIdRouteImport.update({
   id: '/$podcastId',
@@ -435,9 +458,19 @@ const PlayerTvIndexRoute = PlayerTvIndexRouteImport.update({
   path: '/tv/',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerSocialIndexRoute = PlayerSocialIndexRouteImport.update({
+  id: '/social/',
+  path: '/social/',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerPodcastsIndexRoute = PlayerPodcastsIndexRouteImport.update({
   id: '/podcasts/',
   path: '/podcasts/',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerPluginsIndexRoute = PlayerPluginsIndexRouteImport.update({
+  id: '/plugins/',
+  path: '/plugins/',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerMusicIndexRoute = PlayerMusicIndexRouteImport.update({
@@ -475,6 +508,11 @@ const GamesSystemIndexRoute = GamesSystemIndexRouteImport.update({
   path: '/$system/',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const SocialMessagesHandleRoute = SocialMessagesHandleRouteImport.update({
+  id: '/social/messages/$handle',
+  path: '/social/messages/$handle',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayerYoutubeChannelIdRoute = PlayerYoutubeChannelIdRouteImport.update({
   id: '/youtube/$channelId',
   path: '/youtube/$channelId',
@@ -483,6 +521,11 @@ const PlayerYoutubeChannelIdRoute = PlayerYoutubeChannelIdRouteImport.update({
 const PlayerTvShowIdRoute = PlayerTvShowIdRouteImport.update({
   id: '/tv/$showId',
   path: '/tv/$showId',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerSocialHandleRoute = PlayerSocialHandleRouteImport.update({
+  id: '/social/$handle',
+  path: '/social/$handle',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerSharesShareIdRoute = PlayerSharesShareIdRouteImport.update({
@@ -495,6 +538,11 @@ const PlayerPodcastsPodcastIdRoute = PlayerPodcastsPodcastIdRouteImport.update({
   path: '/podcasts/$podcastId',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerPluginsPluginIdRoute = PlayerPluginsPluginIdRouteImport.update({
+  id: '/plugins/$pluginId',
+  path: '/plugins/$pluginId',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerPersonPersonIdRoute = PlayerPersonPersonIdRouteImport.update({
   id: '/person/$personId',
   path: '/person/$personId',
@@ -503,6 +551,11 @@ const PlayerPersonPersonIdRoute = PlayerPersonPersonIdRouteImport.update({
 const PlayerMusicPlaylistsRoute = PlayerMusicPlaylistsRouteImport.update({
   id: '/music/playlists',
   path: '/music/playlists',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerMusicFavoritesRoute = PlayerMusicFavoritesRouteImport.update({
+  id: '/music/favorites',
+  path: '/music/favorites',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerMoviesMovieIdRoute = PlayerMoviesMovieIdRouteImport.update({
@@ -581,6 +634,18 @@ const PlayerTitleKindTmdbIdRoute = PlayerTitleKindTmdbIdRouteImport.update({
   path: '/title/$kind/$tmdbId',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerSocialMessagesHandleRoute =
+  PlayerSocialMessagesHandleRouteImport.update({
+    id: '/social/messages/$handle',
+    path: '/social/messages/$handle',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerMusicSharedFollowIdRoute =
+  PlayerMusicSharedFollowIdRouteImport.update({
+    id: '/music/shared/$followId',
+    path: '/music/shared/$followId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 const PlayerMusicPlaylistPlaylistIdRoute =
   PlayerMusicPlaylistPlaylistIdRouteImport.update({
     id: '/music/playlist/$playlistId',
@@ -600,6 +665,11 @@ const PlayerMusicGenreNameRoute = PlayerMusicGenreNameRouteImport.update({
 const PlayerMusicDiscoverKeyRoute = PlayerMusicDiscoverKeyRouteImport.update({
   id: '/music/discover/$key',
   path: '/music/discover/$key',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
+const PlayerMusicCreditMbidRoute = PlayerMusicCreditMbidRouteImport.update({
+  id: '/music/credit/$mbid',
+  path: '/music/credit/$mbid',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
 const PlayerMusicArtistArtistIdRoute =
@@ -645,6 +715,18 @@ const PlayerTvShowIdEpisodeEpisodeIdRoute =
   PlayerTvShowIdEpisodeEpisodeIdRouteImport.update({
     id: '/tv/$showId_/episode/$episodeId',
     path: '/tv/$showId/episode/$episodeId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerMusicFriendFriendIdArtistArtistIdRoute =
+  PlayerMusicFriendFriendIdArtistArtistIdRouteImport.update({
+    id: '/music/friend/$friendId/artist/$artistId',
+    path: '/music/friend/$friendId/artist/$artistId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerMusicFriendFriendIdAlbumAlbumIdRoute =
+  PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport.update({
+    id: '/music/friend/$friendId/album/$albumId',
+    path: '/music/friend/$friendId/album/$albumId',
     getParentRoute: () => PlayerRouteRoute,
   } as any)
 
@@ -706,11 +788,13 @@ export interface FileRoutesByFullPath {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
   '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
+  '/social/': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -724,12 +808,16 @@ export interface FileRoutesByFullPath {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
+  '/player/plugins/$pluginId': typeof PlayerPluginsPluginIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
+  '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
@@ -737,7 +825,9 @@ export interface FileRoutesByFullPath {
   '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
+  '/player/plugins/': typeof PlayerPluginsIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
+  '/player/social/': typeof PlayerSocialIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
@@ -747,13 +837,18 @@ export interface FileRoutesByFullPath {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -808,11 +903,13 @@ export interface FileRoutesByTo {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks': typeof AudiobooksIndexRoute
   '/games': typeof GamesIndexRoute
   '/import': typeof ImportIndexRoute
   '/player': typeof PlayerIndexRoute
   '/podcasts': typeof PodcastsIndexRoute
+  '/social': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -826,12 +923,16 @@ export interface FileRoutesByTo {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
+  '/player/plugins/$pluginId': typeof PlayerPluginsPluginIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
+  '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system': typeof GamesSystemIndexRoute
   '/games/library': typeof GamesLibraryIndexRoute
   '/player/audiobooks': typeof PlayerAudiobooksIndexRoute
@@ -839,7 +940,9 @@ export interface FileRoutesByTo {
   '/player/games': typeof PlayerGamesIndexRoute
   '/player/movies': typeof PlayerMoviesIndexRoute
   '/player/music': typeof PlayerMusicIndexRoute
+  '/player/plugins': typeof PlayerPluginsIndexRoute
   '/player/podcasts': typeof PlayerPodcastsIndexRoute
+  '/player/social': typeof PlayerSocialIndexRoute
   '/player/tv': typeof PlayerTvIndexRoute
   '/player/youtube': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
@@ -849,13 +952,18 @@ export interface FileRoutesByTo {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -916,11 +1024,13 @@ export interface FileRoutesById {
   '/player/watching': typeof PlayerWatchingRoute
   '/player/watchlist': typeof PlayerWatchlistRoute
   '/podcasts/$podcastId': typeof PodcastsPodcastIdRoute
+  '/social/$handle': typeof SocialHandleRoute
   '/audiobooks/': typeof AudiobooksIndexRoute
   '/games/': typeof GamesIndexRoute
   '/import/': typeof ImportIndexRoute
   '/player/': typeof PlayerIndexRoute
   '/podcasts/': typeof PodcastsIndexRoute
+  '/social/': typeof SocialIndexRoute
   '/artist-detail/$source/$id': typeof ArtistDetailSourceIdRoute
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
@@ -934,12 +1044,16 @@ export interface FileRoutesById {
   '/player/collections/$collectionId': typeof PlayerCollectionsCollectionIdRoute
   '/player/keyword/$name': typeof PlayerKeywordNameRoute
   '/player/movies/$movieId': typeof PlayerMoviesMovieIdRoute
+  '/player/music/favorites': typeof PlayerMusicFavoritesRoute
   '/player/music/playlists': typeof PlayerMusicPlaylistsRoute
   '/player/person/$personId': typeof PlayerPersonPersonIdRoute
+  '/player/plugins/$pluginId': typeof PlayerPluginsPluginIdRoute
   '/player/podcasts/$podcastId': typeof PlayerPodcastsPodcastIdRoute
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
+  '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
@@ -947,7 +1061,9 @@ export interface FileRoutesById {
   '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
+  '/player/plugins/': typeof PlayerPluginsIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
+  '/player/social/': typeof PlayerSocialIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
@@ -957,13 +1073,18 @@ export interface FileRoutesById {
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
   '/player/music/artist/$artistId': typeof PlayerMusicArtistArtistIdRoute
+  '/player/music/credit/$mbid': typeof PlayerMusicCreditMbidRoute
   '/player/music/discover/$key': typeof PlayerMusicDiscoverKeyRoute
   '/player/music/genre/$name': typeof PlayerMusicGenreNameRoute
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
+  '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId_/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  '/player/music/friend/$friendId/album/$albumId': typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  '/player/music/friend/$friendId/artist/$artistId': typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -1025,11 +1146,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks/'
     | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
+    | '/social/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1043,12 +1166,16 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
+    | '/player/plugins/$pluginId'
     | '/player/podcasts/$podcastId'
     | '/player/shares/$shareId'
+    | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
@@ -1056,7 +1183,9 @@ export interface FileRouteTypes {
     | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
+    | '/player/plugins/'
     | '/player/podcasts/'
+    | '/player/social/'
     | '/player/tv/'
     | '/player/youtube/'
     | '/player/games/$system/$titleId'
@@ -1066,13 +1195,18 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -1127,11 +1261,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks'
     | '/games'
     | '/import'
     | '/player'
     | '/podcasts'
+    | '/social'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1145,12 +1281,16 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
+    | '/player/plugins/$pluginId'
     | '/player/podcasts/$podcastId'
     | '/player/shares/$shareId'
+    | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system'
     | '/games/library'
     | '/player/audiobooks'
@@ -1158,7 +1298,9 @@ export interface FileRouteTypes {
     | '/player/games'
     | '/player/movies'
     | '/player/music'
+    | '/player/plugins'
     | '/player/podcasts'
+    | '/player/social'
     | '/player/tv'
     | '/player/youtube'
     | '/player/games/$system/$titleId'
@@ -1168,13 +1310,18 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   id:
     | '__root__'
     | '/'
@@ -1234,11 +1381,13 @@ export interface FileRouteTypes {
     | '/player/watching'
     | '/player/watchlist'
     | '/podcasts/$podcastId'
+    | '/social/$handle'
     | '/audiobooks/'
     | '/games/'
     | '/import/'
     | '/player/'
     | '/podcasts/'
+    | '/social/'
     | '/artist-detail/$source/$id'
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
@@ -1252,12 +1401,16 @@ export interface FileRouteTypes {
     | '/player/collections/$collectionId'
     | '/player/keyword/$name'
     | '/player/movies/$movieId'
+    | '/player/music/favorites'
     | '/player/music/playlists'
     | '/player/person/$personId'
+    | '/player/plugins/$pluginId'
     | '/player/podcasts/$podcastId'
     | '/player/shares/$shareId'
+    | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
@@ -1265,7 +1418,9 @@ export interface FileRouteTypes {
     | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
+    | '/player/plugins/'
     | '/player/podcasts/'
+    | '/player/social/'
     | '/player/tv/'
     | '/player/youtube/'
     | '/player/games/$system/$titleId'
@@ -1275,13 +1430,18 @@ export interface FileRouteTypes {
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
     | '/player/music/artist/$artistId'
+    | '/player/music/credit/$mbid'
     | '/player/music/discover/$key'
     | '/player/music/genre/$name'
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
+    | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId_/episode/$episodeId'
+    | '/player/music/friend/$friendId/album/$albumId'
+    | '/player/music/friend/$friendId/artist/$artistId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1316,7 +1476,10 @@ export interface RootRouteChildren {
   SplatRoute: typeof SplatRoute
   LibraryV2Route: typeof LibraryV2Route
   LabelDetailIdRoute: typeof LabelDetailIdRoute
+  SocialHandleRoute: typeof SocialHandleRoute
+  SocialIndexRoute: typeof SocialIndexRoute
   ArtistDetailSourceIdRoute: typeof ArtistDetailSourceIdRoute
+  SocialMessagesHandleRoute: typeof SocialMessagesHandleRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1531,6 +1694,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/social/': {
+      id: '/social/'
+      path: '/social'
+      fullPath: '/social/'
+      preLoaderRoute: typeof SocialIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/podcasts/': {
       id: '/podcasts/'
       path: '/'
@@ -1565,6 +1735,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/audiobooks/'
       preLoaderRoute: typeof AudiobooksIndexRouteImport
       parentRoute: typeof AudiobooksRouteRoute
+    }
+    '/social/$handle': {
+      id: '/social/$handle'
+      path: '/social/$handle'
+      fullPath: '/social/$handle'
+      preLoaderRoute: typeof SocialHandleRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/podcasts/$podcastId': {
       id: '/podcasts/$podcastId'
@@ -1769,11 +1946,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerTvIndexRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/social/': {
+      id: '/player/social/'
+      path: '/social'
+      fullPath: '/player/social/'
+      preLoaderRoute: typeof PlayerSocialIndexRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/podcasts/': {
       id: '/player/podcasts/'
       path: '/podcasts'
       fullPath: '/player/podcasts/'
       preLoaderRoute: typeof PlayerPodcastsIndexRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/plugins/': {
+      id: '/player/plugins/'
+      path: '/plugins'
+      fullPath: '/player/plugins/'
+      preLoaderRoute: typeof PlayerPluginsIndexRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/music/': {
@@ -1825,6 +2016,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesSystemIndexRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/social/messages/$handle': {
+      id: '/social/messages/$handle'
+      path: '/social/messages/$handle'
+      fullPath: '/social/messages/$handle'
+      preLoaderRoute: typeof SocialMessagesHandleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/player/youtube/$channelId': {
       id: '/player/youtube/$channelId'
       path: '/youtube/$channelId'
@@ -1837,6 +2035,13 @@ declare module '@tanstack/react-router' {
       path: '/tv/$showId'
       fullPath: '/player/tv/$showId'
       preLoaderRoute: typeof PlayerTvShowIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/social/$handle': {
+      id: '/player/social/$handle'
+      path: '/social/$handle'
+      fullPath: '/player/social/$handle'
+      preLoaderRoute: typeof PlayerSocialHandleRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/shares/$shareId': {
@@ -1853,6 +2058,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerPodcastsPodcastIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/plugins/$pluginId': {
+      id: '/player/plugins/$pluginId'
+      path: '/plugins/$pluginId'
+      fullPath: '/player/plugins/$pluginId'
+      preLoaderRoute: typeof PlayerPluginsPluginIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/person/$personId': {
       id: '/player/person/$personId'
       path: '/person/$personId'
@@ -1865,6 +2077,13 @@ declare module '@tanstack/react-router' {
       path: '/music/playlists'
       fullPath: '/player/music/playlists'
       preLoaderRoute: typeof PlayerMusicPlaylistsRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/favorites': {
+      id: '/player/music/favorites'
+      path: '/music/favorites'
+      fullPath: '/player/music/favorites'
+      preLoaderRoute: typeof PlayerMusicFavoritesRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/movies/$movieId': {
@@ -1972,6 +2191,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerTitleKindTmdbIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/social/messages/$handle': {
+      id: '/player/social/messages/$handle'
+      path: '/social/messages/$handle'
+      fullPath: '/player/social/messages/$handle'
+      preLoaderRoute: typeof PlayerSocialMessagesHandleRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/shared/$followId': {
+      id: '/player/music/shared/$followId'
+      path: '/music/shared/$followId'
+      fullPath: '/player/music/shared/$followId'
+      preLoaderRoute: typeof PlayerMusicSharedFollowIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/music/playlist/$playlistId': {
       id: '/player/music/playlist/$playlistId'
       path: '/music/playlist/$playlistId'
@@ -1998,6 +2231,13 @@ declare module '@tanstack/react-router' {
       path: '/music/discover/$key'
       fullPath: '/player/music/discover/$key'
       preLoaderRoute: typeof PlayerMusicDiscoverKeyRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/credit/$mbid': {
+      id: '/player/music/credit/$mbid'
+      path: '/music/credit/$mbid'
+      fullPath: '/player/music/credit/$mbid'
+      preLoaderRoute: typeof PlayerMusicCreditMbidRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/music/artist/$artistId': {
@@ -2054,6 +2294,20 @@ declare module '@tanstack/react-router' {
       path: '/tv/$showId/episode/$episodeId'
       fullPath: '/player/tv/$showId/episode/$episodeId'
       preLoaderRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/friend/$friendId/artist/$artistId': {
+      id: '/player/music/friend/$friendId/artist/$artistId'
+      path: '/music/friend/$friendId/artist/$artistId'
+      fullPath: '/player/music/friend/$friendId/artist/$artistId'
+      preLoaderRoute: typeof PlayerMusicFriendFriendIdArtistArtistIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/music/friend/$friendId/album/$albumId': {
+      id: '/player/music/friend/$friendId/album/$albumId'
+      path: '/music/friend/$friendId/album/$albumId'
+      fullPath: '/player/music/friend/$friendId/album/$albumId'
+      preLoaderRoute: typeof PlayerMusicFriendFriendIdAlbumAlbumIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
   }
@@ -2161,10 +2415,13 @@ interface PlayerRouteRouteChildren {
   PlayerCollectionsCollectionIdRoute: typeof PlayerCollectionsCollectionIdRoute
   PlayerKeywordNameRoute: typeof PlayerKeywordNameRoute
   PlayerMoviesMovieIdRoute: typeof PlayerMoviesMovieIdRoute
+  PlayerMusicFavoritesRoute: typeof PlayerMusicFavoritesRoute
   PlayerMusicPlaylistsRoute: typeof PlayerMusicPlaylistsRoute
   PlayerPersonPersonIdRoute: typeof PlayerPersonPersonIdRoute
+  PlayerPluginsPluginIdRoute: typeof PlayerPluginsPluginIdRoute
   PlayerPodcastsPodcastIdRoute: typeof PlayerPodcastsPodcastIdRoute
   PlayerSharesShareIdRoute: typeof PlayerSharesShareIdRoute
+  PlayerSocialHandleRoute: typeof PlayerSocialHandleRoute
   PlayerTvShowIdRoute: typeof PlayerTvShowIdRoute
   PlayerYoutubeChannelIdRoute: typeof PlayerYoutubeChannelIdRoute
   PlayerAudiobooksIndexRoute: typeof PlayerAudiobooksIndexRoute
@@ -2172,7 +2429,9 @@ interface PlayerRouteRouteChildren {
   PlayerGamesIndexRoute: typeof PlayerGamesIndexRoute
   PlayerMoviesIndexRoute: typeof PlayerMoviesIndexRoute
   PlayerMusicIndexRoute: typeof PlayerMusicIndexRoute
+  PlayerPluginsIndexRoute: typeof PlayerPluginsIndexRoute
   PlayerPodcastsIndexRoute: typeof PlayerPodcastsIndexRoute
+  PlayerSocialIndexRoute: typeof PlayerSocialIndexRoute
   PlayerTvIndexRoute: typeof PlayerTvIndexRoute
   PlayerYoutubeIndexRoute: typeof PlayerYoutubeIndexRoute
   PlayerGamesSystemTitleIdRoute: typeof PlayerGamesSystemTitleIdRoute
@@ -2182,13 +2441,18 @@ interface PlayerRouteRouteChildren {
   PlayerMoviesStudioNameRoute: typeof PlayerMoviesStudioNameRoute
   PlayerMusicAlbumAlbumIdRoute: typeof PlayerMusicAlbumAlbumIdRoute
   PlayerMusicArtistArtistIdRoute: typeof PlayerMusicArtistArtistIdRoute
+  PlayerMusicCreditMbidRoute: typeof PlayerMusicCreditMbidRoute
   PlayerMusicDiscoverKeyRoute: typeof PlayerMusicDiscoverKeyRoute
   PlayerMusicGenreNameRoute: typeof PlayerMusicGenreNameRoute
   PlayerMusicLabelNameRoute: typeof PlayerMusicLabelNameRoute
   PlayerMusicPlaylistPlaylistIdRoute: typeof PlayerMusicPlaylistPlaylistIdRoute
+  PlayerMusicSharedFollowIdRoute: typeof PlayerMusicSharedFollowIdRoute
+  PlayerSocialMessagesHandleRoute: typeof PlayerSocialMessagesHandleRoute
   PlayerTitleKindTmdbIdRoute: typeof PlayerTitleKindTmdbIdRoute
   PlayerTvNetworkNameRoute: typeof PlayerTvNetworkNameRoute
   PlayerTvShowIdEpisodeEpisodeIdRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRoute
+  PlayerMusicFriendFriendIdAlbumAlbumIdRoute: typeof PlayerMusicFriendFriendIdAlbumAlbumIdRoute
+  PlayerMusicFriendFriendIdArtistArtistIdRoute: typeof PlayerMusicFriendFriendIdArtistArtistIdRoute
 }
 
 const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
@@ -2207,10 +2471,13 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerCollectionsCollectionIdRoute: PlayerCollectionsCollectionIdRoute,
   PlayerKeywordNameRoute: PlayerKeywordNameRoute,
   PlayerMoviesMovieIdRoute: PlayerMoviesMovieIdRoute,
+  PlayerMusicFavoritesRoute: PlayerMusicFavoritesRoute,
   PlayerMusicPlaylistsRoute: PlayerMusicPlaylistsRoute,
   PlayerPersonPersonIdRoute: PlayerPersonPersonIdRoute,
+  PlayerPluginsPluginIdRoute: PlayerPluginsPluginIdRoute,
   PlayerPodcastsPodcastIdRoute: PlayerPodcastsPodcastIdRoute,
   PlayerSharesShareIdRoute: PlayerSharesShareIdRoute,
+  PlayerSocialHandleRoute: PlayerSocialHandleRoute,
   PlayerTvShowIdRoute: PlayerTvShowIdRoute,
   PlayerYoutubeChannelIdRoute: PlayerYoutubeChannelIdRoute,
   PlayerAudiobooksIndexRoute: PlayerAudiobooksIndexRoute,
@@ -2218,7 +2485,9 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerGamesIndexRoute: PlayerGamesIndexRoute,
   PlayerMoviesIndexRoute: PlayerMoviesIndexRoute,
   PlayerMusicIndexRoute: PlayerMusicIndexRoute,
+  PlayerPluginsIndexRoute: PlayerPluginsIndexRoute,
   PlayerPodcastsIndexRoute: PlayerPodcastsIndexRoute,
+  PlayerSocialIndexRoute: PlayerSocialIndexRoute,
   PlayerTvIndexRoute: PlayerTvIndexRoute,
   PlayerYoutubeIndexRoute: PlayerYoutubeIndexRoute,
   PlayerGamesSystemTitleIdRoute: PlayerGamesSystemTitleIdRoute,
@@ -2229,13 +2498,20 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerMoviesStudioNameRoute: PlayerMoviesStudioNameRoute,
   PlayerMusicAlbumAlbumIdRoute: PlayerMusicAlbumAlbumIdRoute,
   PlayerMusicArtistArtistIdRoute: PlayerMusicArtistArtistIdRoute,
+  PlayerMusicCreditMbidRoute: PlayerMusicCreditMbidRoute,
   PlayerMusicDiscoverKeyRoute: PlayerMusicDiscoverKeyRoute,
   PlayerMusicGenreNameRoute: PlayerMusicGenreNameRoute,
   PlayerMusicLabelNameRoute: PlayerMusicLabelNameRoute,
   PlayerMusicPlaylistPlaylistIdRoute: PlayerMusicPlaylistPlaylistIdRoute,
+  PlayerMusicSharedFollowIdRoute: PlayerMusicSharedFollowIdRoute,
+  PlayerSocialMessagesHandleRoute: PlayerSocialMessagesHandleRoute,
   PlayerTitleKindTmdbIdRoute: PlayerTitleKindTmdbIdRoute,
   PlayerTvNetworkNameRoute: PlayerTvNetworkNameRoute,
   PlayerTvShowIdEpisodeEpisodeIdRoute: PlayerTvShowIdEpisodeEpisodeIdRoute,
+  PlayerMusicFriendFriendIdAlbumAlbumIdRoute:
+    PlayerMusicFriendFriendIdAlbumAlbumIdRoute,
+  PlayerMusicFriendFriendIdArtistArtistIdRoute:
+    PlayerMusicFriendFriendIdArtistArtistIdRoute,
 }
 
 const PlayerRouteRouteWithChildren = PlayerRouteRoute._addFileChildren(
@@ -2288,7 +2564,10 @@ const rootRouteChildren: RootRouteChildren = {
   SplatRoute: SplatRoute,
   LibraryV2Route: LibraryV2Route,
   LabelDetailIdRoute: LabelDetailIdRoute,
+  SocialHandleRoute: SocialHandleRoute,
+  SocialIndexRoute: SocialIndexRoute,
   ArtistDetailSourceIdRoute: ArtistDetailSourceIdRoute,
+  SocialMessagesHandleRoute: SocialMessagesHandleRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

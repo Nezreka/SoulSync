@@ -11,6 +11,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from core.connect.device_access import device_playback
 from core.friends import limits
+from core.friends import merged as MERGED
 from core.friends import place as P
 from core.friends import sharing as SH
 from core.friends import store as S
@@ -51,11 +52,11 @@ def my_friends():
     """the friends' places this profile may visit, for the server switcher"""
     from core.friends.links import view
     now = time.time()
-    places = []
+    places, merged = [], {f["id"] for f in MERGED.friends_for(get_database(), _pid())}
     for row in P.visible_to(get_database(), _pid()):
         seen = view(row, now=now)
         places.append({"id": row["id"], "name": row["name"], "online": seen["online"],
-                       "base": f"/api/friends/{row['id']}"})
+                       "base": f"/api/friends/{row['id']}", "in_library": row["id"] in merged})
     return jsonify({"success": True, "friends": places})
 
 
@@ -108,6 +109,41 @@ def shared_here():
                     "music": can(None, "music.access")})
 
 
+@bp.route("/api/player/shared/songs", methods=["GET"])
+@signed_in
+@device_playback
+def shared_songs():
+    """?after=<id>: a page of the songs a friend's server may hear here, for
+    the list it keeps (core/friends/merged.py)"""
+    from core.permissions import can
+    if SH.current() is None:
+        return _nowhere()
+    if not can(None, "music.access"):
+        return jsonify({"success": False, "error": "no_music"}), 403
+    try:
+        after = max(0, int(request.args.get("after") or 0))
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request"}), 400
+    with get_database()._get_connection() as conn:
+        return jsonify({"success": True, **MERGED.page(conn, after)})
+
+
+@bp.route("/api/friend-servers/<int:friend_id>/music", methods=["GET", "PUT"])
+@admin_only
+def friend_music(friend_id):
+    """is this friend's music in the library's lists here. PUT {on: bool}"""
+    db = get_database()
+    row = S.get(db, friend_id)
+    if row is None or row["state"] != S.LINKED:
+        return _nowhere()
+    if request.method == "PUT":
+        on = (request.get_json(silent=True) or {}).get("on")
+        if not isinstance(on, bool):
+            return jsonify({"success": False, "error": "bad_request"}), 400
+        MERGED.set_on(db, friend_id, on)
+    return jsonify({"success": True, **MERGED.settings(db, friend_id)})
+
+
 def _nowhere():
     return jsonify({"success": False, "error": "not_found"}), 404
 
@@ -156,7 +192,9 @@ def _shared(path: str) -> bool:
 
 def _theirs(row, path: str):
     from core.connect.server_key import server_identity
-    query = request.query_string.decode("latin-1")
+    # which languages to start in is this profile's to say, and the friend only
+    # knows its own: the tracks answer below gets this side's choice instead
+    query = re.sub(r"(^|&)pick=[^&]*", "", request.query_string.decode("latin-1")).strip("&")
     full = path + (f"?{query}" if query else "")
     pid = _pid()
     profile = get_database().get_profile(pid) if pid is not None else None
@@ -185,6 +223,8 @@ def _theirs(row, path: str):
     if path == "/api/player/video-catalog" and resp.status == 200 and "guide=1" not in query:
         # your checks and bars on their titles, from what is kept here
         return _with_your_checks(row, resp, pid)
+    if path.startswith("/api/player/tracks/") and resp.status == 200:
+        return _with_your_languages(resp, path, row["id"])
     headers = {k: v for k, v in resp.headers.items() if k.lower() in P.PASS_HEADERS}
     if refused is not None:
         resp.release_conn()
@@ -221,6 +261,19 @@ def _gone_there(row, path, status, refused, pid) -> None:
 
 def _said(resp, name: str):
     return next((v for k, v in resp.headers.items() if k.lower() == name.lower()), None)
+
+
+def _with_your_languages(resp, path: str, friend_id):
+    from api.player_tracks import pick_for
+    from core.player.playable import Source
+    try:
+        data = json.loads(resp.read())
+    finally:
+        resp.release_conn()
+    if isinstance(data, dict) and data.get("success"):
+        kind, _, ident = path[len("/api/player/tracks/"):].partition("/")
+        data["pick"] = pick_for(f"f{friend_id}_{kind}", ident, Source("relay", ""), data)
+    return jsonify(data)
 
 
 def _with_your_checks(row, resp, pid):

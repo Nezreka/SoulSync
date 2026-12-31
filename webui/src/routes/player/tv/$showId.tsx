@@ -44,6 +44,7 @@ import { Art, Badge, Hero, HScroll, ResumePlay, VerdictBadge, styles as s } from
 import { CrewList, mergeCrew, NetworkLink, VideoGenreLinks } from '../-ui/links';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { playItems } from '../-ui/playback/use-player';
+import { PluginRows } from '../-ui/plugins/sections';
 import { RateButton } from '../-ui/ratings/rate-sheet';
 import { ServerReviews } from '../-ui/ratings/reviews-section';
 import { ServerScore } from '../-ui/ratings/title-rating';
@@ -910,6 +911,7 @@ function ShowPage() {
               fallback={genreMatches}
               selfTmdb={tmdbId}
             />
+            <PluginRows place="show" id={id} />
             <Gallery gallery={extras.data?.gallery} />
             <ServerReviews
               kind="show"
@@ -944,7 +946,10 @@ function ShowPage() {
                   [
                     'In your library',
                     show.episode_total
-                      ? `${show.episode_owned ?? 0} of ${show.episode_total} episodes`
+                      ? `${show.episode_owned ?? 0} of ${show.episode_total} episodes` +
+                        (show.special_owned
+                          ? ` and ${show.special_owned} special${show.special_owned === 1 ? '' : 's'}`
+                          : '')
                       : null,
                   ],
                   ['Watched', show.watched_episodes ? `${show.watched_episodes} episodes` : null],

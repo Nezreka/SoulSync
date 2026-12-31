@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { StashEntry, StemName, StudioFilters, StudioTrack } from '../-sample-studio.types';
@@ -25,6 +26,7 @@ import { WaveformEditor } from './waveform-editor';
 
 export function SampleStudioPage() {
   useReactPageShell('sample-studio');
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
 
   const [query, setQuery] = useState('');
@@ -102,9 +104,17 @@ export function SampleStudioPage() {
       // deleting removes the audio file from the sample folder too, so ask first
       const ok = window.showConfirmDialog
         ? await window.showConfirmDialog({
-            title: 'Delete this chop?',
-            message: `“${entry?.name ?? 'This chop'}” and its audio file will be removed from your sample folder.`,
-            confirmText: 'Delete',
+            title: t('sampleStudio.page.deleteConfirm.title', {
+              defaultValue: 'Delete this chop?',
+            }),
+            message: t('sampleStudio.page.deleteConfirm.message', {
+              defaultValue:
+                '“{{name}}” and its audio file will be removed from your sample folder.',
+              name:
+                entry?.name ??
+                t('sampleStudio.page.deleteConfirm.thisChop', { defaultValue: 'This chop' }),
+            }),
+            confirmText: t('common.action.delete', { defaultValue: 'Delete' }),
             destructive: true,
           })
         : true;
@@ -113,7 +123,11 @@ export function SampleStudioPage() {
         await deleteStashEntry(entryId);
         refreshStash();
       } catch (e) {
-        setStashError(e instanceof Error ? e.message : 'Delete failed');
+        setStashError(
+          e instanceof Error
+            ? e.message
+            : t('sampleStudio.page.deleteFailed', { defaultValue: 'Delete failed' }),
+        );
       }
     })();
   };
@@ -137,7 +151,10 @@ export function SampleStudioPage() {
             : await lookupStudioTrack(entry.track_id, entry.track_title, entry.artist_name);
         if (!track) {
           setStashError(
-            `Couldn’t find “${entry.track_title}” in your library — it may have been removed.`,
+            t('sampleStudio.page.trackMissing', {
+              defaultValue: 'Couldn’t find “{{title}}” in your library — it may have been removed.',
+              title: entry.track_title,
+            }),
           );
           return;
         }
@@ -146,7 +163,13 @@ export function SampleStudioPage() {
         setStemSource(entry.stem ?? null);
         setRestore({ entry, nonce: Date.now() });
       } catch (e) {
-        setStashError(e instanceof Error ? e.message : 'Could not re-open that chop');
+        setStashError(
+          e instanceof Error
+            ? e.message
+            : t('sampleStudio.page.reopenFailed', {
+                defaultValue: 'Could not re-open that chop',
+              }),
+        );
       }
     })();
   };
@@ -182,26 +205,50 @@ export function SampleStudioPage() {
       ) : (
         <div className={styles.column}>
           <div className={styles.columnHeader}>
-            <span>Editor</span>
+            <span>{t('sampleStudio.page.editorTitle', { defaultValue: 'Editor' })}</span>
           </div>
           <div className={styles.editorEmpty}>
-            <h2>Your library is the sample pack.</h2>
+            <h2>
+              {t('sampleStudio.page.empty.title', {
+                defaultValue: 'Your library is the sample pack.',
+              })}
+            </h2>
             <p>
-              Pick a track on the left to open it in the waveform editor. Set in and out points,
-              loop a region, shift the pitch, match a tempo, then save the chop to your stash.
+              {t('sampleStudio.page.empty.body', {
+                defaultValue:
+                  'Pick a track on the left to open it in the waveform editor. Set in and out points, loop a region, shift the pitch, match a tempo, then save the chop to your stash.',
+              })}
             </p>
             <div className={styles.tourSteps}>
               <div className={styles.tourStep}>
-                <strong>1 · Pick</strong>
-                <span>Search or browse your library</span>
+                <strong>
+                  {t('sampleStudio.page.tour.pickTitle', { defaultValue: '1 · Pick' })}
+                </strong>
+                <span>
+                  {t('sampleStudio.page.tour.pickText', {
+                    defaultValue: 'Search or browse your library',
+                  })}
+                </span>
               </div>
               <div className={styles.tourStep}>
-                <strong>2 · Chop</strong>
-                <span>Drag the amber handles, pitch it, tempo-match it</span>
+                <strong>
+                  {t('sampleStudio.page.tour.chopTitle', { defaultValue: '2 · Chop' })}
+                </strong>
+                <span>
+                  {t('sampleStudio.page.tour.chopText', {
+                    defaultValue: 'Drag the amber handles, pitch it, tempo-match it',
+                  })}
+                </span>
               </div>
               <div className={styles.tourStep}>
-                <strong>3 · Stash</strong>
-                <span>Save it — file plus a bookmark you can re-cut</span>
+                <strong>
+                  {t('sampleStudio.page.tour.stashTitle', { defaultValue: '3 · Stash' })}
+                </strong>
+                <span>
+                  {t('sampleStudio.page.tour.stashText', {
+                    defaultValue: 'Save it — file plus a bookmark you can re-cut',
+                  })}
+                </span>
               </div>
             </div>
           </div>

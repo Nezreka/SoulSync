@@ -383,6 +383,9 @@ class Album:
     # the album artist's deezer id, when the answer names one (a search does,
     # an artist's own album list doesn't): music apps link the album to them
     artist_id: Optional[str] = None
+    # deezer's number for the album's main genre: every list and search says it,
+    # the names are only on the album's own page (#3162)
+    genre_id: Optional[int] = None
 
     @classmethod
     def from_deezer_album(cls, album_data: Dict[str, Any]) -> 'Album':
@@ -423,6 +426,7 @@ class Album:
             barcode=upc_str,
             artist_id=(str(artist_data['id']) if isinstance(artist_data, dict) and artist_data.get('id')
                        else None),
+            genre_id=album_data.get('genre_id') if isinstance(album_data.get('genre_id'), int) else None,
         )
 
 
@@ -495,6 +499,22 @@ def _deezer_id_is_usable(endpoint: str) -> bool:
         return True
     ident = match.group(2)
     return ident.isdigit() or ident.lower().startswith(('isrc:', 'upc:'))
+
+
+def _without_repeats(tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """deezer lists some albums twice over (280987: 9 tracks, 18 returned), the
+    second time with other track ids. the same recording at the same position
+    is one track; without an isrc there's no telling, so those all stay."""
+    seen = set()
+    kept = []
+    for track in tracks:
+        isrc = track.get('isrc')
+        key = (track.get('disk_number') or 1, track.get('track_position'), isrc)
+        if isrc and key in seen:
+            continue
+        seen.add(key)
+        kept.append(track)
+    return kept
 
 
 class DeezerClient:
@@ -709,13 +729,25 @@ class DeezerClient:
 
         return tracks
 
-    def _search_tracks_with_query(self, api_query: str, limit: int) -> List[Track]:
+    @rate_limited
+    def get_artist_radio(self, artist_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+        """songs by an artist and by artists like them, as deezer sends them"""
+        data = self._api_get(f'artist/{artist_id}/radio', {'limit': limit}) or {}
+        return [t for t in data.get('data') or [] if isinstance(t, dict)]
+
+    @rate_limited
+    def search_tracks_from(self, query: str, start: int, limit: int = 100) -> List[Track]:
+        """free text from the ``start``-th hit on, for a list longer than one page"""
+        return self._search_tracks_with_query(query, limit, start=start) if query else []
+
+    def _search_tracks_with_query(self, api_query: str, limit: int, start: int = 0) -> List[Track]:
         """Cache-aware single API call. Pulled out so the
         ``search_tracks`` orchestration can call this twice (advanced
         query → free-text fallback) without duplicating the cache +
         parse + store dance."""
         cache = get_metadata_cache()
-        cached_results = cache.get_search_results('deezer', 'track', api_query, limit)
+        cache_query = f"{api_query} [from {start}]" if start else api_query
+        cached_results = cache.get_search_results('deezer', 'track', cache_query, limit)
         if cached_results is not None:
             tracks = []
             for raw in cached_results:
@@ -726,7 +758,10 @@ class DeezerClient:
             if tracks:
                 return tracks
 
-        data = self._api_get('search/track', {'q': api_query, 'limit': min(limit, 100)})
+        params = {'q': api_query, 'limit': min(limit, 100)}
+        if start:
+            params['index'] = start
+        data = self._api_get('search/track', params)
         if not data or 'data' not in data:
             return []
 
@@ -740,7 +775,7 @@ class DeezerClient:
         entries = [(str(td.get('id', '')), td) for td in raw_items if td.get('id')]
         if entries:
             cache.store_entities_bulk('deezer', 'track', entries)
-            cache.store_search_results('deezer', 'track', api_query, limit,
+            cache.store_search_results('deezer', 'track', cache_query, limit,
                                        [str(td.get('id', '')) for td in raw_items if td.get('id')])
 
         return tracks
@@ -1178,7 +1213,7 @@ class DeezerClient:
                     album_images.append({'url': album_info[size_key], 'height': height, 'width': height})
 
         tracks = []
-        for item in data['data']:
+        for item in _without_repeats(data['data']):
             artist_data = item.get('artist', {})
             artist_name = artist_data.get('name', 'Unknown Artist') if isinstance(artist_data, dict) else 'Unknown Artist'
 
@@ -1752,6 +1787,11 @@ class DeezerClient:
             logger.error(f"Error searching for album '{artist_name} - {album_title}': {e}")
             return None
 
+    def tracks_by_isrc(self, code: str) -> List[Dict[str, Any]]:
+        """the song Deezer has under an isrc, as its own record"""
+        song = self.get_track_raw(f"isrc:{code}") if code else None
+        return [song] if song and song.get('id') else []
+
     def search_track(self, artist_name: str, track_title: str,
                      pick: Optional[Callable[[List[Dict[str, Any]]], Any]] = None) -> Optional[Dict[str, Any]]:
         """
@@ -1977,13 +2017,17 @@ class DeezerClient:
 
             data = response.json()
             if 'error' in data:
-                logger.error(f"Deezer API error getting track {track_id}: {data['error']}")
+                # 800 is "no data": an answer, and an everyday one for an isrc
+                nothing = isinstance(data['error'], dict) and data['error'].get('code') == 800
+                (logger.debug if nothing else logger.error)(f"Deezer API error getting track {track_id}: {data['error']}")
+                if not nothing:
+                    _note_failure(f"track/{track_id}", str(data['error']))
                 return None
 
             # Cache the full track (includes BPM, ISRC, etc.)
             try:
                 cache = get_metadata_cache()
-                cache.store_entity('deezer', 'track', str(track_id), data)
+                cache.store_entity('deezer', 'track', str(data.get('id') or track_id), data)
             except Exception as e:
                 logger.debug("cache store_entity track full: %s", e)
             logger.debug(f"Got full track details for ID: {track_id}")
@@ -1991,6 +2035,7 @@ class DeezerClient:
 
         except Exception as e:
             logger.error(f"Error getting track {track_id}: {e}")
+            _note_failure(f"track/{track_id}", str(e))
             return None
 
     def get_track_preview_url(self, track_id) -> Optional[str]:

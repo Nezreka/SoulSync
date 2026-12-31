@@ -1,5 +1,7 @@
 """Release-scoped MusicBrainz metadata shared by import and album completion."""
 
+import re
+
 
 def selected_release_id(album):
     """Only a concrete release is authoritative; a release-group is not an edition."""
@@ -220,6 +222,9 @@ RELEASE_TAGS = (
 RELEASE_ID_TAG, RELEASE_GROUP_TAG = "MUSICBRAINZ_RELEASE_ID", "MUSICBRAINZ_RELEASEGROUPID"
 
 
+_MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
 def group_goes_in(held, wanted, release=None):
     """does the library's release group go into a file that holds ``held``?
     (both ``{tag: value}``; ``release``: the library's release id)
@@ -237,6 +242,25 @@ def group_goes_in(held, wanted, release=None):
     if own and not same(own, release):
         return bool(wanted.get(RELEASE_ID_TAG))
     return not held.get(RELEASE_GROUP_TAG)
+
+
+def artist_id_goes_in(held, wanted, *, picked=False, wrong=lambda mbid: False):
+    """does the library's artist id go into a file that holds ``held``?
+    ``goes``, ``stays`` (ours is among them: a duet keeps everybody's) or
+    ``differs``: the file names somebody else, and one of the two is wrong.
+
+    a blank is filled, and so is one that is no artist's (``wrong``). somebody
+    else's stays: a tagger put it there on purpose, and the library's was once
+    an album's id, written over thirteen right ones (#3172). ``picked``: a
+    person chose the library's match, that settles it."""
+    ours = str(wanted or "").strip().lower()
+    theirs = [str(value or "").strip().lower() for value in held or ()]
+    theirs = [value for value in theirs if _MBID.fullmatch(value) and not wrong(value)]
+    if not theirs or not ours:
+        return "goes"
+    if ours in theirs:
+        return "stays"
+    return "goes" if picked else "differs"
 
 
 # the tags with a frame or atom of their own (core/metadata/tagfields.py).

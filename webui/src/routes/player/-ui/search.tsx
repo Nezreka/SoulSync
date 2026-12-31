@@ -28,7 +28,7 @@ import {
   studioCollectionChannels,
   type Channel,
 } from '../-lib/channels';
-import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
+import { albumArtwork, libraryThumb, posterSet, remoteImage, youtubeThumb } from '../-lib/images';
 import {
   formatLinkMatchBadge,
   isMusicLinkInput,
@@ -37,9 +37,21 @@ import {
   type ResolvedMusicLink,
 } from '../-lib/link-resolve';
 import { fetchLiveChannels } from '../-lib/live';
-import { youtubeItems } from '../-lib/play-items';
+import { friendAlbumHref, friendArtistHref, useMergedFriends } from '../-lib/merged-friends';
+import { usePlaysMissing } from '../-lib/missing-songs';
+import { songItems, youtubeItems } from '../-lib/play-items';
+import { playlistItems, songPlays } from '../-lib/playlists';
+import {
+  asRow,
+  pluginItemHref,
+  type PluginItem,
+  pluginSearchQuery,
+  type PluginSection,
+  useMyPlugins,
+} from '../-lib/plugins';
 import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
 import { parseQuery, rank, scoreHit, type Query } from '../-lib/search';
+import { useDebounced } from '../-lib/use-debounced';
 import { genresOf } from '../-lib/video';
 import { fetchVideoPlaylists } from '../-lib/video-playlists';
 import {
@@ -58,9 +70,12 @@ import {
 } from '../-player.api';
 import { SearchIcon } from './icons';
 import { PlayerLink } from './kit';
+import { openAddByLink } from './music/add-by-link-host';
+import { getSong } from './music/get-song';
 import { tuneIn } from './playback/tuner';
 import { playItems } from './playback/use-player';
 import s from './player.module.css';
+import { pressPlugin } from './plugins/action-sheet';
 import { NAV, useSections } from './sections';
 
 interface Hit {
@@ -88,15 +103,6 @@ interface Group {
 const PER_GROUP = 5;
 const EXPANDED = 30;
 const RECENT_KEY = 'ss-player-recent-searches';
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [out, setOut] = useState(value);
-  useEffect(() => {
-    const id = setTimeout(() => setOut(value), ms);
-    return () => clearTimeout(id);
-  }, [value, ms]);
-  return out;
-}
 
 function readRecent(): string[] {
   try {
@@ -140,6 +146,79 @@ function ranked<T>(
   }));
 }
 
+/** something a plugin found, as a row of the results */
+function pluginHit(
+  section: PluginSection,
+  item: PluginItem,
+  key: string,
+  plays: boolean,
+): Hit | null {
+  const base = { key: `plugin:${section.plugin}:${key}`, score: 0, type: section.plugin_name };
+  if (item.kind === 'song') {
+    const row = asRow(item, 0);
+    const href = item.album_id ? `/player/music/album/${item.album_id}` : '/player/music';
+    const play = songPlays(row, plays)
+      ? playlistItems({ id: 0, name: section.title, songs: [row] }, href, plays)[0]
+      : undefined;
+    return {
+      ...base,
+      title: item.song.title,
+      sub: `${item.song.artist}${item.id === null ? ' · Not in your library' : ''}`,
+      art: albumArtwork(item.album_id) ?? remoteImage(item.image),
+      href,
+      playNow: play,
+      onSelect: play
+        ? undefined
+        : () =>
+            void getSong({
+              title: item.song.title,
+              subtitle: item.song.artist,
+              parentTitle: item.song.album || undefined,
+            }),
+    };
+  }
+  const row = {
+    ...base,
+    title: item.title,
+    sub: item.subtitle || undefined,
+    art:
+      remoteImage(item.image) ??
+      (item.kind === 'album'
+        ? albumArtwork(item.id)
+        : item.kind === 'movie' || item.kind === 'show'
+          ? posterSet(item.kind, item.id).src
+          : null),
+  };
+  switch (item.kind) {
+    case 'text':
+      return null;
+    case 'set': {
+      const queue = playlistItems(
+        { id: 0, name: item.title, songs: item.songs.map(asRow) },
+        '/player',
+        plays,
+      );
+      return queue.length ? { ...row, href: '/player', onSelect: () => playItems(queue, 0) } : null;
+    }
+    case 'link':
+      return { ...row, href: '/player/music', onSelect: () => openAddByLink(item.url) };
+    case 'url':
+      return {
+        ...row,
+        href: item.url,
+        onSelect: () => void window.open(item.url, '_blank', 'noopener,noreferrer'),
+      };
+    case 'action':
+      return {
+        ...row,
+        href: '/player',
+        onSelect: () => pressPlugin(section.plugin, item, { about: item.about }),
+      };
+    default:
+      return { ...row, href: pluginItemHref(item, section.plugin) ?? '/player' };
+  }
+}
+
 export function Search() {
   const sections = useSections();
   const [text, setText] = useState('');
@@ -176,16 +255,20 @@ export function Search() {
   const resolvedLink: ResolvedMusicLink | null =
     isLink && linkQuery.data?.available ? linkQuery.data : null;
 
+  // a friend's music in your lists is found with yours
+  const theirs = useMergedFriends(open && sections.music).length
+    ? { friends: '1' as const }
+    : undefined;
   const artists = useQuery({
-    ...artistsQuery({ search: q.text, limit: 12 }),
+    ...artistsQuery({ search: q.text, limit: 12, ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const albums = useQuery({
-    ...albumsQuery({ search: q.text, limit: 12, sort: 'title' }),
+    ...albumsQuery({ search: q.text, limit: 12, sort: 'title', ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const songs = useQuery({
-    ...songsQuery({ search: q.text, limit: 12 }),
+    ...songsQuery({ search: q.text, limit: 12, ...theirs }),
     enabled: searching && !isLink && sections.music,
   });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: open && sections.video });
@@ -215,6 +298,12 @@ export function Search() {
   // the games and video catalogs are fetched once the page is idle, not when
   // the box is focused: on a busy server the games one took seconds, and a
   // quick search found no games because they weren't in yet
+  const pluginSearch = useMyPlugins().some((p) => p.search);
+  const fromPlugins = useQuery({
+    ...pluginSearchQuery(remote),
+    enabled: open && searching && !isLink && pluginSearch,
+  });
+  const plays = usePlaysMissing();
   const queryClient = useQueryClient();
   useEffect(() => {
     const warm = () => {
@@ -405,11 +494,11 @@ export function Search() {
           q,
           (a) => [a.name],
           (a) => ({
-            key: `ar${a.id}`,
+            key: a.friend ? `far${a.friend.id}-${a.id}` : `ar${a.id}`,
             title: a.name,
-            sub: 'Artist',
+            sub: a.friend ? `Artist at ${a.friend.name}` : 'Artist',
             art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
-            href: `/player/music/artist/${a.id}`,
+            href: a.friend ? friendArtistHref(a.friend.id, a.id) : `/player/music/artist/${a.id}`,
             round: true,
             type: 'Artist',
           }),
@@ -423,12 +512,17 @@ export function Search() {
           q,
           (a) => [a.title, [a.artist_name], a.year],
           (a) => ({
-            key: `al${a.id}`,
+            key: a.friend ? `fal${a.friend.id}-${a.id}` : `al${a.id}`,
             title: a.title,
-            sub: [a.artist_name, a.year].filter(Boolean).join(' · ') || 'Album',
+            sub:
+              [a.artist_name, a.year, a.friend && `at ${a.friend.name}`]
+                .filter(Boolean)
+                .join(' · ') || 'Album',
             art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
-            href: `/player/music/album/${a.id}`,
-            play: { kind: 'album' as const, id: Number(a.id) },
+            href: a.friend ? friendAlbumHref(a.friend.id, a.id) : `/player/music/album/${a.id}`,
+            play: a.friend
+              ? { kind: 'friend-album' as const, id: Number(a.id), friend: a.friend.id }
+              : { kind: 'album' as const, id: Number(a.id) },
             type: 'Album',
           }),
         ),
@@ -440,25 +534,21 @@ export function Search() {
           (songs.data?.songs ?? []).filter((x) => x.album_id),
           q,
           (x) => [x.title, [x.artist_name, x.album_title]],
-          (x) => ({
-            key: `so${x.id}`,
-            title: x.title,
-            sub: [x.artist_name, x.album_title].filter(Boolean).join(' · ') || 'Song',
-            art: albumArtwork(x.album_id),
-            href: `/player/music/album/${x.album_id}`,
-            type: 'Song',
-            playNow: {
-              type: 'track',
-              id: String(x.id),
+          (x) => {
+            const [item] = songItems([x]);
+            return {
+              key: `so${item.id}`,
               title: x.title,
-              subtitle: x.artist_name ?? undefined,
-              artwork: albumArtwork(x.album_id),
-              href: `/player/music/album/${x.album_id}`,
-              duration: x.duration ? x.duration / 1000 : null,
-              parentId: String(x.album_id),
-              parentTitle: x.album_title ?? undefined,
-            },
-          }),
+              sub:
+                [x.artist_name, x.album_title, x.friend && `at ${x.friend.name}`]
+                  .filter(Boolean)
+                  .join(' · ') || 'Song',
+              art: item.artwork,
+              href: item.href ?? '/player/music',
+              type: 'Song',
+              playNow: item,
+            };
+          },
         ),
       );
     }
@@ -713,6 +803,17 @@ export function Search() {
         12,
       ),
     );
+    // what plugins found, as they found it: their own order, a group each
+    (fromPlugins.data?.sections ?? []).forEach((section, i) =>
+      push(
+        `plugin:${section.plugin}:${i}`,
+        section.title ? `${section.title} · ${section.plugin_name}` : section.plugin_name,
+        section.items.flatMap((item, n) => {
+          const hit = pluginHit(section, item, `${i}:${n}`, plays);
+          return hit ? [hit] : [];
+        }),
+      ),
+    );
     return out;
   }, [
     searching,
@@ -733,12 +834,14 @@ export function Search() {
     videoPlaylists.data,
     navigate,
     genres,
+    fromPlugins.data,
+    plays,
   ]);
 
   // the single best thing, if it clearly leads: shown big up front
   const top = useMemo(() => {
     const best = groups
-      .filter((g) => g.id !== 'elsewhere')
+      .filter((g) => g.id !== 'elsewhere' && !g.id.startsWith('plugin:'))
       .flatMap((g) => g.hits.slice(0, 1))
       .sort((a, b) => b.score - a.score)[0];
     return best && best.score >= 65 ? best : null;
@@ -854,7 +957,11 @@ export function Search() {
       onClick={(e) => {
         remember(raw);
         setOpen(false);
-        if (hit.playNow) {
+        if (hit.onSelect) {
+          // it does something here (a channel tunes in): enter already did
+          e.preventDefault();
+          hit.onSelect();
+        } else if (hit.playNow) {
           // songs and videos play; albums, shows and the rest open
           e.preventDefault();
           playItems([hit.playNow]);
@@ -1123,6 +1230,20 @@ export function Search() {
                           }}
                         >
                           Open album
+                        </button>
+                      ) : null}
+                      {resolvedLink.from_link ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          data-primary="true"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            openAddByLink(raw);
+                            close();
+                          }}
+                        >
+                          Make a playlist
                         </button>
                       ) : null}
                       {resolvedLink.actions?.wishlist ? (

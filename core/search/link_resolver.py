@@ -39,6 +39,12 @@ _MBID_RE = re.compile(
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _BANDCAMP_HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.bandcamp\.com$")
 
+# links that hold no songs of their own, but make a playlist
+PLAYLIST_LINKS = {
+    "setlistfm": ("a setlist", "A playlist of what they played"),
+    "road_trip": ("a drive", "A playlist for this drive"),
+}
+
 # Hosts recognized as pasteable music links (even without scheme).
 KNOWN_LINK_HOSTS = frozenset({
     "open.spotify.com",
@@ -70,6 +76,10 @@ KNOWN_LINK_HOSTS = frozenset({
     "album.link",
     "artist.link",
     "odesli.co",
+    "setlist.fm",
+    "www.setlist.fm",
+    "maps.app.goo.gl",
+    "maps.google.com",
 })
 
 FALLBACK_CATALOGS = ("deezer", "itunes", "musicbrainz")
@@ -189,6 +199,31 @@ def parse_any_music_link(raw: Any) -> Optional[ParsedLink]:
             item_id="/".join(segs) or bare_host,
             canonical_url=f"https://{bare_host}/{'/'.join(segs)}" if segs else f"https://{bare_host}",
         )
+
+    # 4b. setlist.fm (single show or artist current tour)
+    if bare_host == "setlist.fm":
+        from core.concerts_client import parse_setlistfm_url
+        sl_parsed = parse_setlistfm_url(full_url)
+        if sl_parsed:
+            ident = sl_parsed.get("setlist_id") or sl_parsed.get("artist_code") or "setlist"
+            return ParsedLink(
+                service="setlistfm",
+                kind="playlist",
+                item_id=ident,
+                canonical_url=sl_parsed["url"],
+            )
+        return None
+
+    # 4c. Google Maps directions -> Road Trip playlist
+    if bare_host.startswith(("maps.", "google.", "goo.gl")):
+        from core.playlists.road_trip import is_directions_link
+        if is_directions_link(full_url):
+            return ParsedLink(
+                service="road_trip",
+                kind="playlist",
+                item_id=full_url,
+                canonical_url=full_url,
+            )
 
     # 5. Spotify
     if bare_host in ("open.spotify.com", "play.spotify.com"):
@@ -749,7 +784,7 @@ def _normalize_entity(
         for t in tracks_raw[:200]:
             if not isinstance(t, dict):
                 continue
-            inner = t.get("track") if isinstance(t.get("track"), dict) else t
+            inner: Dict[str, Any] = t["track"] if isinstance(t.get("track"), dict) else t
             norm_tracks.append({
                 "id": str(inner.get("id") or ""),
                 "title": str(inner.get("name") or inner.get("title") or ""),
@@ -930,6 +965,43 @@ def _fetch_deezer_public_playlist(playlist_id: str, http_get: Callable[[str], Op
     }
 
 
+def _from_its_page(tgt: ParsedLink, http_get: Callable[[str], Optional[str]]) -> Optional[Dict[str, Any]]:
+    if tgt.kind != "playlist":
+        return None
+    try:
+        found = _public_playlist(tgt, http_get)
+    except Exception as exc:  # noqa: BLE001 - it isn't public, or the site is down
+        logger.info("%s: the public page of playlist %s can't be read: %s", tgt.service, tgt.item_id, exc)
+        return None
+    return _normalize_entity(found, kind="playlist", source=tgt.service, url=tgt.canonical_url) if found else None
+
+
+def _public_playlist(tgt: ParsedLink, http_get: Callable[[str], Optional[str]]) -> Optional[Dict[str, Any]]:
+    """a public playlist without anybody's login, the way "add by link" reads it"""
+    if tgt.service == "deezer":
+        return _fetch_deezer_public_playlist(tgt.item_id, http_get)
+    if tgt.service == "spotify":
+        from core.spotify_public_scraper import fetch_spotify_public
+        found = fetch_spotify_public("playlist", tgt.item_id)
+    elif tgt.service == "itunes":
+        from core.playlists.itunes_link import fetch_itunes_link
+        found = fetch_itunes_link(tgt.canonical_url, lambda: None)
+    else:
+        return None
+    if not isinstance(found, dict) or found.get("error") or not found.get("tracks"):
+        return None
+    return {**found, "artists": [{"name": found.get("subtitle") or found.get("owner") or ""}],
+            "total_tracks": len(found["tracks"]), "external_urls": {tgt.service: tgt.canonical_url}}
+
+
+def makes_a_playlist(raw: str, service: str, ident: str, url: str, title: str, said: str) -> Dict[str, Any]:
+    """the answer for a link that holds no songs itself"""
+    return {"available": True, "query": raw, "input_service": service, "source": service, "resolved_via": service,
+            "catalog_chain": [], "kind": "playlist", "id": ident, "url": url, "title": title, "artist": "",
+            "tracks": [], "from_link": True, "message": said + "Playlists, then Add by link.",
+            "library": {}, "actions": _build_actions({"kind": "playlist"}, {})}
+
+
 def resolve_music_link(
     raw: str,
     *,
@@ -961,6 +1033,13 @@ def resolve_music_link(
             ),
             "catalog_chain": [],
         }
+
+    if parsed.service in PLAYLIST_LINKS:
+        # nothing to look up: the player makes a playlist of these itself
+        # (core/playlists/from_link), and only when you ask it to
+        name, title = PLAYLIST_LINKS[parsed.service]
+        return makes_a_playlist(cleaned_raw, parsed.service, parsed.item_id, parsed.canonical_url, title,
+                                f"That's a link to {name}. The player makes a playlist of it: ")
 
     cache_key = f"{parsed.service}:{parsed.kind or '*'}:{parsed.item_id}"
     if use_cache and client_resolver is None and http_get is None:
@@ -1157,39 +1236,11 @@ def resolve_music_link(
         except Exception as exc:  # noqa: BLE001
             logger.debug("client_resolver(%s) failed: %s", tgt.service, exc)
 
-        # Public playlist shortcuts when auth client isn't available
-        if tgt.kind == "playlist":
-            if tgt.service == "deezer" and client is None:
-                dz_pl = _fetch_deezer_public_playlist(tgt.item_id, fetch_html)
-                if dz_pl:
-                    resolved = _normalize_entity(dz_pl, kind="playlist", source="deezer", url=tgt.canonical_url)
-                    resolved_via = "deezer"
-                    chain.append({"catalog": "deezer", "status": "hit"})
-                    break
-            if tgt.service == "spotify":
-                try:
-                    from core.spotify_public_scraper import fetch_public_spotify_playlist
-
-                    sp_pl = fetch_public_spotify_playlist(tgt.canonical_url)
-                    if sp_pl:
-                        resolved = _normalize_entity(sp_pl, kind="playlist", source="spotify", url=tgt.canonical_url)
-                        resolved_via = "spotify"
-                        chain.append({"catalog": "spotify", "status": "hit"})
-                        break
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("spotify public playlist scrape skipped: %s", exc)
-            if tgt.service == "itunes":
-                try:
-                    from core.playlists.itunes_link import parse_apple_music_playlist
-
-                    am_pl = parse_apple_music_playlist(tgt.canonical_url)
-                    if am_pl:
-                        resolved = _normalize_entity(am_pl, kind="playlist", source="itunes", url=tgt.canonical_url)
-                        resolved_via = "itunes"
-                        chain.append({"catalog": "itunes", "status": "hit"})
-                        break
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug("apple music playlist parse skipped: %s", exc)
+        # no login for it: a public playlist can be read all the same
+        if client is None and (resolved := _from_its_page(tgt, fetch_html)):
+            resolved_via = tgt.service
+            chain.append({"catalog": tgt.service, "status": "hit"})
+            break
 
         if client is None:
             chain.append({"catalog": tgt.service, "status": "unconfigured"})
@@ -1215,6 +1266,12 @@ def resolve_music_link(
 
         if hit_raw:
             resolved = _normalize_entity(hit_raw, kind=hit_kind, source=tgt.service, url=tgt.canonical_url)
+            resolved_via = tgt.service
+            chain.append({"catalog": tgt.service, "status": "hit"})
+            break
+
+        # a login that can't see it (spotify's own lists, somebody else's)
+        if resolved := _from_its_page(tgt, fetch_html):
             resolved_via = tgt.service
             chain.append({"catalog": tgt.service, "status": "hit"})
             break

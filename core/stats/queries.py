@@ -16,8 +16,15 @@ import traceback
 from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
+from core.i18n import tr
 from core.listening_scope import (
-    listening_owner, owner_key, play_duration_sql, stats_owner_clause, stats_view,
+    listening_owner,
+    owner_key,
+    play_duration_sql,
+    range_before_sql,
+    range_start_sql,
+    stats_owner_clause,
+    stats_view,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,22 +76,31 @@ _ALBUM_BY_TITLE_SQL = """
      LIMIT 1
 """
 
-_TRACK_BY_TITLE_AND_ARTIST_SQL = """
-    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id)
-      FROM lib2_tracks t
-      JOIN lib2_albums al ON al.id = t.album_id
-      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-     WHERE LOWER(t.title) = LOWER(?) AND ar.name_key = ?
-     ORDER BY t.id
-     LIMIT 1
-"""
-
 # INT-03: a play resolves on the TRACK's artist. Matching only the album's
 # primary artist meant a Muse track on a Various Artists compilation could not
 # be resolved from a listening event that correctly named Muse — the local file
 # was there and the stats view could not find it. The album artist stays as the
 # fallback it always was; it is simply no longer the only credit consulted.
-_PLAYABLE_TRACK_SQL = """
+#
+# a play of a song by three names has all three in one line, "Ada, Bo, Cy", and
+# no artist is called that: the song's own artist line is the match. without it
+# such a song had no cover in your top songs and a tap on it did nothing.
+_BY_THIS_ARTIST = """(ar.name_key = ? OR LOWER(t.track_artist) = LOWER(?)
+            OR EXISTS (SELECT 1 FROM lib2_track_artists ta
+                        JOIN lib2_artists credit ON credit.id = ta.artist_id
+                       WHERE ta.track_id = t.id AND credit.name_key = ?))"""
+
+_TRACK_BY_TITLE_AND_ARTIST_SQL = f"""
+    SELECT al.image_url, t.id, COALESCE(ar.canonical_artist_id, ar.id), al.id
+      FROM lib2_tracks t
+      JOIN lib2_albums al ON al.id = t.album_id
+      JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+     WHERE LOWER(t.title) = LOWER(?) AND {_BY_THIS_ARTIST}
+     ORDER BY (ar.name_key = ?) DESC, t.id
+     LIMIT 1
+"""
+
+_PLAYABLE_TRACK_SQL = f"""
     SELECT t.id, t.title, f.path, f.bitrate, t.duration,
            ar.name, al.title, al.image_url,
            COALESCE(ar.canonical_artist_id, ar.id), al.id
@@ -93,10 +109,7 @@ _PLAYABLE_TRACK_SQL = """
       JOIN lib2_artists ar ON ar.id = al.primary_artist_id
       JOIN lib2_track_files f ON f.track_id = t.id
      WHERE LOWER(t.title) = LOWER(?)
-       AND (ar.name_key = ?
-            OR EXISTS (SELECT 1 FROM lib2_track_artists ta
-                        JOIN lib2_artists credit ON credit.id = ta.artist_id
-                       WHERE ta.track_id = t.id AND credit.name_key = ?))
+       AND {_BY_THIS_ARTIST}
        AND f.path IS NOT NULL AND f.path != ''
        AND COALESCE(f.file_state, 'active') = 'active'
      ORDER BY (ar.name_key = ?) DESC, f.is_primary DESC, f.id
@@ -343,13 +356,15 @@ def get_top_tracks(database, image_url_fixer: ImageUrlFixer, time_range: str, li
             conn = database._get_connection()
             try:
                 cursor = conn.cursor()
+                by = _name_key(track['artist'])
                 cursor.execute(_TRACK_BY_TITLE_AND_ARTIST_SQL,
-                               (track['name'], _name_key(track['artist'])))
+                               (track['name'], by, track['artist'], by, by))
                 row = cursor.fetchone()
                 if row:
                     track['image_url'] = image_url_fixer(row[0]) if row[0] else None
                     track['id'] = row[1]
                     track['artist_id'] = row[2]
+                    track['album_id'] = row[3]      # neighbours on it play without a fade
             finally:
                 conn.close()
         except Exception as e:
@@ -433,7 +448,7 @@ def _report(name: str, database, compute: Callable[[], Any], *, scoped: bool,
         scope = "any" if resolved is ANY_OWNER else repr(resolved)
     key = (name, str(path), scope)
     version = _files_version(database) if versioned else None
-    now = time.monotonic()
+    now = time.perf_counter()
     start = False
     with _report_lock:
         hit = _reports.get(key)
@@ -464,12 +479,12 @@ def _report(name: str, database, compute: Callable[[], Any], *, scoped: bool,
                 at = _files_version(database) if versioned else None
                 value = compute()
                 with _report_lock:
-                    _reports[key] = (time.monotonic(), at, value)
+                    _reports[key] = (time.perf_counter(), at, value)
                     _report_failed.pop(key, None)
             except Exception as exc:  # noqa: BLE001 - the old result stays
                 logger.warning("stats report %s failed: %s", name, exc)
                 with _report_lock:
-                    _report_failed[key] = time.monotonic()
+                    _report_failed[key] = time.perf_counter()
             finally:
                 with _report_lock:
                     _report_jobs.pop(key, None)
@@ -560,7 +575,8 @@ def get_library_disk_usage(database) -> dict:
 
 @_drawing_stats
 def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFixer] = None,
-                      profile_id: Optional[int] = None) -> list[dict]:
+                      profile_id: Optional[int] = None,
+                      album_cover: Optional[Callable[[int, Optional[str]], Optional[str]]] = None) -> list[dict]:
     """Recently played tracks from listening_history.
 
     Joins album art through lib2_track_id when the play was matched to a
@@ -568,6 +584,7 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
     couldn't match leave it NULL, and those rows come back with image_url
     None). Art passes through ``image_url_fixer`` because server-synced thumb
     URLs need auth and die in the browser — same treatment as resolve_track.
+    ``album_cover(album id, stored url)`` goes first where the album is known.
     """
     scope = stats_owner_clause(listening_owner(database, profile_id), 'lh')
     conn = database._get_connection()
@@ -577,7 +594,7 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
             f"""
             SELECT lh.title, lh.artist, lh.album, lh.played_at, lh.duration_ms,
                    lh.server_source, al.image_url,
-                   COALESCE(ar.canonical_artist_id, ar.id)
+                   COALESCE(ar.canonical_artist_id, ar.id), al.id
             FROM listening_history lh
             -- Upstream's 50cd0aa4e added CAST(lh.db_track_id AS TEXT) here: its
             -- tracks.id is TEXT (plex rating keys) against an INTEGER history
@@ -607,10 +624,12 @@ def get_recent_tracks(database, limit: int, image_url_fixer: Optional[ImageUrlFi
             'played_at': row[3],
             'duration_ms': row[4],
             'server_source': row[5],
-            'image_url': (image_url_fixer(row[6]) if image_url_fixer else row[6]) if row[6] else None,
+            'image_url': (album_cover(row[8], row[6]) if album_cover and row[8]
+                          else image_url_fixer(row[6]) if image_url_fixer and row[6] else row[6] or None),
             # The library artist PK when the play was matched — lets the
             # dashboard band jump straight to the artist page, no name lookup.
             'artist_db_id': row[7],
+            'album_id': row[8],
         }
         for row in rows
     ]
@@ -635,7 +654,7 @@ def get_listening_events(
                                             owner=listening_owner(database, profile_id))
     clauses: list[str] = []
     params: list[Any] = []
-    title = 'Listening details'
+    title = tr('stats.server.listeningDetails')
 
     if filter_type == 'date':
         if not date:
@@ -664,7 +683,9 @@ def get_listening_events(
         clauses.append("CAST(strftime('%w', lh.played_at, 'localtime') AS INTEGER) = ?")
         clauses.append("CAST(strftime('%H', lh.played_at, 'localtime') AS INTEGER) = ?")
         params.extend([weekday_i, hour_i])
-        title = f"{['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][weekday_i]} {hour_i:02d}:00"
+        title = tr('stats.server.weekdayHour',
+                   day=tr(f'stats.server.weekday.{weekday_i}'),
+                   hour=f'{hour_i:02d}:00')
     elif filter_type == 'hour':
         if hour is None:
             raise ValueError('hour is required')
@@ -762,7 +783,7 @@ def resolve_track(database, image_url_fixer: ImageUrlFixer, title: str, artist: 
         artist_key = _name_key(artist)
         cursor.execute(
             _PLAYABLE_TRACK_SQL,
-            (title.strip(), artist_key, artist_key, artist_key))
+            (title.strip(), artist_key, artist.strip(), artist_key, artist_key))
         row = cursor.fetchone()
     finally:
         conn.close()
@@ -897,9 +918,9 @@ def _library_album_cover(cursor, title) -> Optional[str]:
 def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
     """This-week listening digest for the dashboard banner.
 
-    Trailing 7 days, using the same ``datetime('now', '-7 days')`` window the
-    stats page uses for its 7d range — the banner can never disagree with the
-    stats page about what "this week" means. (played_at is stored utc; the
+    Today and the 6 days before it, the stats page's own 7d range
+    (listening_scope.range_start_sql), so the banner can never disagree with
+    it about what "this week" means. (played_at is stored utc; the
     day buckets below read it with 'localtime', the day the user actually
     listened.)
 
@@ -913,7 +934,9 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
     """
     owner = listening_owner(database, profile_id)
     scope = stats_owner_clause(owner, 'lh')
-    window = "lh.played_at >= datetime('now', '-7 days')"
+    week_start = range_start_sql('7d')
+    before_from, before_to = range_before_sql('7d') or ('', '')
+    window = f"lh.played_at >= {week_start}"
     # the + keeps sqlite off idx_listening_artist. "artist IS NOT NULL" reads
     # as a range on that index, so without it sqlite walked every play ever
     # made through the artist index just to find this week's. 23 s on 150k
@@ -952,7 +975,7 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
                 WHERE NOT EXISTS (
                     SELECT 1 FROM listening_history o
                     WHERE o.artist = week.artist AND {stats_owner_clause(owner, 'o')}
-                      AND +o.played_at < datetime('now', '-7 days')
+                      AND +o.played_at < {week_start}
                 )"""
         )
         discoveries = cursor.fetchone()[0] or 0
@@ -973,8 +996,8 @@ def get_weekly_digest(database, profile_id: Optional[int] = None) -> dict:
         cursor.execute(
             f"""SELECT COALESCE(SUM({play_duration_sql('lh')}), 0)
                 FROM listening_history lh
-                WHERE lh.played_at >= datetime('now', '-14 days')
-                  AND lh.played_at < datetime('now', '-7 days') AND {scope}"""
+                WHERE lh.played_at >= {before_from}
+                  AND lh.played_at < {before_to} AND {scope}"""
         )
         previous_ms = cursor.fetchone()[0] or 0
 

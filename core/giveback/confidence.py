@@ -24,9 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from core.giveback.common import mbid as as_mbid
-
-# the most the file and the track may differ in length, in seconds
-DURATION_TOLERANCE = 3.0
+from core.matching.recording_length import same_length
 
 
 @dataclass
@@ -87,7 +85,7 @@ def judge(row: Dict[str, Any], tags: Dict[str, Any], measured_seconds: Optional[
     if measured_seconds is None or measured_seconds <= 0:
         return Verdict(False, 'could not measure the file')
     gap = abs(float(measured_seconds) - duration_ms / 1000.0)
-    if gap > DURATION_TOLERANCE:
+    if not same_length(float(measured_seconds) * 1000, duration_ms):
         return Verdict(False, f'lengths differ by {gap:.0f} seconds')
     return Verdict(True, '', evidence)
 

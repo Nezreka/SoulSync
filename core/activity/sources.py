@@ -330,13 +330,13 @@ def scan_source() -> Source:
 
 LIBRARY_LINK = {"href": "/library", "label": "Open Library"}
 _UPGRADE_STAGE = {"wanted": "Wanted tracks", "tags": "File tags", "artist_rollup": "Artist list",
-                  "tracklists": "Album tracklists"}
+                  "tracklists": "Album tracklists", "files": "Checking your files"}
 
 
 def _upgrade_stage(stage: Any) -> str:
-    """a stage's id in words. finalize:* is one step"""
+    """a stage's id in words. finalizing:* is one step"""
     stage = str(stage or "")
-    return "Finishing" if stage.startswith("finalize") else _UPGRADE_STAGE.get(
+    return "Finishing" if stage.startswith("finaliz") else _UPGRADE_STAGE.get(
         stage, stage.replace("_", " ").capitalize())
 
 
@@ -410,12 +410,15 @@ _CHANNEL_TYPE = {
     "collections:artwork": "Collection artwork",
     "collections:cleanup": "Collection cleanup",
     "collections:adopt": "Collection adoption",
+    "collections:convert": "Collections given a rule",
     "collections:server-art": "Server artwork refresh",
     "video:bulk": "Bulk edit",
 }
 _CHANNEL_COUNTS = (
     ("synced", "synced"), ("added", "added"), ("removed", "removed"), ("wishlisted", "wishlisted"),
-    ("rendered", "rendered"), ("deleted", "deleted"), ("adopted", "adopted"), ("updated", "updated"), ("ok", "updated"),
+    ("rendered", "rendered"), ("deleted", "deleted"), ("adopted", "adopted"),
+    ("checked", "checked"), ("converted", "converted"), ("undone", "undone"),
+    ("updated", "updated"), ("ok", "updated"),
     ("unchanged", "unchanged"), ("skipped", "skipped"), ("failed", "failed"),
 )
 

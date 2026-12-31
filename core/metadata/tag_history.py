@@ -19,7 +19,7 @@ import json
 import os
 import uuid
 from contextlib import contextmanager
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from utils.logging_config import get_logger
 
@@ -328,6 +328,11 @@ def _norm_field_list(value: Any) -> List[str]:
     return [text] if text != "" else []
 
 
+#: ``(field, what the file has, what would go in)`` -> None to write it, or why
+#: the file keeps its own: "differs" is worth telling, anything else isn't
+KeepRule = Callable[[str, List[str], List[str]], Optional[str]]
+
+
 def preview_file_tag_changes(
     file_path: str,
     fields: Dict[str, Any],
@@ -336,8 +341,10 @@ def preview_file_tag_changes(
     cover_data: Optional[Tuple[bytes, str]] = None,
     conn: Any = None,
     track_id: Optional[int] = None,
+    keep: Optional[KeepRule] = None,
 ) -> Dict[str, Any]:
-    """Compute a side-by-side before/after diff for one audio file without mutating it."""
+    """Compute a side-by-side before/after diff for one audio file without mutating it.
+    ``keep``: see ``KeepRule``; what it holds back shows as "kept"."""
     from core.metadata import field_locks as FL
     from core.metadata import tagfields as TF
     from core.metadata.common import get_mutagen_symbols
@@ -362,6 +369,8 @@ def preview_file_tag_changes(
         before_vals = TF.read(audio, symbols, canon)
         after_vals = _norm_field_list(new_val)
         changed = (not is_locked) and (before_vals != after_vals)
+        kept = keep(canon, before_vals, after_vals) if changed and keep is not None else None
+        changed = changed and not kept
         changes.append({
             "field": raw_key,
             "canonical": canon,
@@ -371,6 +380,7 @@ def preview_file_tag_changes(
             "locked": is_locked,
             "action": (
                 "locked" if is_locked
+                else "kept" if kept == "differs"
                 else ("unchanged" if not changed else ("replace" if before_vals else "add"))
             ),
         })
@@ -432,6 +442,7 @@ def preview_batch_tag_changes(file_specs: Sequence[Dict[str, Any]], *, conn: Any
             cover_data=spec.get("cover_data"),
             conn=conn,
             track_id=spec.get("track_id"),
+            keep=spec.get("keep"),
         ))
     return out
 
@@ -486,6 +497,7 @@ def apply_batch_tag_changes(
 
     applied_files = 0
     changed_fields = 0
+    kept_files = 0
     skipped_locked: List[str] = []
     errors: List[str] = []
     # Collect DB rows in memory so NO SQLite write transaction is held open across file I/O.
@@ -545,13 +557,20 @@ def apply_batch_tag_changes(
                 skipped_locked.append("cover_art")
                 cover_data = None
 
-            if not to_write and not to_clear and cover_data is None:
-                continue
-
             before_map: Dict[str, List[str]] = {}
+            keep = spec.get("keep")
             for k in list(to_write.keys()) + list(to_clear):
                 canon = FL.canonical_field_name(k)
-                before_map[canon] = TF.read(audio_before, symbols, canon)
+                held = TF.read(audio_before, symbols, canon)
+                kept = keep(canon, held, _norm_field_list(to_write[k])) if keep is not None and k in to_write else None
+                if kept:
+                    to_write.pop(k)
+                    kept_files += int(kept == "differs")
+                    continue
+                before_map[canon] = held
+
+            if not to_write and not to_clear and cover_data is None:
+                continue
 
             old_cover_bytes, old_cover_mime = (
                 _extract_cover_bytes(file_path) if cover_data is not None else (None, None)
@@ -639,6 +658,7 @@ def apply_batch_tag_changes(
         "batch_id": batch_id,
         "applied_files": applied_files,
         "changed_fields": changed_fields,
+        "kept_files": kept_files,
         "skipped_locked": skipped_locked,
         "errors": errors,
     }
@@ -892,7 +912,28 @@ def list_tag_batches(conn: Any, limit: int = 20) -> List[Dict[str, Any]]:
     ]
 
 
+def list_tag_changes(conn: Any, *, batch_id: Optional[str] = None, track_ids: Iterable[int] = (),
+                     limit: int = 100, offset: int = 0) -> List[Dict[str, Any]]:
+    """what one batch wrote, or what was written into some songs' files: each
+    tag before and after, newest first"""
+    ids = [int(i) for i in track_ids]
+    if not _schema_present(conn.cursor()) or not (batch_id or ids):
+        return []
+    where = "c.batch_id=?" if batch_id else f"c.track_id IN ({','.join('?' for _ in ids)})"
+    return [
+        {"batch_id": r[0], "track_id": r[1], "file_path": r[2], "field": r[3],
+         "before": json.loads(r[4]) if r[4] else None, "after": json.loads(r[5]) if r[5] else None,
+         "written_at": r[6], "label": r[7], "undone_at": r[8]}
+        for r in conn.execute(
+            "SELECT c.batch_id, c.track_id, c.file_path, c.field_name, c.before_json, c.after_json, c.created_at,"
+            "       b.label, b.undone_at FROM lib2_music_tag_changes c"
+            "  LEFT JOIN lib2_music_tag_batches b ON b.batch_id=c.batch_id"
+            f" WHERE {where} ORDER BY c.id DESC LIMIT ? OFFSET ?",
+            (*([batch_id] if batch_id else ids), int(limit), int(offset)))]
+
+
 __all__ = [
+    "list_tag_changes",
     "DEFAULT_MAX_HISTORY_BATCHES",
     "DEFAULT_MAX_HISTORY_AGE_DAYS",
     "ensure_tag_history_schema",

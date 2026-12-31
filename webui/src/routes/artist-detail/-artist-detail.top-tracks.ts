@@ -1,5 +1,7 @@
 import type { ShellBridge } from '@/platform/shell/bridge';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ArtistDetailTrack } from './-artist-detail.types';
 
 /**
@@ -20,21 +22,31 @@ import type { ArtistDetailTrack } from './-artist-detail.types';
  */
 
 /** Sidebar heading per source. An unknown source falls back to "Top Tracks". */
-export const TOP_TRACKS_SOURCE_LABELS: Record<string, string> = {
-  spotify: 'Top Tracks (Spotify)',
-  deezer: 'Top Tracks (Deezer)',
-  lastfm: 'Popular on Last.fm',
-  listenbrainz: 'Popular on ListenBrainz',
-};
+function tracksTitle(source: string | undefined, kind: 'popular' | 'top'): string {
+  switch (source) {
+    case 'spotify':
+      return i18nT('artist.topTracks.spotify', { defaultValue: 'Top Tracks (Spotify)' });
+    case 'deezer':
+      return i18nT('artist.topTracks.deezer', { defaultValue: 'Top Tracks (Deezer)' });
+    case 'lastfm':
+      return i18nT('artist.topTracks.lastfm', { defaultValue: 'Popular on Last.fm' });
+    case 'listenbrainz':
+      return i18nT('artist.topTracks.listenbrainz', { defaultValue: 'Popular on ListenBrainz' });
+    default:
+      return kind === 'popular'
+        ? i18nT('artist.topTracks.fallbackPopular', { defaultValue: 'Popular on Last.fm' })
+        : i18nT('artist.topTracks.fallback', { defaultValue: 'Top Tracks' });
+  }
+}
 
 /** The heading for the by-name pass. Deezer there is a ranking without
  *  play counts, so it reads as Top Tracks (Deezer). */
 export function popularTracksTitle(source: string | undefined): string {
-  return (source && TOP_TRACKS_SOURCE_LABELS[source]) || TOP_TRACKS_SOURCE_LABELS.lastfm;
+  return tracksTitle(source, 'popular');
 }
 
 export function topTracksTitle(source: string | undefined): string {
-  return (source && TOP_TRACKS_SOURCE_LABELS[source]) || 'Top Tracks';
+  return tracksTitle(source, 'top');
 }
 
 export interface TopTracksState {
@@ -158,7 +170,10 @@ export function wishlistTrackBody(track: ArtistDetailTrack, artistName: string, 
  */
 export function topTracksBulkContext(state: TopTracksState, artistName: string, artistId: unknown) {
   const virtualPlaylistId = `top_tracks_${state.source}_${artistId || 'unknown'}`;
-  const playlistName = `${artistName} — Top Tracks`;
+  const playlistName = i18nT('artist.topTracks.playlistName', {
+    defaultValue: '{{artist}} — Top Tracks',
+    artist: artistName,
+  });
   return {
     virtualPlaylistId,
     playlistName,

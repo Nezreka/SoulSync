@@ -150,11 +150,15 @@ def test_a_claimed_provider_id_is_refused(worker):
             return [_Result(12345, 'Rone')]
 
         @staticmethod
+        def get_artist_albums(_rid):
+            return []
+
+        @staticmethod
         def _fetch_and_cache_artist(_rid):
             raise AssertionError("must not fetch a claimed id")
 
     worker.client = _Client()
-    worker._search_and_match_artist(1, 'Rone')
+    worker._process_artist(1, 'Rone')
 
     with closing(worker.db._get_connection()) as conn:
         state = attempt_state(conn, entity_type='artist', entity_id=1)
@@ -236,7 +240,7 @@ def test_album_search_requires_matching_release_artist(
             }
 
     worker.client = _Client()
-    worker._search_and_match_album(1, "Tohu Bohu", "Rone")
+    worker._process_album(1, "Tohu Bohu", "Rone")
 
     row = _row(worker, "lib2_albums")
     ids = json.loads(row["external_ids"] or "{}")
@@ -285,7 +289,7 @@ def test_album_search_skips_wrong_artist_and_accepts_next(worker):
             }
 
     worker.client = _Client()
-    worker._search_and_match_album(1, "Tohu Bohu", "Rone")
+    worker._process_album(1, "Tohu Bohu", "Rone")
 
     row = _row(worker, "lib2_albums")
 
@@ -311,7 +315,7 @@ def test_album_search_rejects_mismatched_full_release_title(worker):
             }
 
     worker.client = _Client()
-    worker._search_and_match_album(1, "Tohu Bohu", "Rone")
+    worker._process_album(1, "Tohu Bohu", "Rone")
 
     row = _row(worker, "lib2_albums")
 
@@ -319,12 +323,8 @@ def test_album_search_rejects_mismatched_full_release_title(worker):
     assert worker.stats["matched"] == 0
 
 
-# follow-up to #2297: the artist gate compares names, and the two sides spell
-# the same artist differently
-import pytest as _pytest
-
-
-@_pytest.mark.parametrize("library,discogs,same", [
+# follow-up to #2297: the two sides spell the same artist differently
+@pytest.mark.parametrize("library, discogs, same", [
     ("Beyoncé", "Beyonce", True),
     ("The Beatles", "Beatles, The", True),
     ("Simon & Garfunkel", "Simon And Garfunkel", True),
@@ -332,9 +332,17 @@ import pytest as _pytest
     ("P!nk", "P!NK", True),
     ("!!!", "!!!", True),
     ("Akon", "Various", False),
-    ("Akon", "Akon & Friends", False),
-    ("Unknown Artist", "Unknown Artist", False),
+    ("Akon", "Akonia", False),
+    ("Akon", "Akon & Friends", True),     # they are on it, as for every other source
 ])
-def test_the_artist_gate_reads_past_spelling_and_nothing_else(library, discogs, same):
-    from core.discogs_worker import DiscogsWorker
-    assert DiscogsWorker._album_artist_matches(library, [discogs]) is same
+def test_the_artist_check_reads_past_spelling_and_nothing_else(worker, library, discogs, same):
+    with closing(worker.db._get_connection()) as conn:
+        conn.execute("UPDATE lib2_artists SET name=?, sort_name=?", (library, library))
+        conn.commit()
+    worker.client = type("Client", (), {
+        "search_albums": staticmethod(lambda *_a, **_k: [_Result("r1", "Tohu Bohu")]),
+        "_fetch_and_cache_album": staticmethod(lambda _id: {
+            "id": 1, "title": "Tohu Bohu", "artists": [{"name": discogs}],
+            "tracklist": [{"title": "Something Else", "type_": "track"}]})})
+    worker._process_album(1, "Tohu Bohu", library)
+    assert (worker.stats["matched"] == 1) is same

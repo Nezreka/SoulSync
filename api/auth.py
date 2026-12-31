@@ -13,6 +13,8 @@ from functools import wraps
 
 from flask import request, current_app, g
 
+from utils.behind import write_behind
+
 from .helpers import api_error
 
 
@@ -57,6 +59,8 @@ _READ_KEY_REFUSAL = ("This API key is read-only. It can fetch library and status
 # the recovery question and which accounts have PINs and passwords). The video
 # calendar is a GET that updates rows: it re-queues shows missing an air time
 # before it answers (found by test_reachable_gets_write_nothing_when_run).
+# findings, the metadata history and the logs name files on disk and who did
+# what; the web shows them to an admin only.
 READ_KEY_API_PREFIX = "/api/v1/"
 READ_KEY_DENIED_PREFIXES = (
     "/api/v1/settings",
@@ -64,6 +68,9 @@ READ_KEY_DENIED_PREFIXES = (
     "/api/v1/api-keys-internal",
     "/api/v1/profiles",
     "/api/v1/video/calendar",
+    "/api/v1/maintenance",
+    "/api/v1/metadata-history",
+    "/api/v1/system/logs",
 )
 
 # the mcp endpoint takes a POST from a read key too. it only shows a read key
@@ -184,11 +191,15 @@ def require_api_key(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         # a per-profile key was checked and its profile stamped by the
-        # profile key gate (web_server._profile_key_gate). only an admin
-        # profile's admin key gets this far; anything else stops here too
+        # profile key gate (web_server._profile_key_gate). an admin profile's
+        # admin key gets this far, and a member's for its own lists and the
+        # searches; anything else stops here too
         profile_key = getattr(g, "profile_key", None)
         if profile_key is not None:
-            if profile_key.get("scope") != SCOPE_ADMIN or not getattr(g, "is_admin", False):
+            from core.security.profile_keys import v1_own
+            admin = profile_key.get("scope") == SCOPE_ADMIN and getattr(g, "is_admin", False)
+            rule = request.url_rule.rule if request.url_rule is not None else ""
+            if not admin and v1_own(request.method, rule) is None:
                 return api_error("INSUFFICIENT_SCOPE", "This API key can't use /api/v1. "
                                  "Use an admin key from Settings.", 403)
             return f(*args, **kwargs)
@@ -215,7 +226,8 @@ def require_api_key(f):
             # through key_store, not set(stored_keys): that list was read before
             # this request and writing it back would undo a revoke since then
             from . import key_store
-            key_store.record_use(config_mgr, key_hash, matched["last_used_at"])
+            used = matched["last_used_at"]
+            write_behind(("api key", key_hash), lambda: key_store.record_use(config_mgr, key_hash, used))
 
         # the companion extension calls from its own origin; seeing it ticks
         # "get the browser extension" on the setup checklist
@@ -267,6 +279,22 @@ def enforce_read_key_scope():
     return api_error("INSUFFICIENT_SCOPE", _READ_KEY_REFUSAL, 403)
 
 
+def is_plugin_key_request() -> bool:
+    """the day long key for writing a plugin (core/mcp/plugin_dev.py): it opens
+    the MCP address and no other call"""
+    try:
+        if request.method != "POST" or request.path != READ_KEY_MCP_PATH:
+            return False
+        from core.mcp.plugin_dev import PREFIX, is_good
+        raw = _request_api_key()
+        if not raw or not raw.startswith(PREFIX):
+            return False
+        from database.music_database import get_database
+        return is_good(get_database(), raw)
+    except Exception:  # noqa: BLE001 - can't tell: no
+        return False
+
+
 def request_has_valid_api_key() -> bool:
     """True when the current request carries a valid API key.
 
@@ -287,7 +315,7 @@ def request_has_valid_api_key() -> bool:
             return True
     except RuntimeError:
         pass
-    return matched_api_key() is not None
+    return matched_api_key() is not None or is_plugin_key_request()
 
 
 def apply_api_key_request_context() -> bool:
@@ -312,6 +340,10 @@ def apply_api_key_request_context() -> bool:
         pass
     record = matched_api_key()
     if record is None:
+        if is_plugin_key_request():
+            # its tools answer by themselves (api/mcp.py), none of them calls the api
+            _stamp_admin_context(scope=SCOPE_READ)
+            return True
         return False
     _stamp_admin_context(scope=key_scope(record))
     return True

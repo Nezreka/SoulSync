@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { apiClient } from '@/app/api-client';
 import { DialogFrame } from '@/components/dialog';
 import { t as i18nT, useTranslation } from '@/i18n';
+import { letTheMicrophoneIn } from '@/platform/ios-audio';
 import { appURL } from '@/platform/url-base';
 
 import styles from './note-sonar.module.css';
@@ -559,6 +560,7 @@ function createSonar(hooks: SonarHooks) {
     });
     let request: Promise<MediaStream>;
     try {
+      letTheMicrophoneIn(navigator);
       request = navigator.mediaDevices.getUserMedia({
         // echo cancelling and auto-gain were built for speech and chew music up,
         // and Shazam answers less often on processed audio

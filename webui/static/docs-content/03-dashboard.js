@@ -226,7 +226,7 @@ Findings opens with one health score and sorts every kind of finding by what fix
 
 | Section | What's in it |
 |---------|--------------|
-| **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. |
+| **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. Its number is what a run takes: a row's **need you** ones stay open, like a tag that isn't blank but differs from your library, or a photo found by name alone. |
 | **Needs your call** | Fixes that move, delete or replace files, start downloads, or decide something only you should (merging artists, picking an edition). Each asks first. |
 | **Review only** | Things worth a look that have no automatic fix. |
 
@@ -252,6 +252,7 @@ The view switch offers two more ways in: **Albums** is a lens on the findings th
 
 - **Dismiss** means "don't raise this again". Every dismiss shows an **Undo** for a few seconds, and dismissed findings can be reopened from the Dismissed view.
 - **A tag finding shows both sides.** Open a Library Re-tag row and each tag is listed with the value in the file now beside the value Apply Tags would write. Nothing outside that list is touched.
+- **Every change of metadata is written down.** The history of a song or an album shows what a title, year, cover or genre was before, what it became and which job or person did it, with **Undo** beside it. A value you took back isn't written again by the next job.
 - **When the file is the one that's right.** An open Library Re-tag row also has **Use file tags instead**: the Library takes that file's title, track and disc number, album, year and genre, as your own edits, and the file is not changed. Artist names are left alone; when the artist is the only difference, dismiss the finding and the file is left as it is.
 - **Blank tags fill themselves.** With **Fill empty tags automatically** on (the default while post-processing writes tags), SoulSync fills a tag finding's blanks on its own within a few minutes and closes it. What it filled is on the **Filled Tags** card, with **Undo**. Findings for files it leaves alone (hand-tagged, locked, read-only, still downloading) stay here.
 - **Fix All on tag findings only fills.** It writes the tags that are blank in a file and never replaces a tag the file already has. A finding where the file and the library disagree stays open: open it, read both values, then **Apply Tags** or **Dismiss**. If a finding had both, the blanks are filled, the rest waits, and the row shows what was filled with **Undo the fill**. The prompt has a second answer, **Also replace tags that differ**, which asks again before it runs.
@@ -280,6 +281,7 @@ The background repair worker runs automated jobs on configurable schedules, incl
 | Artist Merge Review | Shows every artist merge SoulSync made by itself, with the reason and how many albums moved: approve one to undo it. Asks about pairs that share one catalogue id and nothing else (approve to merge, dismiss to keep two). Finds artists merged by mistake, where albums under one artist are filed and tagged under another name, and splits them. An undone merge or a split is never merged again; nothing on disk is changed |
 | Provider ID Check | Compares every artist's provider ids with the provider's own name for them and files a finding when an artist holds an id the provider gives another artist's name (one wrong id renames every later download credited to it). Approve to take the id off, the same as Unmatch; it goes to the library artist of that name when there is one. Dismiss when the id is right. A Deezer id with no stored name is looked up, a few a run; nothing on disk is changed |
 | Compilation Songs to Original Albums | For players that filter by an album's year: finds where each song on an artist's greatest hits or best-of first came out (the studio album when the same recording is on one, otherwise the single) and, once approved, retags it and files it under that album. Off by default; it breaks compilations up, needs a MusicBrainz release id on the compilation, and leaves various-artists compilations alone |
+| Metadata Check | Finds songs matched to another recording of themselves (a remix, a live take, an instrumental) with the title or length that brought along, albums whose title or year became another release's, and one run that rewrote a hundred values or more. Approve to put back what was there before. It only reads the library: no source is asked and no file is opened, and Library Re-tag and Library Reorganize bring the files along afterwards. Artists whose page at a source couldn't be read, or may belong to somebody of the same name, go back to that source's worker, up to 100 a day at Spotify and 500 at every other source. Runs once a day and only files findings |
 | Use File Tags | Takes your files' tags into SoulSync. For tags you fixed outside SoulSync: finds every album whose files say something the Library does not (titles, track numbers, year, genre, which album a track is on) and, once approved, makes the Library follow the files. Off by default; nothing on disk is changed. It goes the opposite way to Library Re-tag, so only one of the two can fix itself: switching one on to fix automatically switches the other off, and applying one settles the other's open findings for the same files (the next run files them again if they still differ) |
 | Cache Maintenance | Cleans expired metadata cache entries, prunes old cache and log rows, merges the search indexes and folds the write-ahead log back in |
 | Corrupt File Detector | Decode-tests every library FLAC (\`flac -t\`, falling back to ffmpeg) and flags physically damaged files — the only cure is a fresh download |
@@ -428,6 +430,18 @@ On the Stats page click **Import YouTube Music history**, then drop the zip (or 
 - Takeout doesn't record how long you listened, so every entry counts as a play.
 - It works like the Spotify import otherwise: its own source in your own history, plays ListenBrainz or Last.fm already have are linked not doubled, the same **Count these plays in Stats and Your Year** switch (each import keeps its own), and **Remove this import** takes it back out without touching the Spotify import.
 
+## Old plays from Jellyfin
+
+Jellyfin only remembers when you last played a song. With its **Playback Reporting** plugin installed (Jellyfin dashboard → Plugins → Catalog), every play is written down, and SoulSync reads them on its own the next time it looks for plays. There is nothing to turn on here.
+
+- Every play the plugin has comes in, also from before you had SoulSync, with the time it began and how long you listened. Plays under 30 seconds stay out.
+- Everyone's plays go to the profile linked to their Jellyfin user. People without a profile stay out.
+- A play your history already has, from Jellyfin, Last.fm, ListenBrainz or an import, isn't added twice.
+- Old plays are never sent on to Last.fm or ListenBrainz.
+- New plays come in an hour after they began, so a song you put on twice in a row counts twice.
+
+Emby's plugin of the same name answers the same way, but nobody has tried it yet.
+
 ## Listening tab
 
 Every section below follows the range picker:
@@ -548,9 +562,11 @@ Bulk: **✔ Approve all**, **🧹 Clean orphaned** (removes dead log rows whose 
 New and small releases often aren't in AcoustID at all. If you'd rather not approve those by hand, turn on **Approve songs AcoustID doesn't know** (Settings → Connections → AcoustID, off by default): a file AcoustID has no entry for skips this list when the MusicBrainz ID in its tags is the song's and its length is within 3 seconds. It shows as **Matched by ID**. A mismatch or an unclear answer still waits here.
 
 ### 🛡 Quarantine
-Files that **failed** verification and were **not** imported. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
+Files that **failed** verification and were **not** imported. With **Only allow AcoustID-verified tracks** on, a file also waits here while AcoustID can't be asked about it (an outage, a rate limit): the next wishlist run checks that same file again instead of downloading the song a second time, or you approve it yourself. Trigger badges: **DURATION / INTEGRITY**, **ACOUSTID MISMATCH**, **ACOUSTID UNVERIFIED**, **BIT DEPTH FILTER**. Alternative rejected candidates for the same track fold behind "▾ N more"; **🗑 Delete all N** clears a whole candidate group. The ⋯ menu also deletes one kind at a time (in your library, not confirmed, failed integrity check, AcoustID mismatch, bit depth filter), each with its count, so you can clear the noise before going through the rest.
 
 Per-row: Play, Compare, Audit, **✔ Approve** (re-imports this exact file into the library, marked human-verified — nothing is renamed), **⤴ Recover** (legacy sidecars without embedded context go back to Staging for manual import), **🗑 Delete** (permanent).
+
+When your library has the song by now, **Approve** shows both copies (quality, length, size) and asks: **Replace it** (the old file goes to the deleted files), **Keep both**, or Cancel. **Approve all** doesn't ask: a better copy replaces the one you have, and one that isn't better stays in Quarantine.
 
 Quarantine clears itself of noise:
 
@@ -633,7 +649,7 @@ Shows the bundle JSON in a preview pane, with:
 - **Include credentials** (checkbox, off by default) — "Embed real API keys/tokens/passwords. The file becomes plaintext credentials — keep it private." Checking it pops a destructive confirm ("Include credentials? — The exported file will contain your real API keys, tokens and passwords in plain text…").
 - **Copy JSON** and **Save .json** — saves \`soulsync-config-<stamp>[-with-secrets].json\`.
 
-The footer shows the section counts (\`<N> music sections\`, \`<N> video settings\`) and whether credentials are included (yellow) or redacted.
+The footer shows the section counts (\`<N> music sections\`, \`<N> video settings\`) and whether credentials are included (yellow) or redacted. Without them the file is safe to send to somebody: every key, password, token and sign-in of the music and the video side stays out of it, and so does a list that has one in it (a notification, for example).
 
 ## Import tab
 

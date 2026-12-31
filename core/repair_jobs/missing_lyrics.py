@@ -17,11 +17,10 @@ import json
 import math
 import os
 
-from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, get_scope_file_paths, scope_findings_only,
-    scoped_file_subjects, whole_library_run,
+    JobContext, JobResult, RepairJob, RunFiles, get_scope_file_paths, scope_findings_only,
+    whole_library_run,
 )
 from core.repair_jobs.empty_lookup_memory import EmptyLookupMemory
 from utils.logging_config import get_logger
@@ -402,30 +401,12 @@ class MissingLyricsJob(RepairJob):
             return save_directly(context, lyrics_client, self.job_id,
                                  self._recheck_days(settings))
 
-        rows = []
-        native_subjects = {}
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.paths import resolve_lib2_path
 
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
-                file_path = str(subject["path"])
-                native_subjects[file_path] = subject
-                rows.append((
-                    f"lib2:{subject['track_id']}", subject["title"],
-                    subject["artist_name"], subject["album_title"],
-                    file_path, subject["duration"],
-                ))
-        except Exception as e:
-            logger.warning("[Lyrics Filler] V2 subject enumeration failed: %s", e)
-            result.errors += 1
-            # 3.6.1 stopped here. going on with no rows made the run look
-            # complete, and the prune below then forgot every remembered empty
-            # LRCLib answer, so the next run asked about every track again
-            enumeration_failed = True
-        else:
-            enumeration_failed = False
+        files = RunFiles(context, active_file_subjects)
+        # every track this run looked at, for the prune
+        seen = []
 
         # Tracks with a PENDING missing_lyrics finding (#1902) are not
         # probed again: the finding is already waiting for review, so a
@@ -438,15 +419,7 @@ class MissingLyricsJob(RepairJob):
         # and the skip is counted instead of invisible.
         pending_entity_ids, pending_file_paths = self._load_pending_keys(context.db)
 
-        # The stored file_path may not exist as-is in this process's filesystem view (docker mounts,
-        # a Plex/SoulSync path mismatch). The .lrc check below MUST run against the resolved on-disk
-        # path — exactly like the apply (_fix_missing_lyrics) and the Cover Art sibling already do.
-        # Checking the raw DB path made every path-mapped user's tracks read as ".lrc missing" even
-        # though the sidecar was right there (issue #955).
-        download_folder = (context.config_manager.get('soulseek.download_path', '')
-                           if context.config_manager else '') or None
-
-        total = len(rows)
+        total = files.total
         # Tri-state probing (#1879): an LRCLib lookup can come back
         # "unknown" (429/503/timeout) — that is NOT a definitive negative
         # and must never be counted as a skip. A run of consecutive
@@ -482,32 +455,28 @@ class MissingLyricsJob(RepairJob):
         remembered_since_commit = 0
 
         try:
-            for i, row in enumerate(rows):
+            for i, subject in enumerate(files):
                 if context.check_stop():
                     return result
                 if i % 10 == 0 and context.wait_if_paused():
                     return result
 
-                track_id, title, artist_name, album_title, file_path, duration = row[:6]
+                track_id, file_path = f"lib2:{subject['track_id']}", str(subject["path"])
+                title, artist_name = subject["title"], subject["artist_name"]
+                album_title, duration = subject["album_title"], subject["duration"]
+                seen.append(subject["track_id"])
                 result.scanned += 1
 
                 # Resolve the stored path to the real file before checking for the sidecar (see note
                 # above). Fall back to the raw path when the resolver returns nothing — the common docker
                 # case where the container path already equals the stored path.
-                subject = native_subjects.get(str(file_path))
-                if subject:
-                    from core.library2.paths import resolve_lib2_path
-
-                    resolved_path = resolve_lib2_path(
-                        file_path, config_manager=context.config_manager,
-                    ) or file_path
-                else:
-                    resolved_path = resolve_library_file_path(
-                        file_path,
-                        transfer_folder=getattr(context, 'transfer_folder', None),
-                        download_folder=download_folder,
-                        config_manager=context.config_manager,
-                    ) or file_path
+                # The stored path may not exist as-is in this process's filesystem view (docker
+                # mounts, a Plex/SoulSync path mismatch). The .lrc check below MUST run against the
+                # resolved on-disk path, like the apply (_fix_missing_lyrics): the raw DB path made
+                # every path-mapped user's tracks read as ".lrc missing" (issue #955).
+                resolved_path = resolve_lib2_path(
+                    file_path, config_manager=context.config_manager,
+                ) or file_path
 
                 # Already has a sidecar on disk → nothing to do.
                 if _has_lrc_sidecar(resolved_path):
@@ -542,6 +511,9 @@ class MissingLyricsJob(RepairJob):
                     pending_refreshes.append(self._native_finding_args(
                         track_id, title, artist_name, album_title,
                         file_path, duration_s, resolved_path, subject))
+                    if len(pending_refreshes) >= 500:
+                        self._refresh_pending_findings(context, pending_refreshes)
+                        pending_refreshes.clear()
                     pending_skipped += 1
                     result.skipped += 1
                     if context.update_progress and (i + 1) % 10 == 0:
@@ -714,7 +686,13 @@ class MissingLyricsJob(RepairJob):
                 if context.update_progress and (i + 1) % 5 == 0:
                     context.update_progress(i + 1, total)
 
-            completed_scan = True
+            # a read that broke off isn't a finished walk: the prune would forget
+            # every remembered empty LRCLib answer it didn't get to, and the
+            # next run would ask about those tracks again
+            completed_scan = files.failed is None
+            if files.failed is not None:
+                logger.warning("[Lyrics Filler] V2 subject enumeration failed: %s", files.failed)
+                result.errors += 1
         finally:
             # Batched pending-finding refresh — one connection, one
             # transaction, on every exit path (a stopped scan still
@@ -725,12 +703,12 @@ class MissingLyricsJob(RepairJob):
                 # prune, a scoped one would forget everything outside its scope.
                 # one library is a scope too: a run started by hand only reads
                 # the library it was started in
-                if completed_scan and not enumeration_failed and whole_library_run(context):
+                if completed_scan and whole_library_run(context):
                     # Guarded on purpose: a prune failure must never
                     # stop close() from committing this run's entries,
                     # and must never replace the scan's own result.
                     try:
-                        memory.prune(str(row[0]) for row in rows)
+                        memory.prune(f"lib2:{track_id}" for track_id in seen)
                     except Exception as e:
                         logger.debug("[Lyrics Filler] empty-lookup prune failed: %s", e)
                 memory.close()

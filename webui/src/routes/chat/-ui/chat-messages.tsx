@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+
 import type { ChatLinkPreview } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
@@ -96,7 +98,10 @@ export function DevBadge({ name, mod }: { name: string; mod?: 'inline' | 'lg' })
       className={`chat-dev-badge${mod ? ` chat-dev-badge--${mod}` : ''}`}
       title={devTitle(name)}
     >
-      <span className="chat-dev-badge-check">✔</span> {isLeadDev(name) ? 'LEAD DEV' : 'DEV'}
+      <span className="chat-dev-badge-check">✔</span>{' '}
+      {isLeadDev(name)
+        ? i18nT('chat.messages.devLead', { defaultValue: 'LEAD DEV' })
+        : i18nT('chat.messages.dev', { defaultValue: 'DEV' })}
     </span>
   );
 }
@@ -142,6 +147,7 @@ const Line = memo(function Line({
   caps: LineCaps;
   h: LineHandlers;
 }) {
+  const { t } = useTranslation();
   const [picker, setPicker] = useState(false);
   const self = isSelf(m) || (!!caps.selfName && m.username === caps.selfName);
   const text = displayText(m, edits);
@@ -167,7 +173,7 @@ const Line = memo(function Line({
         className="chat-line chat-line--hidden"
         role="button"
         tabIndex={0}
-        title="Click to view anyway"
+        title={t('chat.messages.hiddenRevealTitle', { defaultValue: 'Click to view anyway' })}
         data-key={msgKey(m)}
         onClick={(e) => {
           if (!(e.target as HTMLElement).closest('button')) h.onReveal?.(hk);
@@ -176,13 +182,14 @@ const Line = memo(function Line({
       >
         🚫{' '}
         <span>
-          Message from <b>{m.username}</b> hidden by a moderator
+          {t('chat.messages.hiddenFrom', { defaultValue: 'Message from' })} <b>{m.username}</b>{' '}
+          {t('chat.messages.hiddenByMod', { defaultValue: 'hidden by a moderator' })}
         </span>
         {caps.isMod && caps.canSend ? (
           <>
             {' '}
             <button type="button" className="chat-line-reply" onClick={() => h.onUnhide?.(m)}>
-              unhide
+              {t('chat.messages.unhide', { defaultValue: 'unhide' })}
             </button>
           </>
         ) : null}
@@ -194,7 +201,9 @@ const Line = memo(function Line({
     <div
       className={`chat-line${mentioned ? ' chat-line--me' : ''}${m._pending ? ` ${styles.pending}` : ''}${m._failed ? ` ${styles.failed}` : ''}`}
       title={
-        m.timestamp ? new Date(String(m.timestamp).replace(' ', 'T')).toLocaleString() : undefined
+        m.timestamp
+          ? new Date(String(m.timestamp).replace(' ', 'T')).toLocaleString(dateLocale())
+          : undefined
       }
       data-key={m._cid ?? msgKey(m)}
     >
@@ -205,7 +214,7 @@ const Line = memo(function Line({
           role="button"
           tabIndex={0}
           className="chat-reply-ref"
-          title="Jump to the message"
+          title={t('chat.messages.jumpToMessage', { defaultValue: 'Jump to the message' })}
           onClick={() => h.onJumpReply(m.reply!.u, m.reply!.x ?? '')}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -220,7 +229,9 @@ const Line = memo(function Line({
       {m._editOrphan ? (
         <span
           className="chat-line-editnote"
-          title="An edit of an earlier message that isn't loaded here"
+          title={t('chat.messages.editOrphanTitle', {
+            defaultValue: "An edit of an earlier message that isn't loaded here",
+          })}
         >
           ✏{' '}
         </span>
@@ -233,21 +244,29 @@ const Line = memo(function Line({
         <span
           className="chat-line-edited"
           title={[String(m.message ?? ''), ...versions.slice(0, -1)]
-            .map((v, i) => (i === 0 ? `original: ${v}` : `edit ${i}: ${v}`))
+            .map((v, i) =>
+              i === 0
+                ? t('chat.messages.original', { defaultValue: 'original: {{text}}', text: v })
+                : t('chat.messages.editN', { defaultValue: 'edit {{n}}: {{text}}', n: i, text: v }),
+            )
             .join('\n')}
         >
-          (edited)
+          {t('chat.messages.edited', { defaultValue: '(edited)' })}
         </span>
       ) : null}
-      {m._pending ? <span className={styles.lineState}>sending…</span> : null}
+      {m._pending ? (
+        <span className={styles.lineState}>
+          {t('chat.messages.sending', { defaultValue: 'sending…' })}
+        </span>
+      ) : null}
       {m._failed ? (
         <span className={`${styles.lineState} ${styles.lineStateFailed}`} role="alert">
-          not sent ({m._failed}){' '}
+          {t('chat.messages.notSent', { defaultValue: 'not sent ({{error}})', error: m._failed })}{' '}
           <button type="button" className="chat-line-reply" onClick={() => h.onRetry(m)}>
-            send again
+            {t('chat.messages.retry', { defaultValue: 'send again' })}
           </button>
           <button type="button" className="chat-line-reply" onClick={() => h.onDiscard(m)}>
-            discard
+            {t('chat.messages.discard', { defaultValue: 'discard' })}
           </button>
         </span>
       ) : null}
@@ -257,8 +276,12 @@ const Line = memo(function Line({
             <button
               type="button"
               className="chat-line-reply"
-              title={editsLeft(m, edits) === 1 ? 'Edit (1 edit left)' : 'Edit'}
-              aria-label="Edit"
+              title={
+                editsLeft(m, edits) === 1
+                  ? t('chat.messages.editOneLeft', { defaultValue: 'Edit (1 edit left)' })
+                  : t('chat.messages.edit', { defaultValue: 'Edit' })
+              }
+              aria-label={t('chat.messages.edit', { defaultValue: 'Edit' })}
               onClick={() => h.onEdit(m, text)}
             >
               ✏
@@ -270,8 +293,14 @@ const Line = memo(function Line({
                   key={e}
                   type="button"
                   className="chat-line-reply chat-quick-react-btn"
-                  title={`React with ${e}`}
-                  aria-label={`React with ${e}`}
+                  title={t('chat.messages.reactWith', {
+                    defaultValue: 'React with {{emoji}}',
+                    emoji: e,
+                  })}
+                  aria-label={t('chat.messages.reactWith', {
+                    defaultValue: 'React with {{emoji}}',
+                    emoji: e,
+                  })}
                   onClick={() => h.onReact(m, e)}
                 >
                   {e}
@@ -282,8 +311,8 @@ const Line = memo(function Line({
             <button
               type="button"
               className="chat-line-reply"
-              title="Add reaction"
-              aria-label="Add reaction"
+              title={t('chat.messages.addReaction', { defaultValue: 'Add reaction' })}
+              aria-label={t('chat.messages.addReaction', { defaultValue: 'Add reaction' })}
               aria-expanded={picker}
               onClick={() => setPicker((v) => !v)}
             >
@@ -294,8 +323,8 @@ const Line = memo(function Line({
             <button
               type="button"
               className="chat-line-reply"
-              title="Reply"
-              aria-label="Reply"
+              title={t('chat.messages.reply', { defaultValue: 'Reply' })}
+              aria-label={t('chat.messages.reply', { defaultValue: 'Reply' })}
               onClick={() => h.onReply(m, text)}
             >
               ↩
@@ -304,8 +333,8 @@ const Line = memo(function Line({
           <button
             type="button"
             className="chat-line-reply"
-            title="Copy text"
-            aria-label="Copy text"
+            title={t('chat.messages.copy', { defaultValue: 'Copy text' })}
+            aria-label={t('chat.messages.copy', { defaultValue: 'Copy text' })}
             onClick={() => void navigator.clipboard?.writeText(text).catch(() => undefined)}
           >
             ⧉
@@ -314,8 +343,10 @@ const Line = memo(function Line({
             <button
               type="button"
               className="chat-line-reply"
-              title="Start a thread on this message"
-              aria-label="Start a thread"
+              title={t('chat.messages.threadTitle', {
+                defaultValue: 'Start a thread on this message',
+              })}
+              aria-label={t('chat.messages.threadAria', { defaultValue: 'Start a thread' })}
               onClick={() => h.onThread(m)}
             >
               🧵
@@ -326,8 +357,8 @@ const Line = memo(function Line({
               <button
                 type="button"
                 className="chat-line-reply"
-                title="Pin to the room board"
-                aria-label="Pin to the room board"
+                title={t('chat.messages.pin', { defaultValue: 'Pin to the room board' })}
+                aria-label={t('chat.messages.pin', { defaultValue: 'Pin to the room board' })}
                 onClick={() => h.onPin?.(m, text)}
               >
                 📌
@@ -335,8 +366,10 @@ const Line = memo(function Line({
               <button
                 type="button"
                 className="chat-line-reply"
-                title="Hide for everyone (moderator)"
-                aria-label="Hide for everyone"
+                title={t('chat.messages.hideTitle', {
+                  defaultValue: 'Hide for everyone (moderator)',
+                })}
+                aria-label={t('chat.messages.hideAria', { defaultValue: 'Hide for everyone' })}
                 onClick={() => h.onHide?.(m)}
               >
                 🚫
@@ -349,7 +382,7 @@ const Line = memo(function Line({
         <div
           className={`chat-react-pick ${styles.reactPick}`}
           role="menu"
-          aria-label="Pick a reaction"
+          aria-label={t('chat.messages.pickReaction', { defaultValue: 'Pick a reaction' })}
         >
           {[...QUICK_REACTS, ...MORE_REACTS].map((e) => (
             <button
@@ -445,6 +478,7 @@ function countLines(items: ListItem[]): number {
  * older pages load in above without shifting what you're looking at.
  */
 export function ChatMessages(p: ChatMessagesProps) {
+  const { t } = useTranslation();
   const host = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const prev = useRef({ view: '', last: '', first: '', lines: 0, height: 0, top: 0 });
@@ -567,15 +601,21 @@ export function ChatMessages(p: ChatMessagesProps) {
         role="log"
         aria-live="polite"
         aria-relevant="additions"
-        aria-label="Messages"
+        aria-label={t('chat.messages.aria', { defaultValue: 'Messages' })}
         tabIndex={0}
       >
         <div className={styles.scrollInner}>
           {p.loadingOlder ? (
-            <div className={styles.historyNote}>Loading older messages…</div>
+            <div className={styles.historyNote}>
+              {t('chat.messages.loadingOlder', { defaultValue: 'Loading older messages…' })}
+            </div>
           ) : null}
           {hasLines && p.historyDone ? (
-            <div className={styles.historyNote}>The start of what this server kept</div>
+            <div className={styles.historyNote}>
+              {t('chat.messages.historyStart', {
+                defaultValue: 'The start of what this server kept',
+              })}
+            </div>
           ) : null}
           {!hasLines ? <div className="chat-empty">{p.empty}</div> : null}
           {p.items.map((it) => {
@@ -589,7 +629,7 @@ export function ChatMessages(p: ChatMessagesProps) {
             if (it.kind === 'new') {
               return (
                 <div key={it.key} className="chat-new-sep">
-                  <span>NEW</span>
+                  <span>{t('chat.messages.newDivider', { defaultValue: 'NEW' })}</span>
                 </div>
               );
             }
@@ -605,7 +645,10 @@ export function ChatMessages(p: ChatMessagesProps) {
                       className="chat-msg-user"
                       type="button"
                       style={{ color: `hsl(${nameHue(it.user)},65%,68%)` }}
-                      title={`${it.user}'s card`}
+                      title={t('chat.messages.userCardTitle', {
+                        defaultValue: "{{name}}'s card",
+                        name: it.user,
+                      })}
                       onClick={() => p.handlers.onUser(it.user)}
                     >
                       {it.user}
@@ -615,15 +658,19 @@ export function ChatMessages(p: ChatMessagesProps) {
                     {it.ext ? (
                       <span
                         className="chat-peer-badge chat-ext-tag"
-                        title="Sent from another Soulseek client, not SoulSync"
+                        title={t('chat.messages.peerExtTitle', {
+                          defaultValue: 'Sent from another Soulseek client, not SoulSync',
+                        })}
                       >
-                        via Soulseek
+                        {t('chat.messages.viaSoulseek', { defaultValue: 'via Soulseek' })}
                       </span>
                     ) : (
                       // chat.js marks a SoulSync sender with the app's logo
                       <span
                         className="chat-peer-badge chat-peer-badge--soulsync-logo"
-                        title="Sent from SoulSync"
+                        title={t('chat.messages.peerSoulsyncTitle', {
+                          defaultValue: 'Sent from SoulSync',
+                        })}
                       >
                         <img src="/static/favicon.png" alt="SoulSync" />
                       </span>
@@ -646,13 +693,20 @@ export function ChatMessages(p: ChatMessagesProps) {
           })}
           {p.hiddenExt ? (
             <button type="button" className="chat-hidden-note" onClick={p.onShowAll}>
-              {p.hiddenExt} message{p.hiddenExt === 1 ? '' : 's'} from other Soulseek clients
-              hidden, show
+              {t('chat.messages.extHidden', {
+                count: p.hiddenExt,
+                defaultValue_one: '{{count}} message from other Soulseek clients hidden, show',
+                defaultValue_other: '{{count}} messages from other Soulseek clients hidden, show',
+              })}
             </button>
           ) : null}
           {p.muted ? (
             <div className="chat-hidden-note">
-              {p.muted} message{p.muted === 1 ? '' : 's'} from muted users hidden
+              {t('chat.messages.mutedHidden', {
+                count: p.muted,
+                defaultValue_one: '{{count}} message from muted users hidden',
+                defaultValue_other: '{{count}} messages from muted users hidden',
+              })}
             </div>
           ) : null}
         </div>
@@ -670,7 +724,7 @@ export function ChatMessages(p: ChatMessagesProps) {
             <button
               type="button"
               className="chat-lightbox-close"
-              aria-label="Close"
+              aria-label={t('common.action.close', { defaultValue: 'Close' })}
               autoFocus
               onClick={() => setLightbox(null)}
             >
@@ -683,7 +737,11 @@ export function ChatMessages(p: ChatMessagesProps) {
       ) : null}
       {newCount > 0 ? (
         <button className="chat-jump-pill" type="button" onClick={() => toBottom(true)}>
-          {newCount > 1 ? `${newCount} new messages` : 'New messages'} ↓
+          {t('chat.messages.newPill', {
+            count: newCount,
+            defaultValue_one: 'New messages ↓',
+            defaultValue_other: '{{count}} new messages ↓',
+          })}
         </button>
       ) : null}
     </>

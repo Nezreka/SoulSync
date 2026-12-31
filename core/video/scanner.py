@@ -52,6 +52,12 @@ class VideoLibraryScanner:
         self._status = {"state": "idle"}
         self._thread = None
         self._cancel = False
+        # held while one title is filed, and while the video server is changed:
+        # nothing is filed under the old one once its rows moved (#3176)
+        self._filing = threading.RLock()
+        self._reading = None            # the server the running scan reads
+        self._switches = 0
+        self._now_on = None
         # Optional hooks: pause enrichment workers while a scan runs, resume after
         # (injected by get_video_scanner; left None in tests so no engine spins up).
         self._pause_workers = pause_workers
@@ -73,6 +79,28 @@ class VideoLibraryScanner:
                 self._status["phase"] = "cancelling"
                 return {"status": "cancelling"}
         return {"status": "idle"}
+
+    def server_changed(self, server: str, move=None):
+        """the video server becomes ``server``. a scan still reading another one
+        stops, and ``move()`` (its rows follow, the pick is saved) runs with
+        nothing being filed. what ``move`` returns, comes back."""
+        with self._filing:
+            self._switches += 1
+            self._now_on = server
+            with self._lock:
+                if self._status.get("state") == "scanning" and self._reading not in (None, server):
+                    self._cancel = True
+                    self._status["phase"] = "cancelling"
+                    self._status["error"] = "Stopped: the video server was changed"
+            return move() if move else None
+
+    def _file(self, write, *args, **kw) -> bool:
+        """one write of the running scan, unless it was stopped meanwhile"""
+        with self._filing:
+            if self._cancel:
+                return False
+            write(*args, **kw)
+            return True
 
     @staticmethod
     def _norm_mode(mode) -> str:
@@ -152,9 +180,19 @@ class VideoLibraryScanner:
                   by_hand=picked is not None)
         return self.get_status()
 
-    def _finish_cancelled(self, movies, shows, episodes) -> None:
+    @staticmethod
+    def _show_counts(shows, episodes, anime=None) -> dict:
+        """the show counts a status carries: while an anime library is usable
+        (``anime`` = (shows, episodes) on the anime side), anime apart and
+        shows / episodes without it"""
+        if anime is None:
+            return {"shows": shows, "episodes": episodes}
+        return {"shows": shows - anime[0], "episodes": episodes - anime[1],
+                "anime": anime[0], "anime_episodes": anime[1]}
+
+    def _finish_cancelled(self, movies, shows, episodes, anime=None) -> None:
         self._set(state="cancelled", phase="cancelled", finished_at=time.time(),
-                  movies=movies, shows=shows, episodes=episodes)
+                  movies=movies, **self._show_counts(shows, episodes, anime))
         logger.info("Video scan cancelled at %d movies, %d shows", movies, shows)
 
     def _pause_for_scan(self) -> bool:
@@ -182,6 +220,8 @@ class VideoLibraryScanner:
         # Enrichment steps aside for the scan (all modes, both entry points), and
         # the finally guarantees it resumes on success, cancel, or error.
         paused = self._pause_for_scan()
+        self._reading = None
+        switches = self._switches
         try:
             source = source_factory()
             if source is None:
@@ -190,6 +230,12 @@ class VideoLibraryScanner:
                                 "Movies and TV folders")
                 return
             server = source.server_name
+            with self._filing:
+                self._reading = server
+                # changed while this one was still connecting to the old server
+                if self._switches != switches and server != self._now_on:
+                    self._cancel = True
+                    self._set(error="Stopped: the video server was changed")
             problem = getattr(source, "scan_problem", None)
             problem = problem(media_type) if problem else None
             if problem:
@@ -264,7 +310,11 @@ class VideoLibraryScanner:
             # it: what a scan has to match before it may remove a lot (#2488)
             server_totals: dict = {}
             try:
-                c = source.counts(incremental=incremental) or {}
+                scoped_counts = getattr(source, "counts_for_scan", None)
+                if disk and scoped_counts:
+                    c = scoped_counts(movies=do_movies, shows=do_shows)
+                else:
+                    c = source.counts(incremental=incremental) or {}
                 total = (int(c.get("movies", 0) or 0) if do_movies else 0) + \
                         (int(c.get("shows", 0) or 0) if do_shows else 0)
                 if not incremental and not disk:
@@ -291,6 +341,8 @@ class VideoLibraryScanner:
             known_shows = self.db.server_ids("shows", server) if (quick and do_shows) else set()
             known_eps = self.db.server_ids("episodes", server) if (quick and do_shows) else set()
 
+            from core.background_work.governor import yield_scan_batch
+
             # ── Movies ── (skipped entirely on a TV-only scan)
             seen_movies: set[str] = set()
             movie_paths: set[str] = set()
@@ -299,7 +351,10 @@ class VideoLibraryScanner:
             if do_movies:
                 self._set(phase="scanning movies", total=total, percent=pct())
                 consec = 0
-                for item in source.iter_movies(incremental=incremental, since=since):
+                stream = source.iter_movies(incremental=incremental, since=since)
+                for position, item in enumerate(stream):
+                    if position and position % 64 == 0:
+                        yield_scan_batch()
                     if self._cancel:
                         return self._finish_cancelled(movies, 0, 0)
                     sid = str(item["server_id"])
@@ -324,7 +379,8 @@ class VideoLibraryScanner:
                         # on the server: what release_held needs (an incremental never prunes)
                         seen_movies.add(sid)
                         try:
-                            self.db.upsert_movie(server, item, preserve_enrichment=preserve)
+                            if not self._file(self.db.upsert_movie, server, item, preserve_enrichment=preserve):
+                                return self._finish_cancelled(movies, 0, 0)
                         except Exception:
                             logger.exception("video scan: re-upsert movie %s", sid)
                         if since is None:
@@ -334,7 +390,8 @@ class VideoLibraryScanner:
                         continue
                     consec = 0
                     try:
-                        self.db.upsert_movie(server, item, preserve_enrichment=preserve)
+                        if not self._file(self.db.upsert_movie, server, item, preserve_enrichment=preserve):
+                            return self._finish_cancelled(movies, 0, 0)
                     except Exception:
                         logger.exception("video scan: skipping movie %s", sid)
                         failed["movies"] += 1
@@ -345,6 +402,8 @@ class VideoLibraryScanner:
                     if movies % 10 == 0:
                         self._set(movies=movies, percent=pct())
                 self._set(movies=movies, percent=pct())
+                if self._cancel:
+                    return self._finish_cancelled(movies, 0, 0)
                 # the disk walk passed every title, read or not: none of them is gone
                 seen_movies |= {str(i) for i in getattr(source, "walked", lambda _t: set())("movies")}
                 # a title a held removal waits on that the server has again stays (#2488)
@@ -367,12 +426,21 @@ class VideoLibraryScanner:
             shows = 0
             episodes = 0
             removed_s = 0
+            # while an anime library is usable anime is counted apart: each
+            # show by its row as it is filed, then again once the scan has
+            # stamped which library each show's files sit in
+            anime_on = do_shows and self.db.anime_side_on()
+            filed: dict[str, int] = {}          # server id -> episodes, for that recount
+            anime = [0, 0] if anime_on else None
             if do_shows:
                 self._set(phase="scanning shows")
                 consec = 0
-                for show in source.iter_shows(incremental=incremental, since=since):
+                stream = source.iter_shows(incremental=incremental, since=since)
+                for position, show in enumerate(stream):
+                    if position and position % 64 == 0:
+                        yield_scan_batch()
                     if self._cancel:
-                        return self._finish_cancelled(movies, shows, episodes)
+                        return self._finish_cancelled(movies, shows, episodes, anime)
                     sid = str(show["server_id"])
                     # the "Ss Recycle" show of #2526: soulsync's own bin, never a show
                     if item_in_soulsync_folder(show):
@@ -403,16 +471,25 @@ class VideoLibraryScanner:
                             continue
                     consec = 0
                     try:
-                        self.db.upsert_show_tree(server, show, preserve_enrichment=preserve)
+                        if not self._file(self.db.upsert_show_tree, server, show, preserve_enrichment=preserve):
+                            return self._finish_cancelled(movies, shows, episodes, anime)
                     except Exception:
                         logger.exception("video scan: skipping show %s", sid)
                         failed["shows"] += 1
                         continue
                     seen_shows.add(sid)
                     shows += 1
-                    episodes += sum(len(s.get("episodes", [])) for s in show.get("seasons", []))
+                    eps = sum(len(s.get("episodes", [])) for s in show.get("seasons", []))
+                    episodes += eps
+                    if anime is not None:
+                        filed[sid] = eps
+                        if self.db.anime_side_server_ids(server, [sid]):
+                            anime[0] += 1
+                            anime[1] += eps
                     processed += 1
-                    self._set(shows=shows, episodes=episodes, percent=pct())
+                    self._set(**self._show_counts(shows, episodes, anime), percent=pct())
+                if self._cancel:
+                    return self._finish_cancelled(movies, shows, episodes, anime)
                 seen_shows |= {str(i) for i in getattr(source, "walked", lambda _t: set())("shows")}
                 self.db.release_held("shows", server, seen_shows)
                 # Final prune (the one that delays "done" on a deep scan) — show it.
@@ -441,9 +518,12 @@ class VideoLibraryScanner:
             # caught next run) — the next incremental deltas from here. Only when the
             # whole library was read (all media types), so a movie-only scan can't
             # advance the baseline past unseen show changes.
+            # (never once the server was changed: the new one's first quick scan
+            # would read only what changed since, and leave it mostly empty)
             if media_type == "all":
                 try:
-                    self.db.set_setting("video_last_scan_at", str(scan_started))
+                    if not self._file(self.db.set_setting, "video_last_scan_at", str(scan_started)):
+                        return self._finish_cancelled(movies, shows, episodes, anime)
                 except Exception:
                     logger.debug("video scan: could not persist last-scan baseline", exc_info=True)
 
@@ -453,6 +533,9 @@ class VideoLibraryScanner:
                 attribute_files(self.db)
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.exception("video scan: library attribution failed")
+            if anime is not None and filed:
+                on_side = self.db.anime_side_server_ids(server, list(filed))
+                anime = [len(on_side), sum(filed[sid] for sid in on_side)]
 
             # home videos (core/video/home_videos.py) are read on their own
             # thread after a whole-library scan: never matched, so never in
@@ -530,7 +613,7 @@ class VideoLibraryScanner:
 
             # what reconciling found, removed and kept, and why it kept any (#2488)
             self._set(state="done", phase="complete", finished_at=time.time(),
-                      movies=movies, shows=shows, episodes=episodes, percent=100,
+                      movies=movies, **self._show_counts(shows, episodes, anime), percent=100,
                       removed=removed_m + removed_s,
                       kept=sum(r.get("kept", 0) for r in prune_report.values()),
                       prune=prune_report)
@@ -601,6 +684,11 @@ def _engine_pause_for_scan() -> None:
 def _engine_resume_after_scan() -> None:
     from core.video.enrichment.engine import get_video_enrichment_engine
     get_video_enrichment_engine().resume_after_scan()
+
+
+def peek_video_scanner():
+    """the scanner when there is one; None: nothing was ever scanned"""
+    return _scanner
 
 
 def get_video_scanner(db) -> VideoLibraryScanner:

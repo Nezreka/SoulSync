@@ -17,7 +17,7 @@ the scan is a no-op skip, so the job is safe to leave enabled.
 import json
 
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, get_scope_entities
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.genre_cleanup")
@@ -68,6 +68,7 @@ class GenreCleanupJob(RepairJob):
     default_enabled = True
     default_interval_hours = 24 * 7
     auto_fix = False
+    supports_file_scope = True
 
     # --- catalogue boundary -------------------------------------------------
     # Library v2 only. T-11: this used to read artists/albums, which after the P3
@@ -96,7 +97,8 @@ class GenreCleanupJob(RepairJob):
                 LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
                     WHERE {owned_sql('album', 'al', scope=ANY_OWNER)}"""
             ).fetchall())
-            return rows
+            about = get_scope_entities(context, conn)
+            return rows if about is None else [r for r in rows if (r[0], r[1]) in about]
         finally:
             conn.close()
 

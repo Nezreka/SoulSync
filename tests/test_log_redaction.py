@@ -102,3 +102,9 @@ def test_the_log_viewer_blanks_lines_that_were_written_before_the_fix():
     body = source[start:source.index("\n@app.route", start)]
     assert "result_lines.append(_redact_log_line(stripped))" in body
     assert "result_lines.append(stripped)" not in body
+
+
+def test_a_music_apps_user_name_stays_out():
+    """logs get pasted into issues, and every cover and stream carries it (#3161)"""
+    out = redact(f"Slow request: GET /rest/getCoverArt.view?u=boulder&t={KEY}&s=ab12&c=Feishin&id=al-5 -> 200")
+    assert out == "Slow request: GET /rest/getCoverArt.view?u=***&t=***&s=***&c=Feishin&id=al-5 -> 200"

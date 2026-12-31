@@ -152,7 +152,7 @@ def resolve_track_identity(subject: Dict[str, Any], resolved_path: Optional[str]
 
     if not title:
         return None
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     album_lower = str(subject.get('album_title') or '').lower()
     for source in [s for s in priority if s in _TITLE_SEARCH_SOURCES]:
         client = get_client_for_source(source)
@@ -164,13 +164,13 @@ def resolve_track_identity(subject: Dict[str, Any], resolved_path: Optional[str]
                 name = str(_value(candidate, 'name', '') or '')
                 if not name:
                     continue
-                score = SequenceMatcher(None, title.lower(), name.lower()).ratio()
+                score = sequence_ratio(title.lower(), name.lower())
                 cand_album = _value(candidate, 'album', '') or ''
                 if isinstance(cand_album, dict):
                     cand_album = cand_album.get('name') or cand_album.get('title') or ''
                 if album_lower and cand_album:
-                    score = score * 0.7 + SequenceMatcher(
-                        None, album_lower, str(cand_album).lower()).ratio() * 0.3
+                    score = score * 0.7 + sequence_ratio(
+                        album_lower, str(cand_album).lower()) * 0.3
                 if score > best_score:
                     best, best_score = candidate, score
             if best is None or best_score < 0.7:

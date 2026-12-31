@@ -46,7 +46,8 @@ const PAGES = ['dashboard', 'library', 'settings', 'search', 'games', 'active-do
 const router = {
   routeManifest: PAGES.map((pageId) => ({ pageId, path: `/${pageId}`, kind: 'react' })),
   resolvePageId: (path: string) => PAGES.find((p) => path.split('/')[1] === p) ?? null,
-  navigateToPage: (pageId: string) => go(`/${pageId}`),
+  navigateToPage: (pageId: string, options?: { query?: Record<string, string> }) =>
+    go(`/${pageId}${options?.query ? `?${new URLSearchParams(options.query)}` : ''}`),
   navigateToHref: (href: string) => go(href),
 };
 
@@ -78,6 +79,7 @@ function start(at: string) {
     const notifyPageWillChange = () => {};
     ${/^const _NAV_ECHO_WINDOW_MS = .*;/m.exec(INIT)![0]}
     ${[...names, '_isNavEcho', 'navigateToPage'].map((n) => extractFunction(n, INIT)).join('\n')}
+    window.navigateToPage = navigateToPage;
     ${BRIDGE}
   `)();
 }
@@ -114,6 +116,7 @@ afterEach(() => {
   for (const fn of undo.reverse()) fn();
   undo = [];
   delete (window as { SoulSyncWebRouter?: unknown }).SoulSyncWebRouter;
+  delete window.navigateToPage;
   delete (window as { SoulSyncWebShellBridge?: unknown }).SoulSyncWebShellBridge;
   delete (window as { SoulSyncWorkflowActions?: unknown }).SoulSyncWorkflowActions;
 });
@@ -174,6 +177,16 @@ describe('one click on the sidebar is one history entry', () => {
       '/library',
       '/settings?tab=connections',
     ]);
+  });
+});
+
+describe('a link to one list of a page', () => {
+  it('opens that list, also when the page is open already', () => {
+    start('/active-downloads');
+    void window.navigateToPage?.('active-downloads');
+    expect(go).not.toHaveBeenCalled(); // the page itself: nothing to do
+    void window.navigateToPage?.('active-downloads', { query: { open: 'review' } });
+    expect(entries).toEqual(['/active-downloads', '/active-downloads?open=review']);
   });
 });
 

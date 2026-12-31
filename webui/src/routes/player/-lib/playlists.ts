@@ -5,9 +5,18 @@
  */
 
 import type { PlayItem } from '../-engine/types';
-import type { PlaylistDetail, PlaylistSong, PlaylistSummary, SongRef } from '../-player.api';
+import type {
+  AlbumMorePlaylist,
+  PlaylistDetail,
+  PlaylistSong,
+  PlaylistSummary,
+  SongRef,
+} from '../-player.api';
+import type { RailCard } from './rails';
 
-import { albumArtwork, remoteImage } from './images';
+import { apartSongId } from './apart-songs';
+import { albumArtwork, libraryThumb, remoteImage } from './images';
+import { friendSongId } from './merged-friends';
 import { missingItemId } from './missing-songs';
 
 /** what a queue needs of a song: a playlist's, or a discovery playlist's */
@@ -21,12 +30,14 @@ export type PlayableSong = Pick<
   | 'image_url'
   | 'track_id'
   | 'unplayable'
+  | 'friend'
+  | 'apart'
 >;
 
 /** a song goes in a queue: it's in the library, or (``missing``) found online when it plays.
  *  one hidden for this profile never does */
 export function songPlays(x: PlayableSong, missing: boolean): boolean {
-  if (x.track_id !== null) return true;
+  if (x.track_id !== null || x.friend || x.apart) return true;
   return missing && x.unplayable === 'missing' && !!x.title && !!x.artist;
 }
 
@@ -42,7 +53,14 @@ export function playlistItems(
     .map((x) => ({
       type: 'track' as const,
       ...(x.track_id === null
-        ? { id: missingItemId(x.title, x.artist), missing: true }
+        ? {
+            id: x.apart
+              ? apartSongId(x.apart)
+              : x.friend
+                ? friendSongId(x.friend.id, x.friend.song)
+                : missingItemId(x.title, x.artist),
+            missing: true,
+          }
         : { id: String(x.track_id) }),
       title: x.title,
       subtitle: x.artist || undefined,
@@ -71,13 +89,27 @@ export function songFromItem(item: PlayItem): SongRef | null {
   };
 }
 
-export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length';
+export type SongSort = 'order' | 'added' | 'title' | 'artist' | 'album' | 'length' | 'sound';
 
-/** a playlist's songs in another order. ties keep the playlist's own */
-export function sortSongs(songs: PlaylistSong[], sort: SongSort): PlaylistSong[] {
+/** a playlist's songs in another order. ties keep the playlist's own.
+ *  ``flow``: the places in the order they flow in, once the server has it */
+export function sortSongs(
+  songs: PlaylistSong[],
+  sort: SongSort,
+  flow: readonly number[] | null = null,
+): PlaylistSong[] {
   if (sort === 'order') return songs;
+  if (sort === 'sound') {
+    if (!flow) return songs;
+    const place = new Map(flow.map((position, i) => [position, i]));
+    const at = (x: PlaylistSong) => place.get(x.position) ?? Infinity;
+    return [...songs].sort((a, b) => (at(a) === at(b) ? 0 : at(a) - at(b)));
+  }
   const text = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
-  const by: Record<Exclude<SongSort, 'order'>, (a: PlaylistSong, b: PlaylistSong) => number> = {
+  const by: Record<
+    Exclude<SongSort, 'order' | 'sound'>,
+    (a: PlaylistSong, b: PlaylistSong) => number
+  > = {
     // newest first; the ones nobody kept a date for go last
     added: (a, b) => (b.added_at ?? '').localeCompare(a.added_at ?? ''),
     title: (a, b) => text(a.title, b.title),
@@ -86,6 +118,18 @@ export function sortSongs(songs: PlaylistSong[], sort: SongSort): PlaylistSong[]
     length: (a, b) => a.duration_ms - b.duration_ms,
   };
   return [...songs].sort(by[sort]);
+}
+
+/** a playlist under an album or an artist, with how much of it is theirs */
+export function playlistHoldsCard(p: AlbumMorePlaylist): RailCard {
+  return {
+    key: `on-${p.id}`,
+    title: p.name,
+    subtitle: songCount(p.matched_tracks),
+    art: libraryThumb(p.image_url) ?? remoteImage(p.image_url) ?? remoteImage(p.cover_tiles?.[0]),
+    href: `/player/music/playlist/${p.id}`,
+    shape: 'square',
+  };
 }
 
 /** a playlist song as the routes take it */
@@ -124,6 +168,9 @@ const SOURCES: Record<string, string> = {
   soundcloud: 'SoundCloud',
   soulsync_smart: 'your rules',
   soulsync_mix: 'your mix',
+  shared: 'a shared link',
+  setlistfm: 'setlist.fm',
+  road_trip: 'a road trip',
   file: 'a file',
   m3u: 'a file',
 };

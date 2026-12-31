@@ -13,7 +13,7 @@ import { type TabKey, tabDef } from './nav';
 import { Segmented } from './ui';
 
 /** the kinds this server runs, and the open one. a kind is named as its side
- *  is (video, audiobooks, podcasts, games); any other never goes */
+ *  is (music, video, audiobooks, podcasts, games); any other never goes */
 export function shownKinds<T extends { value: string }>(
   options: T[],
   open: string,
@@ -40,6 +40,6 @@ export function sideOf(el: HTMLElement): string | null {
   );
   if (view && pill?.of) return pill.of;
   const kind = el.closest<HTMLElement>('[role="tabpanel"][data-kind]')?.dataset.kind;
-  if (kind && kind !== 'music') return kind;
+  if (kind) return kind;
   return el.closest('[data-video-service]') ? 'video' : null;
 }

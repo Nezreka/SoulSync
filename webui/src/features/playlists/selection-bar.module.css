@@ -21,6 +21,7 @@
 }
 
 .actions {
+  composes: hscroll-fade from global;
   display: flex;
   flex: 1;
   gap: calc(var(--u, 1rem) * 0.4);

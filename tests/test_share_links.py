@@ -261,6 +261,36 @@ def test_it_sees_what_the_sharer_sees_and_loses_what_they_lose(shelf, member):
     assert _anyone(waiting["path"].replace("/share/", "/api/shared/")).status_code == 404
 
 
+@pytest.fixture
+def anime_side(shelf):
+    """an anime library, and the shared show is in it"""
+    from core import permission_store
+    from core.video import library_manager
+    vdb, db = _vdb(), _db()
+    was, copied = vdb.get_setting("anime_path") or "", db.get_metadata(permission_store.ANIME_COPIED_KEY) or ""
+    with vdb._get_connection() as conn:
+        conn.execute("UPDATE shows SET series_type = 'anime' WHERE id = ?", (shelf["show"],))
+    vdb.set_setting("anime_path", "/media/anime")
+    library_manager.forget()
+    yield
+    vdb.set_setting("anime_path", was)
+    db.set_metadata(permission_store.ANIME_COPIED_KEY, copied)
+    permission_store._copied.clear()
+    library_manager.forget()
+
+
+@pytest.mark.parametrize("limit", [{"anime.access": False}, {"anime.max_rating": "G"}])
+def test_an_anime_show_goes_by_the_sharers_anime_limits(shelf, member, anime_side, limit):
+    """anime has its own switch and age beside tv's. a link that only took the
+    tv ones along went on playing anime its sharer can't see any more"""
+    _allow(member, True, **{"tv.access": True, "tv.max_rating": "any", "anime.access": True, "anime.max_rating": "any"})
+    opened = _open(_share("episode", shelf["s1e1"], pid=member))
+    path = f"/api/player/playable/episode/{shelf['s1e1']}"
+    assert _anyone(path, key=opened["key"]).status_code == 200
+    _allow(member, True, **limit)
+    assert _anyone(path, key=opened["key"]).status_code == 404
+
+
 def test_a_library_hidden_from_the_sharer_is_not_in_it(shelf, member, monkeypatch):
     from core.player import libraries as L
     real = L.hidden_for
@@ -300,6 +330,39 @@ def test_it_plays_and_ending_it_stops_everything(shelf):
     assert _anyone(got["url"]).status_code == 401
     assert _anyone("/api/shared/visit", key=opened["key"]).status_code == 410
     assert _anyone(opened["art"]).status_code == 404
+
+
+def test_a_converted_film_comes_in_pieces_for_an_iphone(shelf, monkeypatch, tmp_path):
+    """safari can't play the converter's endless mp4. the signed address with
+    /index.m3u8 lists the whole film, for someone outside with no account"""
+    import api.player_stream as PS
+    from core.player import hls_cast as H
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", None))
+    monkeypatch.setattr(T, "can_tonemap", lambda ff: False)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("h264", "eac3", 20.0))
+    piece = tmp_path / "piece.ts"
+    piece.write_bytes(b"TS")
+    monkeypatch.setattr(H, "get_segment_path", lambda **kw: piece)
+    conn = _vdb()._get_connection()
+    conn.execute("UPDATE media_files SET audio_codec = 'dts' WHERE movie_id = ?", (shelf["film"],))
+    conn.commit()
+    conn.close()
+    shared = _share("movie", shelf["film"])
+    got = _anyone(f"/api/player/playable/movie/{shelf['film']}?mp4_codecs=h264&acodecs=aac,ac3,eac3",
+                  key=_open(shared)["key"]).get_json()
+    path, _, query = got["url"].partition("?")
+    assert path.startswith("/api/player/token-transcode/movie/") and got["transcode"]
+    listed = _anyone(f"{path}/index.m3u8?{query}&ps=iphone-tab")
+    assert listed.status_code == 200 and "#EXT-X-ENDLIST" in listed.get_data(as_text=True)
+    pieces = [ln for ln in listed.get_data(as_text=True).splitlines() if ln.startswith("seg/")]
+    assert len(pieces) == 4 and "ps=iphone-tab" in pieces[0]
+    assert _anyone(f"{path}/{pieces[2]}").data == b"TS"
+
+    assert _as(1).delete(f"/api/share-links/{shared['link']['id']}").status_code == 200
+    assert _anyone(f"{path}/index.m3u8?{query}").status_code == 401
+    assert _anyone(f"{path}/{pieces[3]}").status_code == 401
 
 
 def test_a_download_under_way_stops_when_the_link_ends(shelf):

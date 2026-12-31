@@ -453,6 +453,8 @@ def reconcile_imported_path_drift(
     *,
     batch_size: int = DEFAULT_LIMIT,
     config_manager: Any = None,
+    after: int = 0,
+    progress: Optional[Callable[[int, int, int], Any]] = None,
 ) -> Dict[str, int]:
     """Repair safe legacy filename drift before the migration gate opens.
 
@@ -460,53 +462,81 @@ def reconcile_imported_path_drift(
     matcher and apply guards decide what is safe; anything ambiguous is merely
     observed so it becomes ``missing_suspected`` instead of false ownership or
     a redownload. Paging by id keeps large upgrades bounded without stalls.
+
+    ``after`` is the last file an interrupted run was done with. ``progress``
+    gets files looked at, files in all and the last one's id. a batch that
+    can't be read is left for the scans, the rest is still looked at.
     """
     stats = {"checked": 0, "repointed": 0, "unresolved": 0, "protected": 0}
-    after = 0
+    after = max(0, int(after or 0))
     size = max(1, int(batch_size))
+    imported = ("legacy_import_run_id IS NOT NULL AND path IS NOT NULL "
+                "AND TRIM(path)<>'' AND COALESCE(file_state,'active')<>'deleted'")
+    with closing(database._get_connection()) as conn:
+        total, done = (int(n or 0) for n in conn.execute(
+            f"SELECT COUNT(*), SUM(id<=?) FROM lib2_track_files WHERE {imported}",
+            (after,)).fetchone())
+    if progress and total:
+        progress(done, total, after)
     while True:
         with closing(database._get_connection()) as conn:
             ids = [int(row[0]) for row in conn.execute(
-                "SELECT id FROM lib2_track_files WHERE id>? "
-                "AND legacy_import_run_id IS NOT NULL AND path IS NOT NULL "
-                "AND TRIM(path)<>'' AND COALESCE(file_state,'active')<>'deleted' "
+                f"SELECT id FROM lib2_track_files WHERE id>? AND {imported} "
                 "ORDER BY id LIMIT ?", (after, size),
             ).fetchall()]
         if not ids:
             break
+        try:
+            go_on = _reconcile_batch(database, ids, stats, size, config_manager)
+        except Exception as exc:  # noqa: BLE001 - one bad file name or a share that hiccups
+            if not stats.get("failed_batches"):
+                logger.warning("path drift: %d files not checked: %s", len(ids), exc, exc_info=True)
+            stats["failed_batches"] = stats.get("failed_batches", 0) + 1
+            go_on = True
         after = ids[-1]
-        report = scan_path_drift(
-            database, file_ids=ids, limit=len(ids), config_manager=config_manager,
-        )
-        stats["checked"] += int(report.get("checked") or 0)
-        unresolved = {int(row["file_id"]) for row in report.get("unresolved", [])}
-        for proposal in report.get("proposals", []):
-            result = apply_path_drift_fix(
-                database, int(proposal["file_id"]), proposal["candidate_path"],
-                config_manager=config_manager,
-            )
-            if result.get("success"):
-                stats["repointed"] += 1
-            else:
-                unresolved.add(int(proposal["file_id"]))
-        if (stats["checked"] == len(ids) and len(ids) >= min(size, 50)
-                and len(unresolved) == len(ids) and not stats["repointed"]
-                and _storage_unreachable(database, ids, config_manager)):
-            # the first batch found nothing at all and the storage it lives on
-            # is not there: an unmounted library, not 300k renamed files.
-            # walking the rest resolves every row three times for the same
-            # answer, inside the upgrade barrier. leave them for the scans
-            # that run once the drive is back.
-            logger.warning("path drift: library storage unreachable, skipping the walk "
-                           "(%d files checked, none found)", len(ids))
-            stats["skipped_unreachable"] = 1
+        done += len(ids)
+        if progress:
+            progress(min(done, total), total, after)
+        if not go_on:
             break
-        if unresolved:
-            from core.library2.scan import rescan_files
-            observed = rescan_files(database, file_ids=sorted(unresolved))
-            stats["protected"] += int(observed.get("missing") or 0)
-            stats["unresolved"] += len(unresolved)
     return stats
+
+
+def _reconcile_batch(database: Any, ids: List[int], stats: Dict[str, int], size: int,
+                     config_manager: Any) -> bool:
+    """one batch of it. false: the drive isn't there, the rest is no use"""
+    report = scan_path_drift(
+        database, file_ids=ids, limit=len(ids), config_manager=config_manager,
+    )
+    stats["checked"] += int(report.get("checked") or 0)
+    unresolved = {int(row["file_id"]) for row in report.get("unresolved", [])}
+    for proposal in report.get("proposals", []):
+        result = apply_path_drift_fix(
+            database, int(proposal["file_id"]), proposal["candidate_path"],
+            config_manager=config_manager,
+        )
+        if result.get("success"):
+            stats["repointed"] += 1
+        else:
+            unresolved.add(int(proposal["file_id"]))
+    if (stats["checked"] == len(ids) and len(ids) >= min(size, 50)
+            and len(unresolved) == len(ids) and not stats["repointed"]
+            and _storage_unreachable(database, ids, config_manager)):
+        # the first batch found nothing at all and the storage it lives on
+        # is not there: an unmounted library, not 300k renamed files.
+        # walking the rest resolves every row three times for the same
+        # answer, inside the upgrade barrier. leave them for the scans
+        # that run once the drive is back.
+        logger.warning("path drift: library storage unreachable, skipping the walk "
+                       "(%d files checked, none found)", len(ids))
+        stats["skipped_unreachable"] = 1
+        return False
+    if unresolved:
+        from core.library2.scan import rescan_files
+        observed = rescan_files(database, file_ids=sorted(unresolved))
+        stats["protected"] += int(observed.get("missing") or 0)
+        stats["unresolved"] += len(unresolved)
+    return True
 
 
 def _tail(path: Any) -> Tuple[str, ...]:

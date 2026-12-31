@@ -380,6 +380,9 @@ def test_extto_posters_are_cached_on_disk_so_subsequent_loads_are_instant(tmp_pa
         headers = {"Content-Type": "image/jpeg"}
         content = b"fake-extto-poster-bytes"
 
+        def close(self):
+            pass
+
     import requests
     monkeypatch.setattr(requests, "get", lambda *a, **kw: _Resp())
 

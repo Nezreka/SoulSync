@@ -7,6 +7,7 @@ Runs every 30 minutes (configurable). Detects the active server type
 """
 
 import json
+from contextlib import closing
 import threading
 import time
 from typing import Dict, Any
@@ -75,6 +76,14 @@ class ListeningStatsWorker:
         # Outbound scrobbles flush on their own cadence, independent of the
         # stats poll interval (and of the stats toggle entirely).
         self.scrobble_interval = 5 * 60  # 5 minutes
+        # Recording-MBID enrichment of keyless plays runs on its own
+        # cadence too (core.listening_import.mbid_enrichment): background
+        # only, a bounded batch per pass, never in a request path.
+        self.enrich_interval = 20 * 60  # 20 minutes
+        # what the stored stats were made of, and when (_stats_due)
+        self._stats_from = None
+        self._stats_at = 0.0
+        self._health_at = None
 
         logger.info("Listening stats worker initialized")
 
@@ -157,6 +166,11 @@ class ListeningStatsWorker:
         # Both start due immediately so a fresh start polls + flushes once.
         next_poll_at = time.monotonic()
         next_scrobble_at = time.monotonic()
+        # Enrichment's first pass waits out the startup work (the stats
+        # cache rebuild above reads the whole library); its cadence is
+        # independent of both, and of the stats toggle — it is history
+        # hygiene, not stats collection.
+        next_enrich_at = time.monotonic() + 120
 
         while not self.should_stop:
             try:
@@ -195,9 +209,26 @@ class ListeningStatsWorker:
                     self.current_item = None
                     next_scrobble_at = now + self.scrobble_interval
 
+                # Recording-MBID enrichment of keyless plays, on its own
+                # cadence like the scrobble flush. Self-limiting: fresh
+                # ledger answers are pre-filtered in SQL and fresh
+                # resolutions are batch-capped, so a pass only does
+                # real work for tracks that need it.
+                if now >= next_enrich_at:
+                    self.current_item = "Linking plays to the library..."
+                    self._link_old_plays()
+                    self.current_item = None
+                    if self._listening_ids_wanted():
+                        self.current_item = "Resolving listening recording IDs..."
+                        self._enrich_listening_mbids()
+                        self.current_item = None
+                    # a pass is minutes of lookups, so count from its end
+                    next_enrich_at = time.monotonic() + self.enrich_interval
+
                 # Sleep until the next due time. interruptible_sleep wakes
                 # promptly on stop; the loop re-evaluates pause/due-times.
-                wake_in = next_scrobble_at - now
+                now = time.monotonic()
+                wake_in = min(next_scrobble_at, next_enrich_at) - now
                 if stats_enabled:
                     wake_in = min(wake_in, next_poll_at - now)
                 if rebuild_at is not None:
@@ -267,6 +298,35 @@ class ListeningStatsWorker:
         except Exception as e:
             logger.warning(f"Tagging earlier {server} plays by account failed, will retry: {e}")
 
+    _RELINKED_KEY = 'listening_plays_relinked_at'
+    _RELINK_EVERY_SECONDS = 86400
+
+    def _link_old_plays(self):
+        """a play is linked to its song while it's imported, so one imported
+        before the song was in the library had no cover, length or genre for
+        good. once a day the plays without a song are tried again (#3119)"""
+        try:
+            now = time.time()
+            if now - float(self.db.get_metadata(self._RELINKED_KEY) or 0) < self._RELINK_EVERY_SECONDS:
+                return
+            from core.library2.title_match import link_plays, title_fold
+            with closing(self.db._get_connection()) as conn:
+                rows = conn.execute(
+                    "SELECT id, title, artist FROM listening_history WHERE lib2_track_id IS NULL "
+                    "AND title IS NOT NULL AND title != '' AND artist IS NOT NULL AND artist != ''").fetchall()
+                found = link_plays(conn.cursor(), {(r[1], r[2]) for r in rows})
+                links = [(found[key], r[0]) for r in rows
+                         if (key := (title_fold(r[1]), _name_key(r[2]))) in found]
+                for i in range(0, len(links), 500):     # short writes, others wait on the lock
+                    with conn:
+                        conn.executemany("UPDATE listening_history SET lib2_track_id = ? "
+                                         "WHERE id = ? AND lib2_track_id IS NULL", links[i:i + 500])
+            self.db.set_metadata(self._RELINKED_KEY, str(now))
+            if links:
+                logger.info(f"Linked {len(links)} earlier plays to songs in the library")
+        except Exception as e:
+            logger.warning(f"Linking earlier plays to the library failed, will retry: {e}")
+
     def _backfill_last_played_once(self):
         """the dates the play count poll cleared, back from the history (once)"""
         try:
@@ -309,6 +369,44 @@ class ListeningStatsWorker:
                 self.db.set_metadata(seeded_key, '1')
         return out
 
+    def _link_events(self, events):
+        """which song in the library each play is, one lookup for all of them"""
+        id_map = self._resolve_db_track_ids_batch(events)
+        from core.library2.title_match import title_fold
+        for ev in events:
+            title_l = title_fold(ev.get('title'))
+            artist_l = _name_key((ev.get('artist') or '').strip())
+            if title_l:
+                ev['lib2_track_id'] = id_map.get((title_l, artist_l))
+
+    # a server without the plugin is asked again after a day
+    _REPORTING_ASK_AGAIN = 86400
+    _reporting_not_before = 0.0
+
+    def _read_playback_reporting(self, client):
+        """jellyfin only knows a song's last play. its playback reporting
+        plugin knows every one, also from before soulsync"""
+        app_user = getattr(client, 'user_id', None)
+        if not app_user or time.monotonic() < self._reporting_not_before:
+            return
+        from core.listening_import import jellyfin_reporting
+        from core.listening_scope import media_account_owners
+        self.current_item = "Reading Jellyfin's Playback Reporting..."
+        try:
+            added = jellyfin_reporting.read_all(
+                self.db, client, [str(app_user), *self._linked_jellyfin_users(str(app_user))],
+                media_account_owners(self.db, 'jellyfin'), link=self._link_events,
+                # a play that wants to be scrobbled doesn't wait for old ones
+                should_stop=lambda: self.should_stop or self.paused or self._flush_event.is_set())
+            if added:
+                self.stats['events_added'] += added
+                logger.info(f"Playback Reporting knew {added} plays more")
+        except jellyfin_reporting.NotInstalled:
+            self._reporting_not_before = time.monotonic() + self._REPORTING_ASK_AGAIN
+            logger.debug("jellyfin has no playback reporting plugin")
+        except Exception as e:  # noqa: BLE001 - the next poll goes on where it was
+            logger.warning(f"Reading Jellyfin's Playback Reporting failed, will retry: {e}")
+
     def _linked_jellyfin_users(self, app_user):
         """the jellyfin users profiles are linked to, other than the app's own."""
         conn = None
@@ -340,10 +438,39 @@ class ListeningStatsWorker:
 
     def _repair_history_once(self):
         try:
-            from core.listening_import.history_repair import repair_once
+            from core.listening_import.history_repair import one_play_once, repair_once
             repair_once(self.db)
+            one_play_once(self.db)
         except Exception as e:
             logger.warning(f"Listening history repair failed, will retry next poll: {e}")
+
+    def _listening_ids_wanted(self):
+        """only metasync reads these ids. somebody who isn't on it has no use
+        for asking musicbrainz about their whole history."""
+        from core.listening_import.mbid_enrichment import ASKED_KEY
+        return bool(str(self.config_manager.get("metasync.node_url", "") or "").strip()
+                    or self.db.get_metadata(ASKED_KEY))
+
+    def _enrich_listening_mbids(self):
+        """One recording-MBID enrichment pass over keyless shared-pile
+        plays (core.listening_import.mbid_enrichment). A failure is a
+        skipped pass, never a dead loop — the next cadence retries."""
+        try:
+            from core.listening_import.mbid_enrichment import enrich_once
+            # a play that wants to be scrobbled doesn't wait for the lookups
+            stats = enrich_once(self.db, should_stop=lambda: (
+                self.should_stop or self.paused or self._flush_event.is_set()))
+            if stats["unanswered"]:
+                logger.info("Listening MBID enrichment: no answer for %s songs, trying again next time",
+                            stats["unanswered"])
+            if stats["resolved"] or stats["missed"]:
+                logger.info(
+                    "Listening MBID enrichment: %s resolved, %s no-match, "
+                    "%s plays stamped (%s already cached)",
+                    stats["resolved"], stats["missed"], stats["stamped"],
+                    stats["cached"])
+        except Exception as e:
+            logger.warning(f"Listening MBID enrichment pass failed: {e}")
 
     def _poll(self):
         """Poll the active media server for play data."""
@@ -356,6 +483,7 @@ class ListeningStatsWorker:
         # plays. before this poll inserts, so new plays meet repaired rows
         self._repair_history_once()
 
+        changed = 0
         client = self._engine.client(active_server) if self._engine else None
         # Only a server that declares play history contributes (the
         # standalone library and, for now, Music Assistant do not).
@@ -413,18 +541,14 @@ class ListeningStatsWorker:
                     'scrobble_eligible': 1,
                 })
 
-            # Batch-resolve track IDs for all events at once (was N+1 before).
-            id_map = self._resolve_db_track_ids_batch(events)
-            from core.library2.title_match import title_fold
-            for ev in events:
-                title_l = title_fold(ev.get('title'))
-                artist_l = _name_key((ev.get('artist') or '').strip())
-                if title_l:
-                    ev['lib2_track_id'] = id_map.get((title_l, artist_l))
-
+            self._link_events(events)
             inserted = self.db.insert_listening_events(events)
             self.stats['events_added'] += inserted
+            changed += inserted or 0
             logger.info(f"Inserted {inserted} new listening events (of {len(events)} total)")
+
+        if active_server == 'jellyfin':
+            self._read_playback_reporting(client)
 
         # plays recorded before accounts were kept: tag them once from the
         # server's full history, then re-file anything whose account's pile
@@ -432,7 +556,10 @@ class ListeningStatsWorker:
         self._tag_old_plays_once(client, active_server)
         try:
             from core.listening_scope import reattribute_media_plays
-            reattribute_media_plays(self.db, active_server)
+            changed += reattribute_media_plays(self.db, active_server) or 0
+            if active_server == 'jellyfin':
+                from core.listening_import.jellyfin_reporting import SOURCE
+                changed += reattribute_media_plays(self.db, active_server, written_as=SOURCE) or 0
         except Exception as e:
             logger.warning(f"Re-filing plays by account failed: {e}")
 
@@ -449,9 +576,10 @@ class ListeningStatsWorker:
             # Map server track IDs to DB track IDs and update
             updates = self._map_play_counts_to_db(server_counts, active_server)
             if updates:
-                self.db.update_track_play_counts(updates)
-                self.stats['tracks_updated'] += len(updates)
-                logger.info(f"Updated play counts for {len(updates)} tracks")
+                written = self.db.update_track_play_counts(updates) or 0
+                changed += written
+                self.stats['tracks_updated'] += written
+                logger.info(f"Play counts: {written} new of {len(updates)} songs")
         self._backfill_last_played_once()
 
         # Step 2b: Per-user curation signals (favourites / ratings / playlist
@@ -488,8 +616,30 @@ class ListeningStatsWorker:
         # Step 3: Pre-compute stats cache for all time ranges
         # (scrobbling moved out: it runs in _run() on its own cadence,
         # independent of the stats toggle.)
-        self.current_item = "Building stats cache..."
-        self._build_stats_cache()
+        if self._stats_due(changed):
+            self.current_item = "Building stats cache..."
+            self._build_stats_cache()
+
+    #: with nothing new played the stored stats are only made again after this
+    #: (songs you added or took away). library health never sooner than this
+    STATS_KEEP_SECONDS = 3 * 3600.0
+
+    def _stats_stamp(self):
+        """what the stats are counted from: the plays, and today. None: can't tell"""
+        try:
+            with closing(self.db._get_connection()) as conn:
+                plays = conn.execute("SELECT COUNT(*), MAX(id) FROM listening_history").fetchone()
+            return plays[0], plays[1], time.strftime("%Y-%m-%d")
+        except Exception as e:  # noqa: BLE001 - then they're made every time, as before
+            logger.debug(f"Plays not countable: {e}")
+            return None
+
+    def _stats_due(self, changed) -> bool:
+        """every half hour the whole library was read for the same numbers, all
+        night long: minutes of disk each time, and whoever used it waited"""
+        if changed or self._stats_from is None or time.monotonic() - self._stats_at >= self.STATS_KEEP_SECONDS:
+            return True
+        return self._stats_stamp() != self._stats_from
 
     def _build_stats_cache(self, owners=None):
         """Pre-compute stats for all time ranges, enrich with images/IDs, and store.
@@ -498,23 +648,23 @@ class ListeningStatsWorker:
         only needs its own pile rebuilt."""
         from core.listening_scope import listening_owners
         try:
+            # read first: a play that comes in meanwhile is one for next time
+            before, whole = self._stats_stamp(), True
             for owner in (owners if owners is not None else listening_owners(self.db)):
                 # one pile failing mustn't leave everyone else's stale
                 try:
                     self._build_owner_stats_cache(owner)
                 except Exception as e:
                     logger.error(f"Failed to build stats cache for pile {owner}: {e}")
+                    whole = False
 
-            health = self.db.get_library_health()
-            conn = self.db._get_connection()
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-                ('stats_cache_health', json.dumps(health))
-            )
-            conn.commit()
-            conn.close()
+            if self._health_at is None or time.monotonic() - self._health_at >= self.STATS_KEEP_SECONDS:
+                health = self.db.get_library_health()
+                self._publish_stats([("stats_cache_health", json.dumps(health))])
+                self._health_at = time.monotonic() if health else None
 
+            if owners is None:
+                self._stats_from, self._stats_at = before if whole else None, time.monotonic()
             logger.info("Stats cache rebuilt for all time ranges")
         except Exception as e:
             logger.error(f"Failed to build stats cache: {e}")
@@ -527,8 +677,25 @@ class ListeningStatsWorker:
         with stats_view(self.db):
             self._build_owner_stats_cache_view(owner)
 
+    def _publish_stats(self, entries):
+        # Serialize before taking the writer lock. Retain unchanged pages and
+        # their timestamps, publish the changed ranges together or none at all.
+        with closing(self.db._get_connection()) as conn, conn:
+            conn.executemany("""
+                INSERT OR REPLACE INTO metadata (key, value)
+                SELECT ?1, ?2 WHERE NOT EXISTS (
+                    SELECT 1 FROM metadata WHERE key = ?1 AND value = ?2
+                )
+            """, entries)
+
     def _build_owner_stats_cache_view(self, owner):
         from core.listening_scope import STATS_CACHE_RANGES, owner_key, stats_owner_clause
+        entries = []
+        try:
+            clocks = self.db.get_listening_clocks(profile_id=owner)
+        except Exception:
+            logger.warning("Could not batch listening clocks, using individual windows", exc_info=True)
+            clocks = None
         for time_range in STATS_CACHE_RANGES:
             granularity = 'month' if time_range in ('12m', 'all') else 'day'
             cache = {
@@ -546,7 +713,7 @@ class ListeningStatsWorker:
                 'genres': self.db.get_genre_breakdown(time_range, profile_id=owner),
                 # When you listen, and whether you keep listening — the
                 # first stats that are about a person rather than a total.
-                'clock': self.db.get_listening_clock(time_range, profile_id=owner),
+                'clock': clocks[time_range] if clocks else self.db.get_listening_clock(time_range, profile_id=owner),
                 'rhythm': self.db.get_listening_rhythm(time_range, profile_id=owner),
                 # The one thing only SoulSync can answer: what you own
                 # against what you actually play.
@@ -557,31 +724,17 @@ class ListeningStatsWorker:
             # Enrich with images/IDs so the endpoint doesn't have to
             self._enrich_stats_items(cache)
 
-            conn = self.db._get_connection()
-            cursor = conn.cursor()
-            cursor.execute(
-                "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-                (owner_key(f'stats_cache_{time_range}', owner), json.dumps(cache))
-            )
-            conn.commit()
-            conn.close()
+            entries.append((owner_key(f'stats_cache_{time_range}', owner), json.dumps(cache)))
 
-        # Cache recent plays separately
-        conn = self.db._get_connection()
-        cursor = conn.cursor()
-        cursor.execute(f"""
-            SELECT title, artist, album, played_at, duration_ms
-            FROM listening_history WHERE {stats_owner_clause(owner)}
-            ORDER BY played_at DESC LIMIT 20
-        """)
+        with closing(self.db._get_connection()) as conn:
+            rows = conn.execute(f"""
+                SELECT title, artist, album, played_at, duration_ms
+                FROM listening_history WHERE {stats_owner_clause(owner)}
+                ORDER BY played_at DESC LIMIT 20
+            """).fetchall()
         recent = [{'title': r[0], 'artist': r[1], 'album': r[2], 'played_at': r[3], 'duration_ms': r[4]}
-                  for r in cursor.fetchall()]
-        cursor.execute(
-            "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-            (owner_key('stats_cache_recent', owner), json.dumps(recent))
-        )
-        conn.commit()
-        conn.close()
+                  for r in rows]
+        entries.append((owner_key('stats_cache_recent', owner), json.dumps(recent)))
 
         # Year in Listening — cached ONCE, not per range. It is a fixed
         # period rather than a filter, so it has no business inside the
@@ -591,14 +744,8 @@ class ListeningStatsWorker:
         # Same enrichment the per-range caches get. Without it the story
         # renders name-only — and this surface is carried by its artwork.
         self._enrich_stats_items(year)
-        conn = self.db._get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "INSERT OR REPLACE INTO metadata (key, value) VALUES (?, ?)",
-            (owner_key('stats_cache_year', owner), json.dumps(year))
-        )
-        conn.commit()
-        conn.close()
+        entries.append((owner_key('stats_cache_year', owner), json.dumps(year)))
+        self._publish_stats(entries)
 
     def _enrich_stats_items(self, cache):
         """Delegates to the shared enricher — see core/stats/enrich.py.
@@ -793,7 +940,7 @@ class ListeningStatsWorker:
             if not (api_key and api_secret):
                 return
             from core.lastfm_client import LASTFM_PRO_MESSAGE, key_rejection
-            if key_rejection(api_key):
+            if key_rejection(api_key, writes=True):
                 # pro only from 1 december 2026. the plays stay unscrobbled
                 # (queued) and go out once the key works again; nothing is
                 # posted until the remembered refusal runs out
@@ -811,7 +958,7 @@ class ListeningStatsWorker:
                         batch = rows[i:i + 50]
                         if lfm_client.scrobble_tracks(self._as_listens(batch)):
                             done.extend(r[0] for r in batch)
-                        elif key_rejection(api_key):
+                        elif key_rejection(api_key, writes=True):
                             # refused mid-run: stop, the rest stay queued
                             self._note_lastfm_scrobble('key_rejected', LASTFM_PRO_MESSAGE)
                             break
@@ -833,11 +980,11 @@ class ListeningStatsWorker:
             return None
         conn = None
         try:
-            from core.library2.title_match import resolve_title_artist_pairs, title_fold
+            from core.library2.title_match import link_plays, title_fold
             conn = self.db._get_connection()
             # same fold as the batch resolver (review 5 R5-A-1)
             key = _name_key(artist)
-            found = resolve_title_artist_pairs(conn.cursor(), [(title, key)])
+            found = link_plays(conn.cursor(), [(title, artist)])
             return found.get((title_fold(title), key))
         except Exception:
             return None
@@ -852,17 +999,17 @@ class ListeningStatsWorker:
         can look up without another DB round-trip. Replaces the former N+1
         pattern of one SELECT per event (500 events = 500 queries).
 
-        Uses row-value IN with chunking (500 pairs = 1000 variables, well
+        Uses row-value IN with chunking (400 pairs = 800 variables, well
         under SQLite's default limit). Case-insensitive matching is preserved.
         """
-        from core.library2.title_match import resolve_title_artist_pairs
+        from core.library2.title_match import link_plays
 
         pairs = set()
         for ev in events:
             title = (ev.get('title') or '').strip()
             artist = (ev.get('artist') or '').strip()
             if title:
-                pairs.add((title, _name_key(artist)))
+                pairs.add((title, artist))
 
         result = {}
         if not pairs:
@@ -875,7 +1022,7 @@ class ListeningStatsWorker:
             # ascii-only LOWER(), so a title like 'LO QUE LE PASÓ A HAWAii'
             # never linked. one shared resolver folds both sides the same way;
             # the artist half stays on the indexed name_key (iss29-D13)
-            result = resolve_title_artist_pairs(conn.cursor(), pairs, chunk_size=500)
+            result = link_plays(conn.cursor(), pairs)
         except Exception as e:
             logger.error(f"Error batch-resolving track IDs: {e}")
         finally:

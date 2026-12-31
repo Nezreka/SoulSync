@@ -30,13 +30,15 @@ function isTyping(el: Element | null): boolean {
  * the focused thing keeps this arrow for itself: a field moves its caret
  * left and right (one that lists results, up and down too), and a slider
  * (the star rating) moves its value left and right. up and down still
- * leave a slider, so a remote never gets stuck on one
+ * leave a slider, so a remote never gets stuck on one. a dot that's moved
+ * both ways (the equalizer's) has all four
  */
 export function ownsArrow(active: Element | null, dir: string): boolean {
   if (!active) return false;
   const sideways = dir === 'left' || dir === 'right';
-  if (isTyping(active)) return sideways || !!active.closest('[data-own-arrows]');
-  return sideways && active.getAttribute('role') === 'slider';
+  const own = active.closest<HTMLElement>('[data-own-arrows]')?.dataset.ownArrows;
+  if (own !== undefined) return sideways || own !== 'sideways';
+  return sideways && (isTyping(active) || active.getAttribute('role') === 'slider');
 }
 
 function visible(el: HTMLElement): boolean {
@@ -83,6 +85,9 @@ export function useSpatialNav(rootRef: RefObject<HTMLElement | null>) {
           if (event.key === 'Escape') active?.blur();
           return;
         }
+        // something folded open in the page closes itself first (the guide's
+        // program details): back would leave the guide
+        if (root.querySelector('[data-takes-back]')) return;
         // a menu or dialog inside the app closes itself first
         if (event.key === 'Escape' && root.querySelector('[role="menu"], [role="dialog"]')) return;
         if (window.location.pathname.replace(/\/+$/, '').endsWith('/player')) return;

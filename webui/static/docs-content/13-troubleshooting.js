@@ -283,11 +283,11 @@ This gives you an \`https://your-device.tailnet.ts.net\` address that satisfies 
 
 ## Last.fm: "your key was not accepted"
 
-From 1 December 2026 Last.fm only accepts API keys from accounts with a **Last.fm Pro** subscription. Without one:
+From 1 December 2026 Last.fm only answers API keys from accounts with a **Last.fm Pro** subscription. Without one:
 
 - Top tracks, similar artists, Radio and the seasonal mixes keep working from ListenBrainz and Deezer, and what Last.fm already told SoulSync stays cached.
 - ListenBrainz now asks for an account token before it shares an artist's top tracks. Connect ListenBrainz in Settings (the global token or any profile's) and SoulSync sends it; without one, top tracks and the album flame come from Deezer and your library instead.
-- Scrobbles to Last.fm wait in the queue rather than being lost. Turn on **Scrobble plays to ListenBrainz** in Settings to keep scrobbling now.
+- Scrobbles still go out to Last.fm. Only when Last.fm refuses the key altogether (invalid or suspended) do they wait in the queue, so none are lost.
 - Last.fm history import stops. Import from ListenBrainz instead.
 
 Subscribe to Pro and click **Test** on the Last.fm card, and everything goes back to Last.fm.

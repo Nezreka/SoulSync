@@ -9,27 +9,105 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import {
   VIDEO_WISHLIST_QUERY_KEY,
+  type VideoDestinationKind,
   type VideoDestinationLibrary,
   fetchVideoDestinations,
   reassignVideoDestinations,
 } from '../-video.api';
 import s from './video-destinations.module.css';
 
-function plural(n: number, one: string, many: string): string {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
-}
-
 function toast(message: string, type: 'success' | 'error' | 'warning' = 'success') {
   window.showToast?.(message, type);
 }
 
+function dialogTitle(kind: VideoDestinationKind): string {
+  if (kind === 'movie')
+    return i18nT('wishlist.destinations.dialogTitleMovies', {
+      defaultValue: 'Where wanted movies go',
+    });
+  if (kind === 'anime')
+    return i18nT('wishlist.destinations.dialogTitleAnime', {
+      defaultValue: 'Where wanted anime go',
+    });
+  return i18nT('wishlist.destinations.dialogTitleShows', {
+    defaultValue: 'Where wanted shows go',
+  });
+}
+
+function sendToLabel(kind: VideoDestinationKind, count: number): string {
+  const n = count.toLocaleString();
+  if (kind === 'movie')
+    return i18nT('wishlist.destinations.sendMoviesTo', {
+      count,
+      n,
+      defaultValue_one: 'Send {{n}} movie to',
+      defaultValue_other: 'Send {{n}} movies to',
+    });
+  if (kind === 'anime')
+    return i18nT('wishlist.destinations.sendAnimeTo', {
+      count,
+      n,
+      defaultValue_one: 'Send {{n}} anime to',
+      defaultValue_other: 'Send {{n}} anime to',
+    });
+  return i18nT('wishlist.destinations.sendShowsTo', {
+    count,
+    n,
+    defaultValue_one: 'Send {{n}} show to',
+    defaultValue_other: 'Send {{n}} shows to',
+  });
+}
+
+function applyToLabel(kind: VideoDestinationKind, count: number): string {
+  const n = count.toLocaleString();
+  if (kind === 'movie')
+    return i18nT('wishlist.destinations.applyToMovies', {
+      count,
+      n,
+      defaultValue_one: 'Apply to {{n}} movie',
+      defaultValue_other: 'Apply to {{n}} movies',
+    });
+  if (kind === 'anime')
+    return i18nT('wishlist.destinations.applyToAnime', {
+      count,
+      n,
+      defaultValue_one: 'Apply to {{n}} anime',
+      defaultValue_other: 'Apply to {{n}} anime',
+    });
+  return i18nT('wishlist.destinations.applyToShows', {
+    count,
+    n,
+    defaultValue_one: 'Apply to {{n}} show',
+    defaultValue_other: 'Apply to {{n}} shows',
+  });
+}
+
 function routeLine(lib: VideoDestinationLibrary): string {
-  const bits = [`folder ${lib.folder || 'not set'}`];
-  if (lib.torrent_category) bits.push(`torrent category ${lib.torrent_category}`);
-  if (lib.usenet_category) bits.push(`usenet category ${lib.usenet_category}`);
+  const bits = [
+    i18nT('wishlist.destinations.routeFolder', {
+      defaultValue: 'folder {{folder}}',
+      folder:
+        lib.folder || i18nT('wishlist.destinations.routeFolderNotSet', { defaultValue: 'not set' }),
+    }),
+  ];
+  if (lib.torrent_category)
+    bits.push(
+      i18nT('wishlist.destinations.routeTorrentCategory', {
+        defaultValue: 'torrent category {{category}}',
+        category: lib.torrent_category,
+      }),
+    );
+  if (lib.usenet_category)
+    bits.push(
+      i18nT('wishlist.destinations.routeUsenetCategory', {
+        defaultValue: 'usenet category {{category}}',
+        category: lib.usenet_category,
+      }),
+    );
   return bits.join(', ');
 }
 
@@ -37,9 +115,10 @@ export function VideoDestinationsDialog({
   kind,
   onClose,
 }: {
-  kind: 'movie' | 'show';
+  kind: VideoDestinationKind;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const data = useQuery({
     queryKey: [...VIDEO_WISHLIST_QUERY_KEY, 'destinations', kind],
@@ -53,14 +132,14 @@ export function VideoDestinationsDialog({
 
   const titles = useMemo(() => data.data?.titles ?? [], [data.data]);
   const libraries = data.data?.libraries ?? [];
-  const shown = titles.filter((t) =>
-    show === 'all' ? true : String(t.destination?.id ?? '') === show,
+  const shown = titles.filter((title) =>
+    show === 'all' ? true : String(title.destination?.id ?? '') === show,
   );
-  const chosen = titles.filter((t) => picked.has(t.tmdb_id));
+  const chosen = titles.filter((title) => picked.has(title.tmdb_id));
   const lib = libraries.find((l) => String(l.id) === target);
-  const onTheWay = chosen.filter((t) => t.on_the_way > 0).length;
-  const owned = chosen.filter((t) => t.owned).length;
-  const allShown = shown.length > 0 && shown.every((t) => picked.has(t.tmdb_id));
+  const onTheWay = chosen.filter((title) => title.on_the_way > 0).length;
+  const owned = chosen.filter((title) => title.owned).length;
+  const allShown = shown.length > 0 && shown.every((title) => picked.has(title.tmdb_id));
 
   const toggle = (id: number, on: boolean) =>
     setPicked((prev) => {
@@ -72,9 +151,9 @@ export function VideoDestinationsDialog({
   const toggleShown = (on: boolean) =>
     setPicked((prev) => {
       const next = new Set(prev);
-      for (const t of shown) {
-        if (on) next.add(t.tmdb_id);
-        else next.delete(t.tmdb_id);
+      for (const title of shown) {
+        if (on) next.add(title.tmdb_id);
+        else next.delete(title.tmdb_id);
       }
       return next;
     });
@@ -85,48 +164,85 @@ export function VideoDestinationsDialog({
     try {
       const res = await reassignVideoDestinations(
         kind,
-        chosen.map((t) => t.tmdb_id),
+        chosen.map((title) => title.tmdb_id),
         Number(target),
         adopt && Boolean(lib?.profile_id),
       );
-      if (res.success === false) throw new Error(res.error || 'That did not work');
+      if (res.success === false)
+        throw new Error(
+          res.error ||
+            t('wishlist.destinations.thatDidNotWork', { defaultValue: 'That did not work' }),
+        );
+      const changed = res.changed.toLocaleString();
       toast(
         target === '0'
-          ? `${plural(res.changed, 'title', 'titles')} back to automatic`
-          : `${plural(res.changed, 'title', 'titles')} now file into ${lib?.name ?? 'the library'}`,
+          ? t('wishlist.destinations.backToAutomatic', {
+              count: res.changed,
+              n: changed,
+              defaultValue_one: '{{n}} title back to automatic',
+              defaultValue_other: '{{n}} titles back to automatic',
+            })
+          : t('wishlist.destinations.filedInto', {
+              count: res.changed,
+              n: changed,
+              defaultValue_one: '{{n}} title now file into {{library}}',
+              defaultValue_other: '{{n}} titles now file into {{library}}',
+              library:
+                lib?.name || t('wishlist.destinations.theLibrary', { defaultValue: 'the library' }),
+            }),
       );
       setPicked(new Set());
       await data.refetch();
       void queryClient.invalidateQueries({ queryKey: [...VIDEO_WISHLIST_QUERY_KEY, 'list'] });
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'That did not work', 'error');
+      toast(
+        e instanceof Error
+          ? e.message
+          : t('wishlist.destinations.thatDidNotWork', { defaultValue: 'That did not work' }),
+        'error',
+      );
     } finally {
       setWorking(false);
     }
   };
 
-  const noun = kind === 'movie' ? 'movie' : 'show';
   return (
     <DialogFrame
       open
       onOpenChange={(open) => !open && onClose()}
-      aria-label="Where wanted titles go"
+      aria-label={t('wishlist.destinations.dialogAria', {
+        defaultValue: 'Where wanted titles go',
+      })}
     >
-      <DialogHeader title={`Where wanted ${noun}s go`} />
+      <DialogHeader title={dialogTitle(kind)} />
       <DialogBody>
-        {data.isPending ? <p className={s.note}>Working out each library…</p> : null}
-        {data.isError ? <p className={s.note}>Could not read the libraries.</p> : null}
+        {data.isPending ? (
+          <p className={s.note}>
+            {t('wishlist.destinations.workingOut', { defaultValue: 'Working out each library…' })}
+          </p>
+        ) : null}
+        {data.isError ? (
+          <p className={s.note}>
+            {t('wishlist.destinations.readFailed', {
+              defaultValue: 'Could not read the libraries.',
+            })}
+          </p>
+        ) : null}
         {data.data ? (
           <>
             <div className={s.bar}>
               <label className="wlp-sort">
-                Goes to
+                {t('wishlist.destinations.goesTo', { defaultValue: 'Goes to' })}
                 <select
-                  aria-label="Show titles going to"
+                  aria-label={t('wishlist.destinations.showTitlesGoingTo', {
+                    defaultValue: 'Show titles going to',
+                  })}
                   value={show}
                   onChange={(e) => setShow(e.target.value)}
                 >
-                  <option value="all">Any library</option>
+                  <option value="all">
+                    {t('wishlist.destinations.anyLibrary', { defaultValue: 'Any library' })}
+                  </option>
                   {libraries.map((l) => (
                     <option key={l.id} value={String(l.id)}>
                       {l.name}
@@ -138,55 +254,86 @@ export function VideoDestinationsDialog({
                 <input
                   type="checkbox"
                   checked={allShown}
-                  aria-label="Pick every title shown"
+                  aria-label={t('wishlist.destinations.pickEveryTitleShown', {
+                    defaultValue: 'Pick every title shown',
+                  })}
                   onChange={(e) => toggleShown(e.target.checked)}
                 />{' '}
-                All shown
+                {t('wishlist.destinations.allShown', { defaultValue: 'All shown' })}
               </label>
             </div>
             {shown.length ? (
               <ul className={s.list}>
-                {shown.map((t) => (
-                  <li key={t.tmdb_id} className={s.row}>
+                {shown.map((title) => (
+                  <li key={title.tmdb_id} className={s.row}>
                     <input
                       type="checkbox"
-                      checked={picked.has(t.tmdb_id)}
-                      aria-label={`Pick ${t.title}`}
-                      onChange={(e) => toggle(t.tmdb_id, e.target.checked)}
+                      checked={picked.has(title.tmdb_id)}
+                      aria-label={t('wishlist.destinations.pickTitle', {
+                        defaultValue: 'Pick {{title}}',
+                        title: title.title,
+                      })}
+                      onChange={(e) => toggle(title.tmdb_id, e.target.checked)}
                     />
                     <span className={s.title}>
-                      {t.title}
-                      {t.year ? ` (${t.year})` : ''}
-                      {t.on_the_way || t.owned ? (
+                      {title.title}
+                      {title.year ? ` (${title.year})` : ''}
+                      {title.on_the_way || title.owned ? (
                         <span className={s.meta}>
-                          {[t.on_the_way ? 'a grab is on its way' : '', t.owned ? 'has files' : '']
+                          {[
+                            title.on_the_way
+                              ? t('wishlist.destinations.grabOnTheWay', {
+                                  defaultValue: 'a grab is on its way',
+                                })
+                              : '',
+                            title.owned
+                              ? t('wishlist.destinations.hasFiles', { defaultValue: 'has files' })
+                              : '',
+                          ]
                             .filter(Boolean)
                             .join(', ')}
                         </span>
                       ) : null}
                     </span>
                     <span className={s.dest}>
-                      {t.destination?.name ?? 'No library'}
-                      {t.destination ? (
-                        <span className={s.why}>{t.destination.why_text}</span>
+                      {title.destination?.name ??
+                        t('wishlist.destinations.noLibrary', { defaultValue: 'No library' })}
+                      {title.destination ? (
+                        <span className={s.why}>{title.destination.why_text}</span>
                       ) : null}
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className={s.note}>Nothing wanted goes there.</p>
+              <p className={s.note}>
+                {t('wishlist.destinations.nothingWantedThere', {
+                  defaultValue: 'Nothing wanted goes there.',
+                })}
+              </p>
             )}
             <div className={s.bar} style={{ marginTop: 12 }}>
               <label className="wlp-sort">
-                Send {chosen.length ? plural(chosen.length, noun, `${noun}s`) : 'picked titles'} to
+                {chosen.length
+                  ? sendToLabel(kind, chosen.length)
+                  : t('wishlist.destinations.sendPickedTitles', {
+                      defaultValue: 'Send picked titles to',
+                    })}
                 <select
-                  aria-label="Library to send them to"
+                  aria-label={t('wishlist.destinations.libraryToSendTo', {
+                    defaultValue: 'Library to send them to',
+                  })}
                   value={target}
                   onChange={(e) => setTarget(e.target.value)}
                 >
-                  <option value="">Pick one</option>
-                  <option value="0">Automatic (the rules and the default)</option>
+                  <option value="">
+                    {t('wishlist.destinations.pickOne', { defaultValue: 'Pick one' })}
+                  </option>
+                  <option value="0">
+                    {t('wishlist.destinations.automaticOption', {
+                      defaultValue: 'Automatic (the rules and the default)',
+                    })}
+                  </option>
                   {libraries.map((l) => (
                     <option key={l.id} value={String(l.id)}>
                       {l.name}
@@ -197,7 +344,14 @@ export function VideoDestinationsDialog({
             </div>
             {lib ? (
               <div className={s.preview}>
-                The next grab files into <b>{lib.name}</b>: {routeLine(lib)}.
+                {t('wishlist.destinations.nextGrabFilesInto', {
+                  defaultValue: 'The next grab files into',
+                })}{' '}
+                <b>{lib.name}</b>
+                {t('wishlist.destinations.nextGrabRoute', {
+                  defaultValue: ': {{route}}.',
+                  route: routeLine(lib),
+                })}
                 {lib.profile_name ? (
                   <label style={{ display: 'block', marginTop: 6 }}>
                     <input
@@ -205,20 +359,42 @@ export function VideoDestinationsDialog({
                       checked={adopt}
                       onChange={(e) => setAdopt(e.target.checked)}
                     />{' '}
-                    Use its quality profile, {lib.profile_name}, for them
+                    {t('wishlist.destinations.useQualityProfile', {
+                      defaultValue: 'Use its quality profile, {{profile}}, for them',
+                      profile: lib.profile_name,
+                    })}
                   </label>
                 ) : (
-                  <> Each keeps its own quality profile.</>
+                  <>
+                    {' '}
+                    {t('wishlist.destinations.eachKeepsOwnProfile', {
+                      defaultValue: 'Each keeps its own quality profile.',
+                    })}
+                  </>
                 )}
               </div>
             ) : null}
             {chosen.length && (onTheWay || owned) ? (
               <p className={s.note}>
                 {onTheWay
-                  ? `${plural(onTheWay, 'title has', 'titles have')} a grab on its way: it lands where it was headed. `
+                  ? t('wishlist.destinations.grabsOnTheWay', {
+                      count: onTheWay,
+                      n: onTheWay.toLocaleString(),
+                      defaultValue_one:
+                        '{{n}} title has a grab on its way: it lands where it was headed. ',
+                      defaultValue_other:
+                        '{{n}} titles have a grab on its way: it lands where it was headed. ',
+                    })
                   : ''}
                 {owned
-                  ? `${plural(owned, 'title has', 'titles have')} files already: they stay where they are (Move to library on its page moves them).`
+                  ? t('wishlist.destinations.ownedFiles', {
+                      count: owned,
+                      n: owned.toLocaleString(),
+                      defaultValue_one:
+                        '{{n}} title has files already: they stay where they are (Move to library on its page moves them).',
+                      defaultValue_other:
+                        '{{n}} titles have files already: they stay where they are (Move to library on its page moves them).',
+                    })
                   : ''}
               </p>
             ) : null}
@@ -227,7 +403,7 @@ export function VideoDestinationsDialog({
       </DialogBody>
       <DialogFooter>
         <button type="button" className="pgf-btn" onClick={onClose}>
-          Close
+          {t('common.action.close', { defaultValue: 'Close' })}
         </button>
         <button
           type="button"
@@ -235,7 +411,9 @@ export function VideoDestinationsDialog({
           disabled={!chosen.length || target === '' || working}
           onClick={() => void apply()}
         >
-          {chosen.length ? `Apply to ${plural(chosen.length, noun, `${noun}s`)}` : 'Apply'}
+          {chosen.length
+            ? applyToLabel(kind, chosen.length)
+            : t('wishlist.destinations.apply', { defaultValue: 'Apply' })}
         </button>
       </DialogFooter>
     </DialogFrame>

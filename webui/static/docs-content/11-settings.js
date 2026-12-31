@@ -20,12 +20,12 @@ Settings save themselves a moment after you change them. The status at the top r
 - **Spotify** — Client ID, Client Secret, and Redirect URI (from the Spotify Developer Dashboard). Powers metadata, discovery, and playlist sync. Redirect URIs must be **HTTPS** for anything that isn't a loopback address (NAS, Docker, remote host) — see [Connecting services](#gs-connecting).
 - **slskd** — slskd URL and API key, entered in the Soulseek sheet (Downloads › Sources). Powers Soulseek downloading.
 - **Tidal** — Client ID, Client Secret, and Redirect URI. Log in with the Authenticate button — it opens Tidal's authorization page in the browser, and the callback is just a success page: close the window and you're connected.
-- **Last.fm** — API key, API secret, and your username. Powers scrobbling, similar artists, and listening-history import. From 1 December 2026 a Last.fm API key needs a **Last.fm Pro** subscription; a key without one is refused, and the card says so. SoulSync then fills in from free sources: top tracks from ListenBrainz (needs a connected ListenBrainz account) or Deezer, similar artists from ListenBrainz or Deezer, similar tracks and Radio from Deezer, Your Artists from ListenBrainz or your own plays. Artist pages still get a bio, tags and numbers: the bio from TheAudioDB or Wikipedia, tags from MusicBrainz, ListenBrainz listeners and Deezer fans, with a small note under the bio saying where it came from. Answers are kept for a while and Last.fm data you already have is kept, so a key that lapses keeps what it already knew. The refused key is tried again every few hours, so subscribing puts Last.fm first again on its own (or click **Test**). History import has no stand-in: import from ListenBrainz instead.
+- **Last.fm** — API key, API secret, and your username. Powers scrobbling, similar artists, and listening-history import. From 1 December 2026 a Last.fm API key needs a **Last.fm Pro** subscription; a key without one is refused, and the card says so. Scrobbling still works with it. For the rest SoulSync fills in from free sources: top tracks from ListenBrainz (needs a connected ListenBrainz account) or Deezer, similar artists from ListenBrainz or Deezer, similar tracks and Radio from Deezer, Your Artists from ListenBrainz or your own plays. Artist pages still get a bio, tags and numbers: the bio from TheAudioDB or Wikipedia, tags from MusicBrainz, ListenBrainz listeners and Deezer fans, with a small note under the bio saying where it came from. Answers are kept for a while and Last.fm data you already have is kept, so a key that lapses keeps what it already knew. The refused key is tried again every few hours, so subscribing puts Last.fm first again on its own (or click **Test**). History import has no stand-in: import from ListenBrainz instead.
 - **Genius** — Client access token for lyrics.
 - **Pollinations** — Optional API key for playlist cover art. Works without one (one image every 45 seconds, with their mark).
 - **Qobuz** — Email and password, or a pasted auth token when login hits a CAPTCHA. Powers metadata enrichment and Qobuz downloads.
 - **HiFi** — no credentials at all. Free lossless downloads from community-run hifi-api instances, which you add and health-check in the HiFi sheet (Downloads › Sources).
-- **Deezer** — App ID, App Secret, and Redirect URI (OAuth), or an ARL token for playlist access and downloads. Powers favorites, playlists, and Deezer downloads.
+- **Deezer** — App ID, App Secret, and Redirect URI (OAuth), or an ARL token for playlist access and downloads. Powers favorites, playlists, and Deezer downloads, and plays [songs you don't own](#player-queue).
 - **Discogs** — Personal access token for release metadata.
 - **AcoustID** — audio fingerprinting and download verification. From 1 January 2027 AcoustID only answers when your own AcoustID account is linked. Paste the user API key from your acoustid.org account page into the AcoustID card. Once SoulSync ships its own application key, the card also has **Link account**: acoustid.org opens, you sign in (MusicBrainz, Google or an email address) and approve SoulSync, and it sends you back to Settings. The card shows the code too, with a copy button, for typing at acoustid.org/link on another device, and says Linked once you approve. SoulSync's own application key is used unless you set one of your own: AcoustID rate limits each application key across everyone using it, so your own key gets a limit of its own. Linking uses your own key too when it is saved first; an account linked before you saved it keeps SoulSync's key, and the card says to link again. A lookup AcoustID turns away for its rate limit is tried again a few times before the file is left for the AcoustID Scanner. Without a linked account after the cutoff, fingerprinting stops and says so (on the card, in scans and in the log) instead of failing quietly.
 - **ListenBrainz** — User token (username optional) for listening-history import and scrobbling. The recommended scrobbler: free and open, no subscription. Self-hosted **Maloja** or **Koito**? Click its button under the card to fill in the address (it keeps the server you typed, else localhost on its usual port), then paste that server's API key as the token. History sync from Stats reads each one's own history.
@@ -70,6 +70,10 @@ One **Jellyfin Server URL** field and an **API Key**. After connecting, pick the
 
 **Navidrome Server URL**, username, and password. Navidrome auto-detects changes, so manual scans are rarely needed — the connection is still required for in-app playback and track scrobbling.
 
+After downloads, Navidrome 0.58 or newer only scans the album folders that changed. That needs an admin account here; without one, or on an older version, it scans the whole library. Folders with new tags go in with the next of those scans.
+
+**Least time between scans** (under the server picker, for every media server): on a very large library even that can be often. With 60 minutes, everything downloaded in an hour goes in one scan. A manual or scheduled scan never waits.
+
 To see every edition of an album as one album in Navidrome, put \`PID.Album = "musicbrainz_releasegroupid|albumartistid,album"\` in its config file. SoulSync writes that id into the files of every album MusicBrainz knows. Navidrome then scans the whole library again; stars, ratings and play counts of the songs stay.
 
 ## Standalone
@@ -105,7 +109,7 @@ For **Usenet**, SoulSync downloads each NZB from Prowlarr itself and hands SABnz
 
 **Fake lossless files are skipped.** A Soulseek file that says FLAC (or ALAC, WAV and the like) but whose size works out under 128 kbit/s for its length can't be real lossless audio: a stub, a cut-off upload or a mislabelled file. It's skipped before downloading, and the download's review lists it as **too small for lossless** with the number. Real lossless never gets that low, even quiet solo piano. A file whose size or length isn't known is kept, and streaming sources aren't checked (their sizes are estimates).
 
-**How an album uses the order.** Soulseek (one user's whole folder), Torrent, Usenet and Lidarr can fetch a whole album in one go; the others go track by track. An album takes the whole-album sources at the top of the order, in turn, until one gets it. The first track-by-track source ends that list, so with Soulseek, Deezer, Torrent, an album tries Soulseek's folders and never a torrent. Any tracks still missing then come one at a time from your track-by-track sources (Torrent and Usenet aren't used one track at a time for an album: each grab would be the whole release again).
+**How an album uses the order.** Soulseek (one user's whole folder), Torrent, Usenet and Lidarr can fetch a whole album in one go; the others go track by track. An album takes the whole-album sources at the top of the order, in turn, until one gets it. When a Usenet release turns out broken (parts missing, a repair that fails, a password), the next one that fits is tried, three in all, before the next source has its turn; a broken one is passed over for 90 days. The first track-by-track source ends that list, so with Soulseek, Deezer, Torrent, an album tries Soulseek's folders and never a torrent. Any tracks still missing then come one at a time from your track-by-track sources (Torrent and Usenet aren't used one track at a time for an album: each grab would be the whole release again). A Soulseek folder with most of the songs counts as the album. With **Only take whole albums** in the Soulseek settings it has to have every one of them; when nobody shares all of it, the songs are searched one by one.
 
 **Album order.** Under the music order, **Albums use their own order** lets whole albums take the same sources in another order: Soulseek, Torrent, Usenet first for albums while singles keep Soulseek, Deezer, Torrent. It only rearranges the sources the music order has on, never adds one, and the line under it says what an album will try. Album upgrades follow it too. Off, albums use the music order.
 
@@ -206,6 +210,7 @@ These live on other tabs, not Downloads:
 
 - **Search timeout** (Downloads › Behaviour) — how long to spend searching per track before giving up
 - **Lookback period** (Discovery → Recommendations): how far back the discovery engine looks for new releases
+- **Keep songs for** (Discovery → Recommendations): how long a song stays in the discovery pool, a year unless you change it. On a small install the pool can be the biggest part of the database and of every backup. The setting is \`discover.pool_keep_days\`, any number from 30 to 3650
 `
         },
         {
@@ -230,6 +235,7 @@ Quality profiles are checked during downloads and auto-import. The Library evalu
 - **A growing wait.** A track that found nothing better is not asked for again for *Upgrade retry days* (default 7), then twice that, up to 90 days. A new file starts the count over.
 - **A short stay.** An upgrade search that found nothing in 12 hours leaves the Wishlist until its next turn.
 - **Only a better copy is downloaded.** A candidate whose quality is known and no better than your file is skipped, and so is the streaming source that just delivered that file, which can only deliver it again. Whatever does arrive is measured against the profile before it replaces anything.
+- **An album is fetched once to find out.** A Usenet or torrent release is usually a whole album, and its title often doesn't say how good it is. What it measured is remembered for 90 days, for the album's other songs and for reposts of about the same size.
 - **A file that cannot be measured is left alone**, since nothing can be shown to be better than it.
 
 **Enhance Quality** asks for chosen tracks right away, without the wait. The **Quality Profile Audit** repair job flags library files below their profile for review; the old Quality Upgrade Finder is retired.
@@ -248,7 +254,7 @@ One page: the accent color (a preset or your own), the sidebar visualizer, the e
 
 ## Discovery
 
-Three pills. **Recommendations**: how adventurous they are, listening stats, and the discovery pool's lookback period and hemisphere. **Playlists**: the server playlist sync mode, missing tracks to the wishlist, and every M3U setting. **Import lists** (video side): the TMDB, IMDb and Plex lists that add movies and shows on their own.
+Three pills. **Recommendations**: how adventurous they are, listening stats, and the discovery pool's lookback period, how long it keeps a song, and hemisphere. **Playlists**: the server playlist sync mode, missing tracks to the wishlist, and every M3U setting. **Import lists** (video side): the TMDB, IMDb and Plex lists that add movies and shows on their own.
 
 ## REST API keys
 
@@ -303,6 +309,49 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 `
         },
         {
+            id: 'set-plugins',
+            title: 'Plugins',
+            lede: 'Small programs that add something to SoulSync.',
+            body: `
+A plugin can add rows to the player's pages, a page of its own, entries in menus, results in search, playlists out of links, songs for a radio, or a source to download from. **Settings > Plugins** is for admins only.
+
+> [!WARNING]
+> **A plugin is a program that runs on your server**, and it can do what any program there can do. Asking what it wants and keeping it in a process of its own protects against mistakes, not against bad intentions. Only install plugins from people you trust.
+
+## Ready to use
+
+These come with SoulSync. **Add** shows what one wants to do, and it's in. They need no account and no key, and are updated together with SoulSync.
+
+- **Artist news**: what music magazines write about the artists you play, on Home and on an artist's page. Its settings have the list of magazines. Any address of an RSS feed works.
+- **Film music**: the soundtrack on the page of a movie or show, and the movie on the page of its soundtrack. One you don't have can be asked for.
+- **Lights and webhooks**: tells Home Assistant, or anything else that takes a webhook, when something starts, pauses and ends. In Home Assistant, make an automation with the trigger **Webhook** and put its address into the settings. **Test** sends one, so you see whether it arrives.
+- **Movie night**: say what you feel like and how long it may be, and it picks a movie or show you haven't seen.
+- **Album birthdays**: albums of your library that turn 10, 20, 25, 30, 40, 50 or 60 this year.
+
+## Adding one from somebody else
+
+Under **Add one from somebody else**, type a GitHub address or pick a zip file. You see its name, who made it and everything it wants to do, each with a switch. Only what you leave on is allowed. Your profile needs a PIN or a password first, because without one anybody in your network could install some.
+
+**Find some on GitHub** lists the ones people marked as a plugin for SoulSync. Nobody checks those, so the warning above counts for them too.
+
+SoulSync looks once a day whether there is a newer version and says so on the plugin. It never updates by itself, and what a new version wants for the first time starts switched off.
+
+## When one makes trouble
+
+- A plugin that breaks three times in a row is switched off. Its page says why, and **Log** shows what it wrote.
+- **Safe mode** at the top switches all of them off at once. If you can't reach the page, start SoulSync with \`SOULSYNC_SAFE_MODE=1\`.
+- **Take it out**, at the end of its page, deletes its files, its settings and what it kept.
+
+## Who can use them
+
+**Plugins** is a permission in **Settings > People**. Children's profiles and guests start without it. A plugin only gets to know what the person using it may see. Hearing what people play is a switch of its own when you add one: private sessions, guests and playlists kept out of the history are never told. It can only control the players of the person using it, and what somebody asks a plugin to download becomes a request where their profile needs approval.
+
+## Writing one
+
+The guide is in [Support/PLUGINS.md](https://github.com/Nezreka/SoulSync/blob/main/Support/PLUGINS.md). **Make your own** has a key for a day, for an AI app that speaks MCP: it can read the guide, write a plugin and try it, and nothing else. What it writes stays off until you switch it on.
+`
+        },
+        {
             id: 'set-db-maintenance',
             title: 'Database Maintenance',
             lede: 'Backups, vacuuming, and cache management to keep SoulSync healthy.',
@@ -315,7 +364,7 @@ Backups live under **Settings > System > Backups**: every database (music, video
 
 With the games side on, a backup also takes every profile's in-game saves: \`games_saves.zip.backup_<date>\`, in the backup folder or beside the games database. Save states stay out, they're large, and so does the original Xbox's hard disk. To put saves back, stop SoulSync and unzip it into the saves folder (\`games_saves\` in the data folder, unless you picked another in the games settings).
 
-**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive. A backup bound for another drive is made and checked beside the database first, then copied over in one pass and read back before it counts, so a backup on a NAS doesn't wait on the network for its check (this needs room for one more copy of the database beside it; without it, the backup is made straight in the folder). Restoring a backup from a NAS works from a local copy the same way. **Download everything** can be cancelled while it is being prepared: it stops at its next step (a database check that is already running finishes first), removes its own copies and leaves the databases and backups as they were.
+**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive. A backup bound for another drive is made and checked beside the database first, then copied over in one pass and read back before it counts, so a backup on a NAS doesn't wait on the network for its check (this needs room for one more copy of the database beside it; without it, the backup is made straight in the folder). Restoring a backup from a NAS works from a local copy the same way. **Compress older music backups** packs every music backup but the newest to about a sixth of its size, in the background and once it has passed its check; the packed file is read back before the plain one goes. Restoring one unpacks it beside the database first, so that needs room for a whole copy. Backups you kept on purpose stay as they are. **Download everything** can be cancelled while it is being prepared: it stops at its next step (a database check that is already running finishes first), removes its own copies and leaves the databases and backups as they were.
 
 ### Everything in one file
 
@@ -339,7 +388,7 @@ A full backup is swapped in the next time SoulSync starts, before anything opens
 
 ## VACUUM
 
-Over time the database accumulates unused space from deleted rows. **Settings → System → Maintenance** holds these. **Compact database** (in the danger zone, a VACUUM) rewrites the database file to reclaim that space. Back up first: it needs free disk space about the size of the database (SoulSync refuses to start it without that), and the database is locked while it runs, which on a very large library can take a long time. **Incremental vacuum** is a mode you switch on (its **Turn on** button): after a one-time full compact, freed pages are handed back in slices by Cache Maintenance.
+Over time the database accumulates unused space from deleted rows. **Settings → System → Maintenance** holds these. **Compact database** (in the danger zone, a VACUUM) rewrites the database file to reclaim that space. Back up first: it needs up to twice the size of the database free on the database's own disk (SoulSync refuses to start it without that), and the database is locked while it runs, which on a very large library can take a long time. **Incremental vacuum** is a mode you switch on (its **Turn on** button): after a one-time full compact, freed pages are handed back in slices by Cache Maintenance.
 
 ## Tidy up and table sizes
 

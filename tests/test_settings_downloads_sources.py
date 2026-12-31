@@ -56,6 +56,14 @@ def page():
     return _read("tabs/downloads/downloads-page.tsx")
 
 
+def _nav_pill(nav: str, key: str) -> str:
+    """A pill's block in nav.ts: its key up to the next pill's key. The label is
+    a lazy getter over the i18n catalog now, not a literal on the key line."""
+    at = nav.index(f"key: '{key}',")
+    nxt = nav.find("key: '", at + 1)
+    return nav[at:nxt if nxt != -1 else len(nav)]
+
+
 # ── where it lives ──
 
 def test_sources_is_a_pill_of_downloads_and_the_old_tab_key_still_opens_it(nav):
@@ -72,9 +80,15 @@ def test_it_is_shared_by_both_sides(view, nav):
     """Both sides download through these sources. A side marker on the view or
     on the pill would hide it from one of them."""
     assert "data-music-only" not in view and "data-video-only" not in view
-    assert "{ key: 'sources', label: 'Sources' }," in nav  # no `side` on it
-    # only Filtering is one side's
-    assert "{ key: 'filtering', label: 'Filtering', side: 'music' }," in nav
+    sources = _nav_pill(nav, "sources")
+    assert "settings.page.nav.dlViewSources" in sources
+    assert "defaultValue: 'Sources'" in sources
+    assert "side:" not in sources and "of:" not in sources  # no `side` on it
+    # only Filtering is one side's, and it goes with it (#3051)
+    filtering = _nav_pill(nav, "filtering")
+    assert "settings.page.nav.dlViewFiltering" in filtering
+    assert "defaultValue: 'Filtering'" in filtering
+    assert "side: 'music'" in filtering and "of: 'music'" in filtering
 
 
 def test_the_widget_has_somewhere_to_render_and_keeps_its_hook(view):
@@ -120,27 +134,29 @@ def test_the_order_cannot_be_emptied(order, view):
     assert "live.current.canRemove && middle > poolBox.top" in order
     # and it says why, where the person is looking
     assert "disabled={!canRemove}" in order
-    assert "{canRemove ? null : <span className={s.menuKbd}>{keepText}</span>}" in order
-    assert 'keepText="Keep at least one source"' in view
+    assert "{canRemove ? null : <span className={s.menuKbd}>{keepWord}</span>}" in order
+    assert "keepText={t('settings.downloads.sources.keepOneSource', {" in view
+    assert "defaultValue: 'Keep at least one source'" in view
 
 
 def test_a_row_says_where_it_sits_and_which_source_it_is(order, words):
     assert "<span className={s.rank} aria-hidden=\"true\">" in order
     assert "role(item.id, index, shown)" in order
     assert "<div className={s.srcName}>{item.name}</div>" in order
-    assert "'Tried first'" in words and "finds nothing`" in words
-    assert "`The only source for ${KIND_WORD[kind]}`" in words
+    assert "settings.downloads.words.roleTriedFirst" in words and "defaultValue: 'Tried first'" in words
+    assert "settings.downloads.words.roleTriedWhen" in words and "finds nothing" in words
+    assert "settings.downloads.words.roleOnly" in words and "The only source for {{what}}" in words
     # audiobooks are fetched as a folder: the order is who is asked first
-    assert "'Asked first'" in words
+    assert "settings.downloads.words.roleAskedFirst" in words and "defaultValue: 'Asked first'" in words
 
 
 def test_the_logo_carries_the_row_and_nothing_is_an_emoji(words, view):
     look = words.split("export const SOURCE_LOOK", 1)[1].split("\n};", 1)[0]
     for source in ("soulseek", "youtube", "tidal", "qobuz", "hifi", "deezer_dl", "lidarr",
-                   "soundcloud", "torrent", "usenet", "extto", "friend", "prowlarr"):
+                   "soundcloud", "torrent", "usenet", "extto", "friend", "plugin", "prowlarr"):
         assert re.search(rf"^  {source}: \{{", look, re.M), f"{source} has no look"
     # every one has a line icon for when there is no logo file
-    assert look.count("icon: '") == 13
+    assert look.count("icon: '") == 14
     # the dark marks are drawn white, in the order and under it alike
     for dark in ("tidal", "qobuz", "soundcloud"):
         block = look.split(f"  {dark}: {{", 1)[1].split("},", 1)[0]
@@ -149,9 +165,11 @@ def test_the_logo_carries_the_row_and_nothing_is_an_emoji(words, view):
 
 
 def test_the_name_reaches_a_pointer_and_a_reader(order):
-    assert "aria-label={`Reorder ${item.name}, ${ids.indexOf(item.id) + 1} of ${ids.length}`}" in order
-    assert "aria-label={`More for ${item.name}`}" in order
-    assert "aria-label={`${addLabel} ${item.name}`}" in order
+    # the words are in the catalog now: the keys and their English defaults stay
+    assert "ui.orderList.reorder" in order
+    assert "defaultValue: 'Reorder {{name}}, {{position}} of {{total}}'" in order
+    assert "ui.orderList.moreFor" in order and "defaultValue: 'More for {{name}}'" in order
+    assert "ui.orderList.itemAction" in order and "defaultValue: '{{action}} {{name}}'" in order
     assert 'role="status" aria-live="polite"' in order
 
 
@@ -212,7 +230,10 @@ def test_a_near_miss_still_lands_where_the_row_is(order):
 def test_there_is_one_slot_and_it_says_what_the_drop_means(order, words):
     assert order.count("data-slot=\"\"") == 1
     assert "{dropText?.(dragging.id, slotAt, shown) ?? ''}" in order
-    assert "`Drop here: ${nameOf(id)} is ${verb} ${ordinal(index)}`" in words
+    assert "settings.downloads.words.dropAsk" in words
+    assert "defaultValue: 'Drop here: {{name}} is asked {{pos}}'" in words
+    assert "settings.downloads.words.dropTry" in words
+    assert "defaultValue: 'Drop here: {{name}} is tried {{pos}}'" in words
 
 
 def test_a_source_this_page_does_not_know_is_kept(view):
@@ -256,9 +277,10 @@ def test_a_source_used_elsewhere_says_where(view, words):
 
 def test_a_row_shows_its_health_in_words(view, words):
     assert "status: statusOf(id, { ...state, unready }, { inOrder: true })," in view
-    for state in ("unknown: 'Not tested yet'", "testing: 'Testing…'", "ok: 'Connected'",
-                  "fail: 'Connection failed'"):
-        assert state in words
+    for key, default in (("stateUnknown", "Not tested yet"), ("stateTesting", "Testing…"),
+                         ("stateOk", "Connected"), ("stateFail", "Connection failed")):
+        assert f"settings.downloads.words.{key}" in words, key
+        assert f"defaultValue: '{default}'" in words, key
     # what the server said wins over the stock words
     assert "if ((dot === 'warn' || dot === 'fail') && said)" in words
 
@@ -282,12 +304,14 @@ def test_indexers_are_their_own_group_and_never_a_row_of_an_order(view, model):
     # its status redraws from the same model the test fills
     assert "const prowlarr = statusOf('prowlarr', state);" in view
     # and its sheet does not claim a place in an order
-    assert "? 'Searched by Torrent and Usenet'" in view
+    assert "? t('settings.downloads.sources.prowlarrSub', {" in view
+    assert "defaultValue: 'Searched by Torrent and Usenet'" in view
 
 
 def test_the_filesystem_note_is_still_reachable():
     clients = _read("tabs/downloads/clients-view.tsx")
-    assert '<More label="Filesystem access: the easiest setup"' in clients
+    assert "label={t('settings.downloads.clientsView.moreFsLabel', {" in clients
+    assert "defaultValue: 'Filesystem access: the easiest setup'" in clients
     for must in ("their own download folders", "Bare-metal:", "Docker:", "Remote client"):
         assert must in clients
 
@@ -345,7 +369,8 @@ def test_the_sheet_has_one_test_that_saves_first_and_says_what_the_server_said(v
     test = sheet.split("async function test() {", 1)[1].split("\n  }", 1)[0]
     assert test.index("await land();") < test.index("model.testOne(id)")
     assert "This source has no connection test." in test  # says so, never fails
-    assert "good ? 'Connected.' : 'Connection failed.'" in test
+    assert "settings.downloads.sources.connected" in test and "defaultValue: 'Connected.'" in test
+    assert "settings.downloads.sources.connectionFailed" in test and "defaultValue: 'Connection failed.'" in test
     # the answer is beside the button and is announced
     assert '<StatusWords id="src-modal-result"' in sheet and " live>" in sheet
     # opening carries the last result in

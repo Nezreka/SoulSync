@@ -13,6 +13,8 @@
 
 import { useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { sendSettings } from './video-save';
 import { videoShown } from './video-shown';
 
@@ -121,7 +123,11 @@ export function episodeMinutes(speed: number | undefined, minutes = 45) {
   const v = Number(speed) || 0;
   if (v <= 0) return '';
   const m = Math.max(1, Math.round((minutes * 0.7) / v));
-  return `about ${m} min for a ${minutes} minute episode`;
+  return i18nT('settings.common.videoOrganization.episodeMinutes', {
+    defaultValue: 'about {{min}} min for a {{duration}} minute episode',
+    min: m,
+    duration: minutes,
+  });
 }
 
 interface State {
@@ -307,8 +313,22 @@ export const SUBCHAIN_META: Record<string, { name: string; emoji: string }> = {
   opensubtitles: { name: 'OpenSubtitles', emoji: '\u{1F4AC}' },
   subdl: { name: 'SubDL', emoji: '\u{1F4E5}' },
   subsource: { name: 'SubSource', emoji: '\u{1F310}' },
-  embedded: { name: 'Embedded', emoji: '\u{1F4BD}' },
-  whisper: { name: 'Whisper (local)', emoji: '\u{1F399}' },
+  embedded: {
+    get name() {
+      return i18nT('settings.common.videoOrganization.subchainEmbedded', {
+        defaultValue: 'Embedded',
+      });
+    },
+    emoji: '\u{1F4BD}',
+  },
+  whisper: {
+    get name() {
+      return i18nT('settings.common.videoOrganization.subchainWhisper', {
+        defaultValue: 'Whisper (local)',
+      });
+    },
+    emoji: '\u{1F399}',
+  },
 };
 /** unknown ids show as themselves: a provider newer than this list */
 export const subchainMeta = (id: string) =>
@@ -541,34 +561,94 @@ export function badLanguage(value: string) {
 export function etaWords(seconds: number | null | undefined) {
   const v = Number(seconds) || 0;
   if (v <= 0) return '';
-  if (v < 90) return 'under 2 min left';
-  return `about ${Math.round(v / 60)} min left`;
+  if (v < 90)
+    return i18nT('settings.common.videoOrganization.etaUnderTwoMin', {
+      defaultValue: 'under 2 min left',
+    });
+  return i18nT('settings.common.videoOrganization.etaAbout', {
+    defaultValue: 'about {{min}} min left',
+    min: Math.round(v / 60),
+  });
 }
 
 export function whisperBytes(n: unknown) {
   const v = Number(n) || 0;
-  if (v >= 1e9) return (v / 1e9).toFixed(1) + ' GB';
-  if (v >= 1e6) return Math.round(v / 1e6) + ' MB';
-  if (v >= 1e3) return Math.round(v / 1e3) + ' KB';
-  return v + ' B';
+  if (v >= 1e9)
+    return i18nT('settings.common.libraryVideoOrg.bytesGb', {
+      size: (v / 1e9).toFixed(1),
+      defaultValue: '{{size}} GB',
+    });
+  if (v >= 1e6)
+    return i18nT('settings.common.libraryVideoOrg.bytesMb', {
+      size: Math.round(v / 1e6),
+      defaultValue: '{{size}} MB',
+    });
+  if (v >= 1e3)
+    return i18nT('settings.common.libraryVideoOrg.bytesKb', {
+      size: Math.round(v / 1e3),
+      defaultValue: '{{size}} KB',
+    });
+  return i18nT('settings.common.libraryVideoOrg.bytesB', { size: v, defaultValue: '{{size}} B' });
 }
 
 /** renderMissingSubsJob: the job's status line */
 export function jobLine(job: Job | null) {
   if (!job) return '';
-  const parts = [job.enabled ? 'On' : 'Off'];
+  const parts = [
+    job.enabled
+      ? i18nT('settings.common.videoOrganization.jobOn', { defaultValue: 'On' })
+      : i18nT('settings.common.videoOrganization.jobOff', { defaultValue: 'Off' }),
+  ];
   if (job.enabled) {
     const h = job.interval_hours || 168;
-    parts.push(h % 24 === 0 ? `every ${h / 24} day${h === 24 ? '' : 's'}` : `every ${h}h`);
-  }
-  parts.push(job.settings?.dry_run ? 'dry run: findings only' : 'queues what’s missing');
-  const last = job.last_run;
-  if (last && last.finished_at)
     parts.push(
-      `last run ${String(last.finished_at).slice(0, 10)}${last.auto_fixed ? `, queued ${last.auto_fixed}` : ''}`,
+      h % 24 === 0
+        ? i18nT('settings.common.videoOrganization.jobEveryDays', {
+            count: h / 24,
+            defaultValue_one: 'every {{count}} day',
+            defaultValue_other: 'every {{count}} days',
+          })
+        : i18nT('settings.common.videoOrganization.jobEveryHours', {
+            defaultValue: 'every {{hours}}h',
+            hours: h,
+          }),
     );
-  else parts.push('never run');
-  if (job.pending_findings_count) parts.push(`${job.pending_findings_count} to review`);
+  }
+  parts.push(
+    job.settings?.dry_run
+      ? i18nT('settings.common.videoOrganization.jobDryRun', {
+          defaultValue: 'dry run: findings only',
+        })
+      : i18nT('settings.common.videoOrganization.jobQueues', {
+          defaultValue: 'queues what’s missing',
+        }),
+  );
+  const last = job.last_run;
+  if (last && last.finished_at) {
+    const date = String(last.finished_at).slice(0, 10);
+    parts.push(
+      last.auto_fixed
+        ? i18nT('settings.common.videoOrganization.jobLastRunQueued', {
+            defaultValue: 'last run {{date}}, queued {{count}}',
+            date,
+            count: last.auto_fixed,
+          })
+        : i18nT('settings.common.videoOrganization.jobLastRun', {
+            defaultValue: 'last run {{date}}',
+            date,
+          }),
+    );
+  } else
+    parts.push(
+      i18nT('settings.common.videoOrganization.jobNeverRun', { defaultValue: 'never run' }),
+    );
+  if (job.pending_findings_count)
+    parts.push(
+      i18nT('settings.common.videoOrganization.jobToReview', {
+        defaultValue: '{{count}} to review',
+        count: job.pending_findings_count,
+      }),
+    );
   return parts.join(' · ');
 }
 
@@ -649,16 +729,30 @@ function createVideoOrganization() {
 
   /** a refused save says why, even from the Save button (#2847) */
   async function save(silent = false): Promise<boolean> {
+    // the whole form goes, so not before it was read (#3173)
+    if (!state.org) return false;
     const { error, data } = await sendSettings<Org>(
       ORG_URL,
       orgBody(state.form, state.order, echo),
     );
     if (error !== null) {
-      toast(`Couldn't save library organization: ${error}`, 'error');
+      toast(
+        i18nT('settings.common.videoOrganization.saveFailed', {
+          defaultValue: "Couldn't save library organization: {{error}}",
+          error,
+        }),
+        'error',
+      );
       return false;
     }
     if (data) set({ org: data });
-    if (!silent) toast('Library organization saved', 'success');
+    if (!silent)
+      toast(
+        i18nT('settings.common.videoOrganization.saved', {
+          defaultValue: 'Library organization saved',
+        }),
+        'success',
+      );
     return true;
   }
 
@@ -684,7 +778,13 @@ function createVideoOrganization() {
         const dl = d.download || {};
         set({
           whisper: d,
-          whisperError: dl.state === 'error' && dl.error ? `Download failed: ${dl.error}` : '',
+          whisperError:
+            dl.state === 'error' && dl.error
+              ? i18nT('settings.common.videoOrganization.downloadFailed', {
+                  defaultValue: 'Download failed: {{error}}',
+                  error: dl.error,
+                })
+              : '',
         });
         if (dl.state === 'downloading' || d.gpu_pack?.state === 'installing') {
           if (!poll) poll = setInterval(() => void loadWhisper(), 2000);
@@ -758,7 +858,11 @@ function createVideoOrganization() {
       const bad = badLanguage(String(state.form.subtitle_langs));
       if (bad !== null) {
         set({
-          langsError: `Not a language code: "${bad}". Use 2-3 letters per code (e.g. en, es).`,
+          langsError: i18nT('settings.common.videoOrganization.langsBadCode', {
+            defaultValue:
+              'Not a language code: "{{code}}". Use 2-3 letters per code (e.g. en, es).',
+            code: bad,
+          }),
           form: { ...state.form, subtitle_langs: langsGood },
         });
         return;
@@ -800,25 +904,50 @@ function createVideoOrganization() {
         undefined,
         'DELETE',
       );
-      if (!r.ok) set({ whisperError: `Could not remove ${model}: ${r.error || r.status}` });
+      if (!r.ok)
+        set({
+          whisperError: i18nT('settings.common.videoOrganization.removeModelFailed', {
+            defaultValue: 'Could not remove {{model}}: {{error}}',
+            model,
+            error: r.error || r.status,
+          }),
+        });
       await loadWhisper();
     },
     /** the GPU pack: downloads the NVIDIA libraries beside the models */
     installGpuPack: async () => {
       set({ whisperError: '' });
       const r = await post(`${WHISPER_URL}/gpu-pack`);
-      if (!r.ok) set({ whisperError: `Could not add GPU support: ${r.error || r.status}` });
+      if (!r.ok)
+        set({
+          whisperError: i18nT('settings.common.videoOrganization.gpuAddFailed', {
+            defaultValue: 'Could not add GPU support: {{error}}',
+            error: r.error || r.status,
+          }),
+        });
       await loadWhisper();
     },
     removeGpuPack: async () => {
       const r = await post(`${WHISPER_URL}/gpu-pack`, undefined, 'DELETE');
-      if (!r.ok) set({ whisperError: `Could not remove GPU support: ${r.error || r.status}` });
+      if (!r.ok)
+        set({
+          whisperError: i18nT('settings.common.videoOrganization.gpuRemoveFailed', {
+            defaultValue: 'Could not remove GPU support: {{error}}',
+            error: r.error || r.status,
+          }),
+        });
       await loadWhisper();
     },
     /** the 30 second quick test: how fast this server runs the model */
     bench: async (model: string) => {
       const r = await post('/api/video/subtitles/ai/bench', { model });
-      if (!r.ok) set({ whisperError: `Could not run the quick test: ${r.error || r.status}` });
+      if (!r.ok)
+        set({
+          whisperError: i18nT('settings.common.videoOrganization.benchFailed', {
+            defaultValue: 'Could not run the quick test: {{error}}',
+            error: r.error || r.status,
+          }),
+        });
       void loadAi();
     },
     cancelAiJob: async (id: number) => {
@@ -838,12 +967,21 @@ function createVideoOrganization() {
         });
         const body = ((await r.json()) || {}) as { error?: string };
         if (!r.ok) {
-          set({ whisperError: `Could not start download: ${body.error || r.status}` });
+          set({
+            whisperError: i18nT('settings.common.videoOrganization.downloadStartFailed', {
+              defaultValue: 'Could not start download: {{error}}',
+              error: body.error || r.status,
+            }),
+          });
           return;
         }
         void loadWhisper();
       } catch {
-        set({ whisperError: 'Could not start download (network error).' });
+        set({
+          whisperError: i18nT('settings.common.videoOrganization.downloadNetworkError', {
+            defaultValue: 'Could not start download (network error).',
+          }),
+        });
       }
     },
     reset: async () => {
@@ -856,7 +994,12 @@ function createVideoOrganization() {
         const d = r.ok ? ((await r.json()) as Org | null) : null;
         if (d) {
           fill(d);
-          toast('Reset to the standard layout', 'success');
+          toast(
+            i18nT('settings.common.videoOrganization.resetDone', {
+              defaultValue: 'Reset to the standard layout',
+            }),
+            'success',
+          );
         }
       } catch {
         // the page let this one go unhandled

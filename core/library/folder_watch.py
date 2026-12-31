@@ -39,9 +39,10 @@ import zlib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core import acceleration
 from core.library import own_writes
 from core.library.folder_watch_paths import (
-    AUTO, LIVE, MODES, OFF, POLLING,
+    AUDIO_EXTS, AUTO, LIVE, MODES, OFF, POLLING,
     album_unit, classify, coarsen, ignored_dir_name, is_audio_name, is_ignored,
     is_under, norm, parent, parse_mounts,
 )
@@ -69,6 +70,8 @@ MAX_POLL_FOLDERS = 500_000
 #: a poll that finds this share of known folders gone is an outage, not a delete
 POLL_VANISH_SHARE = 0.5
 POLL_VANISH_MIN = 20
+#: seconds a due poll of a library waits for a busy server, then it runs anyway
+POLL_PATIENCE = 3600.0
 #: share of max_user_watches the watcher allows itself (other programs need some)
 INOTIFY_SHARE = 0.8
 #: polling rounds it takes to check every file's size and date once
@@ -268,6 +271,10 @@ class DirectoryPoller:
     def _walk(self) -> Dict[str, Tuple[int, int, Optional[int]]]:
         seen: Dict[str, Tuple[int, int, Optional[int]]] = {}
         stack = [self.root]
+        read_folder = getattr(acceleration.native, "poll_directory", None)
+        if sys.getfilesystemencoding() != "utf-8":
+            read_folder = None
+        extensions = tuple(AUDIO_EXTS)
         self.truncated = False
         while stack:
             folder = stack.pop()
@@ -276,6 +283,21 @@ class DirectoryPoller:
                 break
             try:
                 mtime = os.stat(folder).st_mtime_ns
+                if read_folder is not None:
+                    try:
+                        snapshot = read_folder(folder, extensions, self._in_slice(folder))
+                    except UnicodeEncodeError:
+                        snapshot = None
+                    if snapshot is not None:
+                        directories, joined, stats = snapshot
+                        for name in directories:
+                            if not ignored_dir_name(name):
+                                path = os.path.join(folder, name)
+                                if not any(is_under(path, ex) for ex in self.excluded):
+                                    stack.append(path)
+                        seen[norm(folder)] = (mtime, zlib.crc32(joined.encode()),
+                                              None if stats is None else zlib.crc32(stats.encode()))
+                        continue
                 names: List[str] = []
                 files: List[os.DirEntry] = []
                 with os.scandir(folder) as it:
@@ -417,9 +439,31 @@ def _populated(folder: str) -> bool:
         return False
 
 
+# a share that died can hold whoever asks about it for good (a hard nfs mount
+# does): past this it's away. a drive that has to spin up first takes less
+ANSWER_SECONDS = 30.0
+_asked: Dict[str, threading.Thread] = {}
+
+
 def _reachable(folder: str) -> bool:
-    """There, and not an empty mount point a share dropped out from under."""
-    return os.path.isdir(folder) and _populated(folder)
+    """There, and not an empty mount point a share dropped out from under.
+    asked on a thread of its own, so one dead share can't stop the watch over
+    every other folder (#3140). while an old question hangs, no new one."""
+    waiting = _asked.get(folder)
+    if waiting is not None and waiting.is_alive():
+        return False
+    answer: List[bool] = []
+    asking = threading.Thread(target=lambda: answer.append(os.path.isdir(folder) and _populated(folder)),
+                              name="FolderWatch-ask", daemon=True)
+    asking.start()
+    asking.join(ANSWER_SECONDS)
+    if asking.is_alive():
+        _asked[folder] = asking
+        logger.warning("folder watch: %s hasn't answered for %d seconds, left alone until it does",
+                       folder, ANSWER_SECONDS)
+        return False
+    _asked.pop(folder, None)
+    return bool(answer and answer[0])
 
 
 def _read_mounts() -> List[Tuple[str, str]]:
@@ -661,9 +705,20 @@ class FolderWatchService:
         for state in due:
             if self._stop.is_set():
                 return
+            # Prime promptly so a file added during a pause is still noticed.
+            # Leave an overdue walk due, without blocking live events, imports
+            # or the flush of changes already waiting to settle. a server
+            # that's always busy still gets its new songs, an hour late at most
+            if state.kind == LIBRARY and state.poller.primed:
+                from core.background_work.governor import MEDIUM, current_governor
+                governor = current_governor()
+                if governor is not None and (
+                        governor.stopped or (now - state.next_poll < POLL_PATIENCE and governor.pressed(MEDIUM))):
+                    continue
             state.next_poll = now + self._poll_seconds()
             state.last_check = time.time()
-            changed = state.poller.poll()
+            # asked again right before the walk, which a dead share would hold
+            changed = state.poller.poll() if _reachable(state.path) else None
             if changed is None:
                 state.reachable = False
                 state.note = "most of its folders vanished at once: treated as the storage being away"
@@ -906,7 +961,8 @@ class FolderWatchService:
         if not state.reachable:
             state.mode = mode
             state.note = ("not reachable: nothing in it is marked missing until it is back"
-                          if os.path.isdir(state.path) or state.kind == LIBRARY else "")
+                          if state.kind == LIBRARY or (state.path not in _asked and os.path.isdir(state.path))
+                          else "")
             return
         if mode == LIVE and not self.use_watchdog:
             mode = POLLING

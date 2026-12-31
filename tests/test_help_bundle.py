@@ -110,6 +110,23 @@ def test_no_planted_secret_survives_by_default():
     assert "***" in _parts(data)["logs"]["text"]
 
 
+def test_where_someone_lives_and_who_they_are_stays_out():
+    """the file gets attached to public issues, weather coordinates and all (#3058)"""
+    lines = bundle.settings_lines({
+        "weather": {"latitude": 12.34567, "longitude": -76.54321, "location": "99999",
+                    "location_name": "Smalltown", "enabled": True},
+        "acoustid": {"link": {"code": "AB12-CD34", "url": "https://acoustid.org/link?code=AB12-CD34",
+                              "state": "approved"}},
+        "listenbrainz": {"username": "someone", "scrobble_enabled": True},
+        "library": {"user_count": 3},
+    })
+    text = "\n".join(lines)
+    for private in ("12.34567", "76.54321", "99999", "Smalltown", "AB12", "someone"):
+        assert private not in text
+    assert "weather.latitude  ***" in lines and "weather.enabled  on" in lines
+    assert "listenbrainz.scrobble_enabled  on" in lines and "library.user_count  3" in lines
+
+
 def test_settings_show_only_what_changed():
     text = _parts(bundle.build(now=NOW))["settings"]["text"]
     assert "logging.level" not in text                      # at its default

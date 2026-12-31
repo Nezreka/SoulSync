@@ -51,7 +51,9 @@ LIKED_NAME = 'Liked Songs'
 # (core/metasync_charts.py updates every copy), never pulled.
 # 'soulsync_mix' is a mix you kept: a copy of that day, on purpose, or one that
 # renews with its recipe (core/personalized/recipe_playlist, has_upstream).
-NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix')
+# 'road_trip' is made for one drive, and the link isn't kept: it can start at
+# someone's home (core/playlists/road_trip).
+NO_UPSTREAM_SOURCES = ('file', USER_PLAYLIST_SOURCE, 'newpipe', 'metasync', 'soulsync_mix', 'road_trip')
 
 # sources the pipeline won't run at all (it 400s them). user playlists are
 # NOT in here, they get the whole pipeline. beatport is decided per mirror
@@ -609,6 +611,9 @@ def like(db: Any, profile_id: int, raw_tracks: Iterable[Any], *, exact: bool = F
     """heart these songs. one already liked stays where it is. ``exact``:
     already liked means this very song (_same_song), not a likely one"""
     playlist = liked_playlist(db, profile_id, create=True)
+    raw_tracks = list(raw_tracks)
+    from core.playlists import apart
+    apart.liked(db, profile_id, raw_tracks)
     result = add_tracks(db, playlist, raw_tracks, prepend=True, actor=profile_id, exact=exact)
     return {'id': int(playlist['id']), 'added': result['added'], 'track_count': result['track_count']}
 
@@ -628,9 +633,11 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
     from core.playlists.naming import effective_mirrored_name
     new_name = clean_name(name if name is not None else effective_mirrored_name(mirror) or 'Playlist')
     image = mirror.get('image_url')
-    # a remote poster copies over; anything else (a media-server path) would
-    # not load as a cover, and the collage covers it anyway
-    image = image if isinstance(image, str) and image.startswith(('http://', 'https://')) else None
+    # a remote poster copies over, and so does the picture of one followed on
+    # another server; anything else (a media-server path) would not load as a
+    # cover, and the collage covers it anyway
+    image = image if isinstance(image, str) and image.startswith(
+        ('http://', 'https://', '/api/playlist-covers/')) else None
     with _edit_lock:
         new_name = unused_name(db, int(profile_id), new_name)
         new_id = create_playlist(db, int(profile_id), new_name)
@@ -645,6 +652,22 @@ def copy_mirror(db: Any, mirror: Dict[str, Any], profile_id: int, name: Any = No
     logger.info("copied mirror '%s' (%s) into user playlist '%s' (%s)",
                 mirror.get('name'), mirror['id'], new_name, new_id)
     return {'id': int(new_id), 'name': new_name}
+
+
+def keep_list(db: Any, profile_id: int, name: Any, tracks: List[Dict[str, Any]],
+              description: Optional[str] = None) -> Dict[str, Any]:
+    """a list of songs from somewhere else as one of your own playlists, in one
+    go. nothing ties it to where it came from"""
+    kept = [t for t in (clean_track(raw) for raw in tracks) if t]
+    if not kept:
+        raise UserPlaylistError("There's no song in it to copy")
+    with _edit_lock:
+        new_id = create_playlist(db, int(profile_id), name)
+        playlist = db.get_mirrored_playlist(new_id, profile_id=int(profile_id))
+        if not playlist:
+            raise RuntimeError('could not copy the playlist')
+        _write(db, playlist, kept, description=description or None)
+    return db.get_mirrored_playlist(new_id, profile_id=int(profile_id)) or playlist
 
 
 # ── cover, description, duplicate ─────────────────────────────────────────
@@ -792,6 +815,35 @@ def carry_cover_file(db: Any, from_id: int, playlist: Dict[str, Any],
             db.set_mirrored_playlist_image_url(playlist['id'], url, profile_id=playlist.get('profile_id'))
     else:
         db.restore_mirrored_playlist_source_cover(playlist['id'], profile_id=playlist.get('profile_id'))
+
+
+def rename_playlist(db: Any, playlist: Dict[str, Any], name: Any) -> str:
+    """a new name for one of your playlists. Liked Songs keeps its own, that's
+    what everyone calls it."""
+    if is_liked_playlist(playlist):
+        raise UserPlaylistError("Liked Songs can't be renamed")
+    cleaned = clean_name(name)
+    if not db.set_mirrored_playlist_custom_name(playlist['id'], cleaned, profile_id=playlist.get('profile_id')):
+        raise RuntimeError('could not save the name')
+    return cleaned
+
+
+def tell_removed(playlist: Optional[Dict[str, Any]]) -> None:
+    """somebody deleted it: plugins that listen for that hear it"""
+    if playlist:
+        from core.plugins.background import heard
+        heard("playlist_removed", {"playlist_name": playlist.get('custom_name') or playlist.get('name'),
+                                   "playlist_id": playlist.get('id')}, playlist.get('profile_id'))
+
+
+def delete_playlist(db: Any, playlist: Dict[str, Any], base_dir: Optional[str]) -> None:
+    """the playlist and its cover go. no song's file does."""
+    if is_liked_playlist(playlist):
+        raise UserPlaylistError("Liked Songs can't be deleted")
+    if not db.delete_mirrored_playlist(playlist['id'], profile_id=playlist.get('profile_id')):
+        raise RuntimeError('could not delete the playlist')
+    remove_cover_file(playlist['id'], base_dir)
+    tell_removed(playlist)
 
 
 def set_description(db: Any, playlist: Dict[str, Any], description: Any) -> str:

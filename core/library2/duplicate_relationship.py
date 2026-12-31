@@ -11,6 +11,8 @@ import re
 import unicodedata
 from typing import Any, Dict
 
+from core.matching.recording_length import durations_compatible
+
 
 class DuplicateRelationshipError(ValueError):
     """A proposed duplicate relationship is missing or internally unsafe."""
@@ -63,15 +65,6 @@ RECORDING_IDS = (
     ("isrc", "ISRC"),
     ("musicbrainz_id", "MusicBrainz recording ID"),
 )
-
-
-def durations_compatible(source_ms: Any, target_ms: Any) -> bool:
-    """Within 3% (at least 5 s) of each other, or one side unknown."""
-    if source_ms is None or target_ms is None:
-        return True
-    source_ms, target_ms = int(source_ms), int(target_ms)
-    tolerance = max(5_000, round(max(source_ms, target_ms) * 0.03))
-    return abs(source_ms - target_ms) <= tolerance
 
 
 def conflicting_recording_id(source: Any, target: Any,
@@ -193,4 +186,4 @@ def validate_duplicate_pair(
 
 
 __all__ = ["DuplicateRelationshipError", "conflicting_recording_id",
-           "durations_compatible", "same_recording", "validate_duplicate_pair"]
+           "same_recording", "validate_duplicate_pair"]

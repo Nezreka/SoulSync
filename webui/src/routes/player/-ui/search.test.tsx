@@ -15,6 +15,7 @@ vi.mock('../-player.api', () => ({
   booksQuery: () => empty('books'),
   guideChannelsQuery: () => empty('guide'),
   playerGamesCatalogQuery: () => empty('games'),
+  playerSettingsQuery: () => empty('settings'),
   playlistsQuery: () => empty('playlists'),
   podcastSubsQuery: () => empty('pods'),
   songsQuery: () => empty('songs'),
@@ -54,6 +55,18 @@ vi.mock('./sections', async (orig) => ({
   }),
 }));
 vi.mock('./playback/use-player', () => ({ playItems: vi.fn() }));
+const pressed = vi.fn();
+vi.mock('./plugins/action-sheet', () => ({ pressPlugin: (...a: unknown[]) => pressed(...a) }));
+let plugins: { id: string; search: boolean }[] = [];
+const found = vi.fn();
+vi.mock('../-lib/plugins', async (orig) => ({
+  ...(await orig<typeof import('../-lib/plugins')>()),
+  useMyPlugins: () => plugins,
+  pluginSearchQuery: (words: string) => ({
+    queryKey: ['t', 'plugins', words],
+    queryFn: () => found(words),
+  }),
+}));
 
 async function mount() {
   const { Search } = await import('./search');
@@ -86,5 +99,87 @@ describe('the player search', () => {
     fireEvent.click(screen.getByText('Cancel'));
     expect(box.value).toBe('');
     expect(screen.getByRole('search').getAttribute('data-open')).toBeNull();
+  });
+
+  it('shows what a plugin found, in its own order and under its own name', async () => {
+    plugins = [{ id: 'owl', search: true }];
+    const about = { title: '', subtitle: '', image: '' };
+    found.mockResolvedValue({
+      sections: [
+        {
+          ...about,
+          title: 'Shows',
+          plugin: 'owl',
+          plugin_name: 'Night Owl',
+          items: [
+            { ...about, kind: 'page', page: 'x', title: 'Zebra' },
+            { ...about, kind: 'text', title: 'Only words' },
+            { ...about, kind: 'action', title: 'Heat', action: 'go', form: [], about: 4 },
+          ],
+        },
+      ],
+    });
+    const box = await mount();
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'heat' } });
+    expect(await screen.findByText('Shows · Night Owl')).toBeTruthy();
+    const rows = screen.getAllByRole('option').map((x) => x.textContent);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain('Zebra');
+    fireEvent.click(screen.getAllByRole('option')[1]);
+    expect(pressed.mock.calls[0][0]).toBe('owl');
+    expect(pressed.mock.calls[0][2]).toEqual({ about: 4 });
+    // the click did something here, it opened nothing
+    expect(pressed).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens what a plugin found where it belongs', async () => {
+    plugins = [{ id: 'owl', search: true }];
+    const about = { title: '', subtitle: '', image: '' };
+    const song = { title: 'Far Off', artist: 'June Reed', album: '', duration_ms: null };
+    found.mockResolvedValue({
+      sections: [
+        {
+          ...about,
+          title: 'Finds',
+          plugin: 'owl',
+          plugin_name: 'Night Owl',
+          items: [
+            { ...about, kind: 'movie', id: 7, here: true, title: 'Heat' },
+            { ...about, kind: 'episode', id: 9, show_id: 4, show: 'Loft', title: 'Pilot' },
+            { ...about, kind: 'album', id: 3, title: 'Night Bus' },
+            { ...about, kind: 'link', url: 'https://example.com/p/1', title: 'A playlist' },
+            // nothing of it can play here
+            {
+              ...about,
+              kind: 'set',
+              title: 'Nothing',
+              songs: [{ ...about, kind: 'song', id: null, song }],
+            },
+          ],
+        },
+      ],
+    });
+    const box = await mount();
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'heat' } });
+    await screen.findByText('Finds · Night Owl');
+    const rows = screen.getAllByRole('option');
+    expect(rows.map((x) => x.getAttribute('href')?.replace(/^.*\/player/, '/player'))).toEqual([
+      '/player/movies/7',
+      '/player/tv/4/episode/9',
+      '/player/music/album/3',
+      '/player/music',
+    ]);
+  });
+
+  it('asks no plugin when none searches', async () => {
+    plugins = [{ id: 'owl', search: false }];
+    found.mockClear();
+    const box = await mount();
+    fireEvent.focus(box);
+    fireEvent.change(box, { target: { value: 'heat' } });
+    await new Promise((r) => setTimeout(r, 700));
+    expect(found).not.toHaveBeenCalled();
   });
 });

@@ -101,6 +101,7 @@ def put_progress():
     if finished is not None and not isinstance(finished, bool):
         return _bad("finished must be true or false")
     try:
+        before = progress.get(player_db(), pid, body.get("item_type"), body.get("item_id"))
         row = progress.save(player_db(), pid, body.get("item_type"), body.get("item_id"),
                             body.get("position_seconds"), body.get("duration_seconds"),
                             finished=finished, meta=body.get("meta"))
@@ -113,11 +114,23 @@ def put_progress():
     iid = body.get("item_id")
     if itype in ("movie", "episode") and _may_see_title(str(itype), str(iid or "")):
         if row.get("finished"):
-            watched.mark(itype, iid)
+            # once: the credits are saved every few seconds, and each one told plex it was played again
+            if not (before or {}).get("finished"):
+                watched.mark(itype, iid)
         else:
             watched.sync_progress(itype, iid, row.get("position_seconds") or 0, row.get("duration_seconds"))
+    if row.get("finished") and not (before or {}).get("finished"):
+        _tell_plugins(pid, row)
     _social_progress(pid, row, body)
     return jsonify({"success": True, "progress": row})
+
+
+def _tell_plugins(pid, row):
+    """it was watched, or a book is through. songs are told when they're logged"""
+    if row.get("item_type") == "track":
+        return
+    from core.plugins import players as plugin_players
+    plugin_players.played(get_database(), pid, row["item_type"], row["item_id"], row.get("meta") or {})
 
 
 def _social_progress(pid, row, body):
@@ -155,12 +168,15 @@ def finish_progress():
         return _signed_out()
     body = request.get_json(silent=True) or {}
     try:
+        before = progress.get(player_db(), pid, body.get("item_type"), body.get("item_id"))
         row = progress.finish(player_db(), pid, body.get("item_type"), body.get("item_id"),
                               body.get("duration_seconds"), meta=body.get("meta"))
     except progress.ProgressError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
         return _failed("finish")
+    if row and not (before or {}).get("finished"):
+        _tell_plugins(pid, row)
     _social_progress(pid, dict(row or {}, finished=True), body)
     return jsonify({"success": True, "progress": row,
                     "watched": _mark_if_allowed(body.get("item_type"), body.get("item_id"))})
@@ -282,7 +298,8 @@ def delete_progress():
     try:
         kind, iid = request.args.get("item_type"), request.args.get("item_id")
         if request.args.get("dismiss") == "1":
-            progress.dismiss(player_db(), pid, kind, iid)
+            progress.dismiss(player_db(), pid, kind, iid,
+                             show_id=progress.show_of(get_video_db(), iid) if kind == "episode" else None)
             return jsonify({"success": True, "removed": True, "dismissed": True})
         removed = progress.remove(player_db(), pid, kind, iid)
     except progress.ProgressError as e:
@@ -302,7 +319,8 @@ def continue_rail():
     raw = request.args.get("item_type") or ""
     types = [t for t in raw.split(",") if t.strip()]
     try:
-        items = progress.continue_list(player_db(), pid, types, request.args.get("limit"))
+        # all of them first: thirteen episodes of one show are one card, and kept the rest out
+        items = progress.continue_list(player_db(), pid, types, progress.CONTINUE_MAX)
         from core.video.watch_scope import current_watcher
         items = progress.merge_media_server_continue(
             items, get_video_db(), current_watcher().rows, types, request.args.get("limit"),
@@ -356,14 +374,27 @@ def _link_youtube(items):
 
 def _video_view():
     """(sees movies, sees shows, sees youtube, rating cap) for this request,
-    off the same checks the video blueprint's gate and kids filters use."""
+    off the same checks the video blueprint's gate and kids filters use. a
+    profile with tv or anime sees shows; the cap then holds each show to its
+    own kind (an anime show to the anime rows)."""
     from api.video import access
     from api.video.kids import video_cap
     from core.friends import sharing
     side = access.any_side()
+    shows = access.has_kind("show") or access.has_kind("anime")
     # youtube downloads are in no share: a friend's server never hears of them
     youtube = side and sharing.current() is None
-    return (side and access.has_kind("movie"), side and access.has_kind("show"), youtube, video_cap())
+    return (side and access.has_kind("movie"), side and shows, youtube, video_cap())
+
+
+def _anime_show_ids(raw, cap):
+    """the catalog's shows on the anime side, for a cap that holds anime
+    apart (one query); empty otherwise"""
+    from api.video.kids import anime_refs
+    shows = (raw or {}).get("shows") or []
+    if not shows:
+        return frozenset()
+    return frozenset(anime_refs(get_video_db(), cap, show_ids=[s[0] for s in shows])["ids"])
 
 
 def _library_of(video_db):
@@ -427,9 +458,10 @@ def _youtube_id(row):
     return row[0] if row else None
 
 
-def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
+def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap, anime_ids=frozenset()):
     """drop the kinds and ratings this profile can't have. pure, so the
-    filtering is tested apart from the db."""
+    filtering is tested apart from the db. ``anime_ids``: the shows on the
+    anime side (_anime_show_ids), held to the anime rows."""
     from api.video.kids import kind_allows
 
     from api.video.kids import hidden_libraries
@@ -442,7 +474,10 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
         # the library a title is in is the last field of its row (catalog.*_FIELDS)
         return not hidden or row[-1] not in hidden
 
-    shows = [s for s in raw.get("shows", []) if sees_shows and ok("show", s[RATING]) and here(s)]
+    def show_kind(show_id):
+        return "anime" if show_id in anime_ids else "show"
+
+    shows = [s for s in raw.get("shows", []) if sees_shows and ok(show_kind(s[0]), s[RATING]) and here(s)]
     show_ids = {s[0] for s in shows} if hidden else None
     return {
         "fields": {"movie": list(catalog.MOVIE_FIELDS), "show": list(catalog.SHOW_FIELDS)},
@@ -451,7 +486,7 @@ def shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap):
                    if sees_movies and ok("movie", m[RATING]) and here(m)],
         "shows": shows,
         "recent_episodes": [e for e in raw.get("recent_episodes", [])
-                            if sees_shows and ok("show", e.get("content_rating"))
+                            if sees_shows and ok(show_kind(e.get("show_id")), e.get("content_rating"))
                             and (show_ids is None or e.get("show_id") in show_ids)],
         "youtube": list(raw.get("youtube", [])) if sees_youtube else [],
         "kinds": {"movies": bool(sees_movies), "shows": bool(sees_shows), "youtube": bool(sees_youtube)},
@@ -563,7 +598,7 @@ def _busy_building():
 
 @bp.route("/api/player/youtube-poster/<video_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_poster(video_id):
     """Serve the composed per-year season poster (or channel poster.jpg) that
     SoulSync saves alongside downloaded YouTube videos, falling back to the
@@ -645,7 +680,8 @@ def _shaped_catalog(view, force=False):
     """the catalog as this view may see it; view is _video_view()'s answer"""
     sees_movies, sees_shows, sees_youtube, cap = view
     raw = _read_catalog(sees_movies, sees_shows, sees_youtube, force=force)
-    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap)
+    out = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap,
+                              _anime_show_ids(raw, cap))
     out["libraries"] = _visible_libraries(sees_movies, sees_shows)
     return out
 
@@ -688,7 +724,7 @@ def _guide_catalog(view, force=False):
 
 @bp.route("/api/player/video-catalog", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def video_catalog():
     """the owned movies, shows (with a sample of episodes) and youtube
     downloads, with runtimes, genres, networks and ratings: what the guide
@@ -751,7 +787,7 @@ def video_catalog():
 
 
 @bp.route("/api/player/playable", methods=["POST"])
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def playable_titles():
     """which of these owned movies and shows this profile can play in the
     player, and which it is part way into (#2525): the manager's cards and
@@ -805,12 +841,12 @@ def playable_titles():
 
 @bp.route("/api/player/guide/premieres", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_premieres():
     """what's new and when it airs (core/player/premieres.py): the same slots
     and the same channels for every device and profile. a profile only gets
     the kinds and ratings it may see; that never moves anyone else's slot."""
-    from api.video.kids import kind_allows
+    from api.video.kids import anime_refs, kind_allows
     from core.player import premieres
     try:
         sees_movies, sees_shows, _yt, cap = _video_view()
@@ -819,11 +855,16 @@ def guide_premieres():
             found = premieres.listing(player_db(), conn)
         finally:
             conn.close()
+        # an anime show's premieres are held to the anime rows
+        anime = anime_refs(get_video_db(), cap, show_ids=[p.get("show_id") for p in found
+                                                          if p["kind"] != "movie"])["ids"]
         out = []
         for p in found:
             kind = "movie" if p["kind"] == "movie" else "show"
             if not (sees_movies if kind == "movie" else sees_shows):
                 continue
+            if kind == "show" and p.get("show_id") in anime:
+                kind = "anime"
             if cap is not None and not kind_allows(cap, kind, p.get("rating")):
                 continue
             out.append({k: v for k, v in p.items() if k != "rating"})
@@ -842,7 +883,7 @@ def _season_mode():
 
 @bp.route("/api/player/guide/seasons", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_seasons():
     """the holiday channels on the guide today (core/player/seasons.py), made
     from the same frozen pool as the rest of it: only what this profile sees.
@@ -864,7 +905,7 @@ def guide_seasons():
                 conn.close()
 
         # a catalog that isn't there yet (the server is starting) isn't kept
-        channels = guide_day.frozen(player_db(), f"seasons:{mode}:{key}", make,
+        channels = guide_day.frozen(player_db(), f"seasons:{seasons.VERSION}:{mode}:{key}", make,
                                     keep=lambda _c: bool(pool.get("movies") or pool.get("shows")))
         return jsonify({"success": True, "mode": mode, "channels": channels})
     except StillBuilding:
@@ -917,7 +958,7 @@ def put_guide_seasons_config():
 
 @bp.route("/api/player/collections/<int:collection_id>/poster", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collection_poster(collection_id: int):
     """Serve a Collection Studio poster to any player profile or mobile device:
     the generated one, or with ?art=server the server's own poster cached for
@@ -952,7 +993,7 @@ def _collections_data():
 
 @bp.route("/api/player/collections", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collections():
     """the collection studio's collections, each with the members this
     profile can see (it's the catalog's own list, so kinds and the kids cap
@@ -965,8 +1006,9 @@ def collections():
         # a home row's title is the same on every profile: two rows called
         # the same get "movies" / "shows" in their title
         titles = coll.home_titles([c for c in data["collections"] if c.get("home")])
-        shaped = shape_video_catalog(_read_catalog(sees_movies, sees_shows, sees_youtube),
-                                     sees_movies, sees_shows, sees_youtube, cap)
+        raw = _read_catalog(sees_movies, sees_shows, sees_youtube)
+        shaped = shape_video_catalog(raw, sees_movies, sees_shows, sees_youtube, cap,
+                                     _anime_show_ids(raw, cap))
         visible = {"movie": {r[0] for r in shaped.get("movies") or []},
                    "show": {r[0] for r in shaped.get("shows") or []}}
         out = []
@@ -996,7 +1038,7 @@ def _youtube_progress(pid, videos):
 
 @bp.route("/api/player/collections/<int:collection_id>/placement", methods=["PUT"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def collection_placement(collection_id: int):
     """admin: a collection's own home row and guide channel. {home, guide},
     each true, false or null (null = back to the default for its kind).
@@ -1049,7 +1091,7 @@ def _youtube_gate():
 
 @bp.route("/api/player/youtube", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_home():
     """followed channels, newest uploads from them, newest downloads. read only:
     nothing here calls youtube."""
@@ -1082,7 +1124,7 @@ def youtube_home():
 
 @bp.route("/api/player/youtube/channel/<channel_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def youtube_channel(channel_id):
     from core.player import youtube
     refused = _youtube_gate()
@@ -1112,6 +1154,8 @@ _music_cache: dict = {}
 # a library's genres move slowly; a cold read is a pass over every owned track
 # (seconds on a 300k-track library), so a profile pays it a few times a day
 _MUSIC_CACHE_SECONDS = 6 * 3600
+_MUSIC_REFRESH_AHEAD = 15 * 60
+_music_cache_lock = threading.Lock()
 _music_disk_lock = threading.Lock()
 
 
@@ -1128,8 +1172,8 @@ def _music_disk_get(key):
         with _music_disk_lock:
             data = _json.loads(_music_disk_path().read_text(encoding="utf-8"))
         hit = data.get(_json.dumps(list(key)))
-        if hit and time.time() - float(hit[0]) < _MUSIC_CACHE_SECONDS:
-            return hit[1]
+        if hit and 0 <= (age := time.time() - float(hit[0])) < _MUSIC_CACHE_SECONDS:
+            return time.monotonic() - age, hit[1]
     except Exception:  # noqa: BLE001 - no file, or a bad one: read the library
         return None
     return None
@@ -1159,51 +1203,114 @@ def _music_disk_put(key, channels) -> None:
 @device_playback
 @requires("music.library")
 def music_channels():
-    """the guide's genre and vibe channels from the caller's owned tracks.
-    cached hours per profile and scope: it is one pass over the tracks."""
-    from contextlib import closing
-
+    """the guide's genre and vibe channels from the caller's owned tracks, and
+    first the music of the holidays that are on (kind ``season``). cached
+    hours per profile and scope: each is one pass over the tracks."""
+    from core import sides
     from core.player import music_channels as mc
     pid = _profile()
     if pid is None:
         return _signed_out()
+    if sides.is_off("music"):       # none in the guide while music is off for the server (#3051)
+        return jsonify({"success": True, "channels": []})
     from core.player.sources.music import hides_explicit
     clean = hides_explicit()
-    key = (pid, str(_session_scope()), clean)
-    now = time.monotonic()
-    hit = _music_cache.get(key)
-    if hit and now - hit[0] < _MUSIC_CACHE_SECONDS:
-        return jsonify({"success": True, "channels": hit[1]})
-    kept = _music_disk_get(key)
-    if kept is not None:
-        _music_cache[key] = (now, kept)
-        return jsonify({"success": True, "channels": kept})
+    from core import holiday_music
+    from core.library_scope import current_library_scope
+    key = (pid, str(_session_scope()), clean, str(current_library_scope()), holiday_music.policy().allows_holiday)
+    # one build per profile and scope at a time, off the request thread: a
+    # request waits for it a bounded time, never the whole pass (#2816)
+    try:
+        channels = _music_kept(key, lambda conn: mc.read(conn, hide_explicit=clean), _COLD_WAIT_SECONDS)
+    except StillBuilding:
+        return _busy_building()
+    except Exception:  # noqa: BLE001
+        logger.exception("player music channels failed")
+        return jsonify({"success": False, "error": "Could not read the music library"}), 500
+    return jsonify({"success": True, "channels": _season_music(key, clean) + channels})
+
+
+_SEASON_MUSIC_WAIT_SECONDS = 8.0
+
+
+def _season_music(key, clean):
+    """the holiday music channels on today, kept apart from the others: a
+    holiday that starts, or a read that is slow or fails, is a guide without
+    them for a few minutes, never one without its music"""
+    import datetime as _datetime
+    try:
+        from core import holiday_music
+        from core.player import guide_day, season_music
+        day = _datetime.date.fromisoformat(guide_day.today())
+        on = season_music.on_now(day, _season_mode(), holiday_music.policy().mode)
+        if not on:
+            return []
+        return _music_kept((*key, "season", ",".join(sorted(h.key for h in on))),
+                           lambda conn: season_music.read(conn, on, hide_explicit=clean),
+                           _SEASON_MUSIC_WAIT_SECONDS)
+    except StillBuilding:
+        return []
+    except Exception:  # noqa: BLE001
+        logger.exception("seasonal music channels failed")
+        return []
+
+
+def channel_cache_counts():
+    with _music_cache_lock:
+        return {"music_sets": len(_music_cache),
+                "music_channels": sum(len(entry[1]) for entry in _music_cache.values())}
+
+
+def _remember_channels(key, entry):
+    with _music_cache_lock:
+        now = time.monotonic()
+        for old in [k for k, v in _music_cache.items() if now - v[0] >= _MUSIC_CACHE_SECONDS]:
+            del _music_cache[old]
+        if key not in _music_cache and len(_music_cache) >= 32:
+            del _music_cache[min(_music_cache, key=lambda k: _music_cache[k][0])]
+        _music_cache[key] = entry
+
+
+def _music_kept(key, read, wait):
+    """Refresh a popular channel set before it expires. Never extend the
+    lifetime of an old disk copy or serve one after its original deadline."""
+    from contextlib import closing
+    from core.player import timings
+    with _music_cache_lock:
+        hit = _music_cache.get(key)
+    if not hit or time.monotonic() - hit[0] >= _MUSIC_CACHE_SECONDS:
+        hit = _music_disk_get(key)
+        if hit:
+            _remember_channels(key, hit)
+    if hit and time.monotonic() - hit[0] < _MUSIC_CACHE_SECONDS - _MUSIC_REFRESH_AHEAD:
+        return hit[1]
     # the build runs off the request: it reads through the caller's library
     # scope (#1199), caught here, as a streamed body does
     from core.library_scope import current_library_scope, reset_library_scope, set_library_scope
     scope = current_library_scope()
 
     def build():
+        started = timings.perf_counter()
         token = set_library_scope(scope)
         try:
             with closing(get_database()._get_connection()) as conn:
-                built = mc.read(conn, hide_explicit=clean)
+                built = read(conn)
         finally:
             reset_library_scope(token)
-        _music_cache[key] = (time.monotonic(), built)
+            timings.record("channel_build", started)
+        _remember_channels(key, (time.monotonic(), built))
         _music_disk_put(key, built)
         return built
 
-    # one build per profile and scope at a time, off the request thread: a
-    # request waits for it a bounded time, never the whole pass (#2816)
+    if hit and time.monotonic() - hit[0] < _MUSIC_CACHE_SECONDS:
+        _music_builds.start(key, build)
+        return hit[1]
+    started = timings.perf_counter()
     try:
-        channels = _music_builds.run(key, build, _COLD_WAIT_SECONDS)
+        return _music_builds.run(key, build, wait)
     except StillBuilding:
-        return _busy_building()
-    except Exception:  # noqa: BLE001
-        logger.exception("player music channels failed")
-        return jsonify({"success": False, "error": "Could not read the music library"}), 500
-    return jsonify({"success": True, "channels": channels})
+        timings.record("channel_timeout", started)
+        raise
 
 
 _music_builds = SingleFlight("player-music-channels")
@@ -1237,6 +1344,42 @@ def music_listening():
         return jsonify({"success": False, "error": "Could not read your listening"}), 500
     _listening_cache[key] = (time.monotonic(), rows)
     return jsonify({"success": True, **rows})
+
+
+@bp.route("/api/player/year", methods=["GET"])
+@device_playback
+@requires("music.stats")
+def year_in_listening():
+    """this profile's year in listening, and the songs to play under it.
+    ?ready=1: only whether there is one"""
+    from core.player import year
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        read = year.ready if request.args.get("ready") == "1" else year.read
+        return jsonify({"success": True, **read(get_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("year in listening", "Couldn't read your year.")
+
+
+@bp.route("/api/player/year/playlist", methods=["POST"])
+@device_playback
+@requires("music.stats")
+def save_year_playlist():
+    """{size: 50 | 100}: the year's most played songs as a playlist of yours"""
+    from core.player import year
+    from core.playlists.user_playlists import UserPlaylistError
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        size = (request.get_json(silent=True) or {}).get("size")
+        return jsonify({"success": True, **year.save_playlist(get_database(), pid, size)})
+    except UserPlaylistError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("year playlist save", "Couldn't save the playlist.")
 
 
 def _session_scope():
@@ -1808,7 +1951,7 @@ def reset_page_layout(page_key):
 
 @bp.route("/api/player/maker", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def maker_titles():
     """everything a studio (?kind=studio) or a network (?kind=network) made,
     by name: its tmdb card and a page of titles (?sort=popular|newest|rated
@@ -1864,7 +2007,7 @@ LOGO_MAX = 12
 
 @bp.route("/api/player/logos", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def title_logos():
     """tmdb title logos (the wordmark art) for a few titles at once, for the
     home billboard: ?items=movie:603,show:1399 (up to 12). the engine keeps
@@ -1892,7 +2035,7 @@ def title_logos():
 
 @bp.route("/api/player/keyword", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def keyword_titles():
     """a tmdb keyword's titles ('heist', 'based on novel or book'): the
     video side's own discover, by the keyword's id, owned ones stamped with
@@ -1933,13 +2076,14 @@ def keyword_titles():
 @device_playback
 @requires("music.access")
 def player_playlists():
-    """this profile's music playlists: yours (Liked Songs first) and mirrored"""
+    """this profile's music playlists: yours (Liked Songs first) and mirrored.
+    ``may_create``: an app can make one here, older servers don't say"""
     pid = _profile()
     if pid is None:
         return _signed_out()
     from core.player import playlists
     try:
-        return jsonify({"success": True, **playlists.list_for(get_database(), pid)})
+        return jsonify({"success": True, "may_create": True, **playlists.list_for(get_database(), pid)})
     except Exception:  # noqa: BLE001
         return _failed("playlists", "Couldn't load your playlists.")
 
@@ -1998,6 +2142,65 @@ def player_order_playlists():
     return jsonify({"success": True, "placed": placed})
 
 
+@bp.route("/api/player/playlists/folders", methods=["GET", "POST"])
+@bp.route("/api/player/playlists/folders/<int:folder_id>", methods=["PATCH", "DELETE"])
+@device_playback
+@requires("music.access")
+def player_playlist_folders(folder_id=None):
+    """the folders on this profile's shelf (GET). POST ``{"name", "parent_id"}``
+    makes one, PATCH takes the same to rename or move it, DELETE takes it away
+    and leaves what's in it where the folder was"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.playlists import folders
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    given = {k: body[k] for k in ("name", "parent_id") if k in body}
+    try:
+        if request.method == "GET":
+            return jsonify({"success": True, "folders": folders.listed(get_database(), pid)})
+        if folder_id is None:
+            return jsonify({"success": True, "folder": folders.create(
+                get_database(), pid, body.get("name"), body.get("parent_id"))})
+        if request.method == "DELETE":
+            done = folders.remove(get_database(), pid, folder_id)
+            answer = {"success": True}
+        else:
+            done = folders.change(get_database(), pid, folder_id, **given)
+            answer = {"success": True, "folder": done}
+    except folders.FolderError as e:
+        return _bad(str(e))
+    except Exception:  # noqa: BLE001
+        return _failed("playlist folder", "Couldn't save that folder.")
+    if not done:
+        return jsonify({"success": False, "error": "not_found", "message": "That folder is gone."}), 404
+    return jsonify(answer)
+
+
+@bp.route("/api/player/playlists/<int:playlist_id>/folder", methods=["PUT"])
+@device_playback
+@requires("music.access")
+def player_playlist_into_folder(playlist_id):
+    """put a playlist in a folder: ``{"folder_id": 3}``, or null to take it out"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or "folder_id" not in body:
+        return _bad("Say which folder.")
+    from core.playlists import folders
+    try:
+        done = folders.put(get_database(), pid, playlist_id, body["folder_id"])
+    except folders.FolderError as e:
+        return _bad(str(e))
+    except Exception:  # noqa: BLE001
+        return _failed("playlist folder", "Couldn't move that playlist.")
+    if done is None:
+        return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
+    return jsonify({"success": True, **done})
+
+
 @bp.route("/api/player/playlists/<int:playlist_id>", methods=["GET"])
 @device_playback
 @requires("music.access")
@@ -2011,12 +2214,58 @@ def player_playlist(playlist_id):
     from core.player.sources.music import _scope, hides_explicit
     try:
         out = playlists.detail(get_database(), pid, playlist_id, scope=_scope(),
-                               hide_explicit=hides_explicit())
+                               hide_explicit=hides_explicit(), guide=request.args.get("view") == "guide")
     except Exception:  # noqa: BLE001
         return _failed("playlist", "Couldn't load that playlist.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
+
+
+@bp.route("/api/player/music/apart/keep", methods=["POST"])
+@device_playback
+@requires("music.access")
+def player_keep_apart():
+    """songs a playlist keeps out of the library come into it: ``{"songs": [3, 8]}``,
+    their numbers (``apart`` in a playlist), or ``{"playlist_id": 5}`` for all of one"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.permissions import map_refuses, refusal
+    if map_refuses("music.get", "ask"):
+        return refusal("music.get")
+    from core.playlists import apart
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    db = get_database()
+    if body.get("playlist_id") is not None:
+        playlist = db.get_mirrored_playlist(body["playlist_id"], profile_id=pid) if str(body["playlist_id"]).isdigit() else None
+        found = apart.of_playlist(db, playlist) if playlist else []
+    elif isinstance(body.get("songs"), list):
+        found = [r for r in (apart.one(db, pid, i) for i in body["songs"][:1000]) if r]
+    else:
+        return _bad("Say which songs.")
+    return jsonify({"success": True, "coming": apart.save(db, [r["id"] for r in found])})
+
+
+def _at_friends(pid, playlist):
+    """where the songs that aren't in the library play from: a playlist kept
+    out of it (``apart``, core/playlists/apart.py), or a friend whose music is
+    in the lists here (core/friends/merged.py)"""
+    from core.friends import merged
+    from core.player.sources.music import hides_explicit
+    from core.playlists import apart
+    try:
+        away = [s for s in playlist["songs"] if s.get("unplayable") == "missing"]
+        apart.mark(get_database(), pid, away, clean=hides_explicit())
+        away = [s for s in away if not s.get("apart")]
+        friends = merged.friends_for(get_database(), pid) if away else []
+        if friends:
+            with get_database()._get_connection() as conn:
+                merged.mark(conn, friends, away, clean=hides_explicit())
+    except Exception:  # noqa: BLE001 - the playlist is what was asked for
+        logger.exception("couldn't look for a playlist's songs at the friends")
+    return playlist
 
 
 # ── discovery playlists (what discover made for this profile) ────────────
@@ -2057,7 +2306,7 @@ def player_discover_playlist(key):
         return _failed("discover playlist", "Couldn't load that mix.")
     if out is None:
         return jsonify({"success": False, "error": "not_found", "message": "No such playlist."}), 404
-    return jsonify({"success": True, "playlist": out})
+    return jsonify({"success": True, "playlist": _at_friends(pid, out)})
 
 
 @bp.route("/api/player/discover-playlists/<key>/get", methods=["POST"])
@@ -2091,6 +2340,53 @@ def player_discover_playlist_get(key):
     return jsonify({"success": True, **out})
 
 
+# ── explore (core/player/explore.py): each card opens as one of the playlists above ──
+
+@bp.route("/api/player/explore", methods=["GET"])
+@device_playback
+@requires("music.discover")
+def player_explore():
+    """corners of music to walk into, the closest to what this profile plays first"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    from core.player import explore
+    from database.player_database import get_player_database
+    try:
+        return jsonify({"success": True, **explore.feed(get_database(), get_player_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("explore", "Couldn't load Explore.")
+
+
+@bp.route("/api/player/explore/seen", methods=["POST"])
+@device_playback
+@requires("music.discover")
+def player_explore_seen():
+    """what somebody did with the cards: {shown?: [id], opened?: id, hidden?:
+    id, back?: id}. one passed by steps back for a week, a hidden one is gone
+    for a month"""
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    shown = body.get("shown") or []
+    if not isinstance(shown, list) or not all(isinstance(c, str) for c in shown):
+        return _bad("shown must be a list of cards")
+    one = {k: body.get(k) for k in ("opened", "hidden", "back")}
+    if not all(v is None or isinstance(v, str) for v in one.values()):
+        return _bad("a card is named by its id")
+    from core.player import explore
+    from database.player_database import get_player_database
+    try:
+        explore.note(get_player_database(), pid, shown=shown[:200], opened=one["opened"], hidden=one["hidden"])
+        if one["back"]:
+            explore.bring_back(get_player_database(), pid, one["back"])
+    except Exception:  # noqa: BLE001
+        return _failed("explore seen", "Couldn't save that.")
+    return jsonify({"success": True})
+
+
 @bp.route("/api/player/music/artist/<int:artist_id>/top", methods=["GET"])
 @device_playback
 @requires("music.access")
@@ -2105,6 +2401,22 @@ def artist_top_tracks(artist_id):
     except Exception:  # noqa: BLE001
         return _failed("top tracks", "Couldn't load their songs.")
     return jsonify({"success": True, "tracks": rows})
+
+
+@bp.route("/api/player/music/artist/<int:artist_id>/playlists", methods=["GET"])
+@device_playback
+@requires("music.access")
+def artist_on_playlists(artist_id):
+    """which of this profile's playlists have songs this artist is on"""
+    from core.player.album_more import playlists_with_artist
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        rows = playlists_with_artist(get_database(), artist_id, pid)
+    except Exception:  # noqa: BLE001
+        return _failed("artist playlists", "Couldn't look through your playlists.")
+    return jsonify({"success": True, "playlists": rows})
 
 
 def _ids_arg(name, cap):
@@ -2185,15 +2497,77 @@ def music_sonic_adventure():
 @device_playback
 @requires("music.access")
 def music_album_more(album_id):
-    """'More under an album': playlists featuring this album + sonically similar library albums."""
+    """'More under an album': its other editions, playlists featuring this album,
+    sonically similar library albums."""
+    from api.player_missing import lists_unowned
     from core.player.album_more import album_more
     from core.profile_context import get_current_profile_id
     try:
         limit = request.args.get("limit", 12, type=int) or 12
-        out = album_more(get_database(), album_id, get_current_profile_id(), limit=limit)
+        out = album_more(get_database(), album_id, get_current_profile_id(), limit=limit, missing=lists_unowned())
     except Exception:  # noqa: BLE001
         return _failed("album_more", "Couldn't load related albums and playlists.")
     return jsonify({"success": True, **out})
+
+
+@bp.route("/api/player/music/favorites", methods=["GET", "PUT"])
+@device_playback
+@requires("music.access")
+def player_music_favorites():
+    """the albums and artists this profile marked as favorites, in the library
+    or not: the same stars its music apps set. PUT ``{"kind": "album"|"artist",
+    "id", "on"}`` marks one or takes the mark away (``"catalogue": true`` for
+    one the library has never heard of). it wishes for nothing"""
+    from core.player import music_favorites
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "GET":
+            return jsonify({"success": True, **music_favorites.listed(get_database(), pid)})
+        body = request.get_json(silent=True)
+        body = body if isinstance(body, dict) else {}
+        music_favorites.put(get_database(), pid, body.get("kind"), body.get("id"), bool(body.get("on", True)),
+                            catalogue=bool(body.get("catalogue")))
+        return jsonify({"success": True})
+    except music_favorites.FavoriteError as e:
+        return _bad(e)
+    except LookupError:
+        return jsonify({"success": False, "error": "That's not there any more."}), 404
+    except Exception:  # noqa: BLE001
+        return _failed("music favorites", "Couldn't load your favorites." if request.method == "GET"
+                       else "Couldn't save that.")
+
+
+@bp.route("/api/player/music/favorites/ids", methods=["GET"])
+@device_playback
+@requires("music.access")
+def player_music_favorite_ids():
+    """{album: [ids], artist: [ids]}: what a page's star buttons read"""
+    from core.player import music_favorites
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, **music_favorites.ids(get_database(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("music favorites", "Couldn't load your favorites.")
+
+
+@bp.route("/api/player/music/favorites/catalogue/<int:catalogue_id>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def player_music_favorite_songs(catalogue_id):
+    """a favorite album the library has never heard of, with its songs, so the
+    page can ask for them"""
+    from core.player import music_favorites
+    try:
+        album = music_favorites.catalogue_songs(get_database(), catalogue_id)
+    except Exception:  # noqa: BLE001
+        return _failed("favorite songs", "Couldn't load that album's songs.")
+    if album is None:
+        return jsonify({"success": False, "error": "That's not there any more."}), 404
+    return jsonify({"success": True, "album": album})
 
 
 @bp.route("/api/player/music/request-track", methods=["POST"])
@@ -2273,15 +2647,24 @@ def request_music_track():
 @self_only
 def get_player_settings():
     """this profile's player settings, each with what it does"""
-    from core.player import settings
+    from core.player import settings, track_choice
     pid = _profile()
     if pid is None:
         return _signed_out()
     try:
         from core.player import setup as player_setup
+        from core.player import song_convert
+        from core.settings import config_manager
+        from core.social import access as social_access
         server = player_setup.get(player_db())
-        return jsonify({"success": True, "settings": settings.get(player_db(), pid),
+        return jsonify({"success": True, "settings": track_choice.settled(settings.get(player_db(), pid)),
+                        # what the language settings offer, by name
+                        "languages": track_choice.offered(),
+                        # the smaller copies of a song a player can ask for (?kbps=)
+                        "song_kbps": list(song_convert.SMALLER) if song_convert.available() else [],
                         "about": {k: v[2] for k, v in settings.SETTINGS.items()},
+                        # friends and the catalog: the apps have the page only with metasync connected
+                        "social": social_access.shown(get_database(), config_manager, pid),
                         # what the admin set for everyone: the name, the sidebar order a
                         # profile starts from, and the places nobody here gets
                         "server": {"name": server["server_name"],
@@ -2297,7 +2680,7 @@ def get_player_settings():
 def put_player_settings():
     """{key: value, ...}: all saved or none. turning sharing off takes you
     off everyone's watching-now at once"""
-    from core.player import presence, settings
+    from core.player import presence, settings, track_choice
     pid = _profile()
     if pid is None:
         return _signed_out()
@@ -2316,7 +2699,102 @@ def put_player_settings():
             commercials.warm_async(out.get("commercials_era") or "mix")
         except Exception as e:  # noqa: BLE001
             logger.debug("commercials warm after a settings save failed: %s", e)
-    return jsonify({"success": True, "settings": out})
+    return jsonify({"success": True, "settings": track_choice.settled(out)})
+
+
+@bp.route("/api/player/eq-curves", methods=["GET"])
+@device_playback
+@self_only
+def list_eq_curves():
+    """this profile's own equalizer curves (#3059)"""
+    from core.player import eq_curves
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, "curves": eq_curves.curves(player_db(), pid)})
+    except Exception:  # noqa: BLE001
+        return _failed("equalizer curves read", "Couldn't load your equalizer curves.")
+
+
+@bp.route("/api/player/eq-curves/<curve_id>", methods=["PUT", "DELETE"])
+@device_playback
+@self_only
+def change_eq_curve(curve_id):
+    """save one ({name, preampDb, filters}), or delete it"""
+    from core.player import eq_curves
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "DELETE":
+            return jsonify({"success": True, "deleted": eq_curves.delete(player_db(), pid, curve_id)})
+        return jsonify({"success": True,
+                        "curve": eq_curves.save(player_db(), pid, curve_id, request.get_json(silent=True))})
+    except eq_curves.CurveError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("equalizer curve save", "Couldn't save that curve.")
+
+
+@bp.route("/api/player/skins", methods=["GET"])
+@device_playback
+@self_only
+def list_shared_skins():
+    """looks for Now Playing that people here share, and who they're from"""
+    from api.player_social import _who
+    from core.player import skins
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        return jsonify({"success": True, "skins": [
+            {"skin": s["skin"], "yours": s["profile_id"] == pid, "profile": _who(s["profile_id"])}
+            for s in skins.shared(player_db())]})
+    except Exception:  # noqa: BLE001
+        return _failed("shared skins read", "Couldn't load the skins people share.")
+
+
+@bp.route("/api/player/skins/<skin_id>", methods=["PUT", "DELETE"])
+@device_playback
+@self_only
+def change_shared_skin(skin_id):
+    """share one of yours (the skin itself), or stop sharing it"""
+    from core.player import skins
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        if request.method == "DELETE":
+            return jsonify({"success": True, "deleted": skins.unshare(player_db(), pid, skin_id)})
+        return jsonify({"success": True,
+                        "skin": skins.share(player_db(), pid, skin_id, request.get_json(silent=True))})
+    except skins.SkinError as e:
+        return _bad(e)
+    except Exception:  # noqa: BLE001
+        return _failed("skin share", "Couldn't share that skin.")
+
+
+@bp.route("/api/player/headphones", methods=["GET"])
+@device_playback
+@self_only
+def find_headphones():
+    """?q=: headphones with an equalizer curve of their own, from autoeq.
+    ?id=: that one's file, as text"""
+    from core.player import headphones
+    if _profile() is None:
+        return _signed_out()
+    try:
+        if "id" not in request.args:
+            return jsonify({"success": True, "headphones": headphones.search(request.args.get("q"))})
+        got = headphones.curve(request.args["id"])
+        if got is None:
+            return jsonify({"success": False, "error": "Those headphones aren't in the list"}), 404
+        return jsonify({"success": True, **got})
+    except headphones.HeadphonesError as e:
+        return jsonify({"success": False, "error": str(e)}), 502
+    except Exception:  # noqa: BLE001
+        return _failed("headphones search", "Couldn't search for headphones.")
 
 
 @bp.route("/api/player/commercials/config", methods=["GET"])
@@ -2610,6 +3088,13 @@ def presence_beat():
         return _bad(e)
     if presence.newly_heard(screen):
         _tell_scrobble_accounts(pid, screen)
+    from core.plugins import players as plugin_players
+    plugin_players.beat(get_database(), screen)
+    if screen is not None:
+        # metasync social now playing: strictly gated in core/social, and
+        # it sends nothing at all for a profile that hasn't opted in
+        from core.social import presence as social_presence
+        social_presence.on_beat(pid, screen)
     driven = browsers.beat(pid, body) if screen is not None and screen.device_id is None else None
     return jsonify({"success": True, "shared": shared, **({"remote": driven} if driven else {}),
                     **presence.orders(pid, str((body or {}).get("session") or ""))})
@@ -2625,6 +3110,10 @@ def presence_stop():
         return _signed_out()
     presence.stop(pid, request.args.get("session") or "")
     browsers.gone(pid, request.args.get("session") or "")
+    from core.plugins import players as plugin_players
+    plugin_players.stopped(get_database(), pid, request.args.get("session") or "")
+    from core.social import presence as social_presence
+    social_presence.on_stop(pid)
     return jsonify({"success": True})
 
 
@@ -2669,7 +3158,10 @@ def presence_together():
 
 # ── notes: comments on a title, marks on a moment ───────────────────────
 
-NOTE_PERMISSIONS = {"show": ("tv.access",), "season": ("tv.access",), "album": ("music.access",)}
+# a show or season of either side; the title's own check (library_title_allowed)
+# holds an anime show to anime.access and the rest to tv.access
+NOTE_PERMISSIONS = {"show": ("tv.access", "anime.access"), "season": ("tv.access", "anime.access"),
+                    "album": ("music.access",)}
 
 
 def _explicit_hidden(item_type: str, item_id: str) -> bool:
@@ -3099,15 +3591,21 @@ def _guide_fetch():
             # drops the caller's Cookie header, and every read went out
             # signed out (a browser session's guide came back empty).
             # buffered: the answer is read whole and its response closed
+            if path.startswith(("/api/player/playlists/", "/api/video/detail/show/")):
+                path += "?view=guide"
             resp = in_process_client(app, use_cookies=False).get(
                 path, headers=headers, environ_base=environ, buffered=True)
         except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
             logger.debug("guide input %s unreadable", path, exc_info=True)
             return None
         try:
+            if path == "/api/player/music-channels" and resp.status_code == 503:
+                return {"busy": True}
             if resp.status_code != 200:
                 return None
-            return resp.get_json(silent=True)
+            from core.player.guide.service import WireInput
+            data = resp.get_json(silent=True)
+            return WireInput(data, resp.get_data()) if isinstance(data, dict) else data
         except Exception:  # noqa: BLE001
             return None
         finally:
@@ -3210,7 +3708,7 @@ def put_guide_lineup():
 
 @bp.route("/api/player/guide/watched", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_watched():
     """what this profile has seen, so channels air the unseen first"""
     from api.video import get_video_db
@@ -3228,7 +3726,7 @@ def guide_watched():
 
 @bp.route("/api/player/guide/people", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_people():
     """?q=: people in the library by name, for a channel of their work"""
     from api.video import get_video_db
@@ -3241,7 +3739,7 @@ def guide_people():
 
 @bp.route("/api/player/guide/people/<int:person_id>", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def guide_person(person_id):
     """a person's owned films and their shows"""
     from api.video import get_video_db
@@ -3298,6 +3796,16 @@ def remove_guide_reminder():
 # ── watch parties (watch together + theater waiting rooms) ──────────────
 
 def _hydrate_party_profiles(party: dict, who: dict) -> dict:
+    if party.get("music"):
+        from core.player import party_links
+        party["members"] = party_links.still_here(party)
+        who = party_links.with_guests(get_database(), who, party)
+        if party["is_host"] and party["status"] != "ended":
+            from core.permissions import can, context_from_g
+            # someone without an account can be let in by link: no (not allowed
+            # to share), off, or on (there is a link)
+            party["guest_link"] = "no" if not can(context_from_g(), "share.links") else \
+                "on" if party_links.link_for(get_database(), party["host_profile_id"], party["id"]) else "off"
     party["host_profile"] = who.get(party["host_profile_id"], {"name": "Host"})
     for m in party.get("members", []):
         m["profile"] = who.get(m["profile_id"], {"name": "Someone"})
@@ -3461,6 +3969,22 @@ def get_watch_party(party_id):
     return jsonify({"success": True, "party": _hydrate_party_profiles(party, who)})
 
 
+@bp.route("/api/player/parties/<party_id>/events", methods=["GET"])
+@device_playback
+@self_only
+def watch_party_events(party_id):
+    """one open request that says when the room changed (core/player/party_bell.py).
+    what changed is the room itself, asked for as ever"""
+    from core.player import parties, party_bell
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    if not party or party.get("status") == "ended" or not (party.get("is_host") or party.get("is_member")):
+        return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
+    return party_bell.answer(party_id)
+
+
 @bp.route("/api/player/parties/<party_id>/join", methods=["POST"])
 @device_playback
 @self_only
@@ -3482,6 +4006,31 @@ def join_watch_party(party_id):
     return jsonify({"success": True, "party": _hydrate_party_profiles(party, who)})
 
 
+@bp.route("/api/player/parties/<party_id>/invite", methods=["POST"])
+@device_playback
+@self_only
+def invite_to_watch_party(party_id):
+    """tell more people about a party that's going: ``invite`` is their profile
+    ids. anyone in it may ask someone along; who's there already isn't told again."""
+    from core.player import parties
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    party = parties.get_party(player_db(), party_id, pid, may_see=_party_may_see)
+    if not party or party.get("status") == "ended":
+        return jsonify({"success": False, "error": "not_found", "message": "Watch party not found."}), 404
+    if not (party.get("is_host") or party.get("is_member")):
+        return _bad("Join the party first")
+    raw = (request.get_json(silent=True) or {}).get("invite")
+    here = {int(m["profile_id"]) for m in party["members"]
+            if party["server_now"] - (m.get("seen_at") or 0) < 60}
+    asked = [int(x) for x in (raw if isinstance(raw, list) else [])
+             if not isinstance(x, bool) and str(x).isdigit() and int(x) not in here]
+    if asked:
+        _tell_party_guests(party, pid, asked, _profiles_by_id())
+    return jsonify({"success": True, "invited": asked})
+
+
 @bp.route("/api/player/parties/<party_id>/leave", methods=["POST"])
 @device_playback
 @self_only
@@ -3490,7 +4039,11 @@ def leave_watch_party(party_id):
     pid = _profile()
     if pid is None:
         return _signed_out()
-    parties.leave_party(player_db(), party_id, pid)
+    from api.player_listening import room_player
+    from core.player import listening
+    # the host's phone goes, and their tv plays on
+    if not listening.elsewhere(player_db(), party_id, pid, room_player()):
+        parties.leave_party(player_db(), party_id, pid)
     return jsonify({"success": True})
 
 
@@ -3686,7 +4239,7 @@ def player_admin_user_downloads(target_profile_id: int):
 
 @bp.route("/api/player/libraries", methods=["GET"])
 @device_playback
-@requires_any("movies.access", "tv.access")
+@requires_any("movies.access", "tv.access", "anime.access")
 def player_libraries_list():
     """the video libraries this profile can see: {id, kind, name, own_page,
     main}. a library with own_page gets its own entry and page in the player;

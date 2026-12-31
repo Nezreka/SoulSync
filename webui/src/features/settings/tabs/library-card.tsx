@@ -15,6 +15,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import { Btn, type FolderCheck, PathField, Tag } from '../ui';
@@ -27,11 +29,21 @@ export const LIBRARY_TAB = 'library';
 export type Media = 'music' | 'audiobooks' | 'podcasts' | 'video' | 'games';
 
 export const MEDIA_LABEL: Record<Media, string> = {
-  music: 'Music',
-  audiobooks: 'Audiobooks',
-  podcasts: 'Podcasts',
-  video: 'Video',
-  games: 'Games',
+  get music() {
+    return i18nT('settings.common.libraryCard.mediaMusic', { defaultValue: 'Music' });
+  },
+  get audiobooks() {
+    return i18nT('settings.common.libraryCard.mediaAudiobooks', { defaultValue: 'Audiobooks' });
+  },
+  get podcasts() {
+    return i18nT('settings.common.libraryCard.mediaPodcasts', { defaultValue: 'Podcasts' });
+  },
+  get video() {
+    return i18nT('settings.common.libraryCard.mediaVideo', { defaultValue: 'Video' });
+  },
+  get games() {
+    return i18nT('settings.common.libraryCard.mediaGames', { defaultValue: 'Games' });
+  },
 };
 
 type Shell = Window & {
@@ -229,7 +241,7 @@ export function FolderRows({
   onAdd,
   placeholder,
   check,
-  addLabel = 'Add folder',
+  addLabel,
   empty,
   itemLabel,
   tagFor,
@@ -262,6 +274,7 @@ export function FolderRows({
   /** a control at the end of a row, before its remove (a read-only switch) */
   rowControl?: (value: string, index: number) => ReactNode;
 }) {
+  const { t } = useTranslation();
   const keys = useRef<{ list: number[]; next: number }>({ list: [], next: 0 });
   while (keys.current.list.length < rows.length) keys.current.list.push(keys.current.next++);
   if (keys.current.list.length > rows.length) keys.current.list.length = rows.length;
@@ -296,7 +309,10 @@ export function FolderRows({
                 small
                 iconOnly
                 icon="x"
-                aria-label={`Remove ${value.trim() || itemLabel.toLowerCase()}`}
+                aria-label={t('settings.common.libraryCard.remove', {
+                  defaultValue: 'Remove {{name}}',
+                  name: value.trim() || itemLabel.toLowerCase(),
+                })}
                 onClick={() => {
                   keys.current.list.splice(index, 1);
                   (onRemove ?? onRows)(rows.filter((_, i) => i !== index));
@@ -321,7 +337,7 @@ export function FolderRows({
             if (group) refreshChecks(group);
           }}
         >
-          {addLabel}
+          {addLabel ?? t('settings.common.libraryCard.addFolder', { defaultValue: 'Add folder' })}
         </Btn>
       </div>
     </div>

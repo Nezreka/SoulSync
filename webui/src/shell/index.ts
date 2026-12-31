@@ -23,6 +23,7 @@ import {
   startSettingsShell,
   switchSettingsTab,
   toggleSourceCard,
+  whenSettingsShow,
 } from '@/features/settings/shell';
 
 import {
@@ -47,6 +48,7 @@ import {
   playLibraryTrack,
   setLibraryArtistBreadcrumb,
 } from './library-globals';
+import { installManagerRest, managerCovered } from './manager-rest';
 import {
   _mlmClose,
   _mlmDeleteMatch,
@@ -69,6 +71,8 @@ import { installMyPermissions } from './my-permissions';
 import { installNavBadges, reportRequestsPending } from './nav-badges';
 import { initOidcOnlyAdmin, refreshOidcOnlySettingsStatus } from './oidc-only';
 import { initOidcAdminStatus, initOidcSignIn } from './oidc-signin';
+import './download-modal-library';
+import './library-switch';
 import {
   closeDownloadOriginsModal,
   deleteSelectedOriginEntries,
@@ -79,11 +83,10 @@ import {
   toggleOriginEntry,
   toggleOriginGroup,
 } from './origin-history';
-import './download-modal-library';
-import './library-switch';
 import './server-activity';
 import { initPlexSignIn } from './plex-signin';
 import { initProxyLink } from './proxy-link';
+import { approveQuarantined } from './quarantine-approve';
 import {
   closeServiceSwitchModal,
   openServiceSwitchModal,
@@ -98,6 +101,7 @@ import {
   setWeatherPreview,
   weatherPreviewPresets,
 } from './sidebar-weather';
+import { startSocialBadge } from './social-badge';
 import { installStepUp } from './step-up';
 import { closeTrackDetail, openTrackDetail } from './track-detail';
 import {
@@ -106,6 +110,7 @@ import {
   toggleWatchlistHistoryRun,
 } from './watchlist-history';
 import { initWeatherPreviewSettings } from './weather-preview-settings';
+import { whenPageReady } from './when-page-ready';
 
 /** every name the rest of the app may reach through window. */
 export const SHELL_WINDOW_EXPORTS = {
@@ -153,6 +158,7 @@ export const SHELL_WINDOW_EXPORTS = {
   // track-detail.js (ported aug 26)
   openTrackDetail,
   closeTrackDetail,
+  approveQuarantined,
   // manual-library-match.js (ported aug 26)
   openManualLibraryMatchTool,
   _mlmClose,
@@ -165,6 +171,8 @@ export const SHELL_WINDOW_EXPORTS = {
   // server-activity.js (ported aug 26): self-assigns window.ServerActivity
   // the Discover inbox badge (sept 26)
   refreshDiscoverInboxBadge,
+  // is the player lying over the manager? every poll and clock asks (dec 30)
+  managerCovered,
   // the sidebar's count badges: requests waiting on you go amber (#2821)
   reportRequestsPending,
   // the sidebar weather line + particle scene (oct 6)
@@ -186,6 +194,7 @@ export const SHELL_WINDOW_EXPORTS = {
   initializeSettings,
   openSettingsPage,
   switchSettingsTab,
+  whenSettingsShow,
   loadSettingsData,
   saveSettings,
   setSettingsSaveState,
@@ -196,6 +205,8 @@ export const SHELL_WINDOW_EXPORTS = {
 } as const;
 
 Object.assign(window, SHELL_WINDOW_EXPORTS);
+// ss:manager-covered: the player opened over the manager, or closed
+installManagerRest();
 // window.SoulSyncFeatures (#1909): what this profile chose to see
 installFeatures();
 // window.SoulSyncStepUp: confirm it's you before the big actions, then retry
@@ -211,6 +222,7 @@ installMyPermissions();
 // the Settings page's keyboard, and password managers kept off its fields
 startSettingsShell();
 startDiscoverInboxBadge();
+startSocialBadge();
 // sidebar counts read 18,467, not a squeezed 18467 (#2822)
 installNavBadges();
 initSidebarWeather();
@@ -223,8 +235,4 @@ const onReady = () => {
   initOidcAdminStatus();
   initOidcOnlyAdmin();
 };
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', onReady, { once: true });
-} else {
-  onReady();
-}
+whenPageReady(onReady);

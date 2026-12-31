@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { DiscographyRelease } from '../-artist-detail.types';
 
 import {
@@ -44,6 +46,7 @@ export function ReleaseCard({
   onPlay,
   index = 0,
 }: Props) {
+  const { t } = useTranslation();
   const [playPending, setPlayPending] = useState(false);
   const flags = releaseFlags(release, isMusicBrainz);
   const overlay = completionOverlay(release, isSourceArtist);
@@ -54,6 +57,10 @@ export function ReleaseCard({
   // Gap-fill cards (#1067) live in the real grids; the badge is what marks
   // them, and it names the source the click will resolve from.
   const gapSource = release._gap_source ? gapSourceLabel(String(release._gap_source)) : '';
+  const playTitle = t('artist.releaseCard.play', {
+    defaultValue: 'Play {{title}}',
+    title: release.title || t('artist.releaseCard.albumFallback', { defaultValue: 'album' }),
+  });
 
   return (
     <div
@@ -76,8 +83,8 @@ export function ReleaseCard({
       <button
         type="button"
         className="release-card-play-btn"
-        aria-label={`Play ${release.title || 'album'}`}
-        title={`Play ${release.title || 'album'}`}
+        aria-label={playTitle}
+        title={playTitle}
         disabled={playPending}
         onClick={(e) => {
           e.stopPropagation();
@@ -113,7 +120,10 @@ export function ReleaseCard({
       {gapSource ? (
         <div
           className="gapfill-source-badge"
-          title={`Only listed on ${gapSource} — opens and downloads from there`}
+          title={t('artist.releaseCard.gapSourceTitle', {
+            defaultValue: 'Only listed on {{source}} — opens and downloads from there',
+            source: gapSource,
+          })}
         >
           {gapSource}
         </div>
@@ -123,7 +133,9 @@ export function ReleaseCard({
       {mbUrl ? (
         <div
           className="mb-card-icon"
-          title="View on MusicBrainz"
+          title={t('artist.releaseCard.viewOnMusicBrainz', {
+            defaultValue: 'View on MusicBrainz',
+          })}
           onClick={(e) => {
             // Without this the card's own click fires too and opens the album.
             e.stopPropagation();

@@ -139,9 +139,11 @@ async function duplicateSelectors(files: string[]): Promise<number> {
 }
 
 function stylesheetLinks(): string[] {
-  return [...read('index.html').matchAll(/<link\s+rel="stylesheet"[^>]*filename='([^']+)'/g)].map(
-    (m) => m[1],
-  );
+  return [
+    ...read('index.html').matchAll(
+      /<link\s+rel="(?:stylesheet|on-demand)"[^>]*filename='([^']+)'/g,
+    ),
+  ].map((m) => m[1]);
 }
 
 async function measure(): Promise<Budget & { details: Record<string, string[]> }> {

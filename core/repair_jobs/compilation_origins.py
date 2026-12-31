@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional
 
 from core.repair_jobs import register_job
 from core.library2.original_dates import _fold_title, extract_year, song_title
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, artist_scoped_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles
 from core.various_artists_ids import VARIOUS_ARTISTS_IDS
 from utils.logging_config import get_logger
 
@@ -338,19 +338,12 @@ class CompilationOriginsJob(RepairJob):
     default_interval_hours = 720
     auto_fix = False
     supports_artist_scope = True
-
-    def _albums(self, context: JobContext) -> Dict[int, List[Dict[str, Any]]]:
-        from core.library2.maintenance_subjects import active_file_subjects
-        albums: Dict[int, List[Dict[str, Any]]] = {}
-        for subject in artist_scoped_subjects(
-                context, active_file_subjects(context.db, context.config_manager)):
-            if subject.get('album_musicbrainz_id') or (subject.get('album_source_ids') or {}).get('musicbrainz'):
-                albums.setdefault(int(subject['album_id']), []).append(subject)
-        return albums
+    supports_file_scope = True
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
-            return len(self._albums(context))
+            from core.library2.maintenance_subjects import count_active_files
+            return count_active_files(context.db, context.config_manager)
         except Exception:
             return 0
 
@@ -362,22 +355,24 @@ class CompilationOriginsJob(RepairJob):
                 context.report_progress(log_line='MusicBrainz is not available', log_type='warning')
             result.errors += 1
             return result
-        try:
-            albums = self._albums(context)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Compilation origins could not list the library's files: %s", exc)
-            result.errors += 1
-            return result
+        from core.library2.maintenance_subjects import active_file_subjects
+        files = RunFiles(context, active_file_subjects)
         memo: Dict[Any, Any] = {}
-        total = len(albums)
+        # counted in songs: how many albums there are is only known at the end
+        total, done = files.total, 0
         if context.update_progress:
             context.update_progress(0, total)
-        for index, (album_id, subjects) in enumerate(sorted(albums.items())):
+        for album_id, subjects in files.albums():
             if context.check_stop() or context.wait_if_paused():
                 break
-            result.scanned += 1
+            done = min(done + len(subjects), total)     # a run on one song reads its album
             if context.update_progress:
-                context.update_progress(index + 1, total)
+                context.update_progress(done, total)
+            subjects = [s for s in subjects if s.get('album_musicbrainz_id')
+                        or (s.get('album_source_ids') or {}).get('musicbrainz')]
+            if not subjects:
+                continue
+            result.scanned += 1
             first = subjects[0]
             release_id = (first.get('album_musicbrainz_id')
                           or (first.get('album_source_ids') or {}).get('musicbrainz'))
@@ -427,4 +422,7 @@ class CompilationOriginsJob(RepairJob):
                 result.findings_created += 1
             else:
                 result.findings_skipped_dedup += 1
+        if files.failed is not None:
+            logger.warning("Compilation origins could not list the library's files: %s", files.failed)
+            result.errors += 1
         return result

@@ -15,6 +15,10 @@ for the normal discography/artwork pipeline.
 
 P3 always writes the Library-v2 row. Legacy back-references may still exist
 during the rollback window, but they are not an enrichment authority.
+
+Which match may be stored, and which field a provider may replace, are rules in
+docs/library-v2-data-flow.md ("Is this really it?", "Which field a provider may
+replace").
 """
 
 from __future__ import annotations
@@ -151,12 +155,12 @@ def titles_are_same_release(wanted: Any, candidate: Any) -> bool:
 
 
 def _title_context_matches(wanted: str, candidate: str) -> bool:
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
     from core.worker_utils import normalize_artist_name
 
     left = normalize_artist_name(wanted)
     right = normalize_artist_name(candidate)
-    return bool(left and right) and SequenceMatcher(None, left, right).ratio() >= 0.85
+    return bool(left and right) and sequence_ratio(left, right) >= 0.85
 
 
 def _normalize_genres(raw: Any) -> Optional[str]:
@@ -168,6 +172,13 @@ def _normalize_genres(raw: Any) -> Optional[str]:
     else:
         parts = [str(g).strip() for g in raw if str(g).strip()]
     return json.dumps(parts) if parts else None
+
+
+def _takes_artist_picture(conn: Any, artist_id: int, source: Any) -> bool:
+    """the order of the picture sources, when one is set (#3027)"""
+    from core.library2.artist_pictures import takes_picture
+    row = conn.execute("SELECT image_url FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
+    return row is None or takes_picture(row[0], source)
 
 
 def _persist_identity(
@@ -206,7 +217,7 @@ def _persist_identity(
         assignments.append("external_ids=?")
         params.append(json.dumps(ids, sort_keys=True, separators=(",", ":")))
 
-    if image_url:
+    if image_url and _takes_artist_picture(conn, artist_id, source):
         assignments.append(
             "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
         )
@@ -590,33 +601,40 @@ def default_artwork_fetcher(name: str, source_ids: Dict[str, str]) -> Optional[s
     return result.url if result is not None else None
 
 
-# the row's own name and length: a background enrich only fills them in when
-# the row has none, a Full Retag (the user asking for the provider's values)
-# replaces them
-_IDENTITY_COLUMNS = {"title": "COALESCE(title,'')=''", "duration": "COALESCE(duration,0)=0"}
+#: several providers have a say in these, and a rule of their own says whose
+#: counts (genre_source once an order is set, artist_pictures, album_facts).
+#: the others are the first provider's that knows them
+_HAS_A_RULE = frozenset({"genres", "image_url", "year", "release_date"})
 
 
-def _drops_row_version(conn: Any, track_id: int, title: Any) -> bool:
-    """the provider's title is the row's minus its version qualifier: "Song"
-    for "Song (Instrumental)". the row keeps its own, a Full Retag wrote the
-    plain one and a playlist wanting the instrumental lost it (#2549)."""
-    from core.library2.version_words import drops_version_qualifier
-    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
-    return bool(row) and drops_version_qualifier(row[0], title)
+def _title_of(conn: Any, entity_type: str, entity_id: int) -> Any:
+    row = conn.execute(f"SELECT title FROM lib2_{entity_type}s WHERE id=?", (int(entity_id),)).fetchone()
+    return row[0] if row else None
 
 
 def _apply_descriptive_metadata(
     conn: Any, entity_type: str, entity_id: int, metadata: Any,
     *, fill_identity_only: bool = False, provider: Optional[str] = None,
+    fill_only: bool = False, taken: Optional[set] = None,
 ) -> Optional[str]:
     """Persist only normalized, non-null provider fields onto one native row.
 
-    ``fill_identity_only``: title and duration only fill an empty row. 3.6.1's
+    ``fill_identity_only``: the title only fills an empty row. 3.6.1's
     enrichment workers never renamed a track or an album, and with the title
     written on every enrich the provider's spelling replaced the file's ("Come
     Together" became "Come Together - Remastered 2009") and could flip between
-    providers run to run."""
+    providers run to run. A length only ever fills an empty one (#2465): the
+    song on disk is as long as it is, whatever a provider says.
+
+    ``fill_only``: nothing says whether this is the row's recording, so what
+    the row has stays. ``taken``: the columns a better provider has written in
+    this refresh; what is written now is added. A value somebody took back
+    (``field_history``) is not written again."""
     from core.library2 import locks
+    from core.library2.field_history import note_source, refused
+    from core.library2.genre_source import source_order as genres_ranked
+    from core.library2.hand_back import chosen_by_hand
+    from core.library2.version_words import names_another_version, renames
     if locks.blocks_entity(entity_type, entity_id, "metadata", "Metadata refresh", conn=conn):
         return None
 
@@ -644,10 +662,14 @@ def _apply_descriptive_metadata(
     wrote_genres = False
     for attribute, column in columns.items():
         value = getattr(metadata, attribute, None)
-        if value is None:
+        if value is None or taken is not None and column in taken:
             continue
-        if entity_type == "track" and column == "title" and _drops_row_version(conn, entity_id, value):
-            continue
+        if column == "title":
+            has = _title_of(conn, entity_type, entity_id)
+            # the release somebody picked says what the row is called
+            if names_another_version(has, value) or renames(has, value) and not (
+                    provider and chosen_by_hand(conn, entity_type, entity_id, provider)):
+                continue
         if attribute == "genres":
             if entity_type in ("artist", "album"):
                 # #2487: the genre source order, and one spelling per genre
@@ -658,6 +680,13 @@ def _apply_descriptive_metadata(
                 wrote_genres = bool(provider)
             else:
                 value = json.dumps(list(value))
+        if (column == "image_url" and entity_type == "artist"
+                and not _takes_artist_picture(conn, entity_id, provider)):
+            continue
+        if refused(conn, entity_type, entity_id, column, value):
+            continue
+        if taken is not None and (column not in _HAS_A_RULE or attribute == "genres" and not genres_ranked()):
+            taken.add(column)
         if column == "image_url" and entity_type in {"artist", "album"}:
             assignments.append(
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
@@ -668,9 +697,10 @@ def _apply_descriptive_metadata(
             assignments.append(
                 "genres=CASE WHEN COALESCE(genres_locked,0)=1 THEN genres ELSE ? END"
             )
-        elif fill_identity_only and column in _IDENTITY_COLUMNS:
-            assignments.append(
-                f"{column}=CASE WHEN {_IDENTITY_COLUMNS[column]} THEN ? ELSE {column} END")
+        elif column == "duration":
+            assignments.append("duration=CASE WHEN COALESCE(duration,0)=0 THEN ? ELSE duration END")
+        elif fill_only or fill_identity_only and column == "title":
+            assignments.append(f"{column}=CASE WHEN COALESCE({column},'')='' THEN ? ELSE {column} END")
         else:
             assignments.append(f"{column}=?")
         values.append(value)
@@ -687,43 +717,38 @@ def _apply_descriptive_metadata(
         if entity_type == "album" and (getattr(metadata, "release_date", None) or getattr(metadata, "year", None)):
             from core.library2.album_facts import record_date_source
             record_date_source(conn, entity_id, provider)
+        note_source(conn, provider)
     return getattr(metadata, "image_url", None)
 
 
-def _musicbrainz_artist_identity(conn, artist_id: int, artist_name: str) -> Optional[str]:
-    """MusicBrainz's own answer for an artist, instead of a name-similarity guess.
-
-    The generic path below ranks a provider's search results by normalised-name
-    similarity. For an artist whose MusicBrainz name is written in another
-    script that similarity is 0.0, so the RIGHT entity is discarded — while a
-    same-script near-namesake sails through: "SawanoHiroyuki[nZk]" against
-    "Sawano Hiroyuki" normalises to 0.88, comfortably over the 0.85 gate. The
-    Enrich button and the provider backfill that shares this function therefore
-    could not match a cross-script artist at all, and could confidently match
-    the wrong one — writing that id onto the row, where the AcoustID alias
-    bridge then reads it.
-
-    ``match_artist`` already decides this properly, including the owned-catalogue
-    evidence that survives a script difference. Returns None to fall through to
-    the generic path.
-    """
-    try:
+def _artists_page(conn: Any, artist_id: int, service: str, name: str,
+                  searcher: Callable[[str, str, str], List[Dict[str, Any]]]) -> tuple:
+    """(source, its page of the artist or None, the hit it came as, how many
+    there were). The same rule the worker asks (``artist_page_search``): this
+    used to go by how alike the names are, which takes "SawanoHiroyuki[nZk]"
+    for "Sawano Hiroyuki" and can't read a name in another script"""
+    from core.library2.artist_page_search import settle
+    from core.metadata.registry import get_client_for_source
+    if service == "musicbrainz":
         from core.musicbrainz_service import get_musicbrainz_service
-        from core.library2.worker_support import owned_album_titles
-    except Exception as exc:  # noqa: BLE001 — optional dependency, never fatal
-        logger.debug("musicbrainz artist match unavailable: %s", exc)
-        return None
-    try:
-        owned = owned_album_titles(conn, int(artist_id))
-    except Exception:  # noqa: BLE001 — no catalogue is not an error
-        owned = []
-    try:
-        result = get_musicbrainz_service().match_artist(
-            artist_name, owned_titles=owned) or {}
-    except Exception as exc:  # noqa: BLE001 — one provider, not the run
-        logger.debug("musicbrainz artist match failed for %r: %s", artist_name, exc)
-        return None
-    return str(result.get("mbid") or "").strip() or None
+        mb = get_musicbrainz_service()
+        found = settle(conn, artist_id, service, mb, mb.artists_found, mb.answers_to)
+        return service, found.id, found.hit, found.pages
+    seen: List[Dict[str, Any]] = []
+
+    def by(source: str) -> Callable[[str], List[Dict[str, Any]]]:
+        return lambda _name: [one for one in seen if str(one.get("provider") or service).strip().lower() == source]
+
+    def search(_name: str) -> List[Dict[str, Any]]:
+        seen.extend(one for one in searcher(service, "artist", name) or [] if isinstance(one, dict))
+        return by(service)(name)
+
+    found = settle(conn, artist_id, service, get_client_for_source(service), search)
+    others = {str(one.get("provider") or service).strip().lower() for one in seen} - {service}
+    if not found.id and others:  # the client asked another source instead
+        service = sorted(others)[0]
+        found = settle(conn, artist_id, service, get_client_for_source(service), by(service))
+    return service, found.id, found.hit, len(seen)
 
 
 def enrich_native_entity_for_service(
@@ -748,7 +773,7 @@ def enrich_native_entity_for_service(
     title, album and artist checks decide the hit.
     """
 
-    from difflib import SequenceMatcher
+    from core.acceleration import ratio as sequence_ratio
 
     search_artist = artist_name
     canonical = {
@@ -804,33 +829,29 @@ def enrich_native_entity_for_service(
     provider_id = source_ids.get(service)
     actual_source = service
     hit: Dict[str, Any] = {}
-    if not provider_id and canonical == "artist" and service == "musicbrainz":
-        provider_id = _musicbrainz_artist_identity(
-            conn, int(entity_id), str(row["name"] or ""))
-        if provider_id:
-            actual_source = service
-
+    if searcher is None:
+        from core.library.service_search import _search_service
+        searcher = _search_service
+    if canonical == "artist":
+        actual_source, provider_id, found, candidates = _artists_page(
+            conn, int(entity_id), service, str(row["name"] or ""), searcher)
+        hit = found if isinstance(found, dict) else {}
+        if not provider_id:
+            return {
+                "success": False, "attempted": True,
+                "entity_type": canonical, "entity_id": int(entity_id),
+                "reason": "ambiguous" if candidates > 1 else "not_found", "source": service,
+                "candidates": candidates,
+            }
     if not provider_id:
-        if searcher is None:
-            from core.library.service_search import _search_service
-            searcher = _search_service
         query = str(row["name"] or "")
-        if canonical != "artist" and artist_name:
+        if artist_name:
             query = f"{artist_name} - {query}"
         candidates = searcher(service, canonical, query) or []
 
-        # Use the project-wide Unicode-aware normalizer for every entity. The
-        # artist threshold remains deliberately stricter to reject
-        # "Blance/Blanke"-style near misses, while album/track title matching
-        # keeps its existing tolerance without collapsing CJK to an empty key.
-        from core.worker_utils import normalize_artist_name
-        if canonical == "artist":
-            from core.worker_utils import ARTIST_NAME_MATCH_THRESHOLD
-            normalize_fn = normalize_artist_name
-            threshold = ARTIST_NAME_MATCH_THRESHOLD
-        else:
-            normalize_fn = normalize_artist_name
-            threshold = 0.72
+        # the project-wide Unicode-aware normalizer keeps a CJK title a title
+        from core.worker_utils import normalize_artist_name as normalize_fn
+        threshold = 0.72
 
         wanted = normalize_fn(row["name"])
         ranked = []
@@ -848,31 +869,24 @@ def enrich_native_entity_for_service(
             candidate_name = normalize_fn(candidate.get("name"))
             if not wanted or not candidate_name:
                 continue
-            if canonical == "artist" and candidate_key[0] == "musicbrainz":
-                # match_artist asked first and found nobody: a near miss of the
-                # name is not the artist without an owned album to say so (#2974)
-                from core.library2.musicbrainz_identity import NAME, how_it_answers
-                if how_it_answers(row["name"], candidate.get("name")) != NAME:
-                    continue
-            if canonical != "artist":
-                # The fuzzy fold above erased whatever separates a slowed /
-                # sped-up / sequel release from its original, so the score alone
-                # cannot tell them apart. Reject before scoring.
-                if not titles_are_same_release(row["name"], candidate.get("name")):
-                    continue
-                candidate_artist, candidate_album = _candidate_context(
-                    candidate, canonical,
-                )
-                if not candidate_artist or not _artist_context_matches(
-                    artist_name, candidate_artist,
-                ):
-                    continue
-                if canonical == "track" and (
-                    not candidate_album
-                    or not _title_context_matches(album_title, candidate_album)
-                ):
-                    continue
-            score = SequenceMatcher(None, wanted, candidate_name).ratio()
+            # The fuzzy fold above erased whatever separates a slowed /
+            # sped-up / sequel release from its original, so the score alone
+            # cannot tell them apart. Reject before scoring.
+            if not titles_are_same_release(row["name"], candidate.get("name")):
+                continue
+            candidate_artist, candidate_album = _candidate_context(
+                candidate, canonical,
+            )
+            if not candidate_artist or not _artist_context_matches(
+                artist_name, candidate_artist,
+            ):
+                continue
+            if canonical == "track" and (
+                not candidate_album
+                or not _title_context_matches(album_title, candidate_album)
+            ):
+                continue
+            score = sequence_ratio(wanted, candidate_name)
             if score >= threshold:
                 ranked.append((score, candidate))
         if not ranked:
@@ -962,7 +976,7 @@ def enrich_native_entity_for_service(
             image_url = default_artwork_fetcher(
                 artist_name, {actual_source: provider_id},
             )
-        if image_url:
+        if image_url and _takes_artist_picture(conn, entity_id, actual_source):
             conn.execute(
                 "UPDATE lib2_artists SET "
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END, "
@@ -1459,10 +1473,29 @@ def split_confirmed(conn, artist_id: int, parts: Iterable[str]) -> bool:
     Names alone (a ";", the album's artist inside the name, parts the
     library knows) only propose a split. Nothing splits a combined artist on
     its own without this; Split Artists files a finding the user confirms.
+
+    One name says it itself: "A • B" is how Navidrome writes a song's artists
+    (#3038). With an A and a B of their own in the library, and no provider
+    that knows the whole as an act, that is a list.
     """
     from core.matching.artist_credit import credits_confirm
 
-    return credits_confirm(parts, _ghost_credit_evidence(conn, artist_id))
+    parts = list(parts)
+    return (credits_confirm(parts, _ghost_credit_evidence(conn, artist_id))
+            or _bulleted_list(conn, artist_id, parts))
+
+
+def _bulleted_list(conn, artist_id: int, parts: List[str]) -> bool:
+    from core.matching.artist_credit import tokens
+
+    row = conn.execute(f"SELECT a.name, {_IDENTIFIED_SQL} FROM lib2_artists a WHERE a.id=?",
+                       (int(artist_id),)).fetchone()
+    if row is None or row[1]:
+        return False
+    names, seps = tokens(row[0])
+    if len(names) < 2 or list(names) != parts or any(raw.strip() != "•" for _kind, raw in seps):
+        return False
+    return all(_component_artist_id(conn, name) not in (None, int(artist_id)) for name in names)
 
 
 def settle_new_album_artist(database: Any, album_id: int, **_ignored: Any) -> bool:
@@ -2491,13 +2524,38 @@ __all__ = [
 ]
 
 
+def _not_on_disk(conn, track_id, metadata) -> Optional[bool]:
+    """is the song a track is matched to another recording than its file
+    (``whose.its_recording``)? then the match is taken off again and nothing
+    of it is written. None when that can't be told"""
+    from core.library2.hand_back import chosen_by_hand, hand_back_song
+    from core.library2.whose import held_song, its_recording
+    held = held_song(conn, track_id)
+    if held is None or not held.title:
+        return False  # nothing on disk to contradict it
+    ours = its_recording(held, metadata.title, metadata.isrc, metadata.duration_ms)
+    if ours is not False:
+        return False if ours else None
+    if chosen_by_hand(conn, "track", track_id, metadata.provider):
+        return None  # the person says it is this one, the file keeps its name
+    logger.info("Took the %s match %s off track %s: %r (%s ms) is not the recording on disk, %r (%s ms)",
+                metadata.provider, metadata.provider_entity_id, track_id, metadata.title, metadata.duration_ms,
+                held.title, held.length)
+    hand_back_song(conn, int(track_id), metadata.provider, metadata)
+    return True
+
+
 def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
-                                   *, fill_identity_only: bool = False):
+                                   *, fill_identity_only: bool = False, taken: Optional[set] = None,
+                                   asked_for: bool = False):
     """The common exact-ID provider refresh used by Enrich and Full Retag.
 
     Identity resolution stays with the existing match engine. Refreshing facts
-    never searches for or substitutes a different edition. Enrich passes
-    ``fill_identity_only`` (see _apply_descriptive_metadata).
+    never searches for or substitutes a different edition, and a stored match
+    is held to what a new one is picked by: the song has to be the recording on
+    disk. Enrich passes ``fill_identity_only``, a refresh from several
+    providers ``taken`` (see _apply_descriptive_metadata). ``asked_for``: this
+    provider and no other, its cover then goes before the cover order.
     """
     from dataclasses import asdict, replace
     from core.library2 import locks
@@ -2512,18 +2570,24 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
                                           source_order=tuple(source_ids))
     if metadata is None or str(metadata.provider_entity_id) != str(source_ids.get(metadata.provider)):
         return None
+    unsure = None
+    if entity_type == 'track':
+        another = _not_on_disk(conn, entity_id, metadata)
+        if another:
+            return None
+        unsure = another is None
     if entity_type == 'album' and metadata.release_date:
         old = conn.execute('SELECT release_date FROM lib2_albums WHERE id=?', (entity_id,)).fetchone()[0]
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
     kept = metadata
-    if entity_type == 'album' and fill_identity_only:
+    if entity_type == 'album':
         # every provider is asked in turn: the last one must not win (#2951)
         from core.library2.album_facts import keep_better
-        kept = keep_better(conn, entity_id, metadata, metadata.provider)
+        kept = keep_better(conn, entity_id, metadata, metadata.provider, any_cover=asked_for)
     _apply_descriptive_metadata(conn, entity_type, entity_id, kept,
                                 fill_identity_only=fill_identity_only,
-                                provider=metadata.provider)
+                                provider=metadata.provider, fill_only=bool(unsure), taken=taken)
     if entity_type == 'track' and metadata.isrc:
         conn.execute("UPDATE lib2_tracks SET isrc=COALESCE(NULLIF(isrc,''), ?) WHERE id=?", (metadata.isrc, entity_id))
     if entity_type == 'album':
@@ -2563,9 +2627,10 @@ def refresh_native_metadata(database, track_ids, *, config_manager=None, check_s
     from core.library2.match_status import configured_services
     available = configured_services()
     for (kind, entity_id), ids in targets.items():
-        # Apply fallbacks first; the preferred provider's nonempty fields win.
-        sources = list(dict.fromkeys([*order, *ids]))
-        for source in reversed(sources):
+        # the preferred provider first. each of the others only adds what
+        # nobody before it knew, so a field is written once and by one of them
+        taken = set()
+        for source in dict.fromkeys([*order, *ids]):
             if source not in ids or (available is not None and source not in available):
                 continue
             if check_stop and check_stop():
@@ -2575,7 +2640,7 @@ def refresh_native_metadata(database, track_ids, *, config_manager=None, check_s
                 with closing(database._get_connection()) as conn:
                     with refresh_cached_entity(source, kind, ids[source]):
                         metadata = refresh_native_entity_metadata(conn, kind, entity_id,
-                                                                  {source: ids[source]})
+                                                                  {source: ids[source]}, taken=taken)
                     conn.commit()
                 if metadata is None:
                     result['unavailable'] += 1

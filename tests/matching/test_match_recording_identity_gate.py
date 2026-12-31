@@ -12,7 +12,7 @@ The fix, pinned here:
 1. When the caller passes `artist_mbid`, candidates must be credited to
    that identity (hard gate on the artist-credit MBIDs).
 2. When the caller passes `duration_ms`, candidates whose MB `length` is
-   further off than RECORDING_DURATION_TOLERANCE_MS are rejected.
+   further off than ``durations_compatible`` allows are rejected.
 3. A known artist MBID becomes part of the cache key, so a name-only
    cached wrong match can never be served to an identity-pinned lookup.
 """
@@ -180,23 +180,70 @@ def test_h_no_mbid_keeps_the_legacy_cache_key(service):
 
 
 def test_i_tolerance_boundary(service):
-    # The gate is ±30s *inclusive*: exactly 30s off passes, 31s off is
-    # rejected. Both candidates are otherwise identical winners.
+    # the library's one rule for lengths (recording_length): three
+    # seconds. 30 s let another cut of the same song through
     base = {"title": "Mammoth", "score": 100,
             "artist-credit": [{"artist": {"id": RIGHT_ARTIST_MBID, "name": "Mammoth WVH"}}]}
 
     service.mb_client.search_recording.return_value = [
-        {**base, "id": "rec-edge", "length": 240000},  # exactly 30s off 270s
+        {**base, "id": "rec-edge", "length": 267000},
     ]
     out = service.match_recording("Mammoth", "Mammoth", duration_ms=270000)
     assert out is not None and out["mbid"] == "rec-edge"
 
     service.mb_client.search_recording.return_value = [
-        {**base, "id": "rec-over", "length": 239999},  # 30.001s off
+        {**base, "id": "rec-over", "length": 266999},
     ]
     service.mb_client.search_artist.return_value = []
     out = service.match_recording("Mammoth", "Mammoth", duration_ms=270000)
     assert out is None
+
+
+def test_the_cut_on_disk_beats_a_better_scored_one(service):
+    """same artist, same title, 18 s shorter and first in the answer"""
+    base = {"title": "Harbour Lights", "artist-credit": [{"artist": {"id": RIGHT_ARTIST_MBID, "name": "Oda Quay"}}]}
+    service.mb_client.search_recording.return_value = [
+        {**base, "id": "single-cut", "score": 100, "length": 202000},
+        {**base, "id": "album-cut", "score": 90, "length": 221000},
+    ]
+    out = service.match_recording("Harbour Lights", "Oda Quay", duration_ms=220000)
+    assert out["mbid"] == "album-cut"
+
+
+def test_a_kept_answer_is_held_to_the_file_too(service):
+    """the cache knows a title and an artist, not which cut asks. its answer
+    for the other cut is no answer: ask again and keep the right one"""
+    base = {"title": "Harbour Lights", "artist-credit": [{"artist": {"id": RIGHT_ARTIST_MBID, "name": "Oda Quay"}}]}
+    kept = {**base, "id": "single-cut", "score": 100, "length": 202000}
+    service._check_cache = MagicMock(return_value={
+        "musicbrainz_id": "single-cut", "metadata": kept, "confidence": 100})
+    service.mb_client.search_recording.return_value = [kept, {**base, "id": "album-cut", "score": 90, "length": 221000}]
+
+    out = service.match_recording("Harbour Lights", "Oda Quay", duration_ms=220000)
+    assert out["mbid"] == "album-cut" and out["cached"] is False
+    assert service._save_to_cache.call_args.args[3] == "album-cut"
+
+    # the file it was kept for, and a caller that knows no length: no request
+    service.mb_client.search_recording.reset_mock()
+    assert service.match_recording("Harbour Lights", "Oda Quay", duration_ms=203000)["mbid"] == "single-cut"
+    assert service.match_recording("Harbour Lights", "Oda Quay")["mbid"] == "single-cut"
+    service.mb_client.search_recording.assert_not_called()
+
+
+def test_finding_no_long_cut_leaves_the_answer_for_the_short_one(service):
+    """one place in the cache for both: a miss for the album cut must not have
+    the single "not found" for a month"""
+    service._check_cache.return_value = {"musicbrainz_id": WRONG_RECORDING, "confidence": 100,
+                                         "metadata": {"length": 209000}}
+    service.mb_client.search_recording.return_value = _candidates()[:1]
+    service.mb_client.search_recording_by_artist_mbid.return_value = []
+    assert service.match_recording("Mammoth", "Mammoth", duration_ms=400_000) is None
+    assert service._save_to_cache.call_args_list == []
+    # with nothing in it a miss is kept as before
+    service._check_cache.return_value = None
+    assert service.match_recording("Mammoth", "Mammoth", duration_ms=400_000) is None
+    assert [call.args[:4] for call in service._save_to_cache.call_args_list if call.args[0] == "recording"] == [
+        ("recording", "Mammoth", "Mammoth", None)]
 
 
 def test_j_pinned_pass_trusts_the_arid_query(service):

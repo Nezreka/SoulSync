@@ -143,13 +143,15 @@ def wanted_files(conn, *, limit: Optional[int] = None, now: Optional[float] = No
         return out
     # a playlist's link is the server's id or the catalogue's, by who wrote it
     # (discovery/sync). read the wrong way it names some other song of the
-    # library, which only has its turn early
+    # library, which only has its turn early.
+    # Keep songs on the outside of the join. Otherwise ORDER BY + LIMIT
+    # can walk every file backwards when the playlist is already analysed.
     rows = conn.execute(
         f"""WITH links AS (SELECT DISTINCT CAST(json_extract(extra_data, '$.library_track_id') AS TEXT) AS link
                              FROM mirrored_playlist_tracks WHERE json_valid(extra_data)),
                  songs AS (SELECT t.id FROM links JOIN lib2_tracks t ON t.legacy_track_id = links.link
                            UNION SELECT t.id FROM links JOIN lib2_tracks t ON t.id = CAST(links.link AS INTEGER))
-            SELECT f.id FROM songs JOIN lib2_track_files f ON f.track_id = songs.id
+            SELECT f.id FROM songs CROSS JOIN lib2_track_files f ON f.track_id = songs.id
               LEFT JOIN lib2_music_analysis a ON a.track_id = songs.id
              WHERE {need} ORDER BY f.id DESC LIMIT :limit""", params).fetchall()
     known = set(out)
@@ -367,14 +369,36 @@ class MusicAnalysisWorker:
                 self._unreachable.pop(fid, None)
         return list(self._unreachable)
 
+    def _claimed(self) -> set:
+        """file ids a paired Processync worker holds a live lease on
+        (core/workers). the same song is never analyzed in two places
+        at once; when a lease lapses the song is simply this worker's
+        again. workers are an accelerator, never a dependency: any
+        trouble reading the claims reads as no claims."""
+        try:
+            from core.workers.store import live_claimed_file_ids
+            with self.db._get_connection() as conn:
+                return live_claimed_file_ids(conn)
+        except Exception:  # noqa: BLE001
+            return set()
+
     def _pick(self, conn) -> Optional[Dict[str, Any]]:
-        skip = self._skip()
+        claimed = self._claimed()
+        skip = self._skip() + [fid for fid in claimed]
         with self._lock:
+            held = []
             while self._priority:
                 fid, _tid = self._priority.popitem(last=False)
+                if fid in claimed:
+                    held.append((fid, _tid))
+                    continue
                 row = self._if_needed(conn, fid)
                 if row:
+                    for hfid, htid in held:
+                        self._priority[hfid] = htid
                     return row
+            for hfid, htid in held:
+                self._priority[hfid] = htid
         if self._seen_up_to is None:
             top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0
             self._seen_up_to = int(top)
@@ -677,6 +701,12 @@ def _invalidate_index() -> None:
 
 
 _worker: Optional[MusicAnalysisWorker] = None
+
+
+def busy_with() -> set:
+    """the file being analyzed here right now, if any"""
+    now = getattr(get_worker(), "current", None)
+    return {int(now["file_id"])} if now else set()
 
 
 def get_worker() -> Optional[MusicAnalysisWorker]:

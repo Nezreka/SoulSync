@@ -280,6 +280,28 @@ def test_discover_morelike_builds_seeded_rails(tmp_path, monkeypatch):
     assert len(rails[0]["items"]) == 6
 
 
+def test_discover_asks_tmdb_for_its_titles_at_the_same_time(tmp_path, monkeypatch):
+    client, vapi = _make_client(tmp_path)
+    db = vapi._video_db
+    for n, title in ((1, "Dune"), (2, "Alien")):
+        db.upsert_movie("plex", {"server_id": f"m{n}", "title": title, "tmdb_id": n,
+                                 "file": {"relative_path": f"{n}.mkv"}})
+    import threading
+
+    import core.video.enrichment.engine as eng_mod
+    together = threading.Barrier(2)
+
+    class FakeEng:
+        def recommendations(self, kind, tmdb_id, page=1):
+            together.wait(5)    # nobody gets an answer before both have asked
+            return [{"kind": "movie", "tmdb_id": tmdb_id * 100 + i} for i in range(6)]
+    monkeypatch.setattr(eng_mod, "get_video_enrichment_engine", lambda: FakeEng())
+    rails = client.get("/api/video/discover/morelike").get_json()["rails"]
+    # each title still has its own
+    assert {r["title"]: r["items"][0]["tmdb_id"] for r in rails} == {"More like Dune": 100, "More like Alien": 200}
+    assert len(client.get("/api/video/discover/foryou").get_json()["items"]) == 12
+
+
 def test_discover_list_pages_concatenates_and_dedupes(tmp_path, monkeypatch):
     client, _ = _make_client(tmp_path)
     import core.video.enrichment.engine as eng_mod
@@ -722,7 +744,8 @@ def test_downloads_config_save_load(tmp_path, monkeypatch):
             "movies_additional_paths": [], "tv_additional_paths": [], "home_paths": [],
             # the optional 4K libraries, off until switched on
             "movies_4k_enabled": False, "movies_4k_path": "",
-            "tv_4k_enabled": False, "tv_4k_path": ""}
+            "tv_4k_enabled": False, "tv_4k_path": "",
+            "anime_4k_enabled": False, "anime_4k_path": ""}
         # Round-trips: libraries → video.db, the INPUT folder → the SHARED music key.
         client.post("/api/video/downloads/config",
                     json={"download_path": " /mnt/v/dl ", "movies_path": "/media/movies",
@@ -745,7 +768,8 @@ def test_downloads_config_save_load(tmp_path, monkeypatch):
             "movies_additional_paths": [], "tv_additional_paths": [], "home_paths": [],
             # the optional 4K libraries, off until switched on
             "movies_4k_enabled": False, "movies_4k_path": "",
-            "tv_4k_enabled": False, "tv_4k_path": ""}
+            "tv_4k_enabled": False, "tv_4k_path": "",
+            "anime_4k_enabled": False, "anime_4k_path": ""}
         # The input folder is the SHARED soulseek.download_path (so music sees it too);
         # it is NOT stored in video.db.
         assert fake.get("soulseek.download_path") == "/mnt/v/dl"
@@ -1520,6 +1544,7 @@ def test_img_proxy_allows_youtube_cdn_only(tmp_path, monkeypatch):
         status_code = 200
         headers = {"Content-Type": "image/jpeg"}
         content = b"x"   # the proxy reads the body whole now to cache it
+        def close(self): pass
         def iter_content(self, n): yield b"x"
     monkeypatch.setattr(requests, "get", lambda *a, **k: FakeResp())
     assert client.get("/api/video/img?u=https://yt3.googleusercontent.com/abc=s900").status_code == 200
@@ -1654,6 +1679,38 @@ def test_key_first_video_creds_come_back(tmp_path, monkeypatch):
                   json={"plex": {"base_url": "", "token": "tok"}}).status_code == 200
     p = c.get("/api/video/server-config").get_json()["plex"]
     assert p["has_token"] is True and p["base_url"] == "" and p["inherited"] is False
+
+
+def test_a_connection_that_is_not_sent_stays(tmp_path, monkeypatch):
+    """#3173: the page sends what was changed. a field that's missing is one nobody
+    touched, only a blank one clears what is stored."""
+    _no_music_servers(monkeypatch)
+    c = _client_as(tmp_path, is_admin=True)
+    url = "/api/video/server-config"
+    c.post(url, json={"plex": {"base_url": "http://p:32400", "token": "tok"},
+                      "jellyfin": {"base_url": "http://jf:8096", "api_key": "abc123"}})
+    for body in ({}, {"plex": {}}, {"jellyfin": {"base_url": "http://new:8096"}}):
+        assert c.post(url, json=body).status_code == 200
+    got = c.get(url).get_json()
+    assert got["plex"]["base_url"] == "http://p:32400" and got["plex"]["has_token"] is True
+    assert got["jellyfin"]["base_url"] == "http://new:8096" and got["jellyfin"]["has_key"] is True
+    c.post(url, json={"plex": {"token": ""}})
+    got = c.get(url).get_json()["plex"]
+    assert got["base_url"] == "http://p:32400" and got["has_token"] is False
+
+
+def test_an_unreadable_connection_is_an_error_not_an_empty_one(tmp_path, monkeypatch):
+    """#3173: answered with a 200 and nothing in it, the page showed "not connected"
+    and a Save stored the blanks."""
+    import core.video.sources as sources
+    c = _client_as(tmp_path, is_admin=True)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(sources, "video_plex_config", broken)
+    answer = c.get("/api/video/server-config")
+    assert answer.status_code == 500
+    assert "plex" not in answer.get_json() and answer.get_json()["error"]
 
 
 def test_music_creds_still_shown_when_video_has_none(tmp_path, monkeypatch):
@@ -2128,6 +2185,84 @@ def test_adopting_a_soulseek_whole_show_takes_every_episode(tmp_path, monkeypatc
         keys = sorted((_json.loads(d["search_ctx"])["season"], _json.loads(d["search_ctx"])["episode"])
                       for d in rows)
         assert keys == [(1, 1), (1, 2), (2, 1), (2, 2)]
+    finally:
+        videoapi._video_db = None
+
+
+def test_adopting_a_soulseek_folder_named_season_dash_number_reads_the_shows_order(tmp_path, monkeypatch):
+    """'S2 - 05' is read like a finished pack, so an order picked for the show counts"""
+    import api.video as videoapi
+    import core.video.download_monitor as mon
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {"numbering": {(2, 5): (1, 30)}})
+    try:
+        r = client.post("/api/video/downloads/adopt", json={
+            "source": "soulseek", "username": "peer", "kind": "show", "title": "Show",
+            "media_id": 5, "media_source": "tmdb", "search_ctx": {"scope": "series", "title": "Show"},
+            "files": [{"filename": "a\\[Group] Show S2 - 05 [1080p].mkv", "size": 900_000_000}]})
+        assert r.get_json()["ok"] is True
+        [row] = client.get("/api/video/downloads/active").get_json()["downloads"]
+        assert '"season": 1, "episode": 30' in row["search_ctx"]
+    finally:
+        videoapi._video_db = None
+
+
+def test_grabbing_a_soulseek_folder_named_season_dash_number_reads_the_shows_order(tmp_path, monkeypatch):
+    """'S2 - 30' counts from the first episode here. a file that says S02E06 means it"""
+    import json
+    import api.video as videoapi
+    import core.video.download_monitor as mon
+    import core.video.slskd_download as slskd
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {"numbering": {(2, 30): (2, 5)}})
+    monkeypatch.setattr(slskd, "start_download", lambda *a, **k: {"ok": True})
+    try:
+        r = client.post("/api/video/downloads/grab-pack", json={
+            "username": "peer", "title": "Show", "media_id": 5, "media_source": "tmdb",
+            "files": [{"filename": "a\\[Group] Show S2 - 30 [1080p].mkv", "size_bytes": 900_000_000},
+                      {"filename": "a\\Show.S02E06.1080p.mkv", "size_bytes": 900_000_000}]})
+        assert r.get_json()["started"] == 2
+        rows = client.get("/api/video/downloads/active").get_json()["downloads"]
+        assert sorted((json.loads(d["search_ctx"])["season"], json.loads(d["search_ctx"])["episode"])
+                      for d in rows) == [(2, 5), (2, 6)]
+        # a show nobody numbers another way: the number is the season's
+        monkeypatch.setattr(mon, "_pack_show_context", lambda db, dl: {})
+        client.post("/api/video/downloads/grab-pack", json={
+            "username": "peer", "title": "Other", "media_id": 6, "media_source": "tmdb",
+            "files": [{"filename": "b\\[Group] Other S2 - 07 [1080p].mkv", "size_bytes": 900_000_000}]})
+        [row] = [d for d in client.get("/api/video/downloads/active").get_json()["downloads"] if d["title"] == "Other"]
+        assert json.loads(row["search_ctx"])["episode"] == 7
+    finally:
+        videoapi._video_db = None
+
+
+def test_adopting_a_soulseek_folder_whose_files_carry_only_a_number(tmp_path, monkeypatch):
+    # #3010: 'Hellsing Ultimate 10' names no season. the show has one, so it's that
+    import json as _json
+    import api.video as videoapi
+    import core.video.enrichment.engine as eng
+
+    class TMDB:
+        def tmdb_detail(self, kind, tmdb_id):
+            return {"seasons": [{"season_number": 0}, {"season_number": 1}]}
+
+        def tmdb_season(self, tmdb_id, n):
+            return {"episodes": [{"episode_number": e} for e in range(1, 11)]}
+
+    client = _adopt_client(tmp_path, monkeypatch)
+    monkeypatch.setattr(eng, "get_video_enrichment_engine", lambda: TMDB())
+    try:
+        files = [{"filename": f"Anime\\Hellsing Ultimate\\Hellsing Ultimate {n:02d}.mkv", "size": 400 << 20}
+                 for n in (9, 10)]
+        r = client.post("/api/video/downloads/adopt", json={
+            "source": "soulseek", "username": "peer", "files": files, "kind": "show",
+            "title": "Hellsing Ultimate", "media_id": 13131, "media_source": "tmdb",
+            "search_ctx": {"scope": "series", "title": "Hellsing Ultimate", "season": None}})
+        assert len(r.get_json()["ids"]) == 2
+        rows = client.get("/api/video/downloads/active").get_json()["downloads"]
+        got = {(_json.loads(d["search_ctx"])["season"], _json.loads(d["search_ctx"])["episode"]): d["filename"]
+               for d in rows}
+        assert got == {(1, 9): files[0]["filename"], (1, 10): files[1]["filename"]}
     finally:
         videoapi._video_db = None
 

@@ -15,6 +15,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { offerRemovedFolder } from '@/routes/tools/-removed-folders.api';
 
 import type { SettingsStore } from '../settings-store';
@@ -56,13 +57,22 @@ export function podcastsPath(settings: Record<string, Record<string, unknown> | 
 /** LIBRARY_SUMMARIES['library-paths'] */
 export function pathsSummary(paths: string[]) {
   const named = paths.filter((p) => p.trim());
-  if (!named.length) return 'no folders set yet';
+  if (!named.length) {
+    return i18nT('settings.library.folders.music.summaryEmpty', {
+      defaultValue: 'no folders set yet',
+    });
+  }
   const tail =
     named[0]
       .replace(/[\\/]+$/, '')
       .split(/[\\/]/)
       .pop() || '';
-  return named.length === 1 ? tail : `${tail} +${named.length - 1} more`;
+  return named.length === 1
+    ? tail
+    : `${tail} ${i18nT('settings.library.folders.music.summaryMore', {
+        defaultValue: '+{{count}} more',
+        count: named.length - 1,
+      })}`;
 }
 
 /** the out-of-the-box library folder on a bare-metal install fills the
@@ -90,7 +100,13 @@ function useRebuild() {
     none?: boolean;
   }>({ busy: false, text: '', tone: '' });
   async function rebuildNow() {
-    setRebuild({ busy: true, text: 'Rebuilding playlist folders…', tone: '' });
+    setRebuild({
+      busy: true,
+      text: i18nT('settings.library.folders.m3u.rebuildBusyStatus', {
+        defaultValue: 'Rebuilding playlist folders…',
+      }),
+      tone: '',
+    });
     try {
       const response = await fetch('/api/playlists/materialize/rebuild', {
         method: 'POST',
@@ -103,7 +119,13 @@ function useRebuild() {
         count?: number;
         results?: Array<{ linked?: number; copied?: number; removed_stale?: number }>;
       };
-      if (!response.ok || !data.success) throw new Error(data.error || 'Rebuild failed');
+      if (!response.ok || !data.success)
+        throw new Error(
+          data.error ||
+            i18nT('settings.library.folders.error.rebuildFailed', {
+              defaultValue: 'Rebuild failed',
+            }),
+        );
       const n = data.count || 0;
       let linked = 0;
       let copied = 0;
@@ -121,22 +143,47 @@ function useRebuild() {
               busy: false,
               tone: 'ok',
               none: true,
-              text: 'No playlists have Organize by playlist on yet. Turn it on per playlist: ',
+              text: i18nT('settings.library.folders.m3u.rebuildNone', {
+                defaultValue:
+                  'No playlists have Organize by playlist on yet. Turn it on per playlist: ',
+              }),
             }
           : {
               busy: false,
               tone: 'ok',
-              text: `Rebuilt ${n} playlist folder${n === 1 ? '' : 's'}: ${linked} linked, ${copied} copied, ${removed} stale removed.`,
+              text: i18nT('settings.library.folders.m3u.rebuildDone', {
+                count: n,
+                linked,
+                copied,
+                removed,
+                defaultValue_one:
+                  'Rebuilt {{count}} playlist folder: {{linked}} linked, {{copied}} copied, {{removed}} stale removed.',
+                defaultValue_other:
+                  'Rebuilt {{count}} playlist folders: {{linked}} linked, {{copied}} copied, {{removed}} stale removed.',
+              }),
             },
       );
-      shell().showToast?.('Playlist folders rebuilt', 'success');
+      shell().showToast?.(
+        i18nT('settings.library.folders.toast.playlistRebuilt', {
+          defaultValue: 'Playlist folders rebuilt',
+        }),
+        'success',
+      );
     } catch (error) {
       setRebuild({
         busy: false,
         tone: 'bad',
-        text: 'Rebuild failed: ' + (error instanceof Error ? error.message : String(error)),
+        text: i18nT('settings.library.folders.error.rebuildFailedDetail', {
+          defaultValue: 'Rebuild failed: {{error}}',
+          error: error instanceof Error ? error.message : String(error),
+        }),
       });
-      shell().showToast?.('Playlist rebuild failed', 'error');
+      shell().showToast?.(
+        i18nT('settings.library.folders.toast.rebuildFailed', {
+          defaultValue: 'Playlist rebuild failed',
+        }),
+        'error',
+      );
     }
   }
   return { rebuild, rebuildNow };
@@ -145,6 +192,7 @@ function useRebuild() {
 const MUSIC_CHECK = 'music';
 
 export function MusicFolders({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const soulseek = settings.soulseek || {};
@@ -209,48 +257,107 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
   return (
     <>
       <SectionLabel
-        title="Where files go"
-        hint="Keep the two side by side, not one inside the other"
+        title={t('settings.library.folders.music.whereTitle', { defaultValue: 'Where files go' })}
+        hint={t('settings.library.folders.music.whereHint', {
+          defaultValue: 'Keep the two side by side, not one inside the other',
+        })}
         action={
-          <span className={s.flow} aria-label="How files flow">
-            <b>Download folder</b>
+          <span
+            className={s.flow}
+            aria-label={t('settings.library.folders.music.flowAria', {
+              defaultValue: 'How files flow',
+            })}
+          >
+            <b>
+              {t('settings.library.folders.music.downloadLabel', {
+                defaultValue: 'Download folder',
+              })}
+            </b>
             <span className={s.flowSep}>›</span>
-            tagging, artwork, organizing
+            {t('settings.library.folders.music.flowSteps', {
+              defaultValue: 'tagging, artwork, organizing',
+            })}
             <span className={s.flowSep}>›</span>
-            <b>Music library</b>
+            <b>
+              {t('settings.library.folders.music.flowLibrary', {
+                defaultValue: 'Music library',
+              })}
+            </b>
           </span>
         }
       />
       {/* one of these shows, picked by the detected deployment */}
       <div className={s.guides}>
         <p className={s.guide} data-paths-guide="docker" hidden={loads > 0 && !docker}>
-          <strong>Docker / Unraid detected:</strong> leave these as the container-internal paths and
-          map your real folders in the container config. Wrong values here break downloads.
+          <strong>
+            {t('settings.library.folders.music.guideDockerTitle', {
+              defaultValue: 'Docker / Unraid detected:',
+            })}
+          </strong>{' '}
+          {t('settings.library.folders.music.guideDockerBody', {
+            defaultValue:
+              'leave these as the container-internal paths and map your real folders in the container config. Wrong values here break downloads.',
+          })}
         </p>
         <p className={s.guide} data-paths-guide="native" hidden={loads > 0 && docker}>
-          <strong>Bare metal / Proxmox LXC / systemd:</strong> there is no container, so you&apos;re
-          expected to unlock these and point them at your real folders.
+          <strong>
+            {t('settings.library.folders.music.guideNativeTitle', {
+              defaultValue: 'Bare metal / Proxmox LXC / systemd:',
+            })}
+          </strong>{' '}
+          {t('settings.library.folders.music.guideNativeBody', {
+            defaultValue:
+              "there is no container, so you're expected to unlock these and point them at your real folders.",
+          })}
         </p>
       </div>
       <Card>
         <Row
           wide
-          label="Download folder"
+          label={t('settings.library.folders.music.downloadLabel', {
+            defaultValue: 'Download folder',
+          })}
           htmlFor="download-path"
-          help="Where new downloads land before processing. Match this to your slskd download folder."
+          help={t('settings.library.folders.music.downloadHelp', {
+            defaultValue:
+              'Where new downloads land before processing. Match this to your slskd download folder.',
+          })}
           more={
             <>
-              How files flow: the <strong>download folder</strong> (raw downloads land here), then
-              post-processing (tagging, artwork, organizing), then the{' '}
-              <strong>music library folder</strong> (their final home: point your media server
-              here). Keeping the two separate stops half-finished files being scanned.
+              {t('settings.library.folders.music.downloadMoreIntro', {
+                defaultValue: 'How files flow: the ',
+              })}
+              <strong>
+                {t('settings.library.folders.music.downloadMoreStrong', {
+                  defaultValue: 'download folder',
+                })}
+              </strong>
+              {t('settings.library.folders.music.downloadMoreMiddle', {
+                defaultValue:
+                  ' (raw downloads land here), then post-processing (tagging, artwork, organizing), then the ',
+              })}
+              <strong>
+                {t('settings.library.folders.music.libraryFolderStrong', {
+                  defaultValue: 'music library folder',
+                })}
+              </strong>
+              {t('settings.library.folders.music.downloadMoreTail', {
+                defaultValue:
+                  ' (their final home: point your media server here). Keeping the two separate stops half-finished files being scanned.',
+              })}
             </>
           }
         >
           <LibPath
             store={store}
             id="download-path"
-            check={checkAttrs(MUSIC_CHECK, 'Download folder', 'input')}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.downloadLabel', {
+                defaultValue: 'Download folder',
+              }),
+              'input',
+            )}
             placeholder="./downloads"
             value={download}
             onChange={(v) => store.set('soulseek', 'download_path', v)}
@@ -258,37 +365,57 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           wide
-          label="Music library folder"
+          label={t('settings.library.folders.music.libraryLabel', {
+            defaultValue: 'Music library folder',
+          })}
           htmlFor="transfer-path"
-          help="Your main music library. Finished tracks are moved here, organized into Artist/Album folders."
+          help={t('settings.library.folders.music.libraryHelp', {
+            defaultValue:
+              'Your main music library. Finished tracks are moved here, organized into Artist/Album folders.',
+          })}
         >
           <LibPath
             store={store}
             id="transfer-path"
-            check={checkAttrs(MUSIC_CHECK, 'Music library folder')}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.libraryLabel', {
+                defaultValue: 'Music library folder',
+              }),
+            )}
             placeholder="./Transfer"
             value={transfer}
             onChange={(v) => store.set('soulseek', 'transfer_path', v)}
             warn={
               installDefault
-                ? 'Still the install folder default. Music fills the disk SoulSync runs on, and on a small Proxmox LXC that can hang it. Unlock it and point it at your real music folder.'
+                ? t('settings.library.folders.music.libraryWarn', {
+                    defaultValue:
+                      'Still the install folder default. Music fills the disk SoulSync runs on, and on a small Proxmox LXC that can hang it. Unlock it and point it at your real music folder.',
+                  })
                 : null
             }
           />
         </Row>
         <Row
           field
-          label="Minimum free disk space"
+          label={t('settings.library.folders.music.minFreeLabel', {
+            defaultValue: 'Minimum free disk space',
+          })}
           htmlFor="min-free-disk-gb"
-          help="New downloads are refused when the download disk drops below this. 0 turns it off."
-          more="Stops a full disk from hanging the whole system."
+          help={t('settings.library.folders.music.minFreeHelp', {
+            defaultValue:
+              'New downloads are refused when the download disk drops below this. 0 turns it off.',
+          })}
+          more={t('settings.library.folders.music.minFreeMore', {
+            defaultValue: 'Stops a full disk from hanging the whole system.',
+          })}
         >
           <NumberField
             id="min-free-disk-gb"
             min="0"
             step="0.5"
             placeholder="5"
-            unit="GB"
+            unit={t('settings.library.folders.music.minFreeUnit', { defaultValue: 'GB' })}
             value={minFree.value}
             onChange={(event) => minFree.onChange(event.target.value)}
           />
@@ -299,18 +426,26 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
 
       <BestCopySection />
 
-      <SectionLabel title="Other folders" />
+      <SectionLabel
+        title={t('settings.library.folders.music.otherTitle', { defaultValue: 'Other folders' })}
+      />
       <Card>
         <Row
           wide
-          label="Import folder"
+          label={t('settings.library.folders.music.importLabel', { defaultValue: 'Import folder' })}
           htmlFor="staging-path"
-          help="Files you drop here show up on the Import page."
+          help={t('settings.library.folders.music.importHelp', {
+            defaultValue: 'Files you drop here show up on the Import page.',
+          })}
         >
           <LibPath
             store={store}
             id="staging-path"
-            check={checkAttrs(MUSIC_CHECK, 'Import folder', 'input')}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.importLabel', { defaultValue: 'Import folder' }),
+              'input',
+            )}
             placeholder="./Staging"
             value={text(settings.import?.staging_path) || './Staging'}
             onChange={(v) => store.set('import', 'staging_path', v || './Staging')}
@@ -318,14 +453,23 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           wide
-          label="Music videos folder"
+          label={t('settings.library.folders.music.musicVideosLabel', {
+            defaultValue: 'Music videos folder',
+          })}
           htmlFor="music-videos-path"
-          help="Where music videos are saved."
+          help={t('settings.library.folders.music.musicVideosHelp', {
+            defaultValue: 'Where music videos are saved.',
+          })}
         >
           <LibPath
             store={store}
             id="music-videos-path"
-            check={checkAttrs(MUSIC_CHECK, 'Music videos folder')}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.musicVideosLabel', {
+                defaultValue: 'Music videos folder',
+              }),
+            )}
             placeholder="./MusicVideos"
             value={text(library.music_videos_path) || './MusicVideos'}
             onChange={(v) => store.set('library', 'music_videos_path', v || './MusicVideos')}
@@ -333,21 +477,38 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           wide
-          label="Playlists folder"
+          label={t('settings.library.folders.music.playlistsLabel', {
+            defaultValue: 'Playlists folder',
+          })}
           htmlFor="playlists-materialize-path"
-          help="Where Organize by playlist builds playlist folders, as shortcuts into your library."
+          help={t('settings.library.folders.music.playlistsHelp', {
+            defaultValue:
+              'Where Organize by playlist builds playlist folders, as shortcuts into your library.',
+          })}
           more={
             <>
-              Songs are never stored twice. Keep this <strong>outside</strong> your music library
-              folder so your media server doesn&apos;t scan the same tracks twice. Organize by
-              playlist is turned on per playlist: Playlists, a playlist&apos;s ⋯ menu, Settings.
+              {t('settings.library.folders.music.playlistsMoreIntro', {
+                defaultValue: 'Songs are never stored twice. Keep this ',
+              })}
+              <strong>
+                {t('settings.library.folders.music.outside', { defaultValue: 'outside' })}
+              </strong>
+              {t('settings.library.folders.music.playlistsMoreTail', {
+                defaultValue:
+                  " your music library folder so your media server doesn't scan the same tracks twice. Organize by playlist is turned on per playlist: Playlists, a playlist's ⋯ menu, Settings.",
+              })}
             </>
           }
         >
           <LibPath
             store={store}
             id="playlists-materialize-path"
-            check={checkAttrs(MUSIC_CHECK, 'Playlists folder')}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.playlistsLabel', {
+                defaultValue: 'Playlists folder',
+              }),
+            )}
             placeholder="./Playlists"
             value={text(playlists.materialize_path) || './Playlists'}
             onChange={(v) => store.set('playlists', 'materialize_path', v || './Playlists')}
@@ -355,18 +516,36 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           sub
-          label="Playlist folder style"
+          label={t('settings.library.folders.music.playlistStyleLabel', {
+            defaultValue: 'Playlist folder style',
+          })}
           htmlFor="playlists-materialize-mode"
-          help="Symlinks use almost no space. Copies are for USB sticks and players that can't follow links."
-          more="Symlinks fall back to copies on their own where the filesystem can't link (Windows without privileges, some network shares, FAT and exFAT drives)."
+          help={t('settings.library.folders.music.playlistStyleHelp', {
+            defaultValue:
+              "Symlinks use almost no space. Copies are for USB sticks and players that can't follow links.",
+          })}
+          more={t('settings.library.folders.music.playlistStyleMore', {
+            defaultValue:
+              "Symlinks fall back to copies on their own where the filesystem can't link (Windows without privileges, some network shares, FAT and exFAT drives).",
+          })}
         >
           <Segmented
             id="playlists-materialize-mode"
-            label="Playlist folder style"
+            label={t('settings.library.folders.music.playlistStyleLabel', {
+              defaultValue: 'Playlist folder style',
+            })}
             value={mode}
             options={[
-              { value: 'symlink', label: 'Symlinks' },
-              { value: 'copy', label: 'Copies' },
+              {
+                value: 'symlink',
+                label: t('settings.library.folders.music.styleSymlinks', {
+                  defaultValue: 'Symlinks',
+                }),
+              },
+              {
+                value: 'copy',
+                label: t('settings.library.folders.music.styleCopies', { defaultValue: 'Copies' }),
+              },
             ]}
             onChange={(value) => store.set('playlists', 'materialize_mode', value || 'symlink')}
           />
@@ -376,7 +555,11 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
             busy={rebuild.busy}
             onClick={() => void rebuildNow()}
           >
-            {rebuild.busy ? 'Rebuilding…' : 'Rebuild playlist folders now'}
+            {rebuild.busy
+              ? t('settings.library.folders.m3u.rebuilding', { defaultValue: 'Rebuilding…' })
+              : t('settings.library.folders.m3u.rebuildNow', {
+                  defaultValue: 'Rebuild playlist folders now',
+                })}
           </Btn>
         </Row>
         <div
@@ -398,17 +581,24 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
                   void go('sync');
                 }}
               >
-                Playlists
+                {t('settings.library.folders.m3u.noneLink', { defaultValue: 'Playlists' })}
               </a>
-              , open a playlist&apos;s ⋯ menu, Settings.
+              {t('settings.library.folders.m3u.noneAfterLink', {
+                defaultValue: ", open a playlist's ⋯ menu, Settings.",
+              })}
             </>
           ) : null}
         </div>
       </Card>
 
       <SectionLabel
-        title="Additional music libraries"
-        hint="Extra folders SoulSync should read. Your music library folder is already covered."
+        title={t('settings.library.folders.music.additionalTitle', {
+          defaultValue: 'Additional music libraries',
+        })}
+        hint={t('settings.library.folders.music.additionalHint', {
+          defaultValue:
+            'Extra folders SoulSync should read. Your music library folder is already covered.',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
@@ -430,12 +620,18 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
               return (
                 <label
                   className={s.inlineSwitch}
-                  title="SoulSync reads, plays and catalogues it, and never changes a file in it"
+                  title={t('settings.library.folders.music.readOnlyTitle', {
+                    defaultValue:
+                      'SoulSync reads, plays and catalogues it, and never changes a file in it',
+                  })}
                 >
-                  Read-only
+                  {t('settings.library.folders.music.readOnly', { defaultValue: 'Read-only' })}
                   <Switch
                     data-read-only-path={path}
-                    aria-label={`Read-only: ${path}`}
+                    aria-label={t('settings.library.folders.music.readOnlyAria', {
+                      defaultValue: 'Read-only: {{path}}',
+                      path,
+                    })}
                     checked={readOnly.includes(path)}
                     onChange={(event) => {
                       const next = event.target.checked
@@ -448,25 +644,53 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
                 </label>
               );
             }}
-            empty="No paths configured. Add path adds your music folders."
-            addLabel="Add path"
-            placeholder="/music or C:\Music"
-            itemLabel="Extra music folder"
-            check={checkAttrs(MUSIC_CHECK, 'Extra music folder', 'existing')}
+            empty={t('settings.library.folders.music.extraEmpty', {
+              defaultValue: 'No paths configured. Add path adds your music folders.',
+            })}
+            addLabel={t('settings.library.folders.music.addPath', { defaultValue: 'Add path' })}
+            placeholder={t('settings.library.folders.music.extraPlaceholder', {
+              defaultValue: '/music or C:\\Music',
+            })}
+            itemLabel={t('settings.library.folders.music.extraMusicFolder', {
+              defaultValue: 'Extra music folder',
+            })}
+            check={checkAttrs(
+              MUSIC_CHECK,
+              t('settings.library.folders.music.extraMusicFolder', {
+                defaultValue: 'Extra music folder',
+              }),
+              'existing',
+            )}
           />
         </div>
         <p className={s.cardFoot}>
-          <strong>You don&apos;t need to repeat it here.</strong> Only for <em>extra</em> music,
-          like a second collection or an archive drive. Your music library folder is already read.{' '}
-          <strong>Docker:</strong> mount the folder into the container read-write and add its
-          container path here (like <code>/music2</code>).
+          <strong>
+            {t('settings.library.folders.music.footRepeatStrong', {
+              defaultValue: "You don't need to repeat it here.",
+            })}
+          </strong>
+          {t('settings.library.folders.music.footRepeatOnly', { defaultValue: ' Only for ' })}
+          <em>{t('settings.library.folders.music.footRepeatExtra', { defaultValue: 'extra' })}</em>
+          {t('settings.library.folders.music.footRepeatTail', {
+            defaultValue:
+              ' music, like a second collection or an archive drive. Your music library folder is already read.',
+          })}{' '}
+          <strong>{t('settings.library.folders.music.docker', { defaultValue: 'Docker:' })}</strong>
+          {t('settings.library.folders.music.footDockerTail', {
+            defaultValue:
+              ' mount the folder into the container read-write and add its container path here (like ',
+          })}
+          <code>/music2</code>
+          {t('settings.library.folders.music.footDockerClose', { defaultValue: ').' })}
         </p>
         <p className={s.cardFoot}>
-          <strong>Read-only</strong> is for music that isn&apos;t SoulSync&apos;s to change: a
-          shared NAS folder, another app&apos;s library, a collection you keep by hand. SoulSync
-          reads, plays and catalogues it, and never writes a tag, a cover, lyrics or a ReplayGain
-          value into it, never renames, moves, upgrades or deletes anything in it. Missing tracks of
-          its albums download into your music library folder. A read-only mount works too.
+          <strong>
+            {t('settings.library.folders.music.readOnly', { defaultValue: 'Read-only' })}
+          </strong>
+          {t('settings.library.folders.music.readOnlyFootTail', {
+            defaultValue:
+              " is for music that isn't SoulSync's to change: a shared NAS folder, another app's library, a collection you keep by hand. SoulSync reads, plays and catalogues it, and never writes a tag, a cover, lyrics or a ReplayGain value into it, never renames, moves, upgrades or deletes anything in it. Missing tracks of its albums download into your music library folder. A read-only mount works too.",
+          })}
         </p>
       </Card>
 
@@ -480,8 +704,12 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
           it (library-coverage.tsx). "Add as a library folder" adds a row to
           the list above */}
       <SectionLabel
-        title="Your media server's folders"
-        hint="Which of them SoulSync can read, and what the rest need."
+        title={t('settings.library.folders.music.serverFoldersTitle', {
+          defaultValue: "Your media server's folders",
+        })}
+        hint={t('settings.library.folders.music.serverFoldersHint', {
+          defaultValue: 'Which of them SoulSync can read, and what the rest need.',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
@@ -500,8 +728,12 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
       </Card>
 
       <SectionLabel
-        title="Sample Studio folders"
-        hint="Where Sample Studio saves your chops. The first folder is the default."
+        title={t('settings.library.folders.music.sampleTitle', {
+          defaultValue: 'Sample Studio folders',
+        })}
+        hint={t('settings.library.folders.music.sampleHint', {
+          defaultValue: 'Where Sample Studio saves your chops. The first folder is the default.',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
@@ -513,18 +745,44 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
               setSamples(rows);
               saveList('sample_paths', rows);
             }}
-            empty="No sample folders configured. Saved chops fall back to the default folder."
-            addLabel="Add path"
-            placeholder="/samples or C:\Samples"
-            itemLabel="Sample folder"
-            tagFor={(index) => (index === 0 ? 'default' : null)}
+            empty={t('settings.library.folders.music.sampleEmpty', {
+              defaultValue:
+                'No sample folders configured. Saved chops fall back to the default folder.',
+            })}
+            addLabel={t('settings.library.folders.music.addPath', { defaultValue: 'Add path' })}
+            placeholder={t('settings.library.folders.music.samplePlaceholder', {
+              defaultValue: '/samples or C:\\Samples',
+            })}
+            itemLabel={t('settings.library.folders.music.sampleFolder', {
+              defaultValue: 'Sample folder',
+            })}
+            tagFor={(index) =>
+              index === 0
+                ? t('settings.library.folders.music.sampleDefaultTag', { defaultValue: 'default' })
+                : null
+            }
           />
         </div>
         <p className={s.cardFoot}>
-          Chops are organized into Artist/Track folders inside the folder; the save dialog lets you
-          pick another one per chop. Keep these <strong>outside</strong> your music library so your
-          media server doesn&apos;t index chops as albums. <strong>Docker:</strong> mount the folder
-          into the container, then add the <em>container-side</em> path here.
+          {t('settings.library.folders.music.sampleFootIntro', {
+            defaultValue:
+              'Chops are organized into Artist/Track folders inside the folder; the save dialog lets you pick another one per chop. Keep these ',
+          })}
+          <strong>
+            {t('settings.library.folders.music.outside', { defaultValue: 'outside' })}
+          </strong>
+          {t('settings.library.folders.music.sampleFootTail', {
+            defaultValue:
+              " your music library so your media server doesn't index chops as albums. ",
+          })}
+          <strong>{t('settings.library.folders.music.docker', { defaultValue: 'Docker:' })}</strong>
+          {t('settings.library.folders.music.sampleFootDocker', {
+            defaultValue: ' mount the folder into the container, then add the ',
+          })}
+          <em>
+            {t('settings.library.folders.music.sampleFootEm', { defaultValue: 'container-side' })}
+          </em>
+          {t('settings.library.folders.music.sampleFootEnd', { defaultValue: ' path here.' })}
         </p>
       </Card>
     </>
@@ -532,19 +790,25 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
 }
 
 export function PodcastFolders({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   return (
     <Card>
       <Row
         wide
-        label="Podcasts folder"
+        label={t('settings.library.folders.podcasts.label', { defaultValue: 'Podcasts folder' })}
         htmlFor="podcasts-path"
-        help="Where downloaded podcast episodes are saved and organized."
+        help={t('settings.library.folders.podcasts.help', {
+          defaultValue: 'Where downloaded podcast episodes are saved and organized.',
+        })}
       >
         <LibPath
           store={store}
           id="podcasts-path"
-          check={checkAttrs('podcasts', 'Podcasts folder')}
+          check={checkAttrs(
+            'podcasts',
+            t('settings.library.folders.podcasts.label', { defaultValue: 'Podcasts folder' }),
+          )}
           placeholder={isDocker(settings) ? '/app/podcasts' : './podcasts'}
           value={podcastsPath(settings)}
           onChange={(v) => {
@@ -563,22 +827,30 @@ export function PodcastFolders({ store }: { store: SettingsStore }) {
  * every M3U setting on Discovery > Playlists, so that tab draws these.
  */
 export function M3uExportOptions({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const m3u = settings.m3u_export || {};
   return (
     <div data-ui="" data-m3u-paths="" className={s.stack}>
-      <Card title="M3U paths" hint="How track paths are written in saved M3U files">
+      <Card
+        title={t('settings.library.folders.m3u.title', { defaultValue: 'M3U paths' })}
+        hint={t('settings.library.folders.m3u.hint', {
+          defaultValue: 'How track paths are written in saved M3U files',
+        })}
+      >
         <Row
-          label="Write M3U entries relative to the playlist file"
+          label={t('settings.library.folders.m3u.relativeLabel', {
+            defaultValue: 'Write M3U entries relative to the playlist file',
+          })}
           htmlFor="m3u-relative-paths"
-          help="Entries become ../Artist/Album/01 - Song.flac instead of the full path SoulSync sees."
-          more={
-            <>
-              So a saved M3U still works when the folder is opened from a network share, another
-              machine or a sync tool. Tracks that don&apos;t share a folder with the playlist keep
-              their full path, and the base path and prefix rewrite below still apply to those.
-            </>
-          }
+          help={t('settings.library.folders.m3u.relativeHelp', {
+            defaultValue:
+              'Entries become ../Artist/Album/01 - Song.flac instead of the full path SoulSync sees.',
+          })}
+          more={t('settings.library.folders.m3u.relativeMore', {
+            defaultValue:
+              "So a saved M3U still works when the folder is opened from a network share, another machine or a sync tool. Tracks that don't share a folder with the playlist keep their full path, and the base path and prefix rewrite below still apply to those.",
+          })}
         >
           <Switch
             id="m3u-relative-paths"
@@ -588,34 +860,58 @@ export function M3uExportOptions({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           wide
-          label="M3U entry base path"
+          label={t('settings.library.folders.m3u.baseLabel', {
+            defaultValue: 'M3U entry base path',
+          })}
           htmlFor="m3u-entry-base-path"
-          help="An optional prefix added to every track path in exported M3U files."
+          help={t('settings.library.folders.m3u.baseHelp', {
+            defaultValue: 'An optional prefix added to every track path in exported M3U files.',
+          })}
           more={
             <>
-              Use this when your media server needs absolute paths (like <code>/mnt/music</code>).
+              {t('settings.library.folders.m3u.baseMoreIntro', {
+                defaultValue: 'Use this when your media server needs absolute paths (like ',
+              })}
+              <code>/mnt/music</code>
+              {t('settings.library.folders.m3u.baseMoreTail', { defaultValue: ').' })}
             </>
           }
         >
           <LibPath
             store={store}
             id="m3u-entry-base-path"
-            placeholder="like /mnt/music (empty uses paths as stored)"
+            placeholder={t('settings.library.folders.m3u.basePlaceholder', {
+              defaultValue: 'like /mnt/music (empty uses paths as stored)',
+            })}
             value={text(m3u.entry_base_path)}
             onChange={(v) => store.set('m3u_export', 'entry_base_path', v)}
           />
         </Row>
         <Row
           wide
-          label="M3U path prefix rewrite"
+          label={t('settings.library.folders.m3u.rewriteLabel', {
+            defaultValue: 'M3U path prefix rewrite',
+          })}
           htmlFor="m3u-rewrite-from"
-          help="Swaps a path prefix on every entry, so a playlist written inside a container plays on another machine."
+          help={t('settings.library.folders.m3u.rewriteHelp', {
+            defaultValue:
+              'Swaps a path prefix on every entry, so a playlist written inside a container plays on another machine.',
+          })}
           more={
             <>
-              A playlist written inside a container (<code>/data/media/&hellip;</code>) then plays
-              directly on the machine that mounts the same storage elsewhere (
-              <code>M:/media/&hellip;</code>). Entries that don&apos;t start with the prefix pass
-              through unchanged. Leave both empty to turn it off.
+              {t('settings.library.folders.m3u.rewriteMoreIntro', {
+                defaultValue: 'A playlist written inside a container (',
+              })}
+              <code>/data/media/…</code>
+              {t('settings.library.folders.m3u.rewriteMoreMiddle', {
+                defaultValue:
+                  ') then plays directly on the machine that mounts the same storage elsewhere (',
+              })}
+              <code>M:/media/…</code>
+              {t('settings.library.folders.m3u.rewriteMoreTail', {
+                defaultValue:
+                  "). Entries that don't start with the prefix pass through unchanged. Leave both empty to turn it off.",
+              })}
             </>
           }
         >
@@ -624,8 +920,12 @@ export function M3uExportOptions({ store }: { store: SettingsStore }) {
               full
               mono
               id="m3u-rewrite-from"
-              aria-label="Replace this prefix"
-              placeholder="replace this prefix, like /data/media"
+              aria-label={t('settings.library.folders.m3u.replaceAria', {
+                defaultValue: 'Replace this prefix',
+              })}
+              placeholder={t('settings.library.folders.m3u.replacePlaceholder', {
+                defaultValue: 'replace this prefix, like /data/media',
+              })}
               value={text(m3u.rewrite_from)}
               onChange={(event) => store.set('m3u_export', 'rewrite_from', event.target.value)}
             />
@@ -633,8 +933,12 @@ export function M3uExportOptions({ store }: { store: SettingsStore }) {
               full
               mono
               id="m3u-rewrite-to"
-              aria-label="With this"
-              placeholder="with this, like M:/media"
+              aria-label={t('settings.library.folders.m3u.withAria', {
+                defaultValue: 'With this',
+              })}
+              placeholder={t('settings.library.folders.m3u.withPlaceholder', {
+                defaultValue: 'with this, like M:/media',
+              })}
               value={text(m3u.rewrite_to)}
               onChange={(event) => store.set('m3u_export', 'rewrite_to', event.target.value)}
             />

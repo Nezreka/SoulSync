@@ -218,32 +218,60 @@ def register_routes(bp):
         # soulsync: its own folder scan is the library (core/video/disk_source.py)
         if choice not in ("plex", "jellyfin", "soulsync"):
             return jsonify({"error": "bad server"}), 400
-        moved, was = None, None
+        db = get_video_db()
+        said = {}
         try:
-            # with the two servers linked, the library follows the pick: every
-            # linked title keeps its row (core/video/server_links.py)
-            from core.video import server_links
             from core.video.sources import resolve_video_server
-            was = resolve_video_server(get_video_db())
-            if server_links.enabled(get_video_db()) and was != choice:
-                moved = server_links.rekey_library(get_video_db(), was, choice)
+            was = resolve_video_server(db)
         except Exception:
-            logger.exception("video server switch: the library could not follow the pick")
-        get_video_db().set_setting("video_server", choice)
-        try:
-            # the "changed since the last scan" mark was the OTHER library's:
-            # kept, the new one's first quick scan would read only what changed
-            # since then and leave the library mostly empty
-            if choice != was:
-                get_video_db().set_setting("video_last_scan_at", "")
-        except Exception:
-            logger.debug("video server switch: scan baseline not cleared", exc_info=True)
+            logger.exception("video server switch: could not tell which one it was")
+            was = None
+
+        def move():
+            try:
+                # with the two servers linked, the library follows the pick: every
+                # linked title keeps its row (core/video/server_links.py)
+                from core.video import server_links
+                if server_links.enabled(db) and was != choice:
+                    said["moved"] = server_links.rekey_library(db, was, choice)
+            except Exception:
+                logger.exception("video server switch: the library could not follow the pick")
+            db.set_setting("video_server", choice)
+            if choice == was:
+                return
+            try:
+                # the "changed since the last scan" mark was the OTHER library's:
+                # kept, the new one's first quick scan would read only what changed
+                # since then and leave the library mostly empty
+                db.set_setting("video_last_scan_at", "")
+            except Exception:
+                logger.debug("video server switch: scan baseline not cleared", exc_info=True)
+            try:
+                # what stays filed under the old server isn't shown any more:
+                # the page says so instead of a library that looks empty
+                left = db.titles_on_server(was)
+                if left["movies"] or left["shows"]:
+                    said["left"] = {"server": was, **left}
+            except Exception:
+                logger.debug("video server switch: could not count what stayed", exc_info=True)
+
+        # a read of the old server stops first, or it goes on filing titles
+        # under it after they moved: a second copy of each (#3176)
+        from core.video import library_scan
+        from core.video.scanner import peek_video_scanner
+        if choice != was:
+            library_scan.server_changed()
+        scanner = peek_video_scanner()
+        if scanner is None:
+            move()
+        else:
+            scanner.server_changed(choice, move)
         try:
             from core.video.sources import invalidate_video_source_cache
             invalidate_video_source_cache()
         except Exception:   # noqa: BLE001, S110 - a stale cached connection ages out by itself
             pass
-        return jsonify({"status": "saved", "server": choice, **({"moved": moved} if moved else {})})
+        return jsonify({"status": "saved", "server": choice, **said})
 
     @bp.route("/server/links", methods=["GET"])
     def video_server_links():
@@ -368,14 +396,16 @@ def register_routes(bp):
                              "has_key": bool(jk), "inherited": j_inh, "in_use": in_use(j_eff)},
             })
         except Exception:
+            # not an empty 200: the page would show "not connected" (#3173)
             logger.exception("video server-config get failed")
-            return jsonify({"plex": {}, "jellyfin": {}})
+            return jsonify({"error": "Couldn't read the video connection"}), 500
 
     @bp.route("/server-config", methods=["POST"])
     def video_server_config_set():
         """Save the video side's OWN Plex/Jellyfin creds to video.db (NEVER the music
         config). An empty/blank field clears that override → video falls back to
-        inheriting music's value. A masked token (all •) is left untouched."""
+        inheriting music's value. A masked token (all •) is left untouched, and so
+        is a field that isn't sent: send only what changed (#3173)."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         db = get_video_db()
@@ -388,6 +418,8 @@ def register_routes(bp):
                 return  # unchanged masked secret — keep what's stored
             db.set_setting(key, (val or "").strip())
 
+        from core.video.sources import configured_video_servers, resolve_video_server
+        was = resolve_video_server(db)
         plex = body.get("plex") or {}
         jelly = body.get("jellyfin") or {}
         if "base_url" in plex:
@@ -398,6 +430,11 @@ def register_routes(bp):
             put("video_jellyfin_url", jelly.get("base_url"))
         if "api_key" in jelly:
             put("video_jellyfin_key", jelly.get("api_key"))
+        if (not db.get_setting("video_server") and was in configured_video_servers(db)
+                and resolve_video_server(db) != was):
+            # nobody picked one, it was the only one: a second connection doesn't
+            # make itself the video server (#3176)
+            db.set_setting("video_server", was)
         return jsonify({"status": "saved"})
 
     @bp.route("/server-config/test", methods=["POST"])

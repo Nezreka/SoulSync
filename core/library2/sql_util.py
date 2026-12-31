@@ -167,11 +167,15 @@ def owner_clause(scope=_AMBIENT, column: str = "owned_f.owner_profile_id") -> st
     return f" AND +{column} = {int(resolved)}"
 
 
+# For correlated album and artist checks, visit tracks before files.
+# Otherwise SQLite can scan the entire live-file index for each outer row,
+# especially on newly initialized libraries without representative stats.
+# CROSS JOIN with ON keeps the same inner-join predicate and pins this order.
 _OWNED = {
     "track": ("EXISTS (SELECT 1 FROM lib2_track_files owned_f"
               "         WHERE owned_f.track_id = {alias}.id AND " + _LIVE_FILE + "{one_by_one})"),
     "album": ("EXISTS (SELECT 1 FROM lib2_tracks owned_t"
-              "         JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+              "         CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
               "        WHERE owned_t.album_id = {alias}.id AND " + _LIVE_FILE + ")"),
     # a release of their own on disk, by the artist page's rule
     # (queries._own_release_ids): filed under them (the album's primary
@@ -188,7 +192,7 @@ _OWNED = {
     # the counts only run for a track the artist leads on an album on disk.
     "release_artist": ("(EXISTS (SELECT 1 FROM lib2_albums owned_al"
                        "          JOIN lib2_tracks owned_t ON owned_t.album_id = owned_al.id"
-                       "          JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+                       "          CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                        "         WHERE owned_al.primary_artist_id = {alias}.id"
                        "           AND " + _LIVE_FILE + ")"
                        " OR EXISTS (SELECT 1 FROM lib2_track_artists owned_ta"
@@ -198,7 +202,7 @@ _OWNED = {
                        "               AND owned_ta.role = 'primary'"
                        "               AND owned_la.primary_artist_id <> {alias}.id"
                        "               AND EXISTS (SELECT 1 FROM lib2_tracks owned_t"
-                       "                   JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+                       "                   CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                        "                  WHERE owned_t.album_id = owned_la.id"
                        "                    AND " + _LIVE_FILE + ")"
                        "               AND {co_lead}))"),
@@ -206,11 +210,11 @@ _OWNED = {
     # the track are both in the library.
     "artist": ("(EXISTS (SELECT 1 FROM lib2_tracks owned_t"
                "           JOIN lib2_albums owned_al ON owned_al.id = owned_t.album_id"
-               "           JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+               "           CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                "          WHERE owned_al.primary_artist_id = {alias}.id AND " + _LIVE_FILE + ")"
                " OR EXISTS (SELECT 1 FROM lib2_tracks owned_t"
                "              JOIN lib2_track_artists owned_ta ON owned_ta.track_id = owned_t.id"
-               "              JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
+               "              CROSS JOIN lib2_track_files owned_f ON owned_f.track_id = owned_t.id"
                "             WHERE owned_ta.artist_id = {alias}.id AND " + _LIVE_FILE + "))"),
 }
 
@@ -579,6 +583,16 @@ def owned_in_library_sql(entity_type: str, alias: str, *, scope=_AMBIENT) -> str
     return f" AND {owned_sql(entity_type, alias, scope=separated(scope))}"
 
 
+def server_path_sql(column: str) -> str:
+    """the path a media server reported, NULL when it is no place on a disk.
+    navidrome makes one up from the tags unless Report Real Path is on:
+    Artist/Album/01-02 - Title.flac, a file that isn't there (#3187)."""
+    if not re.match(r"^[A-Za-z_]+\.[A-Za-z_]+$", column):
+        raise ValueError(f"Invalid column: {column!r}")
+    return (f"(CASE WHEN SUBSTR({column}, 1, 1) IN ('/', '\\') OR {column} GLOB '[A-Za-z]:*'"
+            f" THEN {column} END)")
+
+
 def scoped_primary_file_join(track_alias: str, file_alias: str, *, scope=_AMBIENT) -> str:
     """The ON condition joining a track to the file a matcher reports: the
     primary flag, or -- when libraries are separated -- the best file of THIS
@@ -601,7 +615,7 @@ def scoped_primary_file_join(track_alias: str, file_alias: str, *, scope=_AMBIEN
 STANDALONE_SERVER = "soulsync"
 
 
-def on_server_sql(entity_type: str, alias: str, server_source: Optional[str]) -> tuple:
+def on_server_sql(entity_type: str, alias: str, server_source: Optional[str], *, bulk_artists=False) -> tuple:
     """``(sql, params)``: ``alias`` is on ``server_source``, by a mapping or
     by the row's own stamp.
 
@@ -611,12 +625,22 @@ def on_server_sql(entity_type: str, alias: str, server_source: Optional[str]) ->
     passes (#2111)."""
     if not _VALID_IDENTIFIER.match(alias) or entity_type not in ("artist", "album", "track"):
         raise ValueError(f"Invalid on_server_sql args: {entity_type!r} {alias!r}")
-    sql = ("(EXISTS (SELECT 1 FROM lib2_media_server_mappings m "
-           f"WHERE m.entity_type='{entity_type}' AND m.entity_id={alias}.id "
-           f"AND m.server_source=?) OR {alias}.server_source=?")
     params: list = [server_source, server_source]
+    if entity_type == "artist" and bulk_artists:
+        # Whole-server counts otherwise walk every artist by name, then
+        # probe mappings and fetch each artist row to check its stamp.
+        unstamped = " OR server_source IS NULL" if server_source == STANDALONE_SERVER else ""
+        return (f"{alias}.id IN (SELECT id FROM lib2_artists WHERE server_source=?{unstamped} "
+                "UNION ALL SELECT entity_id FROM lib2_media_server_mappings "
+                "WHERE entity_type='artist' AND server_source=?)", params)
+
+    # A scan stamps most rows directly. SQLite can stop at the cheap
+    # comparison and skip the correlated mapping lookup for those rows.
+    sql = f"({alias}.server_source=?"
     if server_source == STANDALONE_SERVER:
         sql += f" OR {alias}.server_source IS NULL"
+    sql += (" OR EXISTS (SELECT 1 FROM lib2_media_server_mappings m "
+            f"WHERE m.entity_type='{entity_type}' AND m.entity_id={alias}.id AND m.server_source=?)")
     # #2332: the secondary library folder (holiday music) is SoulSync's own
     # library too. a server account that can't see it (navidrome with the
     # library hidden off season) would otherwise make every album in it look

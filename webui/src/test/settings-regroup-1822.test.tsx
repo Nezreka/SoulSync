@@ -26,7 +26,8 @@ describe('where sections live', () => {
       'utf8',
     );
     // settings-bic phase 7: on the parts, one card per step
-    expect(section).toContain('title="Step 1: connect SoulSync and MetaSync"');
+    expect(section).toContain("t('settings.connections.metasync.step1Title'");
+    expect(section).toContain("defaultValue: 'Step 1: connect SoulSync and MetaSync'");
     // settings-bic: a pill of the Connections page, which the page draws as one slot
     expect(html).toContain('<div data-stg-react="connections" data-stg-part="page"');
     expect(tabDef('connections').views.map((v) => v.key)).toContain('metasync');
@@ -48,7 +49,8 @@ describe('where sections live', () => {
       'utf8',
     );
     expect(section).toContain('<div data-ui="" data-video-only=""');
-    expect(section).toContain('title="Video pages"');
+    expect(section).toContain("t('settings.common.libraryVideoPrefs.pagesTitle'");
+    expect(section).toContain("defaultValue: 'Video pages'");
     // settings-bic phase 5: Appearance is one page, the card in it
     const page = readFileSync(
       resolve(process.cwd(), 'src/features/settings/tabs/appearance-tab.tsx'),
@@ -71,7 +73,8 @@ describe('where sections live', () => {
       'utf8',
     );
     const body = lists.split('export function NotificationsCard(')[1];
-    expect(body).toContain('title="Notifications"');
+    expect(body).toContain("t('settings.page.headings.notifications'");
+    expect(body).toContain("defaultValue: 'Notifications'");
     expect(body).toContain('id="video-notifications"');
     expect(html).toContain('<div data-stg-react="connections" data-stg-part="page"');
     expect(tabDef('connections').views.map((v) => v.key)).toContain('notifications');
@@ -101,7 +104,10 @@ describe('where sections live', () => {
     const page = read('system/system-page.tsx');
     expect(page).toContain("const TAB = 'advanced';");
     expect(page).toContain('<MaintenanceView store={store}');
-    expect(read('system-tab.tsx')).toContain('title="Database"');
+    // the card title is translated now: the tab asks for the catalog key whose
+    // English default is the word it showed before
+    expect(read('system-tab.tsx')).toContain('settings.system.maintenance.db.title');
+    expect(read('system-tab.tsx')).toContain("defaultValue: 'Database'");
     expect(read('system-tab.tsx')).toContain('id="quarantine-clear-btn"');
     // it left the AcoustID sheet
     expect(read('connections-extras.tsx')).not.toContain('/api/quarantine/clear');

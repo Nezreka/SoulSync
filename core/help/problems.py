@@ -340,10 +340,11 @@ def _iter_lines(paths: List[Path], needles: List[bytes]) -> Iterator[dict]:
 
 
 def lines(paths: Iterable[Path], *, fp: str = "", req: str = "", job: str = "",
-          level: str = "", src: str = "", q: str = "", since: str = "",
-          limit: int = 200) -> List[dict]:
+          level: str = "", src: str = "", q: str = "", since: str = "", until: str = "",
+          logger: str = "", job_prefix: str = "", limit: int = 200) -> List[dict]:
     """matching entries, newest first, redacted again on the way out (a line
-    written before a redaction rule existed is still on disk)"""
+    written before a redaction rule existed is still on disk). ``logger`` is
+    part of its name, ``job_prefix`` the start of a job id (every run of a job)"""
     limit = max(1, min(int(limit or 200), 1000))
     needles: List[bytes] = []
     if fp:
@@ -352,15 +353,19 @@ def lines(paths: Iterable[Path], *, fp: str = "", req: str = "", job: str = "",
         needles.append(f'"req":"{req}"'.encode())
     if job:
         needles.append(f'"job":"{job}"'.encode())
+    if job_prefix:
+        needles.append(f'"job":"{job_prefix}'.encode())
     if src:
         needles.append(f'"src":"{src}"'.encode())
     min_level = LEVELS.get(str(level or "").upper(), 0)
-    ql = str(q or "").lower()[:200]
+    ql, named = str(q or "").lower()[:200], str(logger or "").lower()
     keep: deque = deque(maxlen=limit)
     for e in _iter_lines(list(paths), needles):
         if min_level and LEVELS.get(str(e.get("level")), 0) < min_level:
             continue
-        if since and str(e.get("ts") or "") < since:
+        if since and str(e.get("ts") or "") < since or until and str(e.get("ts") or "") >= until:
+            continue
+        if named and named not in str(e.get("logger") or "").lower():
             continue
         if ql and ql not in (str(e.get("msg") or "") + "\n" + str(e.get("err") or "")).lower():
             continue

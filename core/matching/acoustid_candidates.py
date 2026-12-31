@@ -186,16 +186,11 @@ def fingerprint_length_contradicts(recordings: Iterable[Dict[str, Any]],
         duration_mismatches_strongly(file_seconds, s) for s in known)
 
 
-def durations_agree(a_seconds: Optional[float], b_seconds: Optional[float],
-                    *, abs_tolerance_s: float = 3.0,
-                    rel_tolerance: float = 0.02) -> bool:
-    """True when two lengths are close enough to be the same cut.
-
-    much tighter than duration_mismatches_strongly. a radio edit and an
-    extended mix are minutes apart, two encodes of one mix are seconds apart.
+def durations_agree(a_seconds: Optional[float], b_seconds: Optional[float]) -> bool:
+    """True when two lengths are close enough to be the same cut, by the one
+    rule for that. duration_mismatches_strongly asks something else: is the
+    match so far off that the fingerprint itself must be a coincidence?
     unknown on either side is False, no claim.
     """
-    if not a_seconds or not b_seconds or a_seconds <= 0 or b_seconds <= 0:
-        return False
-    drift = abs(float(a_seconds) - float(b_seconds))
-    return drift <= max(abs_tolerance_s, rel_tolerance * max(float(a_seconds), float(b_seconds)))
+    from core.matching.recording_length import same_length
+    return same_length((a_seconds or 0) * 1000, (b_seconds or 0) * 1000) is True

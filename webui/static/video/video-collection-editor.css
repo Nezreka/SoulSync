@@ -312,7 +312,7 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
 .vce-tag--ok { background: rgba(74,222,128,.12); border-color: rgba(74,222,128,.25); color: var(--success); }
 .vce-tag--warn { background: rgba(255,170,40,.13); border-color: rgba(255,170,40,.28); color: #ffbe55; }
 .vce-servnote { font-size: 12px; line-height: 1.6; color: var(--ink-2); margin: 0 0 18px; max-width: 700px; }
-.vce-prog { flex: 1; min-width: 160px; height: 8px; border-radius: var(--radius-pill); background: var(--elev-a08); overflow: hidden; }
+.vce-prog { flex: 1; min-width: 160px; height: 8px; border-radius: var(--radius-pill); background: var(--line-a08); overflow: hidden; }
 .vce-prog-fill {
     height: 100%; width: 0%; border-radius: var(--radius-pill); transition: width var(--dur-slower) ease;
     background: linear-gradient(90deg, rgba(var(--a), 0.7), rgb(var(--a)));
@@ -494,6 +494,9 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
     backdrop-filter: blur(10px);
 }
 
+.vce-said { flex: 1 1 220px; align-self: center; font-size: 13px; color: var(--ink-2); }
+.vce-said--err { color: var(--danger); }
+
 /* ── toast ───────────────────────────────────────────────────────────────── */
 .vce-toast {
     position: fixed; bottom: 26px; left: 50%; transform: translate(-50%, 20px); z-index: 9500;
@@ -510,9 +513,6 @@ textarea.vce-input { resize: vertical; min-height: 58px; }
     .vce-overlay,
     .vce-pack, .vce-toast, .vce-btn, .vce-prog-fill { transition: none; }
 }
-
-/* Admin-only launcher (parity with the overlay studio card). */
-body:not(.video-admin) [data-video-collection-studio] { display: none !important; }
 
 /* ── Mobile / tablet (<=768px): make the Studio usable on phones ───────────
    The fixed 60px topbar couldn't hold brand + section nav + actions + close

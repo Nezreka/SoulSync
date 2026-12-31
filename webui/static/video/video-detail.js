@@ -57,9 +57,10 @@
     // may this profile get this kind right away (#2166)? movies, shows and
     // youtube each have their own mode (VideoRequests, from the server's
     // rules); until that's loaded, the old one switch answers
-    function vdCanGet(kind) {
+    // ``anime``: the page's is_anime (sent only when it changes the answer)
+    function vdCanGet(kind, anime) {
         var vr = window.VideoRequests;
-        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind);
+        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind, anime);
         return (typeof canDownload !== 'function') || canDownload();
     }
 
@@ -588,9 +589,9 @@
 
     // Type chip on a show NOT in the library yet (TMDB preview page): which
     // folder its episodes will be filed in once grabbed -- TV or Anime. Shown
-    // only when an Anime folder is set. The type is stored server-side when the
-    // show is followed / wished / approved (TMDB's suggestion); an admin can
-    // change it here. A show IN the library takes its type from its library
+    // only when an Anime folder is set. The type is stored server-side (TMDB's
+    // suggestion) the first time anyone opens the show here, or when it is
+    // followed / wished / approved; an admin can change it here. A show IN the library takes its type from its library
     // (or by hand in Manage), so this chip is for previews only.
     var TYPE_LABELS = { standard: 'TV', daily: 'Daily', anime: 'Anime' };
     function renderTypeChip(d) {
@@ -598,7 +599,7 @@
         if (!host || !d || d.kind !== 'show' || d.source !== 'tmdb' || !d.tmdb_id || d.owned) return;
         var admin = _canManualMatch();
         var url = '/api/video/detail/tmdb/show/' + encodeURIComponent(d.tmdb_id) + '/series-type';
-        fetch(url + (admin ? '?suggest=1' : ''), { headers: { 'Accept': 'application/json' } })
+        fetch(url + '?suggest=1', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (t) {
                 if (!t || t.owned || !t.anime_folder || data !== d) return;
@@ -975,8 +976,8 @@
         // per kind (#2166): movies and shows each have their own "download
         // right away / ask first / can't request"; VideoRequests knows which
         var _vr = window.VideoRequests;
-        var _canDl = vdCanGet(d.kind);
-        var _mayAsk = !(_vr && _vr.mayAsk) || _vr.mayAsk(d.kind);
+        var _canDl = vdCanGet(d.kind, d.is_anime);
+        var _mayAsk = !(_vr && _vr.mayAsk) || _vr.mayAsk(d.kind, d.is_anime);
         // an owned movie has nothing left to ask for; a show can still be
         // missing seasons. "Requested" once this profile has one waiting.
         var _ownedMovie = d.kind === 'movie' && ((d.source !== 'tmdb') || !!d.owned);
@@ -1145,7 +1146,7 @@
         if (ownLibItem && libRow && (d.kind === 'movie' || d.kind === 'show') && window.VideoLibraryTab && currentSource === 'library') {
             libMore += moreItem('library-tab', '▤', 'Files and match', 'Your copies, where they live, and the match');
             // managing the files as a whole: the React island owns these dialogs
-            if (_canManualMatch() && window.VideoLibraryTab.open && (d.owned || d.episode_owned)) {
+            if (_canManualMatch() && window.VideoLibraryTab.open && (d.owned || d.episode_owned || d.special_owned)) {
                 libMore += moreItem('rename-files', 'Aa', 'Rename files…', 'See what every file would be renamed to by your template, then rename them');
                 libMore += moreItem('move-library', '⇄', 'Move to another drive or library…', 'Move this title and its files to another library or drive');
                 libMore += moreItem('file-history', '↶', 'File history', 'Every rename, move and delete made by hand, each with Undo');
@@ -1182,7 +1183,7 @@
         // nothing to mark, so it gets no toggle (#1941).
         if (ownLibItem && (d.kind === 'movie' || d.kind === 'show') && libRow &&
                 d.can_mark_watched !== false &&
-                (d.owned || d.episode_owned || d.watched)) {
+                (d.owned || d.episode_owned || d.special_owned || d.watched)) {
             libMore += moreItem('watched-toggle', d.watched ? '↺' : '✓', d.watched ? 'Mark unwatched' : 'Mark watched',
                 d.watched ? 'Mark unwatched (clears played state on your server too)'
                           : 'Mark watched (marks played on your server too)');
@@ -2419,9 +2420,9 @@
             show: { id: lib ? data.id : (data.library_id != null ? data.library_id : data.id),
                     title: data.title, year: data.year, posterUrl: _showPoster(),
                     tmdbId: data.tmdb_id || (data.source === 'tmdb' ? data.id : null),
-                    source: lib ? 'library' : 'tmdb' },
+                    source: lib ? 'library' : 'tmdb', anime: !!data.is_anime },
             season: season, missingOnly: missingOnly, nextUp: data.next_up || null,
-            canDownload: vdCanGet('show'),
+            canDownload: vdCanGet('show', data.is_anime),
             canGrab: !!window.VideoGrab,
             downloads: Object.assign({}, _dlActive), finished: Object.assign({}, _dlDone)
         };
@@ -3520,7 +3521,37 @@
     // forward. It used to print "Playlist unavailable" as a 5em headline over
     // an empty Episodes section.
     var _retry = null;
-    function showLoadError(noun, why, extUrl) {
+    // a detail answer, read for the page: the title's json, a refusal
+    // ({_refused: the 403's body}: a kind this profile can't see, or a title
+    // over its rating cap), or null for anything else (gone, broken)
+    function detailAnswer(r) {
+        if (r.ok) return r.json();
+        if (r.status === 403) {
+            return r.json().catch(function () { return {}; })
+                .then(function (b) { return { _refused: b || {} }; });
+        }
+        return null;
+    }
+    // what an error page says under its title. a refusal says why the
+    // profile sees nothing: the server's own words when a whole kind is off,
+    // the rating when the title is over the cap. it used to read as gone
+    function loadErrorText(noun, why, refusal) {
+        if (why === 'offline') {
+            return 'SoulSync couldn’t reach the server for this ' + noun + '. Check your connection, then try again.';
+        }
+        if (why === 'refused') {
+            if (refusal && refusal.restricted) {
+                return 'This ' + noun + ' is rated above what your profile allows. Ask an admin if you’d like it.';
+            }
+            return (refusal && refusal.message) ||
+                'This ' + noun + ' isn’t part of your profile. Ask an admin if you’d like it.';
+        }
+        if (noun === 'channel' || noun === 'playlist') {
+            return 'YouTube didn’t return this ' + noun + '. It may be private, deleted, or YouTube may be rate-limiting for a moment.';
+        }
+        return 'This ' + noun + ' isn’t in your library any more. It may have been removed on your media server.';
+    }
+    function showLoadError(noun, why, extUrl, refusal) {
         var r0 = root(); if (!r0) return;
         showLoading(false);
         r0.classList.add('vd-page--error');
@@ -3534,15 +3565,13 @@
          '[data-vd-awards]', '[data-vd-essentials]', '[data-vd-health]', '[data-vd-tagline]'].forEach(function (sel) {
             var n = q(sel); if (n) { n.innerHTML = ''; if (sel !== '[data-vd-meta]' && sel !== '[data-vd-genres]') n.hidden = true; }
         });
-        renderOverview(why === 'offline'
-            ? 'SoulSync couldn\u2019t reach the server for this ' + noun + '. Check your connection, then try again.'
-            : (noun === 'channel' || noun === 'playlist'
-                ? 'YouTube didn\u2019t return this ' + noun + '. It may be private, deleted, or YouTube may be rate-limiting for a moment.'
-                : 'This ' + noun + ' isn\u2019t in your library any more. It may have been removed on your media server.'));
+        renderOverview(loadErrorText(noun, why, refusal));
         var a = q('[data-vd-actions]');
         if (a) {
-            a.innerHTML = '<button class="library-artist-watchlist-btn vd-action-main" type="button" data-vd-act="retry-load">' +
-                '<span class="watchlist-icon">\u21BB</span><span class="watchlist-text">Try again</span></button>' +
+            // trying again can't change a refusal: no button for one
+            a.innerHTML = (why === 'refused' ? '' :
+                '<button class="library-artist-watchlist-btn vd-action-main" type="button" data-vd-act="retry-load">' +
+                '<span class="watchlist-icon">\u21BB</span><span class="watchlist-text">Try again</span></button>') +
                 (extUrl ? '<a class="vd-manage-btn vd-more-link vd-error-ext" href="' + esc(extUrl) + '" target="_blank" rel="noopener noreferrer">' +
                     '<span class="vd-manage-ic" aria-hidden="true">\u2197</span> Open on YouTube</a>' : '');
         }
@@ -3652,9 +3681,10 @@
         var dh = q('[data-vd-details]'); if (dh) dh.innerHTML = '';
         var r0 = root(); if (r0) resetAccent(r0);
         fetch(detailURL('movie', id, currentSource), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(detailAnswer)
             .then(function (d) {
                 showLoading(false);
+                if (d && d._refused) { if (currentId === id) showLoadError('movie', 'refused', null, d._refused); return; }
                 if (d && d.redirect) { reopen(d.redirect); return; }
                 if (!d || d.error) { if (currentId === id) showLoadError('movie', 'gone'); return; }
                 if (currentId !== id || currentKind !== 'movie') return;
@@ -3738,9 +3768,10 @@
         }
         var r0 = root(); if (r0) resetAccent(r0);
         fetch(detailURL('show', id, currentSource), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(detailAnswer)
             .then(function (d) {
                 showLoading(false);
+                if (d && d._refused) { if (currentId === id) showLoadError('show', 'refused', null, d._refused); return; }
                 if (d && d.redirect) { reopen(d.redirect); return; }
                 if (!d || d.error) { if (currentId === id) showLoadError('show', 'gone'); return; }
                 if (currentId !== id || currentKind !== 'show') return;
@@ -4902,7 +4933,7 @@
         }
         btn.disabled = true;
         window.VideoRequests.request({ kind: d.kind, tmdb_id: d.tmdb_id, title: d.title, year: d.year,
-            poster_url: d.poster_url || d.poster || null })
+            poster_url: d.poster_url || d.poster || null, anime: !!d.is_anime })
             .then(function (res) {
                 if (res && res.in_library) d.owned = true;
                 else if (res && res.ok) d._req_pending = true;
@@ -5194,8 +5225,9 @@
         // behaviour back.
         var s = seasonByNum(selectedSeason);
         var whole = !!s && !(s.episodes || []).some(function (e) { return e.owned; });
+        var lastAir = ((s && s.episodes) || []).map(function (e) { return e.air_date || ''; }).sort().pop();
         return VideoGrab.season({ title: data.title, season: selectedSeason,
-            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole,
+            episodes: missing.map(function (e) { return e.episode_number; }), wholeSeason: whole, lastAir: lastAir,
             mediaId: (_dataSource() !== 'tmdb' ? data.id : null), mediaSource: _dataSource(), year: data.year,
             tmdbId: data.tmdb_id || null, poster: _showPoster() },
             function (en, state) { _setEpSynthetic(en, state); }
@@ -5206,7 +5238,8 @@
             var missed = res.missed || [];
             // what no source had goes on the wishlist, which keeps searching (#2369)
             if (!missed.length || !data.tmdb_id) {
-                toast(said, res.grabbed ? 'success' : 'info');
+                toast(said + (missed.length ? '. This show has no TMDB match, so the wishlist can’t keep looking for the rest' : ''),
+                    res.grabbed ? 'success' : 'info');
                 return;
             }
             return VideoGrab.wishlistEpisodes(_showIdentity(), missed.map(_epMeta)).then(function (ok) {
@@ -5571,7 +5604,8 @@
         var _lastKindGet = null;
         document.addEventListener('soulsync:video-access-ready', function () {
             if (data && root()) renderActions(data);
-            var kindGet = vdCanGet(currentKind === 'movie' ? 'movie' : data && data.source === 'youtube' ? 'youtube' : 'show');
+            var kindGet = vdCanGet(currentKind === 'movie' ? 'movie' : data && data.source === 'youtube' ? 'youtube' : 'show',
+                data && data.is_anime);
             // before the first answer the page was drawn from the old switch
             var before = _lastKindGet === null ? ((typeof canDownload !== 'function') || canDownload()) : _lastKindGet;
             if (before !== kindGet && data && root()) renderEpisodes();

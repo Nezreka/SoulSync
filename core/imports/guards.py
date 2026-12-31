@@ -110,7 +110,8 @@ def move_to_quarantine(file_path: str, context: dict, reason: str, automation_en
     # back to the picker. the db row outlives the folder.
     _blocked_user = str(original_search.get("username") or "")
     _blocked_file = str(original_search.get("filename") or "")
-    if _blocked_user and _blocked_file:
+    # one that only waits for AcoustID isn't bad: deleted, it may be fetched again
+    if _blocked_user and _blocked_file and not context.get("_acoustid_not_asked"):
         try:
             from database.music_database import MusicDatabase
             MusicDatabase().add_quarantine_source_block(

@@ -101,13 +101,15 @@ def test_accents_punctuation_and_a_dash_credit_read_the_same():
 
 def test_the_length_has_to_be_close_when_both_are_known():
     args = (*WANT, "MIZE - All I Wanted (MIZE Remix).flac")
-    assert unc.strict_match(*args, wanted_ms=240000, candidate_ms=244000)[0] is True
+    assert unc.strict_match(*args, wanted_ms=240000, candidate_ms=243000)[0] is True
+    assert unc.strict_match(*args, wanted_ms=240000, candidate_ms=244000)[0] is False
     ok, why = unc.strict_match(*args, wanted_ms=240000, candidate_ms=200000)
     assert ok is False and why == "length is 40s off"
     assert unc.strict_match(*args, wanted_ms=0, candidate_ms=200000)[0] is True
     assert unc.strict_match(*args, wanted_ms=240000, candidate_ms=0)[0] is True
-    # a long set gets a share of its length, not seven seconds
-    assert unc.strict_match(*args, wanted_ms=3600000, candidate_ms=3690000)[0] is True
+    # a long set gets no share of its length, the one rule holds for it too
+    assert unc.strict_match(*args, wanted_ms=3600000, candidate_ms=3602000)[0] is True
+    assert unc.strict_match(*args, wanted_ms=3600000, candidate_ms=3690000)[0] is False
 
 
 def test_a_candidates_length_is_read_in_seconds_or_milliseconds():

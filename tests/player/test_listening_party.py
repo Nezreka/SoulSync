@@ -280,6 +280,127 @@ def test_the_host_leaving_hands_the_room_on(db):
     assert parties.get_party(db, p["id"], MEMBER, now=T0 + 6)["is_host"]
 
 
+# ── a jukebox: one player, everybody picks ──────────────────────────────
+
+A, B = 2, 3
+
+
+def jukebox(db, songs=4, **body):
+    p = room(db, songs, join=False, sound="host", **body)
+    for who in (A, B):
+        parties.join_party(db, p["id"], who, now=T0)
+    return p
+
+
+def test_only_the_hosts_player_makes_a_sound(db):
+    p = jukebox(db)
+    assert (p["music"]["sound"], p["music"]["plays"], p["music"]["adds"]) == ("host", True, "everyone")
+    theirs = parties.get_party(db, p["id"], A, now=T0 + 1)["music"]
+    assert (theirs["plays"], theirs["can_add"]) == (False, "yes")
+    # any other room plays for all of them
+    other = room(db)
+    assert parties.get_party(db, other["id"], MEMBER, now=T0 + 1)["music"]["plays"]
+    # and the host can still change their mind
+    L.steer(db, p["id"], HOST, {"sound": "all"}, now=T0 + 2)
+    assert parties.get_party(db, p["id"], A, now=T0 + 3)["music"]["plays"]
+    L.steer(db, p["id"], A, {"sound": "host"}, now=T0 + 4)
+    assert parties.get_party(db, p["id"], A, now=T0 + 5)["music"]["sound"] == "all"
+
+
+def test_people_take_turns_and_come_before_the_playlist(db):
+    p = jukebox(db)
+    L.add(db, p["id"], A, [song(21), song(22), song(23)], now=T0 + 1)
+    assert ids(L.add(db, p["id"], B, [song(31)], now=T0 + 2)) == [1, 21, 31, 22, 23, 2, 3, 4]
+    assert ids(L.add(db, p["id"], B, [song(32), song(33), song(34)], now=T0 + 3)) == [
+        1, 21, 31, 22, 32, 23, 33, 34, 2, 3, 4]
+    # what the host adds later takes its turn too, unless it's to be next
+    assert ids(L.add(db, p["id"], HOST, [song(11)], now=T0 + 4)) == [1, 21, 31, 11, 22, 32, 23, 33, 34, 2, 3, 4]
+    assert ids(L.add(db, p["id"], HOST, [song(12)], where="next", now=T0 + 5))[:3] == [1, 12, 21]
+
+
+def test_turns_go_by_what_is_still_to_come(db):
+    p = jukebox(db)
+    L.add(db, p["id"], A, [song(21), song(22)], now=T0 + 1)
+    # their first is on: the second is their next, and nobody waits behind both
+    L.steer(db, p["id"], HOST, {"action": "next"}, now=T0 + 2)
+    assert ids(L.add(db, p["id"], B, [song(31)], now=T0 + 3)) == [1, 21, 22, 31, 2, 3, 4]
+
+
+def test_a_taken_suggestion_waits_its_turn_too(db):
+    p = jukebox(db, adds="suggest")
+    L.add(db, p["id"], A, [song(21)], now=T0 + 1)
+    waiting = L.add(db, p["id"], B, [song(31)], now=T0 + 2)["music"]["suggestions"]
+    L.change_song(db, p["id"], HOST, waiting[1]["id"], "accept", now=T0 + 3)
+    assert ids(L.change_song(db, p["id"], HOST, waiting[0]["id"], "accept", now=T0 + 4)) == [1, 31, 21, 2, 3, 4]
+
+
+def test_a_jukebox_that_ran_out_goes_on_with_the_next_wish(db):
+    p = jukebox(db, songs=1)
+    parties.get_party(db, p["id"], HOST, now=T0 + 101)
+    more = L.add(db, p["id"], A, [song(21), song(22)], now=T0 + 110)
+    assert (more["item_id"], more["status"], ids(more)) == ("21", "playing", [1, 21, 22])
+
+
+def test_nobody_takes_a_jukebox_over(db):
+    p = jukebox(db, seconds=2000)
+    # the host's player is quiet, the others still look: it waits for it
+    for minute in range(1, 9):
+        still = parties.get_party(db, p["id"], A, now=T0 + 60 * minute)
+    assert (still["host_profile_id"], still["status"]) == (HOST, "playing")
+    assert parties.get_party(db, p["id"], A, now=T0 + L.EMPTY_AFTER_SEC + 1)["status"] == "ended"
+    # and it's over when the host goes
+    q = jukebox(db)
+    parties.leave_party(db, q["id"], HOST, now=T0 + 5)
+    assert parties.get_party(db, q["id"], A, now=T0 + 6)["status"] == "ended"
+
+
+def test_only_one_of_the_hosts_devices_plays(web):
+    ask, t, _who = web
+    tv, phone = "the-tv-0001", "the-phone-1"
+    status, made = ask(HOST, "POST", "", {
+        "item_type": "track", "tracks": [t["Geyser"], t["Nobody"]], "sound": "host", "player": tv}, player=tv)
+    assert status == 201 and made["party"]["music"]["plays"] and "player" not in made["party"]["music"]
+    room = f"/{made['party']['id']}"
+
+    def plays(player, who=HOST):
+        return ask(who, "GET", room, player=player)[1]["party"]["music"]["plays"]
+
+    assert (plays(tv), plays(phone), plays(None)) == (True, False, False)
+    # their phone goes: the tv plays on. it can also be moved there
+    ask(HOST, "POST", room + "/leave", player=phone)
+    assert plays(tv)
+    ask(MEMBER, "POST", room + "/join", {})
+    ask(MEMBER, "POST", room + "/state", {"player": "somebody-else"}, player="somebody-else")
+    assert plays(tv) and not plays("somebody-else", MEMBER)
+    ask(HOST, "POST", room + "/state", {"player": phone}, player=phone)
+    assert (plays(tv), plays(phone)) == (False, True)
+    # the one that plays goes, and the jukebox with it
+    ask(HOST, "POST", room + "/leave", player=phone)
+    assert ask(HOST, "GET", room, player=phone)[1]["party"]["status"] == "ended"
+
+
+def test_a_film_party_is_still_handed_on(tmp_path):
+    # nobody listened together on this one yet: the music's tables aren't there
+    from database.player_database import PlayerDatabase
+    fresh = PlayerDatabase(str(tmp_path / "fresh.db"))
+    p = parties.create_party(fresh, HOST, {"item_type": "movie", "item_id": "5"}, now=T0)
+    parties.join_party(fresh, p["id"], MEMBER, now=T0)
+    parties.leave_party(fresh, p["id"], HOST, now=T0 + 1)
+    assert parties.get_party(fresh, p["id"], MEMBER, now=T0 + 2)["host_profile_id"] == MEMBER
+
+
+def test_a_room_from_before_the_jukebox_goes_on(db):
+    p = room(db)
+    with db._get_connection() as conn:
+        conn.execute(f"ALTER TABLE {L.MUSIC_TABLE} DROP COLUMN sound")
+        conn.execute(f"ALTER TABLE {L.MUSIC_TABLE} DROP COLUMN player")
+        conn.execute(f"ALTER TABLE {L.SONGS_TABLE} DROP COLUMN asked")
+        conn.commit()
+    L._ready.clear()
+    more = L.add(db, p["id"], HOST, [song(9)], now=T0 + 1)
+    assert (more["music"]["sound"], ids(more)) == ("all", [1, 2, 3, 9])
+
+
 def test_an_old_rooms_songs_are_cleared_away(db):
     p = room(db)
     parties.delete_party(db, p["id"], HOST)
@@ -338,9 +459,10 @@ def web(tmp_path, monkeypatch, db):
     app.register_blueprint(player_listening.bp)
     c = app.test_client()
 
-    def ask(profile, method, path, json=None, clean=False):
+    def ask(profile, method, path, json=None, clean=False, player=None):
         who.update(id=profile, clean=clean)
-        r = c.open("/api/player/parties" + path, method=method, json=json)
+        r = c.open("/api/player/parties" + path, method=method, json=json,
+                   headers={"X-Room-Player": player} if player else {})
         return r.status_code, r.get_json()
 
     yield ask, tracks, who
@@ -424,6 +546,27 @@ def test_only_people_who_may_play_music_are_invited(db, monkeypatch):
     player._tell_party_guests(party, HOST, [MEMBER, STRANGER], {HOST: {"name": "Ana"}})
     player._tell_party_guests(party, HOST, None, {HOST: {"name": "Ana"}})
     assert told == [("Ana", [MEMBER])]
+
+
+def test_more_people_are_invited_later_by_anyone_in_the_room(web, monkeypatch):
+    from api import player
+    ask, t, who = web
+    told = []
+    monkeypatch.setattr(player, "_tell_party_guests", lambda party, by, invite, _who: told.append((by, invite)))
+    made = ask(HOST, "POST", "", {"item_type": "track", "tracks": [t["Geyser"]]})[1]["party"]
+    told.clear()
+    room = f"/{made['id']}/invite"
+    # someone outside it can't send invitations in its name
+    assert ask(MEMBER, "POST", room, {"invite": [STRANGER]})[0] == 400
+    ask(MEMBER, "POST", f"/{made['id']}/join", {})
+    # the host is here already, and the rest isn't a profile
+    status, body = ask(MEMBER, "POST", room, {"invite": [HOST, STRANGER, "x", True]})
+    assert (status, body["invited"], told) == (200, [STRANGER], [(MEMBER, [STRANGER])])
+    assert ask(MEMBER, "POST", room, {"invite": "3"})[1]["invited"] == []
+    assert ask(MEMBER, "POST", "/nope/invite", {"invite": [STRANGER]})[0] == 404
+    who["music"] = False
+    assert ask(MEMBER, "POST", room, {"invite": [STRANGER]})[0] == 404
+    assert len(told) == 1
 
 
 def test_an_invitation_says_listen(db, monkeypatch):

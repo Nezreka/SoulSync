@@ -65,7 +65,7 @@ def _runtime(client):
 class TestProcessBandcampSource:
     def test_confident_track_match_populates_pp(self):
         client = _FakeBandcampClient(track_result={
-            'id': '123', 'url': 'https://x.bandcamp.com/track/y', 'title': 'Song One',
+            'id': '123', 'url': 'https://x.bandcamp.com/track/y', 'title': 'Song One', 'artist': 'Artist One',
             'tags': ['idm', 'ambient'], 'label': 'Test Label',
         })
         pp = ms._blank_post_process_state()
@@ -82,7 +82,8 @@ class TestProcessBandcampSource:
     def test_falls_back_to_album_search_when_track_search_fails(self):
         client = _FakeBandcampClient(
             track_result=None,
-            album_result={'url': 'https://x.bandcamp.com/album/z', 'tags': ['rock'], 'label': 'Album Label'},
+            album_result={'url': 'https://x.bandcamp.com/album/z', 'title': 'Album One', 'artist': 'Artist One',
+                          'tags': ['rock'], 'label': 'Album Label'},
         )
         pp = ms._blank_post_process_state()
         cfg = _Config({'bandcamp.embed_tags': True})
@@ -166,7 +167,7 @@ class TestProcessBandcampSource:
 
 def test_embed_source_ids_writes_bandcamp_tags(monkeypatch):
     client = _FakeBandcampClient(track_result={
-        'id': '123', 'url': 'https://x.bandcamp.com/track/y', 'title': 'Song One',
+        'id': '123', 'url': 'https://x.bandcamp.com/track/y', 'title': 'Song One', 'artist': 'Artist One',
         'tags': ['idm', 'ambient'], 'label': 'Test Label',
     })
     audio = _FakeAudio()
@@ -206,7 +207,8 @@ def test_embed_source_ids_writes_bandcamp_tags(monkeypatch):
 
 def test_embed_source_ids_respects_url_and_label_toggles_independently(monkeypatch):
     client = _FakeBandcampClient(track_result={
-        'url': 'https://x.bandcamp.com/track/y', 'tags': [], 'label': 'Test Label',
+        'url': 'https://x.bandcamp.com/track/y', 'title': 'Song One', 'artist': 'Artist One',
+        'tags': [], 'label': 'Test Label',
     })
     audio = _FakeAudio()
     symbols = _fake_symbols(audio)

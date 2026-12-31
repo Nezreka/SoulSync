@@ -2,19 +2,20 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog/dialog';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import { LIBRARY_V2_QUERY_KEY } from '../-library-v2.api';
 import {
   ARTIST_SCOPES,
   LOCK_QUERY_KEY,
-  SCOPE_COPY,
   artistReviewQueryOptions,
   fetchArtistReview,
   lockQueryOptions,
   lockedIdsQueryOptions,
   removeLock,
   saveLock,
+  scopeCopy,
   type LockEntity,
   type LockScope,
   type LockState,
@@ -36,14 +37,20 @@ export function lockDate(value: string | null | undefined): string {
     `${value.replace(' ', 'T')}${/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? '' : 'Z'}`,
   );
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  return date.toLocaleDateString(dateLocale(), {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 /** an artist is matched to an artist and filed in a folder of its own */
-const ARTIST_LABELS: Partial<Record<LockScope, string>> = {
-  match: 'Artist match',
-  files: 'Artist folder',
-};
+function artistScopeLabel(scope: LockScope): string | undefined {
+  if (scope === 'match') return i18nT('library.lock.artistMatch', { defaultValue: 'Artist match' });
+  if (scope === 'files')
+    return i18nT('library.lock.artistFolder', { defaultValue: 'Artist folder' });
+  return undefined;
+}
 
 const VARIANT = { hero: styles.hero, row: styles.row, toolbar: styles.toolbar } as const;
 
@@ -115,6 +122,7 @@ export function ReviewLockButton({
   variant?: 'hero' | 'row' | 'toolbar';
   onOpenAlbum?: (albumId: number) => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const ids = useLockedIds();
   const locked = entity === 'album' ? ids.albums.has(id) : ids.artists.has(id);
@@ -131,9 +139,18 @@ export function ReviewLockButton({
   const counts = entity === 'artist' ? review.data : undefined;
   const label = locked
     ? changed
-      ? `${name} changed since it was reviewed`
-      : `${name} is reviewed and locked`
-    : `Lock ${name} as reviewed`;
+      ? t('library.lock.changedSinceReview', {
+          defaultValue: '{{name}} changed since it was reviewed',
+          name,
+        })
+      : t('library.lock.reviewedAndLocked', {
+          defaultValue: '{{name}} is reviewed and locked',
+          name,
+        })
+    : t('library.lock.lockAsReviewed', {
+        defaultValue: 'Lock {{name}} as reviewed',
+        name,
+      });
   return (
     <>
       <button
@@ -155,17 +172,27 @@ export function ReviewLockButton({
         <Padlock locked={locked} size={variant === 'row' ? 15 : 16} />
         {variant === 'toolbar' ? (
           <span className={styles.buttonText}>
-            {locked ? 'Locked' : 'Lock'}
+            {locked
+              ? t('library.lock.locked', { defaultValue: 'Locked' })
+              : t('library.lock.lock', { defaultValue: 'Lock' })}
             {counts && counts.albums > 0 ? (
               <span className={styles.count}>
-                {counts.reviewed} of {counts.albums} reviewed
+                {t('library.lock.reviewedCount', {
+                  defaultValue: '{{reviewed}} of {{total}} reviewed',
+                  reviewed: counts.reviewed,
+                  total: counts.albums,
+                })}
               </span>
             ) : null}
           </span>
         ) : null}
         {variant === 'hero' ? (
           <span className={styles.buttonText}>
-            {locked ? (changed ? 'Changed' : 'Reviewed') : 'Lock'}
+            {locked
+              ? changed
+                ? t('library.lock.changed', { defaultValue: 'Changed' })
+                : t('library.lock.reviewed', { defaultValue: 'Reviewed' })
+              : t('library.lock.lock', { defaultValue: 'Lock' })}
           </span>
         ) : null}
       </button>
@@ -203,6 +230,7 @@ export function ReviewLockSheet({
   onOpenAlbum?: (albumId: number) => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const invalidate = useInvalidateLocks();
   const query = useQuery(lockQueryOptions(entity, id));
@@ -239,7 +267,11 @@ export function ReviewLockSheet({
       window.showToast?.(done, 'success');
       return true;
     } catch (error) {
-      window.showToast?.((error as Error).message || 'That did not work', 'error');
+      window.showToast?.(
+        (error as Error).message ||
+          t('library.lock.thatDidNotWork', { defaultValue: 'That did not work' }),
+        'error',
+      );
       return false;
     } finally {
       setBusy(false);
@@ -253,7 +285,7 @@ export function ReviewLockSheet({
           scopes,
           ...(entity === 'artist' && withAlbums ? { albums: true } : {}),
         }),
-      `${name} is locked`,
+      t('library.lock.lockedName', { defaultValue: '{{name}} is locked', name }),
     );
 
   async function lockAndNext() {
@@ -264,7 +296,12 @@ export function ReviewLockSheet({
         onClose();
         onOpenAlbum(review.next_album_id);
       } else {
-        window.showToast?.('That was the last one. Every album here is reviewed.', 'success');
+        window.showToast?.(
+          t('library.lock.lastOne', {
+            defaultValue: 'That was the last one. Every album here is reviewed.',
+          }),
+          'success',
+        );
         onClose();
       }
     } catch {
@@ -275,16 +312,26 @@ export function ReviewLockSheet({
   const reviewed = lockDate(lock?.locked_at);
   const pinned = lock
     ? [
-        lock.field_locks.artwork ? 'Artwork you picked' : '',
-        lock.field_locks.genres ? 'Genres from a cleanup' : '',
-        lock.field_locks.edition ? 'Edition you pinned' : '',
+        lock.field_locks.artwork
+          ? t('library.lock.artworkPicked', { defaultValue: 'Artwork you picked' })
+          : '',
+        lock.field_locks.genres
+          ? t('library.lock.genresCleanup', { defaultValue: 'Genres from a cleanup' })
+          : '',
+        lock.field_locks.edition
+          ? t('library.lock.editionPinned', { defaultValue: 'Edition you pinned' })
+          : '',
       ].filter(Boolean)
     : [];
 
   return (
     <DialogFrame
       open
-      aria-label={lock?.locked ? `${name} is locked` : `Lock ${name}`}
+      aria-label={
+        lock?.locked
+          ? t('library.lock.lockedName', { defaultValue: '{{name}} is locked', name })
+          : t('library.lock.lockName', { defaultValue: 'Lock {{name}}', name })
+      }
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
@@ -297,7 +344,11 @@ export function ReviewLockSheet({
           <Padlock locked={Boolean(lock?.locked)} size={26} />
         </span>
         <div className={styles.headText}>
-          <p className={styles.eyebrow}>{entity === 'album' ? 'Album' : 'Artist'}</p>
+          <p className={styles.eyebrow}>
+            {entity === 'album'
+              ? t('library.lock.album', { defaultValue: 'Album' })
+              : t('library.lock.artist', { defaultValue: 'Artist' })}
+          </p>
           <h2 ref={titleRef} tabIndex={-1} className={styles.title} title={name}>
             {name}
           </h2>
@@ -305,11 +356,28 @@ export function ReviewLockSheet({
             {!lock
               ? ' '
               : lock.locked
-                ? `Reviewed${reviewed ? ` ${reviewed}` : ''}. Nothing automated changes what is switched on below.`
-                : 'Lock it once you have it right. Scans, enrichment and repair jobs leave it alone after that, and it counts as reviewed.'}
+                ? reviewed
+                  ? t('library.lock.reviewedWithDate', {
+                      defaultValue:
+                        'Reviewed {{date}}. Nothing automated changes what is switched on below.',
+                      date: reviewed,
+                    })
+                  : t('library.lock.reviewedAlone', {
+                      defaultValue:
+                        'Reviewed. Nothing automated changes what is switched on below.',
+                    })
+                : t('library.lock.lockHint', {
+                    defaultValue:
+                      'Lock it once you have it right. Scans, enrichment and repair jobs leave it alone after that, and it counts as reviewed.',
+                  })}
           </p>
         </div>
-        <button type="button" className={styles.close} aria-label="Close" onClick={onClose}>
+        <button
+          type="button"
+          className={styles.close}
+          aria-label={t('common.action.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           <svg
             width="16"
             height="16"
@@ -327,7 +395,9 @@ export function ReviewLockSheet({
 
       <div className={styles.body}>
         {query.isError ? (
-          <p className={styles.note}>Could not read the lock.</p>
+          <p className={styles.note}>
+            {t('library.lock.readFailed', { defaultValue: 'Could not read the lock.' })}
+          </p>
         ) : !lock || !picked ? (
           <div className={styles.loading} aria-hidden="true" />
         ) : (
@@ -335,8 +405,17 @@ export function ReviewLockSheet({
             {lock.changed_since_review ? (
               <div className={styles.changed} role="status">
                 <div>
-                  <strong>Changed since your review</strong>
-                  <span>A file was replaced, renamed, added or removed after you locked it.</span>
+                  <strong>
+                    {t('library.lock.changedSinceYourReview', {
+                      defaultValue: 'Changed since your review',
+                    })}
+                  </strong>
+                  <span>
+                    {t('library.lock.changedDetail', {
+                      defaultValue:
+                        'A file was replaced, renamed, added or removed after you locked it.',
+                    })}
+                  </span>
                 </div>
                 {canLock ? (
                   <button
@@ -344,17 +423,26 @@ export function ReviewLockSheet({
                     className={styles.quiet}
                     disabled={busy}
                     onClick={() =>
-                      void run(() => saveLock(entity, id, { scopes }), 'Marked as reviewed again')
+                      void run(
+                        () => saveLock(entity, id, { scopes }),
+                        t('library.lock.markedReviewedAgain', {
+                          defaultValue: 'Marked as reviewed again',
+                        }),
+                      )
                     }
                   >
-                    Mark reviewed again
+                    {t('library.lock.markReviewedAgain', {
+                      defaultValue: 'Mark reviewed again',
+                    })}
                   </button>
                 ) : null}
               </div>
             ) : null}
 
             <section>
-              <h3 className={styles.label}>Left alone</h3>
+              <h3 className={styles.label}>
+                {t('library.lock.leftAlone', { defaultValue: 'Left alone' })}
+              </h3>
               <div className={styles.switches}>
                 {shown.map((scope) => {
                   const option = lock.scope_options.find((o) => o.scope === scope);
@@ -378,9 +466,11 @@ export function ReviewLockSheet({
                     >
                       <span>
                         <strong>
-                          {(entity === 'artist' && ARTIST_LABELS[scope]) || option?.label || scope}
+                          {(entity === 'artist' && artistScopeLabel(scope)) ||
+                            option?.label ||
+                            scope}
                         </strong>
-                        <small>{SCOPE_COPY[scope][entity]}</small>
+                        <small>{scopeCopy(scope, entity)}</small>
                       </span>
                       <span className={styles.switch} aria-hidden="true" />
                     </button>
@@ -389,8 +479,14 @@ export function ReviewLockSheet({
               </div>
               <p className={styles.note}>
                 {entity === 'album'
-                  ? 'Missing tracks still download. A missing or damaged file is still reported, and fixing it is left to you. Anything you do on this page yourself still works.'
-                  : 'This covers the artist. Albums are locked one by one, so a new release still gets tagged.'}
+                  ? t('library.lock.noteAlbum', {
+                      defaultValue:
+                        'Missing tracks still download. A missing or damaged file is still reported, and fixing it is left to you. Anything you do on this page yourself still works.',
+                    })
+                  : t('library.lock.noteArtist', {
+                      defaultValue:
+                        'This covers the artist. Albums are locked one by one, so a new release still gets tagged.',
+                    })}
               </p>
             </section>
 
@@ -403,10 +499,20 @@ export function ReviewLockSheet({
                 onClick={() => setWithAlbums((current) => !current)}
               >
                 <span>
-                  <strong>And all current albums</strong>
+                  <strong>
+                    {t('library.lock.andAllAlbums', { defaultValue: 'And all current albums' })}
+                  </strong>
                   <small>
-                    {lock.review?.albums} with files today
-                    {lock.review?.reviewed ? `, ${lock.review.reviewed} already reviewed` : ''}
+                    {t('library.lock.albumsWithFiles', {
+                      defaultValue: '{{count}} with files today',
+                      count: lock.review?.albums ?? 0,
+                    })}
+                    {lock.review?.reviewed
+                      ? t('library.lock.alreadyReviewed', {
+                          defaultValue: ', {{count}} already reviewed',
+                          count: lock.review.reviewed,
+                        })
+                      : ''}
                   </small>
                 </span>
                 <span className={styles.switch} aria-hidden="true" />
@@ -415,7 +521,9 @@ export function ReviewLockSheet({
 
             {pinned.length ? (
               <section>
-                <h3 className={styles.label}>Already kept</h3>
+                <h3 className={styles.label}>
+                  {t('library.lock.alreadyKept', { defaultValue: 'Already kept' })}
+                </h3>
                 <div className={styles.chips}>
                   {pinned.map((text) => (
                     <span key={text} className={styles.chip}>
@@ -428,7 +536,9 @@ export function ReviewLockSheet({
 
             {lock.locked ? (
               <section>
-                <h3 className={styles.label}>Kept away</h3>
+                <h3 className={styles.label}>
+                  {t('library.lock.keptAway', { defaultValue: 'Kept away' })}
+                </h3>
                 {lock.skips.length ? (
                   <ul className={styles.skips}>
                     {lock.skips.map((skip) => (
@@ -437,14 +547,24 @@ export function ReviewLockSheet({
                         <span className={styles.skipMeta}>
                           {lock.scope_options.find((o) => o.scope === skip.scope)?.label ??
                             skip.scope}
-                          {skip.times > 1 ? ` · ${skip.times} times` : ''}
+                          {skip.times > 1
+                            ? t('library.lock.timesCount', {
+                                count: skip.times,
+                                defaultValue_one: ' · {{count}} time',
+                                defaultValue_other: ' · {{count}} times',
+                              })
+                            : ''}
                           {lockDate(skip.last_at) ? ` · ${lockDate(skip.last_at)}` : ''}
                         </span>
                       </li>
                     ))}
                   </ul>
                 ) : (
-                  <p className={styles.note}>Nothing has tried to change it yet.</p>
+                  <p className={styles.note}>
+                    {t('library.lock.nothingTried', {
+                      defaultValue: 'Nothing has tried to change it yet.',
+                    })}
+                  </p>
                 )}
               </section>
             ) : null}
@@ -460,10 +580,19 @@ export function ReviewLockSheet({
               className={styles.quiet}
               disabled={busy}
               onClick={async () => {
-                if (await run(() => removeLock(entity, id), `${name} is unlocked`)) onClose();
+                if (
+                  await run(
+                    () => removeLock(entity, id),
+                    t('library.lock.unlockedName', {
+                      defaultValue: '{{name}} is unlocked',
+                      name,
+                    }),
+                  )
+                )
+                  onClose();
               }}
             >
-              Unlock
+              {t('library.lock.unlock', { defaultValue: 'Unlock' })}
             </button>
           ) : (
             <span />
@@ -477,11 +606,16 @@ export function ReviewLockSheet({
                 onClick={() =>
                   void run(
                     () => saveLock(entity, id, { scopes, review: false }),
-                    scopes.length ? 'Lock updated' : `${name} is unlocked`,
+                    scopes.length
+                      ? t('library.lock.lockUpdated', { defaultValue: 'Lock updated' })
+                      : t('library.lock.unlockedName', {
+                          defaultValue: '{{name}} is unlocked',
+                          name,
+                        }),
                   )
                 }
               >
-                Save
+                {t('common.action.save', { defaultValue: 'Save' })}
               </button>
             ) : (
               <>
@@ -492,7 +626,7 @@ export function ReviewLockSheet({
                     disabled={busy || scopes.length === 0}
                     onClick={() => void lockAndNext()}
                   >
-                    Lock and next
+                    {t('library.lock.lockAndNext', { defaultValue: 'Lock and next' })}
                   </button>
                 ) : null}
                 <button
@@ -504,7 +638,7 @@ export function ReviewLockSheet({
                   }}
                 >
                   <Padlock locked size={15} />
-                  Lock
+                  {t('library.lock.lock', { defaultValue: 'Lock' })}
                 </button>
               </>
             )}

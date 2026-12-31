@@ -325,6 +325,7 @@ class TMDBClient:
                     if sn is None:
                         continue
                     seasons.append({"season_number": sn,
+                                    "episode_count": s.get("episode_count"),
                                     "poster_url": (self.IMG + s["poster_path"]) if s.get("poster_path") else None})
                 if seasons:
                     meta["seasons"] = seasons
@@ -947,12 +948,15 @@ class TMDBClient:
                             "overview": it.get("overview"), "rating": it.get("vote_average") or None,
                             "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None})
             elif mt == "tv":
+                from core.video.anime_hint import tmdb_list_item_suggests_anime
                 out.append({"kind": "show", "tmdb_id": tid, "title": it.get("name"),
                             "year": (it.get("first_air_date") or "")[:4] or None,
                             "date": it.get("first_air_date") or None,
                             "backdrop": (self.BACKDROP_W + it["backdrop_path"]) if it.get("backdrop_path") else None,
                             "overview": it.get("overview"), "rating": it.get("vote_average") or None,
-                            "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None})
+                            "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None,
+                            # what TMDB's row says about anime (the engine decides)
+                            "tmdb_anime": tmdb_list_item_suggests_anime(it)})
             elif mt == "person":
                 known = [k.get("title") or k.get("name") for k in (it.get("known_for") or [])]
                 out.append({"kind": "person", "tmdb_id": tid, "title": it.get("name"),
@@ -1026,7 +1030,7 @@ class TMDBClient:
         return {"results": results, "page": d.get("page") or 1,
                 "total_pages": d.get("total_pages") or 0, "total_results": d.get("total_results") or 0}
 
-    def trending(self, window="week", kind=None):
+    def trending(self, window="week", kind=None, page=1):
         """Trending titles. ``kind`` None = mixed movies + shows (/trending/all — the
         search-idle filler + Discover hero slideshow, hence backdrops via _disc_map).
         ``kind`` 'movie' / 'show' hit the dedicated single-type charts (/trending/movie,
@@ -1038,7 +1042,7 @@ class TMDBClient:
         path = ("/trending/movie/" if kind == "movie"
                 else "/trending/tv/" if kind == "show"
                 else "/trending/all/") + window
-        r = requests.get(self.BASE + path, params={"api_key": self.api_key}, timeout=15)
+        r = requests.get(self.BASE + path, params={"api_key": self.api_key, "page": page}, timeout=15)
         r.raise_for_status()
         forced = kind if kind in ("movie", "show") else None
         return self._disc_map((r.json() or {}).get("results"), forced)[:20]
@@ -1049,6 +1053,7 @@ class TMDBClient:
         type for single-type endpoints; pass None to auto-detect each row's
         media_type (mixed lists like trending). Carries backdrop + overview so the
         Discover hero can render a rich slide."""
+        from core.video.anime_hint import tmdb_list_item_suggests_anime
         out = []
         for it in results or []:
             tid = it.get("id")
@@ -1074,6 +1079,8 @@ class TMDBClient:
                 "poster": (self.POSTER_W + it["poster_path"]) if it.get("poster_path") else None,
                 "backdrop": (self.BACKDROP_W + it["backdrop_path"]) if it.get("backdrop_path") else None,
             })
+            if not is_movie:   # what TMDB's row says about anime (the engine decides)
+                out[-1]["tmdb_anime"] = tmdb_list_item_suggests_anime(it)
         return out
 
     # canned TMDB lists → (path, forced kind)
@@ -1702,6 +1709,42 @@ class TVDBClient:
             out.append({"episode_number": num, "title": e.get("name") or None,
                         "overview": e.get("overview") or None, "air_date": e.get("aired") or None,
                         "runtime_minutes": e.get("runtime") or None, "still_url": e.get("image") or None})
+        return out
+
+
+    def season_orders(self, series_id):
+        """the orders TVDB keeps for a show (aired, DVD, absolute...), each
+        with its number of regular seasons: [{type, name, seasons}]. [] without
+        a key; raises on a TVDB error (#3036)."""
+        if not self.api_key or series_id is None:
+            return []
+        d = (self._authed_get("/series/%s/extended" % series_id, {"short": "true"}) or {}).get("data") or {}
+        out = {}
+        for s in d.get("seasons") or []:
+            kind = s.get("type") or {}
+            if not kind.get("type") or _int(s.get("number")) is None:
+                continue
+            row = out.setdefault(kind["type"], {"type": kind["type"], "seasons": 0,
+                                                "name": kind.get("name") or kind["type"]})
+            row["seasons"] += _int(s["number"]) > 0
+        return [o for o in out.values() if o["seasons"]]
+
+    def order_episodes(self, series_id, order):
+        """a show's whole episode list as one TVDB order numbers it: [{id,
+        season_number, episode_number, air_date, title}]. raises on a TVDB
+        error, so half a list is never taken for the whole one."""
+        if not self.api_key or series_id is None or not order:
+            return []
+        out = []
+        for page in range(20):          # 500 a page
+            got = self._authed_get("/series/%s/episodes/%s" % (series_id, order), {"page": page}) or {}
+            eps = (got.get("data") or {}).get("episodes") or []
+            out += [{"id": e.get("id"), "season_number": _int(e.get("seasonNumber")),
+                     "episode_number": _int(e.get("number")), "air_date": e.get("aired") or None,
+                     "title": e.get("name") or None} for e in eps
+                    if _int(e.get("seasonNumber")) is not None and _int(e.get("number")) is not None]
+            if not eps or not (got.get("links") or {}).get("next"):
+                break
         return out
 
 

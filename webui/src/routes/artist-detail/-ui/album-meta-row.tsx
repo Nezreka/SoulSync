@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum } from '../-artist-detail.enhanced';
 
 import { albumMetaFields, albumMetaUpdates } from '../-artist-detail.enhanced-album';
@@ -19,6 +21,7 @@ interface Props {
  * in a field must not collapse the panel you are typing into.
  */
 export function AlbumMetaRow({ album, isAdmin, onSaved }: Props) {
+  const { t } = useTranslation();
   const fields = albumMetaFields(album);
 
   // Seeded from the album and reset when the album object itself changes —
@@ -35,13 +38,21 @@ export function AlbumMetaRow({ album, isAdmin, onSaved }: Props) {
   const save = async () => {
     const { updates, invalidDate } = albumMetaUpdates(album, values);
     if (invalidDate) {
-      window.showToast?.('Release Date must be YYYY-MM-DD (or just YYYY)', 'error');
+      window.showToast?.(
+        t('artist.albumMetaRow.invalidDate', {
+          defaultValue: 'Release Date must be YYYY-MM-DD (or just YYYY)',
+        }),
+        'error',
+      );
       return;
     }
     if (Object.keys(updates).length === 0) {
       // Reported as an error, not a no-op: the vanilla did, and silence would
       // read as a save that quietly failed.
-      window.showToast?.('No album changes to save', 'error');
+      window.showToast?.(
+        t('artist.albumMetaRow.noChanges', { defaultValue: 'No album changes to save' }),
+        'error',
+      );
       return;
     }
 
@@ -56,11 +67,20 @@ export function AlbumMetaRow({ album, isAdmin, onSaved }: Props) {
 
       onSaved(updates);
       window.showToast?.(
-        `Album metadata saved (${(result.updated_fields || []).join(', ')})`,
+        t('artist.albumMetaRow.saved', {
+          defaultValue: 'Album metadata saved ({{fields}})',
+          fields: (result.updated_fields || []).join(', '),
+        }),
         'success',
       );
     } catch (error) {
-      window.showToast?.(`Failed to save: ${(error as Error).message}`, 'error');
+      window.showToast?.(
+        t('artist.albumMetaRow.failed', {
+          defaultValue: 'Failed to save: {{error}}',
+          error: (error as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -98,7 +118,7 @@ export function AlbumMetaRow({ album, isAdmin, onSaved }: Props) {
               void save();
             }}
           >
-            Save Album
+            {t('artist.albumMetaRow.save', { defaultValue: 'Save Album' })}
           </button>
         </div>
       ) : null}

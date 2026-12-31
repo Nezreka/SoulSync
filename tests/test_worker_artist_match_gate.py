@@ -57,8 +57,6 @@ def test_true_variants_still_match(a, b):
 # ---------------------------------------------------------------------------
 
 
-# The conflict half of this gate moved to ``worker_support.provider_id_conflict``
-# / ``accept_artist_match``, which ask ``lib2_artists`` — a V2-native artist has
-# no legacy twin, so the old ``SELECT name FROM artists`` saw an empty table and
-# waved through exactly the collision it existed to stop. Pinned in
-# ``tests/library2/test_worker_support.py``; the legacy helpers are deleted.
+# Who else holds an id is ``worker_support.held_by_another``, which asks
+# ``lib2_artists``, and whose page it is ``whose_artist``. Pinned in
+# ``tests/library2/test_worker_support.py`` and ``test_whose_artist.py``.

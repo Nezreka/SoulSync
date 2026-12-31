@@ -14,6 +14,9 @@
 
 import { type ComponentType, useEffect, useSyncExternalStore } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import type { SettingsTabProps } from '../../host';
 import type { SettingsStore } from '../../settings-store';
 
@@ -53,26 +56,71 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
   folders: {
     music: {
       body: MusicFolders,
-      say: 'Saves as you type. Each folder is checked as you go.',
+      get say() {
+        return i18nT('settings.library.page.saySavesAsYouTypeChecked', {
+          defaultValue: 'Saves as you type. Each folder is checked as you go.',
+        });
+      },
     },
     audiobooks: {
       body: AudiobookFolders,
-      say: 'Saves as you type.',
+      get say() {
+        return i18nT('settings.library.page.saySavesAsYouType', {
+          defaultValue: 'Saves as you type.',
+        });
+      },
     },
-    podcasts: { body: PodcastFolders, say: 'Saves as you type.' },
+    podcasts: {
+      body: PodcastFolders,
+      get say() {
+        return i18nT('settings.library.page.saySavesAsYouType', {
+          defaultValue: 'Saves as you type.',
+        });
+      },
+    },
     video: {
       body: VideoFoldersBody,
-      say: 'A folder saves when you leave it. More libraries save with their own Save.',
+      get say() {
+        return i18nT('settings.library.page.sayFolderLeavesLibraries', {
+          defaultValue:
+            'A folder saves when you leave it. More libraries save with their own Save.',
+        });
+      },
     },
     games: {
       body: ({ store, open }) => <GamesLibraryFolders store={store} open={open} />,
-      say: 'A folder saves when you leave it. Each folder is checked as you go.',
+      get say() {
+        return i18nT('settings.library.page.sayFolderLeavesChecked', {
+          defaultValue: 'A folder saves when you leave it. Each folder is checked as you go.',
+        });
+      },
     },
   },
   naming: {
-    music: { body: MusicNaming, say: 'Saves with the page.' },
-    audiobooks: { body: AudiobookNaming, say: 'Saves with the page.' },
-    podcasts: { body: PodcastNaming, say: 'Saves with the page.' },
+    music: {
+      body: MusicNaming,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    audiobooks: {
+      body: AudiobookNaming,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    podcasts: {
+      body: PodcastNaming,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
     video: {
       // which title the library shows sits with the names (#2407)
       body: () => (
@@ -81,33 +129,93 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
           <VideoNaming />
         </>
       ),
-      say: 'A template saves when you leave it; a pick saves at once.',
+      get say() {
+        return i18nT('settings.library.page.sayTemplateLeaves', {
+          defaultValue: 'A template saves when you leave it; a pick saves at once.',
+        });
+      },
     },
     games: {
       body: ({ open }) => <GamesLibraryNaming open={open} />,
-      say: 'A template saves when you leave it; a pick saves at once.',
+      get say() {
+        return i18nT('settings.library.page.sayTemplateLeaves', {
+          defaultValue: 'A template saves when you leave it; a pick saves at once.',
+        });
+      },
     },
   },
   tags: {
-    music: { body: MusicTags, say: 'Saves with the page.' },
-    audiobooks: { body: AudiobookTags, say: 'Saves with the page.' },
-    video: { body: () => <VideoTags />, say: 'Saves at once.' },
+    music: {
+      body: MusicTags,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    audiobooks: {
+      body: AudiobookTags,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    video: {
+      body: () => <VideoTags />,
+      get say() {
+        return i18nT('settings.library.page.saySavesAtOnce', { defaultValue: 'Saves at once.' });
+      },
+    },
     games: {
       body: ({ open }) => <GamesLibraryArtwork open={open} />,
-      say: 'IGDB metadata + ScreenScraper / Libretro / IGDB artwork waterfall.',
+      get say() {
+        return i18nT('settings.library.page.sayTagsGames', {
+          defaultValue: 'IGDB metadata + ScreenScraper / Libretro / IGDB artwork waterfall.',
+        });
+      },
     },
   },
   import: {
-    music: { body: MusicImport, say: 'Saves with the page.' },
-    audiobooks: { body: AudiobookImport, say: 'Saves with the page.' },
-    podcasts: { body: PodcastImport, say: 'Saves with the page.' },
+    music: {
+      body: MusicImport,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    audiobooks: {
+      body: AudiobookImport,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
+    podcasts: {
+      body: PodcastImport,
+      get say() {
+        return i18nT('settings.library.page.saySavesWithPage', {
+          defaultValue: 'Saves with the page.',
+        });
+      },
+    },
     video: {
       body: () => <VideoImport />,
-      say: 'A switch saves at once; a field when you leave it.',
+      get say() {
+        return i18nT('settings.library.page.sayImportVideo', {
+          defaultValue: 'A switch saves at once; a field when you leave it.',
+        });
+      },
     },
     games: {
       body: ({ open }) => <GamesLibraryImport open={open} />,
-      say: 'Strict DAT hash verification on every ROM import.',
+      get say() {
+        return i18nT('settings.library.page.sayImportGames', {
+          defaultValue: 'Strict DAT hash verification on every ROM import.',
+        });
+      },
     },
   },
 };
@@ -138,7 +246,7 @@ function useSide(): SettingsSide {
 export function kindFor(view: string, asked: string | null, side: SettingsSide): Media {
   const kinds = Object.keys(PAGES[view] ?? {}) as Media[];
   if (asked && kinds.includes(asked as Media)) return asked as Media;
-  return kinds.includes(side) ? side : (kinds[0] ?? 'music');
+  return startKind(kinds, kinds.includes(side) ? side : (kinds[0] ?? 'music'), sidesOffNow());
 }
 
 function KindPage({
@@ -154,6 +262,7 @@ function KindPage({
   asked: string | null;
   side: SettingsSide;
 }) {
+  const { t } = useTranslation();
   const pages = PAGES[view];
   const kinds = Object.keys(pages) as Media[];
   const kind = kindFor(view, here ? asked : null, side);
@@ -163,7 +272,9 @@ function KindPage({
       <KindBar>
         <KindSwitch
           id={`stg-library-${view}-kind`}
-          label="Which kind of media these settings are for"
+          label={t('settings.library.page.kindLabel', {
+            defaultValue: 'Which kind of media these settings are for',
+          })}
           value={kind}
           options={kinds.map((k) => ({ value: k, label: MEDIA_LABEL[k] }))}
           panel={(value) => `stg-library-${view}-${value}`}

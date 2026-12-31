@@ -71,7 +71,11 @@
         var p = livePerms(profile);
         if (!p) return !canDownload(profile);
         if (p.on('requests.moderate') || p.on('requests.see_all')) return true;
-        if (side === 'video') return p.mode('movies') === 'ask' || p.mode('tv') === 'ask';
+        if (side === 'video') {
+            // anime asks land on the video page too, once the anime rows count
+            var anime = p.get() && p.get().anime && p.mode('anime') === 'ask';
+            return p.mode('movies') === 'ask' || p.mode('tv') === 'ask' || !!anime;
+        }
         // a profile whose game Gets need approval asks on the games side's page
         if (side === 'games') return p.mode('games') === 'ask';
         // audiobook and episode asks land on the music side's page too (#2188)
@@ -82,6 +86,15 @@
         if (!profile || profile.is_admin || isRoot(profile)) return 'both';
         var s = profile.allowed_sides;
         return (s === 'video' || s === 'both') ? s : 'music';
+    }
+
+    /** friends, the catalog and your links are about music, whichever side
+     *  they're opened from: they go with it, and each part of the page asks
+     *  for its own right */
+    function socialVisible(profile) {
+        if (!profile || profile.is_admin || isRoot(profile)) return true;
+        var p = livePerms(profile);
+        return p ? p.on('music.access') : allowedSides(profile) !== 'video';
     }
 
     function gamesAllowed(profile) {
@@ -96,6 +109,7 @@
      *  is the real gate, this only keeps the nav honest. */
     function navButtonVisible(profile, pageId, video) {
         if (!profile) return true;
+        if (/^(video-|games-)?social$/.test(pageId)) return socialVisible(profile);
         if (video === 'games') {
             if (GAMES_ADMIN_ONLY.indexOf(pageId) > -1) return !!profile.is_admin;
             if (isRoot(profile) || profile.is_admin) return true;
@@ -211,6 +225,36 @@
         return [];
     }
 
+    /** music is off for the server and podcasts and audiobooks aren't there
+     *  either (#3051): the audio menu has nothing in it */
+    function audioMenuGone() {
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            if (f && Array.isArray(f.off)) return f.off.indexOf('audio_menu') > -1;
+        } catch (e) { /* fall back to the cache */ }
+        try {
+            var c = JSON.parse(localStorage.getItem('ss_features') || 'null');
+            return !!c && Array.isArray(c.off) && c.off.indexOf('audio_menu') > -1;
+        } catch (e2) { return false; }
+    }
+
+    // music's own pages, gone while it's off for the server. the same list as
+    // MUSIC_PAGES in core/ui_features.py
+    var MUSIC_PAGES = ['dashboard', 'search', 'discover', 'charts', 'news', 'shows', 'releases', 'sync',
+        'playlist-explorer', 'library', 'artist-detail', 'label-detail', 'import', 'stats',
+        'sample-studio', 'hydrabase', 'social', 'video-social', 'games-social'];
+
+    /** not a preference like the rest of the hidden pages: nothing lands here */
+    function pageGone(pageId) {
+        if (MUSIC_PAGES.indexOf(pageId) === -1) return false;
+        var off = null;
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            off = f && f.payload && f.payload.sides_off;
+        } catch (e) { /* not loaded yet */ }
+        return (off || window.SOULSYNC_SIDES_OFF || []).indexOf('music') > -1;
+    }
+
     /**
      * the page a profile lands on.
      *   home      their own home page, wins whenever they can open it
@@ -221,10 +265,11 @@
      *   fallback  the page every profile can open (help)
      */
     function landingPage(opts) {
-        var allowed = opts.allowed || function () { return true; };
+        var mayOpen = opts.allowed || function () { return true; };
+        var allowed = function (pageId) { return !pageGone(pageId) && mayOpen(pageId); };
         var hidden = opts.hidden || [];
         if (opts.home && allowed(opts.home)) return opts.home;
-        if (opts.isAdmin) return opts.adminPage;
+        if (opts.isAdmin && !pageGone(opts.adminPage)) return opts.adminPage;
         var order = opts.order || [];
         var i;
         for (i = 0; i < order.length; i++) {
@@ -248,6 +293,7 @@
         refreshSectionLabels: refreshSectionLabels,
         apply: apply,
         featureHiddenPages: featureHiddenPages,
+        audioMenuGone: audioMenuGone,
         landingPage: landingPage,
     };
 

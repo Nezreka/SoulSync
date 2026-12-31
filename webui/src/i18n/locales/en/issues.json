@@ -1,0 +1,382 @@
+{
+  "issues": {
+    "api": {
+      "alreadyReported": "You already reported this. It's still open.",
+      "bulkFailed": "Failed to update the issues",
+      "deleteFailed": "Failed to delete issue",
+      "loadCountsFailed": "Failed to load issue counts",
+      "loadIssuesFailed": "Failed to load issues",
+      "merged": "Someone already reported this. You'll hear when it's fixed.",
+      "notFound": "Issue not found",
+      "replyFailed": "Failed to send the reply",
+      "reported": "Issue reported",
+      "submitFailed": "Failed to submit issue",
+      "updateFailed": "Failed to update issue"
+    },
+    "bulk": {
+      "clearSelection": "Clear selection",
+      "close": "Close",
+      "closeTitle": "Close without a change",
+      "deleteMessage": "The reports and their threads are removed for good.",
+      "deleteTitleMany": "Delete {{count}} issues?",
+      "deleteTitleOne": "Delete this issue?",
+      "priority": "Priority ▾",
+      "resolve": "Resolve",
+      "result": {
+        "deleted": "Deleted {{count}}",
+        "dismissed": "Closed {{count}}",
+        "failedTail": ", {{count}} didn't change",
+        "reopened": "Reopened {{count}}",
+        "resolved": "Resolved {{count}}",
+        "setPriorityHigh": "Set high priority on {{count}}",
+        "setPriorityLow": "Set low priority on {{count}}",
+        "setPriorityNormal": "Set normal priority on {{count}}",
+        "started": "Started {{count}}"
+      },
+      "selectAll": "Select all {{total}}",
+      "selected": "{{count}} selected",
+      "toolbarLabel": "Selected issues"
+    },
+    "button": {
+      "ariaNamed": "Report a problem with {{name}}",
+      "report": "Report"
+    },
+    "card": {
+      "by": "by {{name}}",
+      "new": "New",
+      "newTitle": "New reply or status change"
+    },
+    "categories": {
+      "audioQuality": {
+        "description": "Audio has quality issues like clipping or low bitrate",
+        "label": "Audio Quality"
+      },
+      "controls": {
+        "description": "The controller or buttons don't work",
+        "label": "Controls"
+      },
+      "discs": {
+        "description": "A disc is missing or the wrong one loads",
+        "label": "Discs"
+      },
+      "duplicateTracks": {
+        "description": "The same track appears more than once in this album",
+        "label": "Duplicate Tracks"
+      },
+      "graphics": {
+        "description": "Glitches, missing or broken graphics",
+        "label": "Graphics"
+      },
+      "incompleteAlbum": {
+        "description": "Album is partially downloaded",
+        "label": "Incomplete Album"
+      },
+      "missingTracks": {
+        "description": "Tracks that should be here are missing",
+        "label": "Missing Tracks"
+      },
+      "other": {
+        "description": "Any other issue not listed above",
+        "label": "Other"
+      },
+      "performance": {
+        "description": "It runs slow, stutters, or the sound lags the picture",
+        "label": "Slow or Out of Sync"
+      },
+      "saves": {
+        "description": "Saves or Instant Resume don't work",
+        "label": "Saves"
+      },
+      "wontStart": {
+        "description": "The game won't start, or shows a black screen",
+        "label": "Won't Start"
+      },
+      "wrongAlbum": {
+        "description": "This track belongs to a different album",
+        "label": "Wrong Album"
+      },
+      "wrongArtist": {
+        "description": "This track is filed under the wrong artist",
+        "label": "Wrong Artist"
+      },
+      "wrongCover": {
+        "description": "The artwork or photo is wrong or missing",
+        "label": "Wrong Cover Art"
+      },
+      "wrongGame": {
+        "description": "A different game, region or version than expected",
+        "label": "Wrong Game or Version"
+      },
+      "wrongMetadata": {
+        "description": "Title, artist, year, or other tags are incorrect",
+        "label": "Wrong Metadata"
+      },
+      "wrongTrack": {
+        "description": "This file plays a different song than expected",
+        "label": "Wrong Track"
+      }
+    },
+    "categoryGroups": {
+      "albums": "Album Issues",
+      "games": "Game Issues",
+      "several": "Several",
+      "tracks": "Track Issues"
+    },
+    "common": {
+      "cancel": "Cancel",
+      "delete": "Delete",
+      "loading": "Loading…",
+      "priority": "Priority",
+      "save": "Save",
+      "saved": "Saved",
+      "somethingWentWrong": "Something went wrong",
+      "unknownError": "Unknown error"
+    },
+    "detail": {
+      "admin": "Admin",
+      "artSubtitle": "{{name}} · applies to SoulSync, your server, and artist.jpg on disk",
+      "asReported": "As it was when reported",
+      "close": "Close issue detail",
+      "deleteMessage": "The report and its thread are removed for good.",
+      "detailsField": "Details",
+      "didItFix": "Did that fix it?",
+      "disc": "Disc {{number}}",
+      "editReportLabel": "Edit your report",
+      "externalLinkTitle": "{{service}} {{type}}: {{id}}",
+      "filePath": "File Path",
+      "hintDuplicates": "Showing the Duplicate Detector findings for this item",
+      "hintEditArtist": "Use Edit metadata at the top to change the details",
+      "hintEditTrack": "Click a field in the track row to change it",
+      "hintPickArt": "Pick the new art from the album there",
+      "hintRedownload": "Open the track there and run Interactive Search for a better copy",
+      "hintReidentify": "Open the track there and pick Re-identify from its menu",
+      "hintWishlist": "Wishlist the missing tracks from the album there",
+      "issueRemoved": "Issue removed",
+      "itemGoneTitle": "The item is no longer in the library",
+      "itemRemoved": "Item removed from the library",
+      "loadFailed": "Failed to load issue",
+      "loading": "Loading issue details...",
+      "markResolved": "Mark resolved",
+      "markedResolved": "Marked resolved",
+      "menu": {
+        "addToWishlist": "Add album to wishlist",
+        "album": "Album",
+        "deleteIssue": "Delete issue",
+        "dismiss": "Dismiss",
+        "downloadAlbum": "Download album",
+        "edit": "Edit",
+        "markInProgress": "Mark in progress",
+        "reopen": "Reopen",
+        "withdraw": "Withdraw report"
+      },
+      "meta": {
+        "bitrate": "Bitrate",
+        "bpm": "BPM",
+        "duration": "Duration",
+        "format": "Format",
+        "quality": "Quality",
+        "track": "Track"
+      },
+      "moreActions": "More actions",
+      "noDetails": "No details given",
+      "noItemLink": "This report didn't keep a link to the item",
+      "notYet": "Not yet",
+      "open": {
+        "album": "Open album →",
+        "artist": "Open artist →",
+        "game": "Open game →",
+        "track": "Open track →"
+      },
+      "replyLabel": "Reply",
+      "replyPlaceholder": "Add a reply…",
+      "replyPlaceholderAdmin": "Reply to the reporter…",
+      "reporter": "Reporter",
+      "resolve": "Resolve",
+      "saving": "Saving…",
+      "sendReply": "Send reply",
+      "sending": "Sending…",
+      "someone": "Someone",
+      "threadLabel": "Thread",
+      "title": "Issue #{{id}}",
+      "titleField": "Title",
+      "titleLoading": "Issue details",
+      "trackCount_one": "{{count}} track",
+      "trackCount_other": "{{count}} tracks",
+      "trackDetails": "Track Details",
+      "trackListing": "Track Listing",
+      "withdraw": "Withdraw",
+      "withdrawMessage": "Your report is removed for good.",
+      "withdrawTitle": "Withdraw this report?",
+      "you": "You"
+    },
+    "entities": {
+      "album": "Album",
+      "artist": "Artist",
+      "game": "Game",
+      "track": "Track"
+    },
+    "filters": {
+      "allStatuses": "All Statuses",
+      "dismissed": "Dismissed",
+      "inProgress": "In Progress",
+      "open": "Open",
+      "resolved": "Resolved"
+    },
+    "helpers": {
+      "daysAgo": "{{count}}d ago",
+      "defaultTitle": "{{label}}: {{name}}",
+      "entityFallback": "{{entity}} #{{id}}",
+      "followersMany_one": "{{name}} and {{count}} other hit this too",
+      "followersMany_other": "{{name}} and {{count}} others hit this too",
+      "followersSingle": "{{name}} hit this too",
+      "hoursAgo": "{{count}}h ago",
+      "issueWord": "Issue",
+      "justNow": "just now",
+      "minutesAgo": "{{count}}m ago",
+      "unknown": "Unknown"
+    },
+    "links": {
+      "album": "Album",
+      "artist": "Artist",
+      "recording": "Recording",
+      "release": "Release",
+      "track": "Track"
+    },
+    "page": {
+      "allCategories": "All Categories",
+      "allItems": "All items",
+      "categoryLabel": "Category",
+      "emptyFiltered": "Try adjusting your filters",
+      "emptyNone": "No issues have been reported yet",
+      "emptyTitle": "No issues found",
+      "filterAlbums": "Albums",
+      "filterArtists": "Artists",
+      "filterGames": "Games",
+      "filterTracks": "Tracks",
+      "itemTypeLabel": "Item type",
+      "loadFailed": "Failed to load issues",
+      "loadMore": "Load more",
+      "loadingIssues": "Loading issues...",
+      "loadingMore": "Loading…",
+      "scopeEveryone": "Everyone",
+      "scopeMine": "Mine",
+      "searchLabel": "Search issues",
+      "searchPlaceholder": "Search titles, items, people…",
+      "selectRow": "Select {{title}}",
+      "showing": "Showing {{loaded}} of {{total}}",
+      "statusLabel": "Status",
+      "subtitleAdmin": "Problems people reported by hand — automated scans live in Library Maintenance",
+      "subtitleGamesAdmin": "Problems people reported with games",
+      "subtitleGamesMember": "Problems you reported with games",
+      "subtitleMember": "Problems you reported — automated scans live in Library Maintenance",
+      "title": "Issues",
+      "titleGames": "Game Issues",
+      "whoseIssues": "Whose issues"
+    },
+    "priorities": {
+      "high": "High",
+      "low": "Low",
+      "normal": "Normal"
+    },
+    "priorityTitles": {
+      "high": "high priority",
+      "low": "low priority",
+      "normal": "normal priority"
+    },
+    "releaseTypes": {
+      "album": "Album",
+      "compilation": "Compilation",
+      "ep": "EP",
+      "single": "Single"
+    },
+    "report": {
+      "categoryHelp": "Pick the closest match for the report.",
+      "categoryLabel": "What's the problem?",
+      "close": "Close report issue modal",
+      "detailsHelp": "Include any details that will help triage the issue.",
+      "detailsLabel": "Details",
+      "detailsPlaceholder": "Provide more details about what's wrong...",
+      "errors": {
+        "category": "Please select an issue category",
+        "profileLoading": "Profile is still loading",
+        "title": "Please provide a title for the issue",
+        "unable": "Unable to submit this issue"
+      },
+      "priorityHelp": "Set the urgency if this needs faster attention.",
+      "submit": "Submit Issue",
+      "submitting": "Submitting...",
+      "titleAlbum": "Report a problem with this album",
+      "titleArtist": "Report a problem with this artist",
+      "titleGame": "Report a problem with this game",
+      "titleHelp": "A short summary that makes the problem obvious.",
+      "titleLabel": "Title",
+      "titlePlaceholder": "Brief summary of the issue...",
+      "titleTrack": "Report a problem with this track"
+    },
+    "server": {
+      "errors": {
+        "adminOnly": "Admin only",
+        "badCategory": "bad category",
+        "badEntityType": "entity_type must be one of: {{types}}",
+        "badEntityTypeShort": "bad entity_type",
+        "badPriority": "priority must be one of: {{values}}",
+        "badStatus": "status must be one of: {{values}}",
+        "couldNotFile": "Could not file the report",
+        "couldNotUpdate": "Could not update the issue",
+        "forbidden": "forbidden",
+        "idsMustBeNumbers": "ids must be numbers",
+        "invalidCategory": "Invalid category: {{category}}",
+        "issueNotFound": "Issue not found",
+        "noData": "No data provided",
+        "notFound": "not found",
+        "notFoundShort": "not found",
+        "nothingToChange": "Nothing to change",
+        "nothingToUpdate": "nothing to update",
+        "ownerFieldsOnly": "only the title and description can be changed",
+        "pickIssuesFirst": "Pick some issues first",
+        "requiredFields": "entity_type, entity_id, category, and title are required",
+        "titleAndEntityRequired": "title and entity_id required",
+        "titleEmpty": "title can't be empty",
+        "titleRequired": "title is required",
+        "unknownCategory": "unknown category",
+        "writeFirst": "Write something first"
+      },
+      "events": {
+        "changedCategory": "changed the category",
+        "closedWithoutChange": "closed this without a change",
+        "markedFixed": "marked this fixed",
+        "prioritySet": "set the priority to {{priority}}",
+        "reopened": "reopened this",
+        "statusSet": "set the status to {{status}}",
+        "workingOnIt": "is working on this"
+      },
+      "fix": {
+        "editDetails": "Edit details",
+        "findBetterCopy": "Find a better copy",
+        "findDuplicates": "Find duplicates",
+        "fixTheMatch": "Fix the match",
+        "pickNewCover": "Pick new cover",
+        "pickNewPoster": "Pick new poster",
+        "reidentify": "Re-identify",
+        "reidentifyTrack": "Re-identify track",
+        "reviewCopies": "Review copies",
+        "searchForUpgrade": "Search for an upgrade",
+        "wishlistMissingEpisodes": "Wishlist missing episodes",
+        "wishlistMissingTracks": "Wishlist missing tracks"
+      }
+    },
+    "stats": {
+      "dismissed": "Dismissed",
+      "inProgress": "In Progress",
+      "open": "Open",
+      "resolved": "Resolved",
+      "total": "Total"
+    },
+    "statuses": {
+      "dismissed": "Dismissed",
+      "inProgress": "In Progress",
+      "open": "Open",
+      "resolved": "Resolved"
+    }
+  }
+}

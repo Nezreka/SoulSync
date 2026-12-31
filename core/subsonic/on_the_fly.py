@@ -27,6 +27,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from core.matching.recording_length import same_length
 from utils.logging_config import get_logger
 
 logger = get_logger("subsonic.on_the_fly")
@@ -36,6 +37,13 @@ MIN_TTL_DAYS = 1
 MAX_TTL_DAYS = 90
 _PRUNE_INTERVAL_S = 3600.0
 _MIN_EXTERNAL_QUERY_LEN = 2
+# what a song nobody played yet will most likely be: _default_downloader asks
+# for m4a first. it said mp3 at 192 (#3123)
+LIKELY_SUFFIX = "m4a"
+LIKELY_KBPS = 128
+# songs one search can find, and how many deezer hands out at once (#3124)
+_SEARCH_MOST = 300
+_SEARCH_PAGE = 100
 _DEFAULT_SEARCH_TIMEOUT_S = 4.0
 _STREAM_CACHE_TTL_S = 20 * 60.0
 _MISS_CACHE_TTL_S = 5 * 60.0
@@ -321,7 +329,8 @@ def find_by_names(db, songs: List[Tuple[str, str, str]], *,
     """{(title, artist, album): row} for the songs an on-the-fly row has with
     that exact title, artist and album and a real id (not ``not_provider``'s),
     the oldest row first: the song a playlist entry saved by its name only
-    was added from (#2753). one query on the title index"""
+    was added from (#2753). one with no id anywhere, a friend's, is known by
+    its names alone (#3121). one query on the title index"""
     want = {(str(t or "").strip(), str(a or "").strip(), str(al or "").strip()) for t, a, al in songs}
     want = {w for w in want if w[0]}
     out: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
@@ -333,8 +342,8 @@ def find_by_names(db, songs: List[Tuple[str, str, str]], *,
         for i in range(0, len(titles), 500):
             chunk = titles[i:i + 500]
             rows = conn.execute(
-                "SELECT * FROM subsonic_otf_tracks WHERE title IN (%s) AND provider IS NOT NULL "
-                "AND provider_id IS NOT NULL AND provider IS NOT ? ORDER BY id"
+                "SELECT * FROM subsonic_otf_tracks WHERE title IN (%s) AND (provider IS NULL AND lib2_track_id IS NULL "
+                "OR provider IS NOT NULL AND provider_id IS NOT NULL AND provider IS NOT ?) ORDER BY provider IS NULL, id"
                 % ",".join("?" for _ in chunk), (*chunk, not_provider)).fetchall()
             for r in rows:
                 k = (r["title"], r["artist"], r["album"] or "")
@@ -365,7 +374,6 @@ def register_track(
 
     ``artists`` is the song's own artist list when the source gave one (names
     or ``{name}`` dicts); ``artist`` stays the display string."""
-    clean_artists = artist_names(artists)
     clean_title = str(title or "").strip() or "Unknown Title"
     clean_artist = str(artist or "").strip() or "Unknown Artist"
     clean_album = str(album or "").strip()
@@ -404,7 +412,9 @@ def register_track(
                 disc_number = COALESCE(subsonic_otf_tracks.disc_number, excluded.disc_number),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
                 provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
-                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
+                -- a list with deezer's ids is the song's own (#3162)
+                artists = CASE WHEN excluded.artists LIKE '%"deezer_id"%' THEN excluded.artists
+                    ELSE COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists) END,
                 ext_album_id = COALESCE(subsonic_otf_tracks.ext_album_id, excluded.ext_album_id)
             """,
             (
@@ -421,7 +431,7 @@ def register_track(
                 clean_year,
                 clean_cover,
                 now,
-                json.dumps(clean_artists) if len(clean_artists) > 1 else None,
+                _artists_to_keep(artists),
                 int(lib2_track_id) if lib2_track_id else None,
                 int(ext_album_id) if ext_album_id else None,
             ),
@@ -441,6 +451,38 @@ def artist_names(value: Any) -> List[str]:
         if name and name not in out:
             out.append(name)
     return out
+
+
+def artist_ids(value: Any) -> Dict[str, str]:
+    """{name: deezer's id} for the ones in a list that carry it (#3162)"""
+    return {str(a.get("name") or "").strip(): str(a["deezer_id"])
+            for a in (value if isinstance(value, (list, tuple)) else ())
+            if isinstance(a, dict) and a.get("deezer_id")}
+
+
+def _artists_to_keep(artists: Any) -> Optional[str]:
+    """the JSON a row keeps: names, with deezer's ids when it gave them. None
+    while the one name there is may not be all of them"""
+    names, ids = artist_names(artists), artist_ids(artists)
+    if names and all(n in ids for n in names):
+        return json.dumps([{"name": n, "deezer_id": ids[n]} for n in names])
+    return json.dumps(names) if len(names) > 1 else None
+
+
+def learn_artists(db, row: Dict[str, Any], budget: Any = None) -> Dict[str, Any]:
+    """the row with everybody on the song: deezer's lists name the main artist
+    only, the song's own page its guests. asked once (#3162). ``artist``, the
+    line an app has shown already, stays"""
+    if row.get("provider") != "deezer" or not row.get("provider_id") or row.get("artists"):
+        return row
+    from core.subsonic import catalogue
+    kept = _artists_to_keep(catalogue.song_artists(row["provider_id"], budget))
+    if not kept:
+        return row
+    with _conn(db) as conn:
+        conn.execute("UPDATE subsonic_otf_tracks SET artists = ? WHERE id = ?", (kept, int(row["id"])))
+        conn.commit()
+    return {**row, "artists": kept}
 
 
 def stored_source_artists(row: Dict[str, Any]) -> List[str]:
@@ -490,6 +532,14 @@ def row_artists(row: Dict[str, Any]) -> List[str]:
             pass
     name = str(row.get("artist") or "").strip()
     return [name] if name else []
+
+
+def row_artist_ids(row: Dict[str, Any]) -> Dict[str, str]:
+    """{name: deezer's id} for a row's artists that have it"""
+    try:
+        return artist_ids(json.loads(row.get("artists") or "[]"))
+    except (TypeError, ValueError):
+        return {}
 
 
 def link_ext_album(db, otf_id: int, ext_album_id: int) -> None:
@@ -572,7 +622,10 @@ def to_subsonic_song(
     """format a virtual track row in the standard Subsonic song shape."""
     from core.subsonic import library as L
 
-    suffix = (row.get("suffix") or "mp3").lower().lstrip(".")
+    # a new row says mp3 from the column's default: only its first play or its
+    # copy knows, and both store a size or a bitrate with it (#3123)
+    known = row.get("file_size") or row.get("bitrate") or row.get("file_path")
+    suffix = ((row.get("suffix") if known else None) or LIKELY_SUFFIX).lower().lstrip(".")
     mime = L.AUDIO_MIME.get(suffix, _EXT_TO_MIME.get(suffix, "audio/mpeg"))
     duration_s = max(0, int(round(int(row.get("duration_ms") or 0) / 1000.0)))
     cover_art = L.sid(L.OTF, row["id"]) if row.get("cover_url") else None
@@ -588,7 +641,7 @@ def to_subsonic_song(
         "type": "music",
         "isVideo": False,
         "size": int(row.get("file_size") or 0),
-        "bitRate": int(row.get("bitrate") or 192),
+        "bitRate": int(row.get("bitrate") or LIKELY_KBPS),
         "coverArt": cover_art,
     }
     if library_ids:
@@ -697,6 +750,41 @@ def _fold(text: Any) -> str:
     return re.sub(r"[\W_]+", " ", unicodedata.normalize("NFKC", str(text or "")).casefold()).strip()
 
 
+def lead_artist(credit: Any) -> str:
+    """the first name of a credit, however it's joined: your library writes
+    "A; B", a source "A, B", "A & B" or "A feat. B" (#3117, #3137). only for
+    comparing two credits, both cut the same way: "Earth, Wind & Fire" is
+    "Earth" on both sides and still finds itself. an & with no space on a side
+    is part of the name: "AT&T" is nobody called "AT" (#3139)"""
+    from core.matching.artist_credit import tokens
+    return next(iter(tokens(re.sub(r"(?<=\S)&|&(?=\S)", "\ue000", str(credit or "")))[0]), "")
+
+
+class _Seen:
+    """the songs a list has already, by first artist and title. your library
+    writes "A; B", a playlist only "A" and the catalogue "A, B", so a song you
+    own with a guest was listed again as one you don't (#3117)"""
+
+    def __init__(self, pairs: Iterable[tuple] = ()):
+        self._pairs: Set[tuple] = set()
+        for artist, title in pairs or ():
+            self.add(artist, title)
+
+    def add(self, artist: Any, title: Any) -> bool:
+        """True when it's new"""
+        from core.musicbrainz_service import strip_featuring_credit
+        keys = {(str(artist or "").lower(), str(title or "").lower())}
+        lead = _fold(lead_artist(artist))
+        if lead and _fold(title):
+            keys.add(("lead", lead, _fold(title)))
+            # and the title without a guest written into it: "side by side
+            # (feat. FUWAMOCO)" is the "side by side" you own. versions stay
+            keys.add(("lead", lead, _fold(strip_featuring_credit(str(title)))))
+        new = not keys & self._pairs
+        self._pairs |= keys
+        return new
+
+
 def _words(text: str) -> set:
     return set(text.split())
 
@@ -732,8 +820,7 @@ def _best_candidate(
                 continue
             use_t = bare_t      # the live/cover check below reads this title
         if names and not any(n in where for n in names):
-            exact_length = bool(duration_ms and e.get("duration")) and \
-                abs(float(e["duration"]) - duration_ms / 1000.0) <= 2.0
+            exact_length = same_length(float(e.get("duration") or 0) * 1000, duration_ms)
             if strict_artist or not exact_length:
                 continue
         # whole words only: "live" isn't in "oliver", "cover" isn't in "discovery"
@@ -775,7 +862,7 @@ def _has_other_script(text: str) -> bool:
 
 def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
     """the song's title and its upload's in different scripts: the artist's
-    own channel and a length within 2 s of the song pin it down. a title in
+    own channel and the song's length pin it down. a title in
     another script whose upload is romanized or english (#2515), or a
     romanized title whose official upload is in its own script (#2754: the
     catalogue's "METALI!!" is "メタり！！" on BABYMETAL's channel). never a live
@@ -784,11 +871,9 @@ def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
     if not duration_ms or not names:
         return None
     ours_other = _has_other_script(want_t)
-    want_s = duration_ms / 1000.0
     fits = []
     for e in entries:
-        dur = e.get("duration")
-        if not dur or abs(float(dur) - want_s) > 2.0:
+        if not same_length(float(e.get("duration") or 0) * 1000, duration_ms):
             continue
         channel = _fold(e.get("channel") or e.get("uploader"))
         if not any(_is_artist_channel(channel, n) for n in names):
@@ -801,7 +886,7 @@ def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
         if any(w in _words(got_t) for w in _ODD_TAKES if " " not in w) \
                 or any(w in got_t for w in _ODD_TAKES if " " in w):
             continue
-        fits.append((abs(float(dur) - want_s), e))
+        fits.append((abs(float(e["duration"]) * 1000 - duration_ms), e))
     if not fits:
         return None
     if len({_fold(e.get("title")) for _d, e in fits}) > 1:
@@ -1101,9 +1186,9 @@ def record_play(
 ) -> Optional[Dict[str, Any]]:
     """count a play.
 
-    ``source='stream'``: a stream start. rapid duplicate stream starts for the
-    same song (preloads / player retries within ``stream_dedup_s``) count once
-    so a preloaded track is never wished without being heard (#2460).
+    ``source='stream'``: a stream start. another one within the song's length
+    (``stream_dedup_s`` at least) is a preload, a retry or a restart and counts
+    once, so a song is never wished without being heard (#2460, #3115).
 
     ``source='scrobble'``: a completed listen reported by the app. if this
     song's previous count came from a stream start, settle that listen to
@@ -1147,7 +1232,8 @@ def record_play(
                         "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
                     ).fetchone()
                     return dict(row) if row else None
-        elif last_at and last_src == "stream" and (now - float(last_at)) <= float(stream_dedup_s):
+        elif last_at and last_src == "stream" and (
+                now - float(last_at)) <= max(float(stream_dedup_s), int(cur["duration_ms"] or 0) / 1000.0):
             row = conn.execute(
                 "SELECT * FROM subsonic_otf_tracks WHERE id = ?", (int(otf_id),)
             ).fetchone()
@@ -1268,7 +1354,7 @@ def primary_twin(row: Dict[str, Any], *, timeout_s: float = _DEFAULT_SEARCH_TIME
         for item in search_kind(client, title, "tracks", primary, limit=20) or []:
             if not isinstance(item, dict) or fold(item.get("name") or item.get("title")) != fold(title):
                 continue
-            if abs(int(item.get("duration_ms") or 0) - length) > 2000:
+            if not same_length(item.get("duration_ms"), length):
                 continue
             album_val = item.get("album")
             album = str(album_val.get("name") or "") if isinstance(album_val, dict) else str(album_val or "")
@@ -1304,12 +1390,18 @@ def default_otf_search(
     Uses the configured primary metadata source (with automatic fallback to
     Deezer/iTunes so it works without Spotify Premium) and runs under a strict
     timeout so music-app search never stalls.
+
+    A source answers one page of 50. A longer list goes on with Deezer, which
+    needs no key and pages (#3124): the first 50 stay where they were, so an
+    app's next page carries on from its last.
     """
     q = str(query or "").strip()
     if len(q) < _MIN_EXTERNAL_QUERY_LEN or limit <= 0:
         return []
 
-    def _run_search() -> List[Dict[str, Any]]:
+    found: List[Dict[str, Any]] = []        # what there is when the time runs out
+
+    def _run_search() -> None:
         from core.metadata.registry import get_client_for_source, get_primary_source
         from core.search.sources import search_kind
 
@@ -1330,63 +1422,73 @@ def default_otf_search(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("otf catalogue search failed on %s: %s", src, exc)
                 continue
-            if not items:
-                continue
-            out: List[Dict[str, Any]] = []
             # all of them: search_unowned drops duplicates and stops at its
             # limit. cut here first, a duplicate left the page short
-            for item in items:
-                if not isinstance(item, dict):
-                    continue
-                title = str(item.get("name") or item.get("title") or "").strip()
-                if not title:
-                    continue
-                artist = str(item.get("artist") or "").strip()
-                if not artist:
-                    artists = item.get("artists") or []
-                    if isinstance(artists, list) and artists:
-                        first = artists[0]
-                        artist = str(first.get("name") if isinstance(first, dict) else first).strip()
-                item_src = str(item.get("source") or src).strip().lower()
-                item_id = str(item.get("id") or "").strip() or None
-                album_val = item.get("album")
-                album = (
-                    str(album_val.get("name") or "")
-                    if isinstance(album_val, dict)
-                    else str(album_val or "")
-                )
-                cover_url = item.get("image_url") or item.get("cover_url") or item.get("album_cover_url")
-                if not cover_url and isinstance(album_val, dict):
-                    imgs = album_val.get("images") or []
-                    if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
-                        cover_url = imgs[0].get("url")
-                out.append(
-                    {
-                        "title": title,
-                        "artist": artist,
-                        "artists": artist_names(item.get("artists")),
-                        "album": album,
-                        "duration_ms": int(item.get("duration_ms") or 0),
-                        "provider": item_src,
-                        "provider_id": item_id,
-                        "spotify_id": item_id if item_src == "spotify" else None,
-                        "cover_url": cover_url or None,
-                        "release_year": _parse_year(item.get("release_date")),
-                    }
-                )
-            if out:
-                return out
-        return []
+            found.extend(_search_hits(items, src))
+            if found:
+                break
+        if not found or limit + 10 <= 50 or done.is_set():
+            return
+        deezer = get_client_for_source("deezer")
+        more = getattr(deezer, "search_tracks_from", None)
+        for start in range(0, _SEARCH_MOST, _SEARCH_PAGE):
+            if more is None or done.is_set() or len(found) >= min(_SEARCH_MOST, limit + 10):
+                return
+            page = more(q, start, _SEARCH_PAGE)
+            found.extend(_search_hits(
+                [{**vars(t), "artist": ", ".join(t.artists or [])} for t in page], "deezer"))
+            if len(page) < _SEARCH_PAGE:
+                return
 
+    done = threading.Event()
     fut = _search_pool.submit(_run_search)
     try:
-        return fut.result(timeout=max(0.5, float(timeout_s)))
+        fut.result(timeout=max(0.5, float(timeout_s)))
     except FuturesTimeoutError:
         logger.debug("otf catalogue search timed out after %.1fs for %r", timeout_s, q)
-        return []
     except Exception as exc:  # noqa: BLE001
         logger.debug("otf catalogue search error for %r: %s", q, exc)
-        return []
+    done.set()
+    return list(found)
+
+
+def _search_hits(items: Iterable[Any], src: str) -> List[Dict[str, Any]]:
+    """a source's search answer as the songs search_unowned files"""
+    out: List[Dict[str, Any]] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("name") or item.get("title") or "").strip()
+        if not title:
+            continue
+        artist = str(item.get("artist") or "").strip()
+        if not artist:
+            artists = item.get("artists") or []
+            if isinstance(artists, list) and artists:
+                first = artists[0]
+                artist = str(first.get("name") if isinstance(first, dict) else first).strip()
+        item_src = str(item.get("source") or src).strip().lower()
+        item_id = str(item.get("id") or "").strip() or None
+        album_val = item.get("album")
+        album = str(album_val.get("name") or "") if isinstance(album_val, dict) else str(album_val or "")
+        cover_url = item.get("image_url") or item.get("cover_url") or item.get("album_cover_url")
+        if not cover_url and isinstance(album_val, dict):
+            imgs = album_val.get("images") or []
+            if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict):
+                cover_url = imgs[0].get("url")
+        out.append({
+            "title": title,
+            "artist": artist,
+            "artists": artist_names(item.get("artists")),
+            "album": album,
+            "duration_ms": int(item.get("duration_ms") or 0),
+            "provider": item_src,
+            "provider_id": item_id,
+            "spotify_id": item_id if item_src == "spotify" else None,
+            "cover_url": cover_url or None,
+            "release_year": _parse_year(item.get("release_date")),
+        })
+    return out
 
 
 def search_unowned(
@@ -1398,14 +1500,19 @@ def search_unowned(
     owned_pairs: Optional[Set[tuple]] = None,
     external_search: Optional[Callable[[str, int], List[Dict[str, Any]]]] = None,
     profile_id: Optional[int] = None,
+    skip: int = 0,
 ) -> List[Dict[str, Any]]:
     """find unowned tracks from mirrored playlists (and optional external search)
-    matching ``query``, register them as virtual tracks, and return Subsonic song dicts."""
+    matching ``query``, register them as virtual tracks, and return Subsonic song dicts.
+
+    ``limit`` counts from the first hit, ``skip`` leaves out the ones an
+    earlier page showed: they're counted, not filed again (#3124)"""
     q = str(query or "").strip()
     if not q or limit <= 0:
         return []
-    seen: Set[tuple] = set(owned_pairs or ())
+    seen = _Seen(owned_pairs or ())
     results: List[Dict[str, Any]] = []
+    skipped = 0
     like = f"%{q}%"
 
     # 1. unowned rows sitting in mirrored/discover playlists (profile-scoped when available)
@@ -1414,14 +1521,15 @@ def search_unowned(
         try:
             rows = conn.execute(
                 """
-                SELECT DISTINCT mpt.track_name, mpt.artist_name, mpt.album_name,
-                                mpt.duration_ms, mpt.source_track_id, mpt.image_url,
-                                mp.source AS provider
+                SELECT mpt.track_name, mpt.artist_name, mpt.album_name,
+                       mpt.duration_ms, mpt.source_track_id, mpt.image_url,
+                       mp.source AS provider, MAX(mpt.extra_data) AS extra_data
                 FROM mirrored_playlist_tracks mpt
                 JOIN mirrored_playlists mp ON mp.id = mpt.playlist_id
                 WHERE mp.profile_id = ?
                   AND COALESCE(mp.is_request_list, 0) = 0
                   AND (mpt.track_name LIKE ? OR mpt.artist_name LIKE ? OR mpt.album_name LIKE ?)
+                GROUP BY 1, 2, 3, 4, 5, 6, 7
                 LIMIT ?
                 """,
                 (int(profile_id), like, like, like, limit * 3),
@@ -1458,12 +1566,11 @@ def search_unowned(
         rd = dict(r)
         title = (rd.get("track_name") or "").strip()
         artist = (rd.get("artist_name") or "").strip()
-        if not title:
+        if not title or not seen.add(artist, title):
             continue
-        pair = (artist.lower(), title.lower())
-        if pair in seen:
+        if skipped < skip:
+            skipped += 1
             continue
-        seen.add(pair)
         prov = str(rd.get("provider") or "").strip().lower() or None
         src_id = rd.get("source_track_id")
         otf = register_track(
@@ -1476,28 +1583,28 @@ def search_unowned(
             provider=prov,
             provider_id=src_id if prov else None,
             cover_url=rd.get("image_url"),
+            artists=stored_source_artists(rd),   # its guests, as on the playlist's page (#3118)
         )
         lib_ids = lookup_library_ids(conn, artist, rd.get("album_name") or "")
         results.append(to_subsonic_song(otf, library_ids=lib_ids))
-        if len(results) >= limit:
+        if skipped + len(results) >= limit:
             return results
 
     # 2. optional external catalogue search hook
-    if external_search and len(q) >= _MIN_EXTERNAL_QUERY_LEN and len(results) < limit:
+    if external_search and len(q) >= _MIN_EXTERNAL_QUERY_LEN:
         try:
-            ext = external_search(q, limit - len(results)) or []
+            ext = external_search(q, limit - skipped - len(results)) or []
         except Exception as exc:  # noqa: BLE001
             logger.debug("external otf search failed: %s", exc)
             ext = []
         for item in ext:
             title = str(item.get("title") or item.get("name") or "").strip()
             artist = str(item.get("artist") or "").strip()
-            if not title:
+            if not title or not seen.add(artist, title):
                 continue
-            pair = (artist.lower(), title.lower())
-            if pair in seen:
+            if skipped < skip:
+                skipped += 1
                 continue
-            seen.add(pair)
             album = str(item.get("album") or "")
             prov = item.get("provider") or item.get("source")
             pid = item.get("provider_id")
@@ -1517,7 +1624,7 @@ def search_unowned(
             )
             lib_ids = lookup_library_ids(conn, artist, album)
             results.append(to_subsonic_song(otf, library_ids=lib_ids))
-            if len(results) >= limit:
+            if skipped + len(results) >= limit:
                 break
 
     return results
@@ -1556,7 +1663,7 @@ def similar_unowned(
     """
     if limit <= 0 or conn is None:
         return []
-    seen: Set[tuple] = set(owned_pairs or ())
+    seen = _Seen(owned_pairs or ())
     candidates: List[Dict[str, Any]] = []
     seed_a = str(seed_artist_name or "").strip().lower()
 
@@ -1670,12 +1777,8 @@ def similar_unowned(
     for item in candidates:
         title = str(item.get("track_name") or "").strip()
         artist = str(item.get("artist_name") or "").strip()
-        if not title or not artist:
+        if not title or not artist or not seen.add(artist, title):
             continue
-        pair = (artist.lower(), title.lower())
-        if pair in seen:
-            continue
-        seen.add(pair)
         prov, pid, sp_id = _pool_row_provider_id(item)
         album = str(item.get("album_name") or "")
         otf = register_track(

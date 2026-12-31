@@ -10,6 +10,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { descriptionLink, MirroredDetailModal, placeCoverMenu } from './mirrored-detail-modal';
 
+let mayShareLinks = true;
+vi.mock('@/platform/shell/my-permissions', async (load) => ({
+  ...(await load<object>()),
+  usePermOn: () => mayShareLinks,
+}));
+const shareALink = vi.hoisted(() => vi.fn());
+vi.mock('./share-a-link', () => ({ shareALink }));
+
 const NOW = Date.UTC(2026, 7, 5, 12, 0, 0);
 
 /** the hero's ⋯, where everything but play / sync / identify lives now */
@@ -30,6 +38,43 @@ function renderModal(data: Parameters<typeof MirroredDetailModal>[0]['data'], on
   render(<MirroredDetailModal playlistId={3} data={data} now={NOW} {...handlers} />);
   return handlers;
 }
+
+describe('Share a link', () => {
+  const MINE = {
+    name: 'Road Trip',
+    display_name: 'Road Trip 26',
+    source: 'spotify',
+    my_role: 'owner' as const,
+    image_url: '/image-proxy?u=1',
+    tracks: [{ position: 1, track_name: 'Alright', artist_name: 'Kendrick Lamar' }],
+  };
+  const button = () => screen.queryByRole('button', { name: 'Share a link' });
+
+  it('asks for a link to this playlist, with its picture', () => {
+    mayShareLinks = true;
+    renderModal(MINE);
+    fireEvent.click(button()!);
+    expect(shareALink).toHaveBeenCalledWith({
+      kind: 'playlist',
+      id: '3',
+      title: 'Road Trip 26',
+      subtitle: '1 song',
+      artwork: '/image-proxy?u=1',
+    });
+  });
+
+  it.each([
+    ['somebody who may not share links', MINE, false],
+    ['a playlist another profile shared with you', { ...MINE, my_role: 'editor' as const }, true],
+    ['one that is followed from another server', { ...MINE, source: 'shared' }, true],
+    ['Liked Songs', { ...MINE, source: 'soulsync', source_playlist_id: 'liked' }, true],
+  ])('is not there for %s', (_who, data, allowed) => {
+    mayShareLinks = allowed;
+    renderModal(data);
+    expect(button()).toBeNull();
+    mayShareLinks = true;
+  });
+});
 
 describe('MirroredDetailModal', () => {
   it('renders the hero, the meta line and the track rows (1120-1146)', () => {

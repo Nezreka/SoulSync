@@ -1,0 +1,1530 @@
+{
+  "settings": {
+    "server": {
+      "activity": {
+        "errors": {
+          "clearPlayLogFailed": "Не удалось очистить журнал воспроизведений.",
+          "gameCannotMessage": "Игра не может показать сообщение.",
+          "jellyfinNotConfigured": "Jellyfin не настроен.",
+          "jellyfinShowFailed": "Jellyfin не смог показать сообщение ({{code}}).",
+          "jellyfinStopFailed": "Jellyfin не смог остановить поток ({{code}}).",
+          "jellyfinUnreachable": "Не удалось связаться с Jellyfin.",
+          "messageRequired": "сначала напишите сообщение",
+          "noSession": "нет сеанса",
+          "plexCannotMessage": "Plex не может показать сообщение без остановки потока.",
+          "plexPassNeeded": "Для остановки потока нужен Plex Pass на сервере.",
+          "plexRefusedPass": "Plex отказал: для остановки потока нужен Plex Pass на сервере.",
+          "plexStopFailed": "Plex не смог остановить поток.",
+          "presetsNotList": "готовые сообщения для остановки должны быть списком сообщений",
+          "retentionNegative": "срок хранения не может быть отрицательным",
+          "retentionWholeDays": "срок хранения должен быть целым числом дней",
+          "saveSettingsFailed": "Не удалось сохранить настройки.",
+          "sendMessageFailed": "Не удалось отправить сообщение.",
+          "serverUnavailable": "сервер недоступен",
+          "settingsNotObject": "настройки должны быть объектом",
+          "stopStreamFailed": "Не удалось остановить поток.",
+          "streamNotActive": "этот поток уже не активен",
+          "uploadMustBeNumber": "скорость отдачи должна быть числом в Мбит/с",
+          "uploadTooLarge": "скорость отдачи слишком велика"
+        }
+      },
+      "bios": {
+        "files": {
+          "bios7_bin": "Nintendo DS ARM7 BIOS",
+          "bios9_bin": "Nintendo DS ARM9 BIOS",
+          "bios_cd_e_bin": "Mega-CD BIOS (Европа), для европейских игр",
+          "bios_cd_j_bin": "Mega-CD BIOS (Япония), для японских игр",
+          "bios_cd_u_bin": "Sega CD BIOS (США), для американских игр",
+          "complex_4627v1_03_bin": "Flash-ROM Xbox (сам BIOS), 256 KiB или 1 MiB. Проверяется по размеру",
+          "dc_boot_bin": "Системный BIOS Dreamcast",
+          "firmware_bin": "Прошивка Nintendo DS (необязательно)",
+          "gba_bios_bin": "Game Boy Advance BIOS (необязательно для HLE в mGBA)",
+          "mcpx_1_0_bin": "Загрузочный ROM MCPX 1.0, снятый с вашего Xbox, ровно 512 байт. Проверяется по размеру",
+          "mpr_17933_bin": "Sega Saturn BIOS (США/Европа v1.01a)",
+          "ps3updat_pup": "Файл обновления системного ПО PS3, от 100 до 512 MB. RPCS3 ставит его при первом запуске. Проверяется по заголовку SCEUF и размеру",
+          "scph39001_bin": "BIOS PlayStation 2 (США/Европа/Япония — любой проверенный розничный BIOS PS2 на 4 MB)",
+          "scph5500_bin": "BIOS PlayStation (Япония v3.0)",
+          "scph5501_bin": "BIOS PlayStation (Северная Америка v3.0 — или любой проверенный розничный BIOS PS1)",
+          "scph5502_bin": "BIOS PlayStation (Европа v3.0)",
+          "sega_101_bin": "Sega Saturn BIOS (Япония v1.01), для японских игр",
+          "syscard3_pce": "PC Engine Super CD-ROM2 System v3.0 (игры на CD)",
+          "xbox_hdd_qcow2": "Необязательный образ жёсткого диска xemu, с которого начать. Он копируется один раз, дальше ваши сохранения живут в копии"
+        },
+        "systems": {
+          "dc": "Sega Dreamcast",
+          "gba": "Game Boy Advance",
+          "nds": "Nintendo DS",
+          "pce": "TurboGrafx-16 / PC Engine",
+          "ps2": "Sony PlayStation 2",
+          "ps3": "Sony PlayStation 3",
+          "psx": "Sony PlayStation",
+          "saturn": "Sega Saturn",
+          "segacd": "Sega CD / Mega-CD",
+          "xbox": "Microsoft Xbox"
+        }
+      },
+      "conn": {
+        "acoustidError": "Ошибка проверки AcoustID: {{error}}",
+        "acoustidFingerprintReady": "Модуль отпечатков доступен",
+        "acoustidFpcalcNotFound": "fpcalc не найден (скачается сам при первом использовании)",
+        "acoustidFpcalcReady": "fpcalc готов: {{path}}",
+        "acoustidKeyInvalid": "{{message}}. Отпечатки: {{status}}",
+        "acoustidKeyValid": "Ключ API AcoustID действителен! {{status}}",
+        "acoustidMissingKey": "Не хватает ключа API AcoustID.",
+        "acoustidPyacoustidMissing": "Библиотека pyacoustid не установлена. Выполните: pip install pyacoustid",
+        "amazonDlReady": "Источник загрузок Amazon готов.",
+        "amazonNotAvailable": "Источник загрузок Amazon недоступен.",
+        "clientProbeFailed": "Проверка {{client}} не удалась — проверьте URL, учётные данные и что клиент запущен.",
+        "connectedToClient": "Подключено к {{client}}",
+        "deezerConnectedAs": "Deezer подключён как {{name}}",
+        "deezerDlReady": "Источник загрузок Deezer готов.",
+        "deezerError": "Ошибка подключения к Deezer: {{error}}",
+        "deezerHttpError": "Deezer вернул HTTP {{status}}",
+        "deezerLoginExpired": "{{marker}} Публичный API Deezer работает, но срок входа в Deezer истёк. Авторизуйтесь заново.",
+        "deezerNotAvailableAuth": "Источник загрузок Deezer недоступен. Проверьте авторизацию.",
+        "deezerPublicOk": "Публичный API Deezer доступен",
+        "deezerPublicRateLimited": "Публичный API Deezer доступен (вход не проверен, превышен лимит запросов)",
+        "deezerRateLimited": "Deezer сейчас ограничен по частоте запросов — попробуйте чуть позже",
+        "discogsError": "Ошибка подключения к Discogs: {{error}}",
+        "discogsHttpError": "Discogs вернул HTTP {{status}}",
+        "discogsMissingToken": "Не хватает личного токена Discogs.",
+        "discogsReachable": "API Discogs доступен с указанным токеном",
+        "discogsTokenRejected": "Токен Discogs отклонён (HTTP 401)",
+        "dlSourceConnected": "Источник загрузок подключён.",
+        "dlSourceConnectionFailed": "Не удалось подключиться к источнику загрузок.",
+        "downloadOrchestratorFailed": "Не удалось запустить оркестратор загрузок. Проверьте журналы сервера на ошибки запуска.",
+        "geniusConnected": "Подключено к Genius!",
+        "geniusError": "Ошибка подключения к Genius: {{error}}",
+        "geniusInvalidToken": "Неверный токен доступа Genius.",
+        "geniusMissingToken": "Не хватает токена доступа Genius.",
+        "hifiDlReady": "Источник загрузок HiFi готов.",
+        "hifiNotAvailable": "Источник загрузок HiFi недоступен. Публичные экземпляры API могут быть недоступны.",
+        "hybridConnectFailed": "Не удалось подключиться к источникам загрузок. Проверьте настройки.",
+        "hybridDlReady": "Источники загрузок готовы (гибридный режим).",
+        "hydrabaseConnected": "Hydrabase подключён",
+        "hydrabaseError": "Ошибка подключения к Hydrabase: {{error}}",
+        "hydrabaseNotConnected": "Hydrabase не подключён. Укажите URL и ключ API и нажмите «Подключить».",
+        "itunesError": "Ошибка подключения к iTunes: {{error}}",
+        "itunesHttpError": "iTunes вернул HTTP {{status}}",
+        "itunesReachable": "iTunes Search API доступен (витрина: {{storefront}})",
+        "jackettError": "Ошибка подключения к Jackett: {{error}}",
+        "jackettIndexerCount": "Подключено к Jackett. Индексаторов: {{count}}",
+        "jackettMissingFields": "Нужны URL и ключ API Jackett.",
+        "jackettNoIndexers": "Подключено к Jackett, но в нём ещё не настроено ни одного индексатора",
+        "jellyfinAttributeFailure": "Не удалось подключиться. Проверьте URL и ключ API Jellyfin.",
+        "jellyfinConnectFailed": "Не удалось подключиться к Jellyfin. Проверьте URL и ключ API.",
+        "jellyfinConnected": "Подключено к серверу Jellyfin: {{server}}",
+        "jellyfinNoMusic": "Подключено к Jellyfin, но ни один его пользователь не видит музыкальной библиотеки. Для фильмов и сериалов она не нужна: их Jellyfin задаётся в настройках видео.",
+        "jiosaavnDisabled": "JioSaavn выключен (экспериментальная функция отключена)",
+        "jiosaavnError": "Ошибка подключения к JioSaavn: {{error}}",
+        "jiosaavnNoResults": "API JioSaavn не вернул результатов",
+        "jiosaavnReachable": "API JioSaavn доступен",
+        "lastfmError": "Ошибка подключения к Last.fm: {{error}}",
+        "lastfmMissingKey": "Не хватает ключа API Last.fm.",
+        "lbConnected": "Подключено к ListenBrainz! Вход выполнен как {{username}}",
+        "lbError": "Ошибка подключения к ListenBrainz: {{error}}",
+        "lbHttpError": "Не удалось подключиться к ListenBrainz (HTTP {{status}})",
+        "lbInvalidToken": "Неверный токен ListenBrainz.",
+        "lbInvalidTokenUnauthorized": "Неверный токен ListenBrainz (нет авторизации).",
+        "lbMissingToken": "Не хватает токена пользователя ListenBrainz.",
+        "lidarrConnected": "Подключено к Lidarr v{{version}}",
+        "lidarrDlReady": "Источник загрузок Lidarr готов.",
+        "lidarrError": "Ошибка подключения к Lidarr: {{error}}",
+        "lidarrHttpError": "Lidarr вернул HTTP {{status}}",
+        "lidarrMissingFields": "Нужны URL и ключ API Lidarr.",
+        "lidarrNotAvailable": "Источник загрузок Lidarr недоступен. Проверьте URL и ключ API Lidarr.",
+        "musicAssistantError": "Ошибка подключения к Music Assistant: {{error}}",
+        "musicAssistantMissingFields": "Не хватает URL или токена Music Assistant.",
+        "musicbrainzError": "Ошибка подключения к MusicBrainz: {{error}}",
+        "musicbrainzNoResults": "MusicBrainz не вернул результатов — возможно, превышен лимит запросов или он недоступен.",
+        "musicbrainzReachable": "MusicBrainz доступен",
+        "navidromeAuthFailed": "Ошибка авторизации Navidrome: {{message}}",
+        "navidromeConnected": "Подключено к серверу Navidrome (v{{version}})",
+        "navidromeError": "Ошибка подключения к Navidrome: {{error}}",
+        "navidromeHttpError": "Не удалось подключиться к серверу Navidrome (HTTP {{status}})",
+        "navidromeMissingFields": "Не хватает URL, имени пользователя или пароля Navidrome.",
+        "nzbgetNeedsFields": "Для NZBGet нужны URL, имя пользователя и пароль.",
+        "plexConnectFailed": "Не удалось подключиться к Plex. Проверьте URL и токен.",
+        "plexConnected": "Подключено к серверу Plex: {{server}}",
+        "prowlarrConnected": "Подключено к Prowlarr v{{version}}",
+        "prowlarrError": "Ошибка подключения к Prowlarr: {{error}}",
+        "prowlarrHttpError": "Prowlarr вернул HTTP {{status}}",
+        "prowlarrMissingFields": "Нужны URL и ключ API Prowlarr.",
+        "qobuzAuthed": "Клиент Qobuz авторизован",
+        "qobuzDlReady": "Источник загрузок Qobuz готов.",
+        "qobuzError": "Ошибка подключения к Qobuz: {{error}}",
+        "qobuzNotAuthed": "Qobuz не авторизован. Укажите эл. почту и пароль или токен авторизации.",
+        "qobuzNotAvailableAuth": "Источник загрузок Qobuz недоступен. Проверьте авторизацию.",
+        "sabnzbdCategoryMissing": "Подключено к SABnzbd, но категория «{{category}}» там не настроена. Добавьте ту же категорию в SABnzbd, прежде чем включать пополнение.",
+        "sabnzbdNeedsUrlKey": "Для SABnzbd нужны URL и ключ API.",
+        "soulseekNotConnected": "slskd не подключён к сети Soulseek. Проверьте состояние и учётные данные slskd.",
+        "soulseekReady": "Подключено к сети Soulseek через slskd.",
+        "soulsyncAudioCount": " ({{count}}+ аудиофайлов)",
+        "soulsyncLibraryEmpty": " (пусто)",
+        "soulsyncLibraryMissing": "Папка музыкальной библиотеки не найдена: {{path}}",
+        "soulsyncReady": "Автономный SoulSync готов! Папка музыкальной библиотеки: {{path}}",
+        "soundcloudDlReady": "Источник загрузок SoundCloud готов.",
+        "soundcloudError": "Ошибка подключения к SoundCloud: {{error}}",
+        "soundcloudNotAvailable": "Источник загрузок SoundCloud недоступен.",
+        "soundcloudReachable": "SoundCloud доступен (анонимно)",
+        "soundcloudUnavailableNoYtdlp": "SoundCloud недоступен — yt-dlp не установлен.",
+        "soundcloudUnreachable": "SoundCloud недоступен — проверка поиска не удалась. Попробуйте ещё раз.",
+        "spotifyAuthFailed": "Ошибка авторизации музыкального сервиса. Проверьте учётные данные и при запросе пройдите вход OAuth в браузере.",
+        "spotifyFallbackConfigured": "Подключение к {{name}} прошло успешно! (Spotify настроен, но не авторизован)",
+        "spotifyFallbackNotConfigured": "Подключение к {{name}} прошло успешно! (Spotify не настроен)",
+        "spotifyNoAuthOk": "Подключение к Spotify (без авторизации) прошло успешно!",
+        "spotifyOk": "Подключение к Spotify прошло успешно!",
+        "tidalAuthFailed": "Ошибка авторизации Tidal. Нажмите кнопку «Авторизоваться» и завершите вход в браузере.",
+        "tidalConnected": "Подключение к Tidal прошло успешно! Вход выполнен как {{username}}",
+        "tidalDlReady": "Источник загрузок Tidal готов.",
+        "tidalDownloadNotLoaded": "Источник загрузок Tidal не загружен. Проверьте журналы сервера на ошибки запуска.",
+        "tidalDownloadReady": "Источник загрузок Tidal авторизован. Загрузки будут использовать эту сессию.",
+        "tidalDownloadSignedOut": "Tidal не авторизован для загрузок. Нажмите «Авторизоваться» и завершите вход на странице Tidal.",
+        "tidalNotAvailableAuth": "Источник загрузок Tidal недоступен. Проверьте авторизацию.",
+        "tidalapiMissing": "Для загрузок из Tidal нужен пакет tidalapi, а он не установлен.",
+        "torrentClientError": "Ошибка подключения к торрент-клиенту: {{error}}",
+        "torrentDlReady": "Торрент-источник загрузок готов.",
+        "torrentMissingCredentials": "У торрент-клиента не хватает обязательных учётных данных.",
+        "torrentNotAvailable": "Торрент-источник загрузок недоступен. Проверьте Prowlarr и настройки торрент-клиента.",
+        "torrentPickClient": "Выберите торрент-клиент (qBittorrent, Transmission или Deluge).",
+        "torrentUnknownType": "Неизвестный тип торрент-клиента: {{client}}",
+        "torrentUrlRequired": "Нужен URL торрент-клиента.",
+        "unexpectedError": "Произошла непредвиденная ошибка: {{error}}",
+        "unknownService": "Неизвестный сервис.",
+        "usenetClientError": "Ошибка подключения к Usenet-клиенту: {{error}}",
+        "usenetDlReady": "Источник загрузок Usenet готов.",
+        "usenetNotAvailable": "Источник загрузок Usenet недоступен. Проверьте Prowlarr и настройки Usenet-клиента.",
+        "usenetPickClient": "Выберите Usenet-клиент (SABnzbd или NZBGet).",
+        "usenetUnknownType": "Неизвестный тип Usenet-клиента: {{client}}",
+        "usenetUrlRequired": "Нужен URL Usenet-клиента.",
+        "youtubeError": "Ошибка подключения к YouTube: {{error}}",
+        "youtubeNotAvailable": "Источник загрузок YouTube недоступен.",
+        "youtubeNotAvailableWith": "Источник загрузок YouTube недоступен. {{reason}}",
+        "youtubeReady": "Источник загрузок YouTube готов.",
+        "youtubeUnavailableNoYtdlp": "YouTube недоступен — yt-dlp не установлен.",
+        "youtubeWorksWithProblem": "{{marker}} YouTube работает, но {{problem}}",
+        "youtubeYtdlpSaid": "{{reason}}  (yt-dlp сообщил: {{raw}})"
+      },
+      "database": {
+        "backups": {
+          "backupCorrupt": "Эта резервная копия не прошла проверку целостности, поэтому не восстановлена. Ваша база данных не тронута.",
+          "keepBetween": "Храните от {{low}} до {{high}} копий.",
+          "newerSchema": "Эта резервная копия из более новой версии SoulSync (версия базы данных {{theirs}}; здесь работает {{ours}}). Восстановление оставит таблицы, которые эта версия не умеет читать. Сначала обновите SoulSync, затем восстановите копию. Ничего не изменено.",
+          "noKeyFile": "Файла ключа ещё нет.",
+          "sayHowMany": "Укажите, сколько резервных копий хранить.",
+          "sayTrueFalse": "Укажите true или false.",
+          "versionMismatch": "Эта резервная копия создана в SoulSync v{{backup_version}}, а у вас v{{current_version}}. Восстановление может вызвать проблемы. Отправьте force=true, чтобы продолжить.",
+          "versionWarning": "Восстановлено из резервной копии v{{backup_version}} (текущая: v{{current_version}})"
+        },
+        "companions": {
+          "audiobooks": {
+            "about": "Библиотека аудиокниг, список желаний и позиции прослушивания.",
+            "label": "Аудиокниги"
+          },
+          "errors": {
+            "busy": "Другое резервное копирование или восстановление уже выполняется. Попробуйте, когда оно завершится.",
+            "corrupt": "Эта резервная копия не прошла проверку целостности, поэтому не восстановлена. Ничего не изменено.",
+            "newerSchema": "Эта резервная копия из более новой версии SoulSync. Сначала обновите SoulSync, затем восстановите копию. Ничего не изменено.",
+            "noSpace": "{{reason}} Ничего не изменено.",
+            "noSuchBackup": "Такой резервной копии нет.",
+            "noSuchDatabase": "Такой базы данных нет.",
+            "safetyCopyFailed": "Не удалось сначала сохранить копию текущей базы данных, поэтому ничего не восстановлено. ({{error}})"
+          },
+          "games": {
+            "about": "Библиотека игр, список желаний и список наблюдения, время игры, избранное и записи сохранений.",
+            "label": "Игры"
+          },
+          "player": {
+            "about": "Что смотрел каждый профиль и где остановился, списки к просмотру, заметки, наборы каналов, макеты страниц и настройки плеера.",
+            "label": "Плеер"
+          }
+        },
+        "errors": {
+          "backupBusy": "Другое резервное копирование или восстановление уже выполняется. Попробуйте, когда оно завершится.",
+          "backupBusyPlain": "Резервное копирование или восстановление уже выполняется. Попробуйте, когда оно завершится.",
+          "backupBusyShort": "Выполняется резервное копирование или восстановление.",
+          "backupFailed": "Не удалось создать резервную копию. Подробности в журнале сервера.",
+          "backupFolderUnusable": "Папку резервных копий {{folder}} нельзя использовать: {{problem}}",
+          "backupJobUnavailable": "Задача резервного копирования недоступна.",
+          "backupNotFound": "Резервная копия не найдена",
+          "databaseFileNotFound": "Файл базы данных не найден",
+          "folderFullPath": "Укажите полный путь к папке.",
+          "folderMissing": "Такой папки нет (в Docker сначала подключите её к контейнеру).",
+          "folderNotWritable": "SoulSync не может писать в эту папку.",
+          "integrityCheckFailedBackup": "База данных не прошла проверку целостности — резервная копия не создана, чтобы не сохранить повреждённую копию. Ваши существующие резервные копии не тронуты. {{detail}}",
+          "invalidBackupFilename": "Недопустимое имя файла резервной копии",
+          "noSpaceNothingChanged": "{{reason}} Ничего не изменено.",
+          "notEnoughSpace": "Недостаточно свободного места: нужно около {{need}} ГБ, а на диске свободно {{free}} ГБ.",
+          "safetyCopyFailed": "Не удалось сначала сохранить копию текущей базы данных, поэтому ничего не восстановлено. ({{error}})"
+        },
+        "maintenance": {
+          "alreadyEnabled": "Инкрементальная очистка уже включена",
+          "autoVacuum": {
+            "full": "Полная",
+            "incremental": "Инкрементальная",
+            "none": "Нет",
+            "unknown": "Неизвестно"
+          },
+          "enabled": "Инкрементальная очистка включена",
+          "noRoom": "недостаточно свободного места для сжатия: нужно около {{needs}} ГБ свободно рядом с базой данных, а есть {{free}} ГБ"
+        },
+        "quarantine": {
+          "errors": {
+            "adminAccess": "Требуется доступ администратора",
+            "approveFailed": "Не удалось одобрить",
+            "entryNotFound": "Запись не найдена",
+            "fileNotFound": "Файл в карантине не найден",
+            "libraryCopyNotBetter": "В вашей библиотеке уже есть эта песня, и эта копия не лучше",
+            "limitAtLeastOne": "Параметр limit должен быть не меньше 1",
+            "limitNonNegative": "Параметр limit должен быть неотрицательным целым числом",
+            "noExpectedMetadata": "У записи нет метаданных ожидаемого трека",
+            "noStreamCandidate": "Подходящий кандидат для потока не найден",
+            "offsetNonNegative": "Параметр offset должен быть неотрицательным целым числом",
+            "quarantineEntryNotFound": "Запись карантина не найдена",
+            "restoreFileFailed": "Не удалось восстановить файл из карантина в {{path}} ({{detail}}).",
+            "sidecarMissing": "Файл в карантине или файл метаданных не найден (возможно, он уже обработан или удалён).",
+            "sidecarReadFailed": "Не удалось прочитать файл метаданных карантина: {{error}}",
+            "thinSidecar": "Одобрить в один клик нельзя — у записи упрощённый файл метаданных (без встроенного контекста). Вместо этого используйте «Восстановить в промежуточную область»."
+          },
+          "labels": {
+            "quarantinedTitle": "{{title}} (в карантине)"
+          },
+          "messages": {
+            "alreadyEmpty": "Папка карантина уже пуста.",
+            "cleared_few": "Карантин очищен (удалено {{count}} элемента).",
+            "cleared_many": "Карантин очищен (удалено {{count}} элементов).",
+            "cleared_one": "Карантин очищен (удалён {{count}} элемент).",
+            "cleared_other": "Карантин очищен (удалено {{count}} элемента)."
+          }
+        },
+        "repair": {
+          "errors": {
+            "missingTables_few": "В восстановленном файле не хватало {{count}} таблиц, поэтому он не использован.",
+            "missingTables_many": "В восстановленном файле не хватало {{count}} таблиц, поэтому он не использован.",
+            "missingTables_one": "В восстановленном файле не хватало {{count}} таблицы, поэтому он не использован.",
+            "missingTables_other": "В восстановленном файле не хватало {{count}} таблицы, поэтому он не использован.",
+            "tablesUnreadableNoCli_few": "Не удалось прочитать {{count}} таблицы, а инструмент sqlite3, который может обойти повреждение, здесь не установлен.",
+            "tablesUnreadableNoCli_many": "Не удалось прочитать {{count}} таблиц, а инструмент sqlite3, который может обойти повреждение, здесь не установлен.",
+            "tablesUnreadableNoCli_one": "Не удалось прочитать {{count}} таблицу, а инструмент sqlite3, который может обойти повреждение, здесь не установлен.",
+            "tablesUnreadableNoCli_other": "Не удалось прочитать {{count}} таблицы, а инструмент sqlite3, который может обойти повреждение, здесь не установлен.",
+            "tablesUnreadableNoHealthy_few": "Не удалось прочитать {{count}} таблицы, а чтение в обход повреждения тоже не дало исправного файла.",
+            "tablesUnreadableNoHealthy_many": "Не удалось прочитать {{count}} таблиц, а чтение в обход повреждения тоже не дало исправного файла.",
+            "tablesUnreadableNoHealthy_one": "Не удалось прочитать {{count}} таблицу, а чтение в обход повреждения тоже не дало исправного файла.",
+            "tablesUnreadableNoHealthy_other": "Не удалось прочитать {{count}} таблицы, а чтение в обход повреждения тоже не дало исправного файла."
+          },
+          "keepDamagedFailed": "Не удалось сначала сохранить копию повреждённых файлов, поэтому ничего не изменено. {{error}}",
+          "methods": {
+            "copy": "Все строки скопированы в новую базу данных, индексы перестроены.",
+            "recover": "Все строки, которые удалось прочитать, скопированы в новую базу данных."
+          },
+          "nothingToRepair": "База данных прошла проверку. Исправлять нечего."
+        }
+      },
+      "devices": {
+        "addresses": {
+          "extraLimit": "Не более {{max}} дополнительных адресов",
+          "extraSendList": "Дополнительные адреса: отправьте список",
+          "httpOnly": "Подходят только адреса http:// и https://.",
+          "itemWhy": "{{item}}: {{why}}",
+          "noCredentials": "Уберите имя пользователя и пароль из адреса.",
+          "noHost": "В этом адресе нет имени хоста.",
+          "noQueryFragment": "Уберите всё после ? или #.",
+          "notAnAddress": "Это не похоже на адрес.",
+          "plainHttpWarning": "{{url}} — это обычный http: пароли, токены и всё, что вы слушаете, идут через интернет в открытом виде. Закройте его https.",
+          "remotePrefix": "Удалённый адрес: {{why}}",
+          "startWithScheme": "Начните с https:// (или http://).",
+          "typeAddress": "Сначала введите адрес."
+        },
+        "errors": {
+          "giveName": "Дайте ему имя",
+          "identityUnreadable": "Не удалось прочитать идентификатор сервера. Проверьте файл server_key рядом с базой данных.",
+          "notFound": "Не найдено",
+          "notFoundOrUnpaired": "Не найдено или уже отвязано",
+          "pickDevices": "Выберите устройства для отвязки",
+          "unpairLimit": "Отвязывать можно не более {{max}} за раз"
+        },
+        "friends": {
+          "badCode": "Это не код друга. В нём 16 букв и цифр.",
+          "codeNotFound": "Не найдено, использовано или уже отменено",
+          "codesWaiting": "Уже выдано {{max}} кодов. Отмените один или дождитесь, пока он истечёт.",
+          "findExpired": "Прошло слишком много времени. Введите код снова.",
+          "lookupBadAnswer": "Ответ их сервера не удалось проверить, поэтому ничего не связано.",
+          "lookupNoService": "Не удалось связаться с connect.ssync.net. Проверьте интернет на этом сервере и попробуйте снова.",
+          "lookupRateLimited": "Слишком много попыток. Подождите минуту и попробуйте снова.",
+          "lookupUnknown": "Этот код не сработал. Возможно, он истёк или сервер друга сейчас не подключён. Попросите новый.",
+          "notFound": "Не найдено",
+          "ownCode": "Этот код от этого сервера. Передайте его другу.",
+          "refused": "Сервер друга отказал. Возможно, код только что истёк. Попросите новый.",
+          "share": {
+            "ageLimit": "Выберите возрастное ограничение из списка.",
+            "libraryGone": "Одной из этих библиотек здесь больше нет.",
+            "notNumber": "В этом доступе есть что-то, что не является числом.",
+            "notObject": "Отправьте, чем поделиться.",
+            "speedLimit": "Ограничение скорости — от 0.5 до 200 Мбит/с или без ограничения.",
+            "streamsRange": "Одновременно от 1 до {{max}} потоков."
+          },
+          "unavailable": "Связать серверы сейчас нельзя.",
+          "unreachable": "Сервер друга найден, но подключиться к нему не удалось. Возможно, к нему нет доступа извне его дома. Попробуйте наоборот: создайте код здесь и попросите друга ввести его."
+        },
+        "musicApps": {
+          "bridgeNotObject": "bridge: отправьте объект",
+          "pickFormat": "Выберите mp3, opus или aac",
+          "pickProfile": "Выберите профиль, которому можно пользоваться музыкальными приложениями",
+          "setupFailed": "Не удалось настроить приложение. Попробуйте снова.",
+          "slotsRange": "Треков одновременно: выберите от {{min}} до {{max}}",
+          "ttlRange": "Хранить временные файлы: выберите от {{min}} до {{max}} дней",
+          "unknownServer": "Неизвестный медиа-сервер: {{source}}"
+        },
+        "pairing": {
+          "accountNotAllowed": "Этой учётной записи нельзя пользоваться приложениями SoulSync. Спросите администратора.",
+          "alreadyPicked": "У этого устройства уже выбран профиль.",
+          "askAdmin": "Попросите администратора связать это устройство.",
+          "claimFailed": "Этот код не сработал. Проверьте код на экране устройства или запустите на нём получение нового.",
+          "claimRateLimited": "Слишком много неудачных кодов. Попробуйте позже.",
+          "codeNotFound": "Не найдено, использовано или уже отменено",
+          "codesWaiting": "Уже выдано {{max}} кодов. Отмените один или дождитесь, пока он истечёт.",
+          "codesWaitingRetry": "Уже выдано {{max}} кодов. Отмените один и попробуйте снова.",
+          "connectionLost": "Связь с connect.ssync.net потеряна. Начните заново на устройстве.",
+          "credentialsRequired": "Нужны имя пользователя и пароль",
+          "deviceOnly": "Это только для сопряжённых устройств.",
+          "httpsRequired": "Сопрягайте через https или из домашней сети.",
+          "invalidCredentials": "Неверное имя пользователя или пароль",
+          "linkUnavailableLong": "Связать по коду сейчас нельзя. Этот сервер должен быть подключён к connect.ssync.net, и служба должна это поддерживать.",
+          "linkUnavailableShort": "Связать по коду сейчас нельзя.",
+          "listenerError": "порт {{port}} не удалось открыть: {{exc}}",
+          "noAvatar": "Нет аватара",
+          "notReady": "Этот сервер ещё настраивает сопряжение.",
+          "notSignedIn": "Вход не выполнен",
+          "pickExpired": "Вовремя не выбрали профиль. Сопрягите устройство заново.",
+          "profileNotFound": "Профиль не найден",
+          "requestExpired": "Этот запрос истёк. Начните заново на устройстве.",
+          "signInExpired": "Вовремя никто не вошёл. Сопрягите устройство заново.",
+          "ssoOnly": "На этом сервере вход только через единый вход (SSO). Попросите администратора сделать код приглашения для вашей учётной записи.",
+          "status": {
+            "browser": {
+              "needsCert": " Браузеру также нужен публичный сертификат, который ещё не выпущен",
+              "signIn": "Чтобы пользоваться браузером извне, включите «Требовать вход» в разделе «Настройки» → «Безопасность».",
+              "waitingForCert": "Доступ из браузера извне ждёт публичного сертификата (до этого браузер показывает предупреждение о сертификате).",
+              "warningThen": " (до этого он показывает предупреждение о сертификате).",
+              "warningThenWithWait": " (до этого он показывает предупреждение о сертификате). "
+            },
+            "connected": "Подключено к службе сопряжения.",
+            "connecting": "Сейчас нет подключения к службе сопряжения, поэтому вне дома приложение не может найти этот сервер. SoulSync продолжает пытаться; коды, созданные сейчас, начнут работать, как только подключение появится. Проверьте, что этот сервер может достучаться до connect.ssync.net.",
+            "connectingHome": " Дома приложение всё ещё находит его напрямую.",
+            "displaced": "Сопряжение перехватила другая копия этого сервера (восстановленная резервная копия, запущенная рядом с этой?). Остановите другую копию и перезапустите SoulSync.",
+            "localNoteAppAnywhere": " Приложение теперь работает откуда угодно.",
+            "notStarted": "Сопряжение на этом сервере не запущено. Перезапустите SoulSync.",
+            "offDisabled": "Сопряжение на этом сервере выключено (SOULSYNC_CONNECT_DISABLE=1). Уберите эту настройку и перезапустите SoulSync.",
+            "settingUp": "Сопряжение ещё настраивается: сервер получает свой сертификат. После первого запуска это занимает минуту; серверу нужно достучаться до connect.ssync.net.",
+            "usingLocalCert": "Домашнее сопряжение уже работает. Оно использует локальный сертификат, пока не выпущен публичный.",
+            "wait": {
+              "sentence": "{{who}}, поэтому SoulSync повторит запрос через {{span}} ({{when}}). Это происходит само.",
+              "spanHours": "{{hours}} ч",
+              "spanMinute": "минуту",
+              "spanMinutes": "{{minutes}} мин",
+              "who": {
+                "broker": "Служба сопряжения попросила SoulSync не торопиться с получением публичного сертификата",
+                "letsEncrypt": "Достигнут недельный лимит Let's Encrypt на новые сертификаты ssync.net"
+              }
+            }
+          },
+          "statusUnavailable": "Состояние сопряжения недоступно: {{exc}}",
+          "switchFailed": "Не удалось сменить профиль на этом устройстве.",
+          "tooManyAttempts": "Слишком много попыток. Немного подождите и попробуйте снова.",
+          "tooManyWrongCodes": "Слишком много неверных кодов. Подождите минуту и попробуйте снова.",
+          "unknownCode": "Этот код недействителен. Попросите новый."
+        },
+        "reach": {
+          "blocked": {
+            "title": "Нет, извне вашего дома не получится"
+          },
+          "direct": {
+            "title": "Да, этот сервер доступен",
+            "words": "Телефон достучался до этого сервера с адреса {{ip}} из-за пределов вашей сети. Приложение и браузер могут подключаться откуда угодно."
+          },
+          "guidance": {
+            "cloudflareTunnel": {
+              "body": "Работает рядом с SoulSync и даёт ему https-адрес без открытых портов. Укажите адрес туннеля как удалённый адрес.",
+              "title": "Cloudflare Tunnel"
+            },
+            "ownDomain": {
+              "body": "Обратный прокси (Caddy, nginx, Traefik) с сертификатом перед SoulSync. Используйте этот https-адрес.",
+              "title": "Свой домен"
+            },
+            "portForward": {
+              "body": "Направьте порт на роутере на порт этого сервера и используйте публичный адрес (или динамическое DNS-имя) с https.",
+              "title": "Пробросьте порт на роутере"
+            },
+            "tailscale": {
+              "body": "Объединяет ваш телефон и этот сервер в одну частную сеть. Добавьте имя сервера в Tailscale как дополнительный адрес; каждому устройству, которое подключается, тоже нужен Tailscale.",
+              "title": "Tailscale"
+            }
+          },
+          "probePage": "SoulSync ответил. Эту страницу можно закрыть.",
+          "reasons": {
+            "cgnat": "Ваш интернет-провайдер делит один публичный адрес между многими домами (CGNAT: интернет-адрес вашего роутера — {{router_ip}}). Открытие порта на роутере тут не поможет. Попросите у провайдера публичный IPv4-адрес или воспользуйтесь одним из бесплатных способов ниже.",
+            "doubleNat": "Ваш роутер стоит за другим роутером (его интернет-адрес — {{router_ip}}, домашний). Порт, открытый на вашем, упирается в передний. Переведите передний в режим моста, откройте порт на обоих или воспользуйтесь одним из бесплатных способов ниже.",
+            "portClosed": "Автоматический удалённый доступ включён, но ни один роутер не открыл порт {{port}}. Пробросьте его сами или воспользуйтесь одним из бесплатных способов ниже.",
+            "sharedAddress": "Интернет-адрес вашего роутера ({{router_ip}}) не совпадает с тем, что видит интернет ({{public_ip}}), значит что-то между ними делит его. Проброс порта через это не пройдёт. Воспользуйтесь одним из бесплатных способов ниже.",
+            "upnpOff": "Пока ничего не открывает вход: автоматический удалённый доступ выключен, а удалённый адрес не сохранён. Включите его выше, пробросьте порт {{port}} или воспользуйтесь одним из бесплатных способов ниже."
+          },
+          "selfCheck": {
+            "answered": "{{remote_url}} ответил как этот сервер за {{ms}} мс.",
+            "blocked": "{{remote_url}} ответил со статусом {{status}}: что-то перед SoulSync (вход через прокси, правило доступа) не пропустило проверку. Откройте доступ к /api/devices/.",
+            "certificate": "{{remote_url}} ответил, но его сертификат не подходит для этого имени. Приложения тоже его отклонят. Исправьте сертификат на прокси или в туннеле.",
+            "dns": "Имя в {{remote_url}} пока никуда не ведёт. Проверьте его DNS-запись.",
+            "notThisServer": "По адресу {{remote_url}} кто-то ответил (статус {{status}}), но это не этот SoulSync. Проверьте адрес и то, что ваш прокси или туннель указывает сюда.",
+            "timeout": "По адресу {{remote_url}} вовремя никто не ответил. Возможно, порт не проброшен или его отбрасывает брандмауэр.",
+            "unreachable": "Не удалось подключиться к {{remote_url}}. Возможно, порт закрыт или роутер не возвращает свой публичный адрес внутрь сети: откройте ссылку для телефона ниже с мобильного интернета."
+          },
+          "short": {
+            "cgnat": "ваш провайдер делит один публичный адрес (CGNAT)",
+            "doubleNat": "перед вашим роутером стоит ещё один"
+          },
+          "tunnel": {
+            "answered": "{{url}} ответил как этот сервер за {{ms}} мс.",
+            "blocked": "{{url}} ответил входом или блокировкой ({{status}}). Что-то перед SoulSync (Cloudflare Access, правило брандмауэра) не пропустило проверку. Откройте доступ к /api/devices/ и /rest/, иначе приложение тоже не сможет войти.",
+            "challenge": "Cloudflare показал проверку на бота вместо SoulSync. Приложения её не пройдут: отключите Bot Fight Mode для этого имени или пропустите проверку для /api/ и /rest/.",
+            "down": "У Cloudflare есть {{url}}, но туннель не подключён. Запустите cloudflared на этом сервере (или в его контейнере) и проверьте снова.",
+            "httpsOnly": "Используйте адрес https://. Туннель или прокси его даёт; по обычному http всё пойдёт через интернет в открытом виде.",
+            "noOrigin": "Туннель работает, но не доходит до SoulSync. Проверьте службу публичного имени: HTTP на веб-порт этого сервера (например, localhost:8008 или soulsync:8008 в Docker).",
+            "notSoulsync": "По адресу {{url}} кто-то ответил (статус {{status}}), но это не SoulSync. Проверьте, что публичное имя указывает на веб-порт этого сервера.",
+            "otherServer": "{{url}} ведёт к другому SoulSync. Направьте туннель на этот сервер.",
+            "otherServerFp": "{{url}} ведёт к другому SoulSync (отпечаток {{fingerprint}}). Направьте туннель на этот сервер.",
+            "typeAddress": "Сначала введите адрес туннеля.",
+            "unreachable": "Не удалось подключиться к {{url}}. Проверьте, что имя верное и туннель запущен."
+          },
+          "unknown": {
+            "notChecked": {
+              "title": "Ещё не проверялось"
+            },
+            "phoneHint": "Откройте тестовую ссылку на телефоне с выключенным Wi-Fi, и станет точно понятно.",
+            "portOpen": {
+              "title": "Скорее всего да, проверьте с телефона",
+              "words": "Ваш роутер открыл порт {{port}} на {{router_ip}}. Откройте тестовую ссылку на телефоне с выключенным Wi-Fi, чтобы убедиться."
+            },
+            "probablyNot": {
+              "title": "Скорее всего нет, проверьте с телефона"
+            }
+          },
+          "via": {
+            "join": " и ",
+            "name": {
+              "tunnel": "ваш Cloudflare Tunnel"
+            },
+            "notDirectly": "Не напрямую: {{short}}. ",
+            "tail": "Устройства, которые его используют, подключаются откуда угодно.",
+            "title": "Да, через {{names}}"
+          }
+        },
+        "workers": {
+          "badKey": "этот открытый ключ не подходит",
+          "claimGone": "этот запрос на сопряжение исчез или уже отвечен",
+          "claimGoneExpired": "этот запрос на сопряжение исчез, уже отвечен или истёк",
+          "fileGone": "этого файла больше нет на этом сервере",
+          "flagReason": "возвращает результаты, которые не проходят проверку",
+          "hear": {
+            "badFingerprint": "отпечаток отсутствует или имеет тип, который этот сервер не использует"
+          },
+          "invalid": {
+            "fieldBase64": "{{field}} не в формате base64",
+            "fieldMissing": "{{field}} отсутствует",
+            "fieldSize": "{{field}} имеет неверный размер",
+            "notNumber": "{{field}} отсутствует или не является числом",
+            "outOfRange": "{{field}} вне допустимого диапазона",
+            "valueNotNumber": "{{field}} содержит значение, которое не является числом",
+            "wrongLength": "{{field}} отсутствует или имеет неверную длину"
+          },
+          "jobNotYoursFinish": "эта задача не принадлежит этому обработчику для завершения",
+          "jobNotYoursRead": "эта задача не принадлежит этому обработчику для чтения",
+          "leaseNotYours": "аренду этой задачи не может продлить этот обработчик",
+          "loudness": {
+            "analyzerVersion": "версия анализатора не совпадает с этой версией сервера",
+            "missing": "результат громкости отсутствует"
+          },
+          "markers": {
+            "algoMismatch": "алгоритм результата не совпадает с закреплённым в задаче",
+            "bodyNotAsked": "результат содержит отпечаток body, хотя recaps не запрашивался",
+            "confidenceRange": "уверенность визуального результата вне допустимого диапазона",
+            "creditsEarly": "титры в визуальном результате начинаются раньше финальной части",
+            "creditsShort": "длительность титров в визуальном результате слишком мала",
+            "durationMismatch": "duration не совпадает с файлом, известным этому серверу",
+            "durationRange": "duration вне допустимого диапазона",
+            "endNotEof": "конец визуального результата не совпадает с концом файла",
+            "envelopeMismatch": "длина огибающей {{region}} не совпадает с её отпечатком",
+            "missing": "результат разметки отсутствует",
+            "movieNoPrints": "результат фильма не должен содержать отпечатков",
+            "postCreditsOutside": "post_credits визуального результата выходит за пределы файла",
+            "postCreditsSpan": "post_credits визуального результата не является интервалом",
+            "postCreditsStart": "post_credits визуального результата начинается не там, где заканчиваются титры",
+            "printNotObject": "отпечаток {{region}} не является объектом",
+            "printOffsetPlace": "смещение отпечатка {{region}} не там, где его ставит сканирование",
+            "printOffsetRange": "смещение отпечатка {{region}} вне допустимого диапазона",
+            "printTooLong": "отпечаток {{region}} длиннее своего окна",
+            "printsMissing": "отпечатки отсутствуют",
+            "sharpenedFlag": "sharpened визуального результата не является флагом",
+            "visualNotObject": "визуальный результат не является объектом",
+            "visualNumber": "поле {{field}} визуального результата не является числом",
+            "visualSpanOutside": "интервал визуального результата выходит за пределы файла",
+            "visualUnknownKeys": "визуальный результат содержит ключи, которые сканирование не создаёт"
+          },
+          "noLiveWorker": "нет активного обработчика с таким id",
+          "noWorker": "нет обработчика с таким id",
+          "notPaired": "этот обработчик не сопряжён с этим сервером",
+          "notYourClaim": "этот запрос на сопряжение не относится к этому ключу",
+          "result": {
+            "durationRange": "duration_s вне допустимого диапазона",
+            "embeddingBase64": "эмбеддинг не в формате base64",
+            "embeddingLength": "эмбеддинг не соответствует вектору признаков",
+            "embeddingMissing": "эмбеддинг отсутствует",
+            "featureNotNumber": "features содержит значение, которое не является числом",
+            "featureOverflow": "features содержит значение, которое не помещается в float32",
+            "featureVersion": "версия признаков не совпадает с этой версией сервера",
+            "featuresCount": "features должен состоять ровно из {{count}} значений в этой версии признаков",
+            "notObject": "результат не является объектом",
+            "notSaved": "результат не удалось сохранить",
+            "unknownKey": "key не известен этому серверу",
+            "waveformPeak": "waveform содержит пик вне диапазона 0..255"
+          },
+          "sheet": {
+            "fileTooLarge": "лист превышает ограничение размера",
+            "jobTooLarge": "листы задачи превышают ограничение размера",
+            "notName": "это не имя листа"
+          },
+          "thumbnailOnly": "листы принимает только задача миниатюр",
+          "thumbs": {
+            "bytesHash": "байты листа не совпадают с его хешем",
+            "durationBad": "duration_s не проходит проверку",
+            "durationMismatch": "duration_s не совпадает с закреплённой длительностью задачи",
+            "heightMismatch": "листы не совпадают по высоте",
+            "heightRows": "высота листа не равна целому числу рядов плиток",
+            "missing": "результат миниатюр отсутствует",
+            "noSheets": "результат миниатюр не называет ни одного листа",
+            "notImage": "лист не открывается как изображение",
+            "notJpeg": "лист не является JPEG",
+            "sheetNameBad": "имя листа не проходит проверку",
+            "sheetSet": "набор листов не соответствует геометрии задачи",
+            "sheetSizeHash": "размер или хеш листа не проходит проверку",
+            "sheetTwice": "результат называет лист дважды",
+            "stagedMismatch": "подготовленные листы не соответствуют результату",
+            "tileHeight": "высота плитки листа не та, которую делает генератор",
+            "totalMismatch": "итог не совпадает с листами",
+            "widthBad": "ширина листа не соответствует геометрии задачи"
+          },
+          "tooManyClaims": "на этом сервере уже слишком много запросов на сопряжение; сначала одобрите или отклоните некоторые в Настройках"
+        }
+      },
+      "match": {
+        "busy": "{{service}} сейчас получает слишком много запросов. Попробуйте через минуту.",
+        "lastfmPro": "С 1 декабря 2026 года Last.fm отвечает только на ключи API с подпиской Pro. SoulSync использует бесплатные источники. Скробблинг с вашим ключом по-прежнему работает.",
+        "notSetUp": "{{service}} ещё не настроен, поэтому поиск невозможен. Добавьте его в разделе Настройки > Подключения.",
+        "refused": "{{service}} не принял сохранённый ключ или вход, поэтому поиск невозможен. Проверьте его в разделе Настройки > Подключения.",
+        "unreachable": "Не удалось связаться с {{service}}. Попробуйте ещё раз чуть позже."
+      },
+      "metasync": {
+        "answeredHttp": "MetaSync ответил HTTP {{status}}.",
+        "claimNoAnswer": "MetaSync по адресу {{url}} не ответил. Подтверждение могло пройти, а могло и нет — проверьте панель MetaSync, прежде чем повторять.",
+        "claimRefused": "MetaSync не принял подтверждение. Сначала подтвердите код в панели MetaSync — и запросите новый код, если этот истёк (коды действуют 10 минут).",
+        "connectFirst": "Сначала подключите MetaSync (сопряжение или вставленный локальный ключ API) — передавать ключ пула пока некуда.",
+        "didNotTakeChange": "MetaSync не принял изменение",
+        "enterPoolUrlKey": "Сначала введите URL пула и ваш ключ пула.",
+        "enterUrl": "Сначала введите URL MetaSync.",
+        "handoffUnreachable": "MetaSync недоступен по адресу {{url}}. Ключ пула сохранён здесь, но не передан.",
+        "mustBeTrueOrFalse": "{{name}}: допустимо только true или false",
+        "noPairing": "Сопряжение не идёт — сначала запросите код.",
+        "notConnectedNoKey": "Не подключено — локальный ключ API не сохранён. Сопрягите с MetaSync или вставьте его локальный ключ.",
+        "pairingInProgress": "В MetaSync уже идёт сопряжение — подтвердите или отклоните его в панели MetaSync и повторите попытку.",
+        "rejectedLocalKey": "MetaSync отклонил сохранённый локальный ключ. Подключитесь заново (сопрягите заново или вставьте новый локальный ключ API).",
+        "unreachableAt": "MetaSync недоступен по адресу {{url}}.",
+        "unreachableIsItRunning": "MetaSync недоступен по адресу {{url}}. Он запущен?",
+        "urlNotSet": "URL MetaSync ещё не задан."
+      },
+      "people": {
+        "cats": {
+          "admin": {
+            "help": "Принадлежит администраторам. Участники их никогда не получат.",
+            "label": "Администрирование"
+          },
+          "anime": {
+            "help": "Аниме-сериалы, отдельно от сериалов, если настроена аниме-библиотека.",
+            "label": "Аниме"
+          },
+          "books": {
+            "help": "Аудиокниги и подкасты для прослушивания.",
+            "label": "Аудиокниги и подкасты"
+          },
+          "games": {
+            "help": "Ретро-библиотека, загрузки, просмотр и игра на сервере.",
+            "label": "Игры"
+          },
+          "general": {
+            "help": "Свой аккаунт, чат и свои автоматизации.",
+            "label": "Общее и аккаунт"
+          },
+          "look": {
+            "help": "Что видно в их боковой панели. Меняет только видимое, а не то, что им можно.",
+            "label": "Боковая панель и оформление"
+          },
+          "movies": {
+            "help": "Фильмы и общие с сериалами страницы «Фильмы и сериалы».",
+            "label": "Фильмы"
+          },
+          "music": {
+            "help": "Библиотека, находки, плейлисты и загрузки.",
+            "label": "Музыка"
+          },
+          "requests": {
+            "help": "Чьи запросы они видят и кто может на них отвечать. Лимит запросов каждого вида — рядом с ним.",
+            "label": "Запросы и модерация"
+          },
+          "tv": {
+            "help": "Сериалы и сезоны.",
+            "label": "Сериалы"
+          }
+        },
+        "errors": {
+          "adminProfile": "Администраторы могут всё, настраивать нечего.",
+          "bodyNotObject": "Тело запроса должно быть JSON-объектом.",
+          "duplicateName": "Шаблон с таким названием уже есть.",
+          "lastAdmin": "SoulSync нужен хотя бы один администратор.",
+          "nameRequired": "Шаблону нужно название (не длиннее 60 символов).",
+          "noTemplate": "Такого шаблона нет.",
+          "noTemplateCopy": "Такого шаблона нет — копировать нечего.",
+          "noTemplateStart": "Нет шаблона, с которого можно начать.",
+          "notDeleted": "Не удалось удалить.",
+          "ownerAdmin": "Основной профиль администратора остаётся администратором.",
+          "reassignTarget": "Выберите другой шаблон, куда их перевести.",
+          "signupTemplateInUse": "Новые пользователи начинают с этого шаблона. Сначала выберите для них другой.",
+          "unavailable": "Не удалось прочитать разрешения. Попробуйте ещё раз через минуту."
+        },
+        "groups": {
+          "games_pages": "Страницы игр",
+          "movies___tv_pages": "Страницы фильмов и сериалов",
+          "parts_of_music": "Разделы музыки"
+        },
+        "modes": {
+          "ask": "Требуется одобрение",
+          "download": "Автоподтверждение",
+          "none": "Запросы выключены"
+        },
+        "ratingAny": "Любой",
+        "rowValues": {
+          "podcasts_get": {
+            "ask": "Требуется одобрение",
+            "download": "Автоподтверждение",
+            "none": "Только отслеживание"
+          }
+        },
+        "rows": {
+          "account_admin": {
+            "help": "Всё, включая настройки и пользователей.",
+            "label": "Администратор"
+          },
+          "account_connect": {
+            "help": "Spotify, Tidal, ListenBrainz, Last.fm, их пользователь Plex или вход в Navidrome.",
+            "label": "Подключать свои аккаунты"
+          },
+          "account_own_library": {
+            "help": "Их загрузки идут в их папку и их библиотеку на сервере.",
+            "label": "Своя библиотека"
+          },
+          "admin_everything": {
+            "help": "Только администраторы, всегда.",
+            "label": "Настройки, пользователи, задания инструментов, автоматизации для всех, активность сервера"
+          },
+          "admin_games_tools": {
+            "help": "Показывает страницу «Инструменты» в играх. Загрузка ядер и задания библиотеки всё равно требуют администратора.",
+            "label": "Страница «Инструменты» в играх"
+          },
+          "admin_tools": {
+            "help": "Показывает страницу «Инструменты». Задания, которые меняют библиотеку, всё равно требуют администратора.",
+            "label": "Страница «Инструменты»"
+          },
+          "admin_video_tools": {
+            "help": "Показывает страницу «Инструменты» в фильмах и сериалах. Задания, которые меняют библиотеку, всё равно требуют администратора.",
+            "label": "Страница «Инструменты» в фильмах и сериалах"
+          },
+          "anime_access": {
+            "help": "Просматривать, искать, смотреть и запрашивать аниме.",
+            "label": "Аниме"
+          },
+          "anime_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены». Сезон или весь сериал — это один запрос.",
+            "label": "Запросы на аниме"
+          },
+          "anime_max_rating": {
+            "help": "Рейтинг аниме берётся из фильмов, если не задать свой: PG-13 разрешает до TV-14.",
+            "label": "Максимальный возрастной рейтинг"
+          },
+          "anime_quality": {
+            "help": "Только профили для аниме или сериалов.",
+            "label": "Разрешённые профили качества"
+          },
+          "anime_quality_ask": {
+            "help": "Они всегда сначала приходят к вам.",
+            "label": "Нужно моё согласие"
+          },
+          "anime_quality_default": {
+            "help": "Что получает запрос, если они не выбрали.",
+            "label": "Профиль качества по умолчанию"
+          },
+          "anime_request_limit": {
+            "help": "Запросы аниме-сериалов, сезонов и серий. Сезон или весь сериал — это один запрос.",
+            "label": "Лимит запросов"
+          },
+          "automations_personal": {
+            "help": "Подтягивание плейлистов, свои сканирования и заметки для себя. Системные задания остаются за администраторами.",
+            "label": "Свои автоматизации"
+          },
+          "books_access": {
+            "help": "Смотреть каталог Audible, следить за авторами и получать книги.",
+            "label": "Аудиокниги"
+          },
+          "books_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены».",
+            "label": "Запросы аудиокниг"
+          },
+          "chat_use": {
+            "help": "Общаться с другими здесь и играть в игры.",
+            "label": "Чат и аркада"
+          },
+          "games_access": {
+            "help": "Смотреть ретро-библиотеку, наблюдать за сессиями и играть.",
+            "label": "Игры"
+          },
+          "games_coop": {
+            "help": "Занять слот геймпада P2–P4 в сетевых играх.",
+            "label": "Играть в кооперативе"
+          },
+          "games_dashboard": {
+            "help": "Главная страница игр.",
+            "label": "Панель"
+          },
+          "games_downloads": {
+            "help": "Очередь загрузок игр.",
+            "label": "Загрузки"
+          },
+          "games_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены».",
+            "label": "Запросы игр"
+          },
+          "games_handoff": {
+            "help": "Запрашивать или принимать передачу геймпада во время живой сессии.",
+            "label": "Передача геймпада"
+          },
+          "games_library": {
+            "help": "Смотреть и запускать свои игры.",
+            "label": "Библиотека"
+          },
+          "games_max_rating": {
+            "help": "Рейтинг игр берётся из фильмов, если не задать свой: PG разрешает до E10+, PG-13 — до T.",
+            "label": "Максимальный возрастной рейтинг игр"
+          },
+          "games_play": {
+            "help": "Запускать игры и играть на сервере.",
+            "label": "Запускать сессии и играть"
+          },
+          "games_search": {
+            "help": "Искать по каталогам DAT по всем системам.",
+            "label": "Поиск"
+          },
+          "games_watch": {
+            "help": "Смотреть живые игровые сессии в разделе «Сейчас смотрят» с любого устройства. Не требует доступа к играм.",
+            "label": "Смотреть живые сессии"
+          },
+          "games_watchlist": {
+            "help": "Следить за сериями игр и системами.",
+            "label": "Список просмотра"
+          },
+          "games_wishlist": {
+            "help": "Отслеживать недостающие игры, которые надо достать.",
+            "label": "Список желаний"
+          },
+          "issues_report": {
+            "help": "Раздел «Проблемы» доступен всем всегда.",
+            "label": "Сообщать о проблемах"
+          },
+          "movies_access": {
+            "help": "Просматривать, искать, смотреть и запрашивать фильмы.",
+            "label": "Фильмы"
+          },
+          "movies_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены».",
+            "label": "Запросы фильмов"
+          },
+          "movies_max_rating": {
+            "help": "Фильмы выше него или без рейтинга остаются скрытыми.",
+            "label": "Максимальный возрастной рейтинг"
+          },
+          "movies_quality": {
+            "help": "Только профили для фильмов.",
+            "label": "Разрешённые профили качества"
+          },
+          "movies_quality_ask": {
+            "help": "Они всегда сначала приходят к вам.",
+            "label": "Нужно моё согласие"
+          },
+          "movies_quality_default": {
+            "help": "Что получает запрос, если они не выбрали.",
+            "label": "Профиль качества по умолчанию"
+          },
+          "movies_request_limit": {
+            "help": "Запросы фильмов. Фильмы, которые они получают сразу, в лимит не входят.",
+            "label": "Лимит запросов"
+          },
+          "music_access": {
+            "help": "Библиотека, поиск и находки.",
+            "label": "Музыкальная часть"
+          },
+          "music_apps": {
+            "help": "Слушать в музыкальных приложениях, привязанных в «Настройки» → «Устройства».",
+            "label": "Пользоваться музыкальными приложениями"
+          },
+          "music_dashboard": {
+            "help": "Главная страница музыки.",
+            "label": "Панель"
+          },
+          "music_discover": {
+            "help": "Подборки, миксы и новая музыка по тому, что они слушают.",
+            "label": "Находки"
+          },
+          "music_downloads": {
+            "help": "Страница очереди загрузок музыки.",
+            "label": "Загрузки"
+          },
+          "music_explorer": {
+            "help": "Все плейлисты из всех источников одним деревом.",
+            "label": "Проводник плейлистов"
+          },
+          "music_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены».",
+            "label": "Запросы музыки"
+          },
+          "music_hide_explicit": {
+            "help": "Альбомы и треки с пометкой «Explicit» скрываются.",
+            "label": "Скрывать откровенную музыку"
+          },
+          "music_import": {
+            "help": "Импортировать музыку с диска.",
+            "label": "Импорт"
+          },
+          "music_library": {
+            "help": "Что уже есть на сервере.",
+            "label": "Библиотека"
+          },
+          "music_playlist_sync": {
+            "help": "Зеркалировать плейлисты из Spotify, Tidal, YouTube и других.",
+            "label": "Синхронизация плейлистов"
+          },
+          "music_plugins": {
+            "help": "Что установленные плагины добавляют в плеер: строки, страницы, пункты меню.",
+            "label": "Пользоваться плагинами"
+          },
+          "music_quality": {
+            "help": "Профили качества музыки.",
+            "label": "Разрешённые профили качества"
+          },
+          "music_quality_default": {
+            "help": "Что получает добавление, если они не выбрали.",
+            "label": "Профиль качества по умолчанию"
+          },
+          "music_request_limit": {
+            "help": "Запросы альбомов, треков и клипов. Музыка, которую они получают сразу, в лимит не входит.",
+            "label": "Лимит запросов"
+          },
+          "music_sample_studio": {
+            "help": "Разделять песни на стемы и нарезать сэмплы.",
+            "label": "Студия сэмплов"
+          },
+          "music_search": {
+            "help": "Находить артистов, альбомы и треки.",
+            "label": "Поиск"
+          },
+          "music_social": {
+            "help": "Профиль, который видят другие серверы SoulSync, с друзьями и совпадением вкусов.",
+            "label": "Друзья на других серверах"
+          },
+          "music_stats": {
+            "help": "Чарты того, что они слушают.",
+            "label": "Статистика прослушиваний"
+          },
+          "music_videos": {
+            "help": "Вкладка «Видео» в поиске и на страницах артистов.",
+            "label": "Клипы"
+          },
+          "music_watchlist": {
+            "help": "Следить за артистами ради новинок.",
+            "label": "Список просмотра"
+          },
+          "music_wishlist": {
+            "help": "То, чего они ждут.",
+            "label": "Список желаний"
+          },
+          "podcasts_access": {
+            "help": "Подписываться на передачи; новые выпуски приходят сами.",
+            "label": "Подкасты"
+          },
+          "podcasts_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Только отслеживание». Подписка на передачи разрешена всегда.",
+            "label": "Запросы выпусков подкастов"
+          },
+          "requests_cancel_own": {
+            "help": "Всегда включено.",
+            "label": "Отменять свои загрузки"
+          },
+          "requests_moderate": {
+            "help": "Одобрять, отклонять и вести запросы и проблемы других людей. Никогда не настройки, пользователей или инструменты.",
+            "label": "Модератор"
+          },
+          "requests_see_all": {
+            "help": "Участники видят только свои, если это выключено.",
+            "label": "Видеть запросы всех"
+          },
+          "share_files": {
+            "help": "Включает загрузки по ссылке на музыку, которой они поделятся: любой, кто её откроет, сможет сохранить файлы.",
+            "label": "Загрузки по ссылкам доступа"
+          },
+          "share_links": {
+            "help": "Создавать одноразовые ссылки, по которым человек без аккаунта может смотреть или слушать то, что видит этот пользователь.",
+            "label": "Ссылки доступа"
+          },
+          "tv_access": {
+            "help": "Просматривать, искать, смотреть и запрашивать сериалы.",
+            "label": "Сериалы"
+          },
+          "tv_get": {
+            "help": "Автоподтверждение, «Требуется одобрение» или «Запросы выключены». Сезон или весь сериал — это один запрос.",
+            "label": "Запросы сериалов"
+          },
+          "tv_max_rating": {
+            "help": "Рейтинг сериалов берётся из фильмов, если не задать свой: PG-13 разрешает до TV-14.",
+            "label": "Максимальный возрастной рейтинг"
+          },
+          "tv_quality": {
+            "help": "Только профили для сериалов.",
+            "label": "Разрешённые профили качества"
+          },
+          "tv_quality_ask": {
+            "help": "Они всегда сначала приходят к вам.",
+            "label": "Нужно моё согласие"
+          },
+          "tv_quality_default": {
+            "help": "Что получает запрос, если они не выбрали.",
+            "label": "Профиль качества по умолчанию"
+          },
+          "tv_request_limit": {
+            "help": "Запросы сериалов, сезонов, серий и YouTube. Сезон или весь сериал — это один запрос.",
+            "label": "Лимит запросов"
+          },
+          "ui_home_page": {
+            "help": "Только страницы, которыми они могут пользоваться.",
+            "label": "Открывается на"
+          },
+          "ui_locked": {
+            "help": "Выкл.: они видят ровно это, и «Настроить» у них пропадает.",
+            "label": "Разрешить им менять"
+          },
+          "ui_sidebar": {
+            "help": "«Всё» или «Простое», затем переключатель на каждый раздел. Предлагаются только доступные им разделы.",
+            "label": "Начать с"
+          },
+          "video_calendar": {
+            "help": "Даты выхода и релизы плюс лента iCal.",
+            "label": "Календарь"
+          },
+          "video_dashboard": {
+            "help": "Главная страница фильмов и сериалов.",
+            "label": "Панель"
+          },
+          "video_discover": {
+            "help": "Популярное, ожидаемое и рекомендованное.",
+            "label": "Находки"
+          },
+          "video_downloads": {
+            "help": "Очередь загрузок фильмов и сериалов.",
+            "label": "Загрузки"
+          },
+          "video_library": {
+            "help": "Что уже есть на сервере.",
+            "label": "Библиотека"
+          },
+          "video_search": {
+            "help": "Находить фильмы и сериалы.",
+            "label": "Поиск"
+          },
+          "video_watchlist": {
+            "help": "Следить за людьми, студиями и каналами.",
+            "label": "Список просмотра"
+          },
+          "video_wishlist": {
+            "help": "То, чего они ждут.",
+            "label": "Список желаний"
+          },
+          "video_youtube": {
+            "help": "Следить за каналами и получать новые видео.",
+            "label": "Каналы YouTube"
+          }
+        }
+      },
+      "plugins": {
+        "errors": {
+          "api": {
+            "allowNotAsked": "он не запрашивает такое разрешение",
+            "allowNotList": "allow должен указать, что ему разрешено",
+            "badPlace": "place должен быть одним из: {{allowed}}",
+            "badSpots": "spots должен указать true или false для одного из: {{allowed}}",
+            "broken": "С плагином проблема. Подробности администратор найдёт в «Настройки > Плагины».",
+            "cameFromFile": "Этот плагин установлен из файла. Загрузите более новый",
+            "needsPin": "Сначала задайте PIN или пароль для своего профиля («Настройки > Пользователи»). Плагин выполняется на вашем сервере, и без этого любой в вашей сети мог бы установить свой.",
+            "notHere": "Такого плагина здесь нет",
+            "notInstalled": "Этот плагин не установлен",
+            "nothingToTest": "Здесь нечего проверять",
+            "otherPlugin": "В этом репозитории теперь другой плагин",
+            "settingsNotObject": "settings должен быть объектом",
+            "testFailed": "Это не работает: {{error}}",
+            "testWorks": "Работает"
+          },
+          "install": {
+            "badAddress": "Это не адрес GitHub вида github.com/name/plugin",
+            "badFileName": "Внутри есть файл с именем, которое здесь нельзя использовать: {{name}}",
+            "badManifest": "В его plugin.json что-то не так: {{error}}",
+            "badPython": "main.py не работает с Python этого сервера: {{error}}",
+            "downloadBroke": "Загрузка с GitHub прервалась",
+            "fileTwice": "{{path}} встречается в архиве дважды",
+            "fileUnreadable": "Файл {{path}} не читается",
+            "filesNotWritten": "Не удалось записать его файлы: {{error}}",
+            "githubNoRepo": "Такого репозитория на GitHub нет или он закрытый",
+            "githubRateLimited": "GitHub просит этот адрес немного подождать. Попробуйте снова через час",
+            "githubStatus": "GitHub ответил {{status}}",
+            "githubUnreachable": "Сейчас не удаётся связаться с GitHub",
+            "githubUnreadable": "GitHub ответил чем-то, что нельзя прочитать",
+            "hasLink": "Внутри есть ссылка, берутся только файлы",
+            "lookExpired": "Это было давно. Сначала посмотрите его снова",
+            "missingFunction": "plugin.json говорит, что он умеет '{{what}}', но в main.py нет {{one}}()",
+            "noMainPy": "Внутри нет main.py",
+            "noPluginJson": "Внутри нет plugin.json, так что это не плагин для SoulSync",
+            "notShipped": "Этот плагин больше не поставляется с SoulSync",
+            "notZip": "Это не zip-архив",
+            "suggestMissing": "Поле в plugin.json указывает 'suggest', но в main.py нет suggest()",
+            "testMissing": "plugin.json говорит, что есть 'test', но в main.py нет test()",
+            "tooBig": "Это больше {{mb}} МБ",
+            "tooManyFiles": "Внутри больше {{most}} файлов",
+            "unpackedTooBig": "В распакованном виде это больше {{mb}} МБ"
+          },
+          "manifest": {
+            "actionNeedsLabel": "действию {{name}} нужен 'label'",
+            "actionNeedsName": "у каждого действия должно быть 'name' из строчных букв, цифр и _",
+            "actionNoOn": "действие {{name}} нигде не говорит, для чего оно: 'on' принимает {{allowed}}",
+            "actionsNotList": "'actions' должен перечислить от 1 до 10 действий",
+            "apiNotNumber": "'api' должно быть числом",
+            "badChoices": "{{what}}.{{field}} должен содержать от 1 до 50 'choices'",
+            "badFieldKey": "в '{{what}}' есть поле с ключом {{field}}: нужны буквы, цифры и _",
+            "badFieldType": "{{what}}.{{field}} имеет тип {{kind}}. Возможные: {{allowed}}",
+            "badId": "'id' должен быть длиной от 2 до 40 символов: строчные буквы, цифры, - или _",
+            "badLink": "{{host}} в 'links' не похож на веб-адрес вида example.com",
+            "badValue": "в '{{what}}' указано {{value}}. Возможные: {{allowed}}",
+            "badVersion": "'version' должно выглядеть как 1.0.0",
+            "canEmpty": "'can' пуст: он говорит, что делает плагин",
+            "duplicateAction": "у двух действий одинаковое имя",
+            "duplicateFieldKey": "в '{{what}}' ключ {{field}} встречается дважды",
+            "eventsEmpty": "'events' говорит, какие события нужны: {{allowed}}",
+            "everyNeeded": "'every' говорит, как часто: {{allowed}}",
+            "fieldNotObject": "в '{{what}}' есть поле, которое не является объектом",
+            "fieldsNotList": "'{{what}}' должен быть списком до 30 полей",
+            "linksNotList": "'links' должен перечислить от 1 до 10 веб-адресов вида example.com",
+            "nameMissing": "не хватает 'name'",
+            "needsNewer": "{{name}} нужен более новый SoulSync",
+            "noPluginJson": "нет plugin.json",
+            "notList": "'{{what}}' должен быть списком",
+            "notObject": "plugin.json должен быть объектом",
+            "placesEmpty": "'places' говорит, куда идут его строки: {{allowed}}",
+            "playAsksNeeded": "{{names}} касаются пользователей: для них в 'asks' нужен 'playing'",
+            "tooBig": "plugin.json слишком большой",
+            "unreadable": "plugin.json не читается: {{error}}"
+          }
+        },
+        "state": {
+          "answeredTooMuch": "он ответил слишком много",
+          "answeredUnasked": "он ответил на то, о чём его не спрашивали",
+          "broke": "он сломался",
+          "busy": "{{name}} занят",
+          "cantDoThat": "Он не может это сделать",
+          "cantStart": "Сейчас его нельзя запустить: {{error}}",
+          "crashed": "он аварийно завершился",
+          "doesntStart": "он не запускается: {{error}}",
+          "filesGone": "его файлы пропали. Установите его снова",
+          "pluginsOff": "Плагины были выключены",
+          "pluginsOffServer": "Плагины на этом сервере выключены",
+          "switchedOff": "{{name}} выключен",
+          "tooMuchMemory": "он занял больше {{mb}} МБ памяти",
+          "tookTooLong": "он слишком долго не отвечал",
+          "unreadableAnswer": "он ответил чем-то, что нельзя прочитать"
+        },
+        "wants": {
+          "ask": {
+            "library": "Читать библиотеку: треки, альбомы и артистов",
+            "players": "Управлять воспроизведением: пауза, пропуск, громкость, запуск",
+            "playing": "Видеть, что пользователь слушает, и узнавать, когда воспроизведение начинается, ставится на паузу и заканчивается",
+            "playlists": "Читать и создавать плейлисты пользователя",
+            "plays": "Читать, что слушал пользователь",
+            "videos": "Читать библиотеку фильмов и сериалов",
+            "wishlist": "Запрашивать треки так же, как это может пользователь"
+          },
+          "can": {
+            "actions": "Добавлять пункты в меню треков, альбомов, артистов, плейлистов, фильмов и сериалов",
+            "albums": "Загружать целые альбомы",
+            "downloads": "Быть источником, из которого скачиваются треки",
+            "events": "Слышать, что происходит на этом сервере, например о завершённой загрузке",
+            "groups": "Вставлять заголовки между треками альбома",
+            "page": "Иметь собственную страницу в плеере",
+            "playlists": "Превращать ссылки в плейлисты",
+            "radio": "Предлагать треки для радио",
+            "schedule": "Делать что-то само по расписанию",
+            "search": "Отвечать на поиск в плеере: видит, что вы вводите",
+            "sections": "Показывать свои строки на страницах плеера"
+          }
+        }
+      },
+      "readmeabook": {
+        "errors": {
+          "addConfigFirst": "Сначала укажите URL ReadMeABook и администраторский токен API.",
+          "badProfileId": "profile_id должен быть id профиля или null",
+          "couldNotReach": "Не удалось подключиться к ReadMeABook",
+          "guestProfile": "Профиль «Гость» нельзя сопоставить.",
+          "mapFirst": "Сначала сопоставьте этого пользователя ReadMeABook с профилем.",
+          "pickProfileFirst": "Сначала выберите профиль, в который попадают несопоставленные запросы ReadMeABook.",
+          "profileMissing": "Такого профиля нет.",
+          "profileOff": "Этот профиль выключен.",
+          "readOlderFailed": "Не удалось прочитать ReadMeABook, чтобы найти старые запросы: {{error}}",
+          "userNotSeen": "SoulSync ещё не видел этого пользователя ReadMeABook. Сначала запустите проверку."
+        }
+      },
+      "security": {
+        "errors": {
+          "adminOnly": "Только для администратора",
+          "adminProfileSharedLibrary": "Профиль администратора — это общая библиотека",
+          "cannotDeleteOwn": "Нельзя удалить свой профиль",
+          "cannotTurnOffProfile": "Этот профиль нельзя выключить",
+          "currentProfileNotFound": "Текущий профиль не найден",
+          "failedSaveLibrarySetting": "Не удалось сохранить настройку библиотеки",
+          "guestNotDeleted": "Профиль «Гость» можно выключить, но не удалить.",
+          "invalidProfileId": "Недействительный profile_id",
+          "invalidTheme": "Недействительная тема",
+          "keepOnSharedLibrary": "{{reason}} Оставьте этот профиль в общей библиотеке.",
+          "lastAdmin": "Нельзя убрать последнего администратора",
+          "loginModeNeedsPassword": "Режим входа включён — задайте этому профилю пароль для входа, чтобы он мог войти.",
+          "mainAdminStaysAdmin": "Основной профиль администратора остаётся администратором",
+          "maxRatingInvalid": "max_rating должен быть одним из {{ratings}}",
+          "nameEmpty": "Имя не может быть пустым",
+          "nameExists": "Профиль с таким именем уже существует",
+          "nameRequired": "Укажите имя",
+          "noProfileSelected": "Профиль не выбран",
+          "ownLibraryNeedsFolder": "Для собственной библиотеки нужна папка вывода",
+          "pageNotPermitted": "Страница не разрешена",
+          "pickSharedLibraryFolder": "Сначала выберите папку музыки общей библиотеки в разделе «Настройки > Медиа-сервер», чтобы общее сканирование не затрагивало их библиотеку Navidrome",
+          "profileDisabled": "Этот профиль выключен",
+          "profileIdRequired": "Требуется profile_id",
+          "profileNotFound": "Профиль не найден",
+          "requestLimitDaysNumber": "request_limit_days должен быть числом",
+          "requestLimitNumber": "request_limit должен быть числом",
+          "sharedLibraryFolder": "Это папка общей библиотеки; выберите другую",
+          "tooManyAttempts": "Слишком много попыток — подождите и попробуйте снова",
+          "tooManyAttemptsHyphen": "Слишком много попыток - подождите и попробуйте снова",
+          "unauthorized": "Требуется авторизация"
+        },
+        "password": {
+          "cannotRemoveLoginMode": "Нельзя удалить этот пароль, пока включён режим входа — этот профиль не сможет войти.",
+          "didNotSave": "Пароль не сохранился. Попробуйте ещё раз через минуту.",
+          "guestNoPassword": "У профиля «Гость» никогда не бывает пароля.",
+          "invalid": "Неверный пароль",
+          "required": "Требуется пароль"
+        },
+        "pin": {
+          "askAdminReset": "Попросите администратора сбросить этот PIN",
+          "cleared": "PIN сброшен. Новый PIN можно задать в разделе «Настройки».",
+          "credentialMismatch": "Учётные данные не подходят ни к одной из настроенных служб",
+          "enterCredential": "Введите действительные учётные данные",
+          "guestNoPin": "У профиля «Гость» никогда не бывает PIN.",
+          "invalid": "Неверный PIN",
+          "required": "Требуется PIN"
+        },
+        "recovery": {
+          "fieldsRequired": "Укажите имя пользователя, ответ и новый пароль",
+          "incorrectAnswer": "Неверный ответ",
+          "passwordShort": "Новый пароль должен быть не короче 6 символов",
+          "questionUnavailable": "Нет контрольного вопроса для восстановления"
+        },
+        "signIn": {
+          "accountConnectedOther": "Этот аккаунт подключён к другому профилю SoulSync",
+          "accountHasProfile": "У этого аккаунта уже есть профиль SoulSync. Войдите вместо этого.",
+          "accountNotAllowed": "Вашему аккаунту запрещено пользоваться SoulSync. Обратитесь к администратору.",
+          "accountNotAllowedAnyMore": "Вашему аккаунту больше нельзя пользоваться SoulSync.",
+          "accountNotLinked": "Ваш аккаунт ещё не связан с профилем SoulSync. Обратитесь к администратору.",
+          "cancelled": "Вход отменён.",
+          "cantConfirmOidc": "Этот профиль не может подтвердить себя через OIDC.",
+          "checkGroupsFailed": "Не удалось проверить группы аккаунта",
+          "createProfileFailed": "Не удалось создать профиль для вашего аккаунта",
+          "createYourProfileFailed": "Не удалось создать ваш профиль",
+          "doneCloseWindow": "Готово. Окно можно закрыть.",
+          "enterPin": "Введите PIN пользователя {{name}}",
+          "expired": "Время входа истекло. Попробуйте ещё раз.",
+          "failed": "Вход не удался. Попробуйте ещё раз.",
+          "guestCantLink": "Профиль «Гость» нельзя связать.",
+          "guestTurnedOff": "Гостевой профиль выключен на этом сервере.",
+          "invalidCredentials": "Неверное имя пользователя или пароль",
+          "inviteExpired": "Время входа истекло. Откройте ссылку-приглашение снова.",
+          "inviteInvalid": "Эта ссылка-приглашение больше не действительна",
+          "inviteNameTaken": "Пока вас не было, это имя заняли. Выберите другое.",
+          "inviteSignInFailed": "Профиль создан, но войти не удалось. Войдите снова.",
+          "linkNeedsProof": "Сначала задайте пароль или PIN либо попросите администратора связать его.",
+          "notInGroup": "Аккаунт больше не входит в требуемую группу",
+          "nothingHere": "здесь ничего нет",
+          "oidcOff": "Вход через OIDC выключен",
+          "oidcOnly": "На этом сервере вход только через OIDC.",
+          "oidcOnlyRefused": "На этом сервере вход только через OIDC. Используйте кнопку входа для вашего провайдера.",
+          "oldSignIn": "Провайдер входа использовал старые данные входа. Войдите там снова.",
+          "otherLinkedAccount": "Это не тот аккаунт, который связан с вашим профилем.",
+          "plexAdminCannot": "Этот аккаунт Plex не может войти как профиль администратора",
+          "plexConnectedOther": "Этот аккаунт Plex подключён к другому профилю SoulSync",
+          "plexCreateProfileFailed": "Не удалось создать профиль для вашего аккаунта Plex",
+          "plexExpired": "Вход через Plex истёк. Попробуйте ещё раз.",
+          "plexFailed": "Вход через Plex не удался. Попробуйте ещё раз.",
+          "plexNoAdmin": "В SoulSync нет профиля администратора, в который можно войти",
+          "plexNoServerAccess": "У этого аккаунта Plex нет доступа к этому серверу",
+          "plexNotConnected": "SoulSync не подключён к серверу Plex",
+          "plexNotLinked": "Ваш аккаунт Plex ещё не связан с профилем SoulSync. Обратитесь к администратору.",
+          "plexOff": "Вход через Plex выключен",
+          "plexOwnerAccount": "Это аккаунт Plex владельца сервера. Подключите свой.",
+          "plexPickUser": "Выберите кого-нибудь из списка",
+          "plexSaveConnectionFailed": "Не удалось сохранить подключение Plex",
+          "plexStartFirst": "Сначала начните вход через Plex",
+          "plexTooManyPins": "Слишком много неверных PIN. Начните вход через Plex заново.",
+          "plexUnreachable": "Не удалось связаться с Plex. Попробуйте ещё раз через минуту.",
+          "plexUnreachableShort": "Не удалось связаться с Plex. Попробуйте ещё раз.",
+          "plexWrongPin": "Неверный PIN",
+          "profileDisabledAskAdmin": "Этот профиль выключен. Обратитесь к администратору.",
+          "providerDiscoveryIncomplete": "Документ обнаружения провайдера входа неполный",
+          "providerIssuerMismatch": "Настройки провайдера входа не совпадают с его URL издателя",
+          "providerMustUseHttps": "Параметр провайдера {{what}} должен использовать https",
+          "providerNoPkce": "Провайдер входа не сообщает, что поддерживает PKCE (S256), а она нужна клиенту без секрета",
+          "providerRefused": "Провайдер входа отклонил вход.",
+          "providerRefusedTryAgain": "Провайдер входа отклонил вход. Попробуйте ещё раз.",
+          "providerUnreachable": "Не удалось связаться с провайдером входа. Попробуйте ещё раз через минуту.",
+          "providerUnreachableShort": "Не удалось связаться с провайдером входа",
+          "providerUnsupportedAuth": "Провайдеру входа нужен способ аутентификации клиента, который SoulSync не поддерживает",
+          "proxyBadUsername": "Прокси не может передать такое имя пользователя.",
+          "proxyLinkedAnother": "Этот профиль связан с другим именем пользователя прокси. Обратитесь к администратору.",
+          "proxyLinkedOther": "Это имя пользователя прокси уже связано с другим профилем.",
+          "proxyNoUser": "Прокси авторизации не сообщил, кто вы.",
+          "proxySaveFailed": "Не удалось сохранить связь.",
+          "renewOtherAccount": "Обновлённый сеанс относится к другому аккаунту",
+          "renewRefused": "Провайдер входа отказался обновить сеанс",
+          "saveConnectionFailed": "Не удалось сохранить подключение",
+          "sessionNoAuthTime": "Провайдер входа не сообщил время вашего входа, поэтому не может подтвердить, что это вы",
+          "sessionNoLifetime": "Провайдер входа не указал, сколько длится сеанс",
+          "sessionNotRenewed": "Сеанс нельзя обновить",
+          "signInFirst": "Сначала войдите.",
+          "tokenExpired": "Токен входа истёк. Попробуйте ещё раз.",
+          "tokenNoExpiry": "У токена входа нет срока действия",
+          "tokenNoIdentity": "Токен входа не содержит данных о том, кто вы",
+          "tokenWrongAudience": "Токен входа предназначен не для SoulSync",
+          "tokenWrongProvider": "Токен входа получен от другого провайдера",
+          "unreadableToken": "Провайдер входа прислал нечитаемый токен",
+          "useOneOf": "Используйте один из вариантов: {{methods}}",
+          "usernamePasswordRequired": "Требуются имя пользователя и пароль",
+          "wrongCredential": "Неверно."
+        }
+      },
+      "settings": {
+        "errors": {
+          "bootstrapNeedsAdmin": "Войдите как администратор или создайте первый ключ в разделе «Настройки».",
+          "emptyBody": "Пустое тело запроса.",
+          "invalidLogLevel": "Неверный уровень логирования. Допустимы DEBUG, INFO, WARNING или ERROR",
+          "keyNotFound": "Ключ API не найден.",
+          "keyNotFoundBare": "Ключ не найден",
+          "keysAlreadyExist": "Ключи API уже существуют. Чтобы создать новые, используйте аутентифицированный запрос.",
+          "mcpAllowDeleteOnlyPage": "Только страница настроек может менять mcp.allow_delete.",
+          "scopeInvalid": "scope должен быть одним из: {{scopes}}.",
+          "setLogLevelFailed": "Не удалось установить уровень логирования"
+        },
+        "messages": {
+          "keyRevoked": "Ключ API отозван.",
+          "keyRevokedBare": "Ключ API отозван",
+          "updated": "Настройки обновлены."
+        }
+      },
+      "socialRules": {
+        "honest": "Будьте собой. Не выдавайте себя за другого, никакого спама и мошенничества.",
+        "intro": "Ваш профиль, плейлисты и сообщения видят люди на других серверах. Продолжая, вы соглашаетесь с этими правилами.",
+        "kind": "Будьте доброжелательны. Никакой травли, угроз и ненависти.",
+        "outro": "Вы можете пожаловаться на кого угодно или заблокировать его. Те, кто ведёт MetaSync, читают каждую жалобу, а нарушение правил может стоить вам профиля или плейлиста.",
+        "safe": "Ничего сексуального, никакого насилия и ничего, что вредит детям.",
+        "title": "Прежде чем делиться",
+        "yours": "Делитесь только тем, чем вправе делиться."
+      },
+      "tasks": {
+        "controls": {
+          "clearStuck": "Сбросить зависшее",
+          "pause": "Пауза",
+          "resume": "Продолжить",
+          "stop": "Остановить"
+        },
+        "details": {
+          "aFile": "файл",
+          "cooldownOffDraining": "задержка выключена, очередь разгружается",
+          "coolingDown": "идёт задержка, {{line}}",
+          "didntStart": "не запустился, см. лог",
+          "everyTrackMin": "один трек каждые {{minutes}} мин",
+          "exited": "завершился, снова запустится на следующем файле",
+          "failed": "ошибка",
+          "finished": "завершено",
+          "job": "задача {{id}}",
+          "lastErrorSuffix": ", последняя ошибка: {{error}}",
+          "notRunning": "не запущено",
+          "notScanning": "сканирование не идёт",
+          "notStartedYet": "ещё не запускался",
+          "nothingQueued": "очередь пуста",
+          "nothingToDo": "нечего делать",
+          "nothingWaiting": "ожидающих нет",
+          "paused": "на паузе",
+          "pid": "PID {{pid}}",
+          "pidIdleExit": "PID {{pid}}, завершится через {{minutes}} мин простоя",
+          "progressCount": " ({{done}} из {{total}})",
+          "queued": "в очереди: {{count}}",
+          "retryingWaitingTrack": "повтор ожидающего трека, {{line}}",
+          "running": "выполняется",
+          "scanning": "сканирование",
+          "switchedOff": "выключено",
+          "threadStopped": "поток остановился",
+          "turnedOffInSettings": "выключено в настройках",
+          "waitingCount": "ожидают: {{count}}",
+          "waitingForNextJob": "ждёт следующую задачу",
+          "waitingForService": "ждёт {{label}}",
+          "watching": "наблюдение"
+        },
+        "labels": {
+          "aiSubtitles": "ИИ-субтитры",
+          "audioAnalysisProcess": "Процесс анализа аудио",
+          "autoImport": "Автоимпорт",
+          "automation": "Автоматизация {{aid}}",
+          "databaseUpdate": "Обновление базы данных",
+          "downloadCooldown": "Задержка загрузки: {{name}}",
+          "libraryMaintenance": "Обслуживание библиотеки",
+          "libraryMaintenanceAlongside": "Обслуживание библиотеки (параллельно)",
+          "listeningStats": "Статистика прослушиваний",
+          "loudness": "Громкость",
+          "metadataUpdate": "Обновление метаданных",
+          "skipMarkers": "Маркеры пропуска",
+          "videoLibraryScan": "Сканирование видеотеки",
+          "videoMaintenance": "Обслуживание видео",
+          "watchlistScan": "Сканирование списка отслеживания",
+          "wishlistProcessing": "Обработка списка желаний",
+          "youtubeDates": "Даты YouTube"
+        },
+        "lanes": {
+          "enrichment": "Обогащение",
+          "hearFingerprints": "Отпечатки Hear",
+          "introsAndCredits": "Заставки и титры",
+          "loudness": "Громкость",
+          "music": "Музыка",
+          "previewThumbnails": "Миниатюры предпросмотра",
+          "songAnalysis": "Анализ треков",
+          "video": "Видео"
+        },
+        "stuck": {
+          "noProgress15Min": "нет прогресса 15 минут",
+          "noSignOfLife15Min": "нет признаков жизни 15 минут",
+          "onOneFile": "на одном файле гораздо дольше обычного",
+          "onOneItem": "на одном элементе гораздо дольше обычного",
+          "runLongerThanLast": "этот запуск идёт гораздо дольше прошлого",
+          "runningLongerThanUsual": "идёт гораздо дольше обычного запуска",
+          "runningOver6Hours": "выполняется больше 6 часов",
+          "scanningOver6Hours": "сканирование идёт больше 6 часов"
+        },
+        "validation": {
+          "notAvailable": "недоступно",
+          "unknownService": "неизвестная служба: {{service}}"
+        },
+        "verbs": {
+          "analysing": "Анализирует",
+          "findingTheIntro": "Ищет заставку",
+          "fingerprinting": "Создаёт отпечатки",
+          "lookingUp": "Ищет данные",
+          "makingPreviews": "Создаёт превью",
+          "measuring": "Измеряет",
+          "on": "На {{name}}"
+        }
+      },
+      "verify": {
+        "failed": "Проверка не удалась",
+        "noServiceSpecified": "Сервис не указан.",
+        "noServices": "Сервисы не указаны",
+        "unknownError": "неизвестная ошибка",
+        "unknownService": "Неизвестный сервис: {{service}}"
+      },
+      "weather": {
+        "conditions": {
+          "clearSky": "Ясно",
+          "denseDrizzle": "Сильная морось",
+          "denseFreezingDrizzle": "Сильная ледяная морось",
+          "depositingRimeFog": "Туман с изморозью",
+          "drizzle": "Морось",
+          "fog": "Туман",
+          "heavyFreezingRain": "Сильный ледяной дождь",
+          "heavyRain": "Сильный дождь",
+          "heavySnow": "Сильный снег",
+          "heavySnowShowers": "Сильные снегопады",
+          "lightDrizzle": "Слабая морось",
+          "lightFreezingDrizzle": "Слабая ледяная морось",
+          "lightFreezingRain": "Слабый ледяной дождь",
+          "mainlyClear": "Преимущественно ясно",
+          "overcast": "Пасмурно",
+          "partlyCloudy": "Переменная облачность",
+          "rain": "Дождь",
+          "rainShowers": "Ливни",
+          "slightRain": "Небольшой дождь",
+          "slightRainShowers": "Небольшие ливни",
+          "slightSnow": "Небольшой снег",
+          "slightSnowShowers": "Небольшие снегопады",
+          "snow": "Снег",
+          "snowGrains": "Снежная крупа",
+          "thunderstorm": "Гроза",
+          "thunderstormHeavyHail": "Гроза с сильным градом",
+          "thunderstormSlightHail": "Гроза с небольшим градом",
+          "unknown": "Неизвестно",
+          "violentRainShowers": "Сильные ливни"
+        },
+        "errors": {
+          "adminHouseholdOnly": "Только администратор может включить общую погоду для всех",
+          "enabledRequired": "Требуется enabled",
+          "geocodeUnreachable": "не удалось связаться со службой геокодирования",
+          "latLonOutOfRange": "lat или lon вне допустимого диапазона",
+          "latLonRequired": "Требуются lat и lon",
+          "locationRequired": "Требуется location",
+          "locationString": "location должен быть строкой",
+          "locationUnresolved": "не удалось определить это местоположение",
+          "pickProfileFirst": "Сначала выберите профиль",
+          "useCelsiusRequired": "Требуется use_celsius"
+        }
+      },
+      "whisper": {
+        "blurbs": {
+          "base": "~148 МБ · быстро, годится для чистого английского",
+          "distil_large_v3": "~1,5 ГБ · только английский, быстро на видеокарте",
+          "large_v3": "~3,1 ГБ · самый точный, лучше всего для текстов песен. Медленно без видеокарты",
+          "large_v3_turbo": "~1,6 ГБ · лучший и быстрый на видеокарте NVIDIA",
+          "medium": "~1,5 ГБ · лучше с акцентами и другими языками, нужен мощный процессор",
+          "small": "~486 МБ · обычный выбор для сервера без видеокарты",
+          "tiny": "~78 МБ · самый быстрый и самый грубый. Годится для Raspberry Pi"
+        },
+        "cudaProblem": {
+          "card": "ваша карта NVIDIA видна, но {{missing}} не установлен, поэтому работает процессор",
+          "cuda": "библиотеки CUDA не установлены, поэтому работает процессор"
+        },
+        "engineMissing": "на сервере нет пакета faster-whisper",
+        "hwSummary": "CPU{{arm}}, ядер: {{cores}}, {{gb}} ГБ",
+        "hwSummaryNoMem": "CPU{{arm}}, ядер: {{cores}}"
+      }
+    }
+  }
+}

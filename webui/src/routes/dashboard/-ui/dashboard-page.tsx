@@ -36,6 +36,7 @@ import { AttentionBand } from './attention-band';
 import { AutomationsCard, DashboardFooter } from './automations-card';
 import { ContentBand } from './content-rails';
 import { DashboardHeaderView, QuickNavTiles } from './dashboard-header';
+import { FirstMusicCard } from './first-music-card';
 import { LibraryCard } from './library-card';
 import { ListenBand } from './listen-band';
 import { ListeningHistoryBand } from './listening-history-band';
@@ -80,6 +81,8 @@ export function DashboardPage({ isAdmin }: { isAdmin: boolean }) {
         {/* "Your <year> is ready", Dec 1 to Jan 15, until this profile
             hides it. Renders nothing the rest of the year. */}
         {statsOn ? <YearReadyBanner /> : null}
+        {/* No song yet: the ways to start. Renders nothing once there is one. */}
+        <FirstMusicCard />
         {/* What setup left for later. Renders nothing once it's all done,
             dismissed, or for anyone who isn't an admin. */}
         <FinishSetupCard />

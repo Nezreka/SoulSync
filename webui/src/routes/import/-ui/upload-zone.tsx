@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { type DragEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/form/form';
+import { useTranslation } from '@/i18n';
 
 import { invalidateImportStagingQueries, uploadImportFile } from '../-import.api';
 import { formatImportBytes } from '../-import.helpers';
@@ -98,6 +99,7 @@ function fromInput(list: FileList | null): Picked[] {
  * finding the mount.
  */
 export function UploadZone({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [over, setOver] = useState(false);
   const [rows, setRows] = useState<UploadRow[]>([]);
@@ -117,7 +119,12 @@ export function UploadZone({ children }: { children: ReactNode }) {
     const audio = picked.filter((p) => isAudio(p.file.name));
     const skipped = picked.length - audio.length;
     if (audio.length === 0) {
-      window.showToast?.(skipped ? 'No audio files in that drop' : 'Nothing to upload', 'warning');
+      window.showToast?.(
+        skipped
+          ? t('import.upload.noAudio', { defaultValue: 'No audio files in that drop' })
+          : t('import.upload.nothingToUpload', { defaultValue: 'Nothing to upload' }),
+        'warning',
+      );
       return;
     }
     const batch: UploadRow[] = audio.map((p) => ({
@@ -163,11 +170,25 @@ export function UploadZone({ children }: { children: ReactNode }) {
     void invalidateImportStagingQueries(queryClient);
     if (landed > 0) {
       window.showToast?.(
-        `${landed} ${landed === 1 ? 'file' : 'files'} in the import folder${failed ? `, ${failed} not` : ''}`,
+        failed
+          ? t('import.upload.toastUploadedFailed', {
+              count: landed,
+              failed,
+              defaultValue_one: '{{count}} file in the import folder, {{failed}} not',
+              defaultValue_other: '{{count}} files in the import folder, {{failed}} not',
+            })
+          : t('import.upload.toastUploaded', {
+              count: landed,
+              defaultValue_one: '{{count}} file in the import folder',
+              defaultValue_other: '{{count}} files in the import folder',
+            }),
         failed ? 'warning' : 'success',
       );
     } else {
-      window.showToast?.('Nothing uploaded', 'error');
+      window.showToast?.(
+        t('import.upload.nothingUploaded', { defaultValue: 'Nothing uploaded' }),
+        'error',
+      );
     }
   };
 
@@ -203,9 +224,13 @@ export function UploadZone({ children }: { children: ReactNode }) {
     >
       {over ? (
         <div className={styles.dropOverlay} aria-hidden="true">
-          <div className={styles.dropOverlayText}>Drop to add to the import folder</div>
+          <div className={styles.dropOverlayText}>
+            {t('import.upload.dropOverlay', { defaultValue: 'Drop to add to the import folder' })}
+          </div>
           <div className={styles.dropOverlayHint}>
-            Folders keep their names, so an album stays together
+            {t('import.upload.dropOverlayHint', {
+              defaultValue: 'Folders keep their names, so an album stays together',
+            })}
           </div>
         </div>
       ) : null}
@@ -233,14 +258,18 @@ export function UploadZone({ children }: { children: ReactNode }) {
       />
 
       <div className={styles.uploadBar}>
-        <span className={styles.uploadHint}>Drop files or folders anywhere here, or</span>
+        <span className={styles.uploadHint}>
+          {t('import.upload.dropHint', {
+            defaultValue: 'Drop files or folders anywhere here, or',
+          })}
+        </span>
         <Button
           variant="secondary"
           size="sm"
           id="import-upload-files"
           onClick={() => fileInput.current?.click()}
         >
-          Add files
+          {t('import.upload.addFiles', { defaultValue: 'Add files' })}
         </Button>
         <Button
           variant="secondary"
@@ -248,19 +277,26 @@ export function UploadZone({ children }: { children: ReactNode }) {
           id="import-upload-folder"
           onClick={() => folderInput.current?.click()}
         >
-          Add a folder
+          {t('import.upload.addFolder', { defaultValue: 'Add a folder' })}
         </Button>
         {rows.length > 0 ? (
           <>
             <span className={styles.toolbarSpacer} />
             <span className={styles.uploadHint}>
               {active.length > 0
-                ? `Uploading ${finished + 1} of ${rows.length}`
-                : `${finished} uploaded`}
+                ? t('import.upload.uploadingOf', {
+                    current: finished + 1,
+                    total: rows.length,
+                    defaultValue: 'Uploading {{current}} of {{total}}',
+                  })
+                : t('import.upload.uploaded', {
+                    n: finished,
+                    defaultValue: '{{n}} uploaded',
+                  })}
             </span>
             {active.length === 0 ? (
               <Button variant="ghost" size="sm" onClick={() => setRows([])}>
-                Clear
+                {t('import.upload.clear', { defaultValue: 'Clear' })}
               </Button>
             ) : null}
           </>
@@ -268,13 +304,16 @@ export function UploadZone({ children }: { children: ReactNode }) {
       </div>
 
       {rows.length > 0 ? (
-        <div className={styles.uploadList} aria-label="Uploads">
+        <div
+          className={styles.uploadList}
+          aria-label={t('import.upload.listAria', { defaultValue: 'Uploads' })}
+        >
           {rows.slice(-8).map((row) => (
             <div key={row.id} className={styles.uploadRow} data-status={row.status}>
               <span className={styles.uploadName} title={row.path}>
                 {row.path}
               </span>
-              <span className={styles.uploadSize}>{formatImportBytes(row.size)}</span>
+              <span className={styles.uploadSize}>{formatImportBytes(row.size, t)}</span>
               <span className={styles.progress}>
                 <span
                   className={clsx(styles.progressFill, {
@@ -285,17 +324,22 @@ export function UploadZone({ children }: { children: ReactNode }) {
               </span>
               <span className={styles.uploadStatus}>
                 {row.status === 'done'
-                  ? 'done'
+                  ? t('import.upload.rowDone', { defaultValue: 'done' })
                   : row.status === 'uploading'
                     ? `${Math.round(row.fraction * 100)}%`
                     : row.status === 'queued'
-                      ? 'waiting'
+                      ? t('import.upload.rowWaiting', { defaultValue: 'waiting' })
                       : row.note || row.status}
               </span>
             </div>
           ))}
           {rows.length > 8 ? (
-            <div className={styles.uploadHint}>and {rows.length - 8} more</div>
+            <div className={styles.uploadHint}>
+              {t('import.upload.andMore', {
+                n: rows.length - 8,
+                defaultValue: 'and {{n}} more',
+              })}
+            </div>
           ) : null}
         </div>
       ) : null}

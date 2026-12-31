@@ -5,7 +5,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional
 
 from core.library.residual_files import is_appledouble
 from utils.logging_config import get_logger
@@ -202,6 +202,91 @@ def scoped_file_subjects(context: Any, subjects: List[Dict[str, Any]]) -> List[D
     ]
 
 
+class RunFiles:
+    """This run's files one by one, a chunk of whole albums in memory at a time.
+
+    The full list holds every song's details at once: gigabytes on a library
+    of 312k songs, for as long as the job ran, and one that asks LRClib or
+    listens to every file runs for hours. ``total`` is known before the first
+    file; the walk may give fewer (locked albums, files gone meanwhile). A
+    read that fails ends the walk and is kept in ``failed``: what a finished
+    run does (forgetting answers, closing findings) isn't for that one.
+
+    ``read``: the job's own ``active_file_subjects``. ``extensions``: only
+    files with one of these.
+    """
+
+    def __init__(self, context: Any, read: Callable[..., Any], *, extensions: Any = None,
+                 include_missing: bool = False):
+        from core.library2.maintenance_subjects import active_file_subject_chunks
+        self.total = 0
+        self.failed: Optional[Exception] = None
+        self._context = context
+        self._extensions = None if extensions is None else frozenset(extensions)
+        self._first: Optional[List[Dict[str, Any]]] = None
+        self._chunks: Any = iter(())
+        allowed = get_scope_file_paths(context)
+        if allowed is not None and not allowed:
+            return
+        planned: List[Optional[int]] = []
+        self._chunks = active_file_subject_chunks(
+            context.db, context.config_manager, read=read, include_missing=include_missing,
+            allowed_paths=allowed, on_plan=planned.append)
+        self._first = self._next()
+        if self.failed is not None:
+            return
+        if not planned or planned[0] is None:       # read in one go
+            self.total = len(self._mine(self._first or []))
+        elif self._extensions is None and allowed is None:
+            self.total = planned[0]
+        else:
+            # the plan counts whole albums, every kind of file in them
+            from core.library2.maintenance_subjects import indexed_file_states
+            self.total = sum(
+                1 for _id, path, state, _source in indexed_file_states(context.db)
+                if (include_missing or state == "active")
+                and self._wanted(path) and file_path_in_scope(path, allowed))
+
+    def _wanted(self, path: Any) -> bool:
+        return self._extensions is None or (
+            os.path.splitext(str(path or ""))[1].lower() in self._extensions)
+
+    def _mine(self, chunk: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        mine = scoped_file_subjects(self._context, chunk)
+        return mine if self._extensions is None else [s for s in mine if self._wanted(s.get("path"))]
+
+    def _next(self) -> Optional[List[Dict[str, Any]]]:
+        try:
+            return next(self._chunks, None)
+        except Exception as exc:  # noqa: BLE001 - the job says what it means for it
+            self.failed = exc
+            return None
+
+    def chunks(self) -> Iterator[Any]:
+        """(this run's files, every file of the same albums), chunk by chunk:
+        for a rule about whole albums."""
+        chunk, self._first = self._first, None
+        while chunk is not None:
+            yield self._mine(chunk), chunk
+            chunk = None        # gone before the next one is read
+            chunk = self._next()
+
+    def __iter__(self) -> Iterator[Dict[str, Any]]:
+        for mine, albums in self.chunks():
+            yield from mine
+            del mine, albums        # not held while the next chunk is read
+
+    def albums(self) -> Iterator[Any]:
+        """(album id, its files) in album order, all of them: a run on one
+        artist or song takes the albums it touches whole."""
+        for _mine, chunk in self.chunks():
+            albums: Dict[int, List[Dict[str, Any]]] = {}
+            for subject in whole_albums_in_scope(self._context, chunk):
+                albums.setdefault(int(subject["album_id"]), []).append(subject)
+            yield from sorted(albums.items())
+            del _mine, chunk, albums
+
+
 def artist_scoped_subjects(context: Any, subjects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The file allowlist when the run has one, else the name-only scope.
 
@@ -212,6 +297,66 @@ def artist_scoped_subjects(context: Any, subjects: List[Dict[str, Any]]) -> List
     if get_scope_file_paths(context) is not None or not artist:
         return scoped_file_subjects(context, subjects)
     return [s for s in subjects if str(s.get("artist_name") or "").casefold() == artist.casefold()]
+
+
+def whole_albums_in_scope(context: Any, subjects: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Every file of each album the run's scope touches. For a job that judges
+    an album: the scope picks the albums, the verdict needs all their songs."""
+    albums = {s["album_id"] for s in artist_scoped_subjects(context, subjects)}
+    return [s for s in subjects if s["album_id"] in albums]
+
+
+def compares_outside(context: Any) -> bool:
+    """A run somebody asked for on one album or song. What it is compared with
+    may lie outside of it: a duplicate's other copy and a split album's other
+    half do. A bare ``file_paths`` list is exact, nothing beside it is read."""
+    scope = getattr(context, "scope", None)
+    return isinstance(scope, dict) and bool(scope.get("compare_outside")) and "file_paths" in scope
+
+
+def get_scope_entities(context: Any, conn: Any) -> Optional[frozenset]:
+    """What a scoped run is about for a job that walks catalogue rows and not
+    files: ``("track", id)`` and ``("album", id)`` of everything holding one
+    of its files, and ``("artist", id)`` when it was asked for an artist. None
+    is library-wide."""
+    allowed = get_scope_file_paths(context)
+    if allowed is None:
+        return None
+    found = {entity for row in conn.execute(
+        "SELECT t.id, t.album_id, f.path FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+        "WHERE f.path IS NOT NULL AND f.path<>''") if file_path_in_scope(row[2], allowed)
+        for entity in (("track", int(row[0])), ("album", int(row[1])))}
+    artist = conn.execute("SELECT COALESCE(canonical_artist_id, id) FROM lib2_artists WHERE id=?",
+                          (context.scope.get("artist_id"),)).fetchone()
+    return frozenset(found | ({("artist", int(artist[0]))} if artist else set()))
+
+
+# the files that exist, for a scope: ``what`` says whose
+SCOPE_FILES = """SELECT DISTINCT tf.path
+                      FROM lib2_track_files tf
+                      JOIN lib2_tracks t ON t.id=tf.track_id
+                     WHERE tf.path IS NOT NULL AND TRIM(tf.path)<>''
+                       AND COALESCE(tf.file_state,'active')='active'
+                       AND {what}
+                     ORDER BY tf.path"""
+
+
+def build_release_file_scope(db: Any, kind: str, entity_id: int) -> tuple:
+    """``(title, scope)`` of a run on one album or one song (``kind`` album or
+    track). One with no file is refused: an empty run would read as "nothing
+    wrong with it"."""
+    table, column = {"album": ("lib2_albums", "t.album_id"), "track": ("lib2_tracks", "t.id")}[kind]
+    conn = db._get_connection()
+    try:
+        row = conn.execute(f"SELECT title FROM {table} WHERE id=?", (int(entity_id),)).fetchone()
+        if row is None:
+            raise ValueError(f"Library {kind} not found")
+        paths = [r[0] for r in conn.execute(SCOPE_FILES.format(what=f"{column}=?"), (int(entity_id),))]
+    finally:
+        conn.close()
+    if not paths:
+        raise ValueError(f"The library has no file of this {kind}, there is nothing to look at")
+    return str(row[0] or ""), {"file_paths": paths, "compare_outside": True}
 
 
 def build_artist_file_scope(db: Any, artist_id: int, artist_name: str = "") -> Dict[str, Any]:
@@ -240,18 +385,12 @@ def build_artist_file_scope(db: Any, artist_id: int, artist_name: str = "") -> D
         paths = [
             row[0]
             for row in conn.execute(
-                f"""SELECT DISTINCT tf.path
-                      FROM lib2_track_files tf
-                      JOIN lib2_tracks t ON t.id=tf.track_id
-                     WHERE tf.path IS NOT NULL AND TRIM(tf.path)<>''
-                       AND COALESCE(tf.file_state,'active')='active'
-                       AND (EXISTS (SELECT 1 FROM lib2_album_artists aa
+                SCOPE_FILES.format(what=f"""(EXISTS (SELECT 1 FROM lib2_album_artists aa
                                      WHERE aa.album_id=t.album_id
                                        AND aa.artist_id IN ({marks}))
                             OR EXISTS (SELECT 1 FROM lib2_track_artists ta
                                         WHERE ta.track_id=t.id
-                                          AND ta.artist_id IN ({marks})))
-                     ORDER BY tf.path""",
+                                          AND ta.artist_id IN ({marks})))"""),
                 [*group, *group],
             ).fetchall()
         ]
@@ -656,7 +795,8 @@ class RepairJob(ABC):
     supports_artist_scope: bool = False
     # Whether this job's scan honors JobContext.scope['file_paths'] -- the
     # exact allowlist `build_artist_file_scope` resolves for a user-triggered
-    # run from a Library artist page.
+    # run from a Library artist page, `build_release_file_scope` for a run on
+    # one album or song.
     #
     # This exists because the scope used to be built, passed, logged and read
     # by NOBODY: `get_scope_file_paths`/`file_path_in_scope` had zero

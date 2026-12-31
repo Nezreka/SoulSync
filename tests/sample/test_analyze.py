@@ -17,7 +17,7 @@ BPM = 100.0
 BEAT_S = 60.0 / BPM
 
 
-def _click_track(path, seconds=8.0):
+def _click_track(path, seconds=8.0, beat_s=BEAT_S):
     """Click on every beat + a soft off-beat tick, over a low hum."""
     n = int(seconds * SR)
     y = np.zeros(n, dtype=np.float32)
@@ -32,10 +32,10 @@ def _click_track(path, seconds=8.0):
         i = int(b * SR)
         y[i : i + len(click)] += 0.9 * click
         # off-beat tick, quieter
-        j = int((b + BEAT_S / 2) * SR)
+        j = int((b + beat_s / 2) * SR)
         if j + len(click) < n:
             y[j : j + len(click)] += 0.3 * click
-        b += BEAT_S
+        b += beat_s
     peak = np.max(np.abs(y))
     y = (y / peak * 0.9).astype(np.float32)
     sf.write(str(path), y, SR, subtype="PCM_16")
@@ -60,6 +60,23 @@ def test_analyze_track_finds_tempo_and_onsets(tmp_path):
     # onset recall sane (tolerance 100ms against beat times)
     assert _recall(result["onsets"], beats) >= 0.8, f"recall too low: {len(result['onsets'])} onsets vs {len(beats)} beats"
     assert abs(result["duration_s"] - 8.0) < 0.05
+
+
+def test_tempo_is_not_tied_to_the_onset_grid(tmp_path):
+    """140 BPM lies between two onset frames, 136.0 and 143.6 (#3034)."""
+    wav = tmp_path / "click140.wav"
+    _click_track(wav, seconds=20.0, beat_s=60.0 / 140)
+    result = sample_analyze.analyze_track(str(wav))
+    assert abs(result["bpm"] - 140) < 0.5, f"bpm={result['bpm']}"
+    assert result["bpm_sure"] is True
+
+
+def test_a_clip_too_short_for_a_tempo_keeps_its_bpm(tmp_path):
+    wav = tmp_path / "short.wav"
+    _click_track(wav, seconds=4.0)
+    result = sample_analyze.analyze_track(str(wav))
+    assert result["bpm_sure"] is False
+    assert result["bpm"] > 0
 
 
 def test_analyze_track_missing_file():
@@ -142,3 +159,68 @@ def test_decode_mono_lossy_fallback(tmp_path):
     mono, sr = sample_analyze.decode_mono(str(mp3))
     assert sr == 44100
     assert abs(len(mono) / sr - 2.0) < 0.15
+    peaks = sample_analyze.compute_peaks(str(mp3), 16)
+    assert peaks["duration_s"] == round(len(mono) / sr, 3)
+    assert peaks["bucket_s"] == ((len(mono) + 15) // 16) / sr
+    assert max(peaks["max"]) == round(float(mono.max()), 4)
+
+
+@pytest.mark.parametrize("frames,channels,buckets", [
+    (9, 1, 16),        # empty buckets
+    (160, 2, 16),      # exact boundary, no padding
+    (165, 4, 16),      # partial bucket
+    (1019, 2, 16),     # several reads per bucket
+    (20117, 2, 20000), # many buckets per read, including a split one
+])
+def test_block_reads_match_full_decode(tmp_path, monkeypatch, frames, channels, buckets):
+    path = tmp_path / "source.flac"
+    samples = np.random.default_rng(42).uniform(-0.9, 0.9, (frames, channels))
+    samples[:10] = 0.25
+    samples[-10:] = -0.5
+    sf.write(path, samples, 48000, subtype="PCM_24")
+    data, sr = sf.read(path, dtype="float32", always_2d=True)
+    expected = data.mean(axis=1)
+    width = (frames + buckets - 1) // buckets
+    padded = np.pad(expected, (0, buckets * width - frames)).reshape(buckets, width)
+
+    monkeypatch.setattr(sample_analyze, "_BLOCK_FRAMES", 17)
+    original = sf.SoundFile.read
+
+    def bounded_read(self, frames=-1, *args, **kwargs):
+        assert 0 < frames <= 17
+        return original(self, frames, *args, **kwargs)
+
+    monkeypatch.setattr(sf.SoundFile, "read", bounded_read)
+    mono, rate = sample_analyze.decode_mono(str(path))
+    assert rate == sr and mono.dtype == np.float32
+    np.testing.assert_array_equal(mono, expected)
+    monkeypatch.setattr(sample_analyze, "decode_mono", lambda *_: pytest.fail("whole-track allocation"))
+    assert sample_analyze.compute_peaks(str(path), buckets) == {
+        "buckets": buckets,
+        "duration_s": round(frames / sr, 3),
+        "bucket_s": width / sr,
+        "min": np.round(padded.min(axis=1).astype(float), 4).tolist(),
+        "max": np.round(padded.max(axis=1).astype(float), 4).tolist(),
+    }
+
+
+def test_a_short_read_restarts_peaks_from_ffmpeg(tmp_path, monkeypatch):
+    import io
+
+    source = tmp_path / "source.wav"
+    sf.write(source, np.ones(64), SR)
+    fallback = io.BytesIO()
+    sf.write(fallback, np.full(32, -0.25), 44100, format="WAV")
+    monkeypatch.setattr(sample_analyze, "_decode_via_ffmpeg", lambda path: io.BytesIO(fallback.getvalue()))
+    monkeypatch.setattr(sample_analyze, "_BLOCK_FRAMES", 16)
+    original = sf.SoundFile.read
+
+    def short_read(self, count, **kw):
+        if self.samplerate == SR and self.tell() == 16:
+            count -= 1
+        return original(self, count, **kw)
+
+    monkeypatch.setattr(sf.SoundFile, "read", short_read)
+    peaks = sample_analyze.compute_peaks(str(source), 16)
+    assert peaks["max"] == peaks["min"] == [-0.25] * 16
+    assert peaks["bucket_s"] == 2 / 44100

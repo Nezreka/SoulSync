@@ -36,6 +36,8 @@ import {
   useState,
 } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { Icon, type IconName } from './icons';
 import { Btn, StatusWords, type Tone } from './parts';
 import s from './settings.module.css';
@@ -160,12 +162,16 @@ export function OrderList({
   poolHead,
   poolEmpty,
   minItems = 1,
-  keepText = 'Keep at least one',
-  removeLabel = 'Stop using',
-  addLabel = 'Use',
+  keepText,
+  removeLabel,
+  addLabel,
   menuBodyClass,
   marker,
 }: OrderListProps) {
+  const keepWord =
+    keepText ?? i18nT('ui.orderList.keepAtLeastOne', { defaultValue: 'Keep at least one' });
+  const removeWord = removeLabel ?? i18nT('ui.orderList.stopUsing', { defaultValue: 'Stop using' });
+  const addWord = addLabel ?? i18nT('ui.orderList.use', { defaultValue: 'Use' });
   const ids = items.map((item) => item.id);
   const byId = new Map(items.map((item) => [item.id, item]));
   const poolById = new Map((pool ?? []).map((item) => [item.id, item]));
@@ -285,8 +291,16 @@ export function OrderList({
       document.body.style.userSelect = 'none';
       setSay(
         d.fromPool
-          ? `Picked up ${nameOf(d.id)}`
-          : `Picked up ${nameOf(d.id)}, position ${d.from + 1} of ${live.current.ids.length}`,
+          ? i18nT('ui.orderList.pickedUp', {
+              name: nameOf(d.id),
+              defaultValue: 'Picked up {{name}}',
+            })
+          : i18nT('ui.orderList.pickedUpAt', {
+              name: nameOf(d.id),
+              position: d.from + 1,
+              total: live.current.ids.length,
+              defaultValue: 'Picked up {{name}}, position {{position}} of {{total}}',
+            }),
       );
     }
     const to = target(d, y);
@@ -336,7 +350,14 @@ export function OrderList({
       }
       const next = place(order, d.id, d.to);
       commit(next, { type: 'add', id: d.id, from: -1, to: d.to, by: 'drag' });
-      setSay(`Dropped. ${nameOf(d.id)} is at position ${d.to + 1} of ${total + 1}.`);
+      setSay(
+        i18nT('ui.orderList.droppedAt', {
+          name: nameOf(d.id),
+          position: d.to + 1,
+          total: total + 1,
+          defaultValue: 'Dropped. {{name}} is at position {{position}} of {{total}}.',
+        }),
+      );
       return;
     }
     if (d.to === 'pool') {
@@ -344,18 +365,40 @@ export function OrderList({
         order.filter((x) => x !== d.id),
         { type: 'remove', id: d.id, from: d.from, to: -1, by: 'drag' },
       );
-      setSay(`Dropped. ${nameOf(d.id)} is no longer used.`);
+      setSay(
+        i18nT('ui.orderList.droppedUnused', {
+          name: nameOf(d.id),
+          defaultValue: 'Dropped. {{name}} is no longer used.',
+        }),
+      );
       return;
     }
     const next = place(order, d.id, d.to);
     if (!commit(next, { type: 'move', id: d.id, from: d.from, to: d.to, by: 'drag' })) {
       // put down where it was: nothing changed, nothing is saved
       capture();
-      setSay(`Dropped. ${nameOf(d.id)} is back at position ${d.from + 1} of ${total}.`);
+      setSay(
+        i18nT('ui.orderList.droppedBack', {
+          name: nameOf(d.id),
+          position: d.from + 1,
+          total,
+          defaultValue: 'Dropped. {{name}} is back at position {{position}} of {{total}}.',
+        }),
+      );
       return;
     }
     setSay(
-      `Dropped. ${afterText?.(next) ?? `${nameOf(d.id)} is at position ${d.to + 1} of ${total}.`}`,
+      i18nT('ui.orderList.droppedAfter', {
+        rest:
+          afterText?.(next) ??
+          i18nT('ui.orderList.atPosition', {
+            name: nameOf(d.id),
+            position: d.to + 1,
+            total,
+            defaultValue: '{{name}} is at position {{position}} of {{total}}.',
+          }),
+        defaultValue: 'Dropped. {{rest}}',
+      }),
     );
   };
 
@@ -365,7 +408,13 @@ export function OrderList({
     event.stopPropagation();
     const d = live.current.drag;
     cancel();
-    if (d?.started) setSay(`Cancelled. ${nameOf(d.id)} was not moved.`);
+    if (d?.started)
+      setSay(
+        i18nT('ui.orderList.cancelled', {
+          name: nameOf(d.id),
+          defaultValue: 'Cancelled. {{name}} was not moved.',
+        }),
+      );
   };
 
   const startDrag = (id: string, fromPool: boolean) => (event: ReactPointerEvent<HTMLElement>) => {
@@ -408,7 +457,14 @@ export function OrderList({
     const next = place(ids, id, to);
     focusAfter.current = { id, what };
     commit(next, { type: 'move', id, from, to, by });
-    setSay(`${nameOf(id)}, moved to position ${to + 1} of ${ids.length}`);
+    setSay(
+      i18nT('ui.orderList.movedTo', {
+        name: nameOf(id),
+        position: to + 1,
+        total: ids.length,
+        defaultValue: '{{name}}, moved to position {{position}} of {{total}}',
+      }),
+    );
   };
 
   const dropHeld = () => {
@@ -425,8 +481,23 @@ export function OrderList({
     });
     setSay(
       changed
-        ? `Dropped. ${afterText?.(held.order) ?? `${nameOf(held.id)} is at position ${to + 1} of ${ids.length}.`}`
-        : `Dropped. ${nameOf(held.id)} is back at position ${held.from + 1} of ${ids.length}.`,
+        ? i18nT('ui.orderList.droppedAfter', {
+            rest:
+              afterText?.(held.order) ??
+              i18nT('ui.orderList.atPosition', {
+                name: nameOf(held.id),
+                position: to + 1,
+                total: ids.length,
+                defaultValue: '{{name}} is at position {{position}} of {{total}}.',
+              }),
+            defaultValue: 'Dropped. {{rest}}',
+          })
+        : i18nT('ui.orderList.droppedBack', {
+            name: nameOf(held.id),
+            position: held.from + 1,
+            total: ids.length,
+            defaultValue: 'Dropped. {{name}} is back at position {{position}} of {{total}}.',
+          }),
     );
   };
   const cancelHeld = () => {
@@ -434,7 +505,14 @@ export function OrderList({
     capture();
     focusAfter.current = { id: held.id, what: 'grip' };
     setHeld(null);
-    setSay(`Cancelled. ${nameOf(held.id)} is back at position ${held.from + 1} of ${ids.length}.`);
+    setSay(
+      i18nT('ui.orderList.cancelledBack', {
+        name: nameOf(held.id),
+        position: held.from + 1,
+        total: ids.length,
+        defaultValue: 'Cancelled. {{name}} is back at position {{position}} of {{total}}.',
+      }),
+    );
   };
 
   const onGripKey = (id: string) => (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -446,7 +524,13 @@ export function OrderList({
         const from = ids.indexOf(id);
         setHeld({ id, from, order: ids.slice() });
         setSay(
-          `Picked up ${nameOf(id)}, position ${from + 1} of ${ids.length}. Arrow keys move it, Space drops it, Escape puts it back.`,
+          i18nT('ui.orderList.pickedUpKeys', {
+            name: nameOf(id),
+            position: from + 1,
+            total: ids.length,
+            defaultValue:
+              'Picked up {{name}}, position {{position}} of {{total}}. Arrow keys move it, Space drops it, Escape puts it back.',
+          }),
         );
       }
       return;
@@ -471,7 +555,14 @@ export function OrderList({
     capture();
     focusAfter.current = { id, what: 'grip' };
     setHeld({ ...held, order: place(held.order, id, to) });
-    setSay(`${nameOf(id)}, moved to position ${to + 1} of ${ids.length}`);
+    setSay(
+      i18nT('ui.orderList.movedTo', {
+        name: nameOf(id),
+        position: to + 1,
+        total: ids.length,
+        defaultValue: '{{name}}, moved to position {{position}} of {{total}}',
+      }),
+    );
   };
 
   /** focus left the handle with a row picked up: it goes back. Checked a
@@ -481,7 +572,13 @@ export function OrderList({
     setTimeout(() => {
       if (document.activeElement !== gripEls.current.get(id)) {
         setHeld((h) => {
-          if (h?.id === id) setSay(`Cancelled. ${nameOf(id)} was not moved.`);
+          if (h?.id === id)
+            setSay(
+              i18nT('ui.orderList.cancelled', {
+                name: nameOf(id),
+                defaultValue: 'Cancelled. {{name}} was not moved.',
+              }),
+            );
           return h?.id === id ? null : h;
         });
       }
@@ -547,12 +644,24 @@ export function OrderList({
       ids.filter((x) => x !== id),
       { type: 'remove', id, from, to: -1, by },
     );
-    setSay(`${nameOf(id)} is no longer used.`);
+    setSay(
+      i18nT('ui.orderList.noLongerUsed', {
+        name: nameOf(id),
+        defaultValue: '{{name}} is no longer used.',
+      }),
+    );
   };
   const add = (id: string) => {
     if (ids.includes(id)) return;
     commit([...ids, id], { type: 'add', id, from: -1, to: ids.length, by: 'button' });
-    setSay(`${nameOf(id)} added at position ${ids.length + 1} of ${ids.length + 1}.`);
+    setSay(
+      i18nT('ui.orderList.addedAt', {
+        name: nameOf(id),
+        position: ids.length + 1,
+        total: ids.length + 1,
+        defaultValue: '{{name}} added at position {{position}} of {{total}}.',
+      }),
+    );
   };
 
   // ── drawing ──
@@ -593,7 +702,10 @@ export function OrderList({
         ref={menuEl}
         className={clsx(s.menu, menu?.up && s.menuUp)}
         role="menu"
-        aria-label={`${item.name}: move or change`}
+        aria-label={i18nT('ui.orderList.moveOrChange', {
+          name: item.name,
+          defaultValue: '{{name}}: move or change',
+        })}
         onKeyDown={onMenuKey}
       >
         <div className={s.menuGrab} aria-hidden="true" />
@@ -615,7 +727,7 @@ export function OrderList({
           }}
         >
           <Icon name="up" />
-          Move up
+          {i18nT('ui.orderList.moveUp', { defaultValue: 'Move up' })}
           <kbd className={s.menuKbd}>Alt ↑</kbd>
         </button>
         <button
@@ -629,7 +741,7 @@ export function OrderList({
           }}
         >
           <Icon name="down" />
-          Move down
+          {i18nT('ui.orderList.moveDown', { defaultValue: 'Move down' })}
           <kbd className={s.menuKbd}>Alt ↓</kbd>
         </button>
         {(item.menu ?? []).map((entry) => (
@@ -660,8 +772,8 @@ export function OrderList({
           }}
         >
           <Icon name="x" />
-          {removeLabel}
-          {canRemove ? null : <span className={s.menuKbd}>{keepText}</span>}
+          {removeWord}
+          {canRemove ? null : <span className={s.menuKbd}>{keepWord}</span>}
         </button>
       </div>
     </>
@@ -715,9 +827,16 @@ export function OrderList({
                 }}
                 className={s.grip}
                 data-grip=""
-                aria-label={`Reorder ${item.name}, ${ids.indexOf(item.id) + 1} of ${ids.length}`}
+                aria-label={i18nT('ui.orderList.reorder', {
+                  name: item.name,
+                  position: ids.indexOf(item.id) + 1,
+                  total: ids.length,
+                  defaultValue: 'Reorder {{name}}, {{position}} of {{total}}',
+                })}
                 aria-pressed={isHeld}
-                title="Drag to reorder. Space picks up, arrows move."
+                title={i18nT('ui.orderList.dragHint', {
+                  defaultValue: 'Drag to reorder. Space picks up, arrows move.',
+                })}
                 disabled={ids.length < 2 && !pool?.length}
                 onPointerDown={startDrag(item.id, false)}
                 onKeyDown={onGripKey(item.id)}
@@ -733,9 +852,13 @@ export function OrderList({
                 <div className={s.srcName}>{item.name}</div>
                 <div className={s.srcRole}>
                   {isHeld
-                    ? `Moving. Now ${index + 1} of ${ids.length}.`
+                    ? i18nT('ui.orderList.movingNow', {
+                        position: index + 1,
+                        total: ids.length,
+                        defaultValue: 'Moving. Now {{position}} of {{total}}.',
+                      })
                     : index < 0
-                      ? removeLabel
+                      ? removeWord
                       : role(item.id, index, shown)}
                 </div>
                 {item.status ? (
@@ -765,7 +888,10 @@ export function OrderList({
                   iconOnly
                   icon="more"
                   data-more={item.id}
-                  aria-label={`More for ${item.name}`}
+                  aria-label={i18nT('ui.orderList.moreFor', {
+                    name: item.name,
+                    defaultValue: 'More for {{name}}',
+                  })}
                   aria-haspopup="menu"
                   aria-expanded={menu?.id === item.id}
                   onClick={(event) => {
@@ -835,10 +961,14 @@ export function OrderList({
                       small
                       icon="plus"
                       data-use={item.id}
-                      aria-label={`${addLabel} ${item.name}`}
+                      aria-label={i18nT('ui.orderList.itemAction', {
+                        action: addWord,
+                        name: item.name,
+                        defaultValue: '{{action}} {{name}}',
+                      })}
                       onClick={() => add(item.id)}
                     >
-                      {addLabel}
+                      {addWord}
                     </Btn>
                   </div>
                 </li>

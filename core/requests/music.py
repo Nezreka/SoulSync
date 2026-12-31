@@ -166,15 +166,29 @@ def narrow(group: Dict[str, Any], track_ids: Iterable[Any]) -> Optional[Dict[str
     return out
 
 
+def song_count(group: Dict[str, Any]) -> int:
+    """how many songs it asks for. a request read back from the db has its
+    tracks but no track_ids: "0 songs from Daily Mix 3"."""
+    return len(group.get("track_ids") or group.get("tracks") or []) or int(group.get("track_count") or 0)
+
+
+def say(group: Dict[str, Any], what: str) -> str:
+    """the line for whoever asked: say(req, "is on the way"). several songs are, one is"""
+    if group.get("kind") == "playlist" and song_count(group) != 1:
+        verb, _, rest = what.partition(" ")
+        what = {"is": "are", "was": "were"}.get(verb, verb) + " " + rest
+    return f"{describe(group)} {what}"
+
+
 def describe(group: Dict[str, Any]) -> str:
     """"In Rainbows by Radiohead" / "Reckoner by Radiohead" / "12 songs from Road Trip"."""
     if group.get("kind") == "playlist":
-        n = len(group.get("track_ids") or [])
+        n = song_count(group)
         return f"{n} song{'' if n == 1 else 's'} from {group.get('title') or 'a playlist'}"
     title = group.get("title") or "your request"
     artist = group.get("artist") or ""
     return f"{title} by {artist}" if artist else title
 
 
-__all__ = ["group_key", "group_rows", "fulfillment_status", "describe", "GROUP_STATUSES",
+__all__ = ["group_key", "group_rows", "fulfillment_status", "describe", "say", "song_count", "GROUP_STATUSES",
            "playlist_of", "narrow"]

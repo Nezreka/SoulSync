@@ -1,8 +1,7 @@
 import json
-import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, Optional
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -10,15 +9,13 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.qobuz_client import _qobuz_is_rate_limited
-from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.worker_utils import bare_name, idle_backoff_seconds, interruptible_sleep
 from core.item_clock import ItemClock
-from core.library2.ours import Ours
+from core.library2.ours import Ours, said
 from core.library2.worker_support import (
     MATCHED,
-    accept_artist_match,
     honor_stored_match,
-    parent_artist_id,
-    provider_id_conflict,
+    match_artist,
     song_on_its_album,
 )
 
@@ -26,7 +23,10 @@ logger = get_logger("qobuz_worker")
 
 
 class QobuzWorker:
-    """Background worker for enriching library artists, albums, and tracks with Qobuz metadata"""
+    """Background worker for enriching library artists, albums, and tracks with Qobuz metadata
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -203,9 +203,7 @@ class QobuzWorker:
 
         Priority, retry window and the pinned-group override all live in
         ``core.library2.worker_queue`` — the same rules every enrichment worker uses
-        (docs §32.3.1 stage 2). ``include_parent_id`` puts the parent artist's
-        Qobuz id on an album or track item, which ``_verify_artist_id`` compares
-        the result against.
+        (docs §32.3.1 stage 2).
         """
         conn = None
         try:
@@ -217,7 +215,6 @@ class QobuzWorker:
                 conn, 'qobuz',
                 retry_after_days=self.retry_days,
                 pinned=read_enrichment_priority('qobuz') or None,
-                include_parent_id=True,
             )
 
         except Exception as e:
@@ -228,13 +225,7 @@ class QobuzWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Qobuz result name matches our query with fuzzy matching"""
@@ -252,85 +243,9 @@ class QobuzWorker:
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
 
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
-
-    def _verify_artist_id(self, item: Dict[str, Any], result_artist_id,
-                          result_artist_name: Optional[str] = None) -> bool:
-        """Verify/correct parent artist's Qobuz ID based on album/track match.
-
-        Only corrects when the result's artist *name* matches our parent artist —
-        otherwise a collaboration/compilation would stamp the wrong Qobuz id onto
-        our artist. See the Deezer fix for the full write-up."""
-        parent_qobuz_id = item.get('artist_qobuz_id')
-        if not parent_qobuz_id or not result_artist_id:
-            return True
-
-        if str(result_artist_id) != str(parent_qobuz_id):
-            # Guard: only correct on a POSITIVE name match. The old check
-            # skipped only on a CONFIRMED mismatch — Qobuz payloads without a
-            # performer/artist name (compilations, collabs) left
-            # result_artist_name as None, the guard never fired, and the
-            # parent artist's qobuz_id was rewritten unconditionally. Same
-            # failure the Deezer #988 fix closed.
-            parent_name = item.get('artist') or ''
-            if not (result_artist_name and parent_name
-                    and self._name_matches(parent_name, result_artist_name)):
-                logger.info(
-                    f"Skipping artist-ID correction from {item['type']} "
-                    f"'{item['name']}': cannot verify result artist "
-                    f"'{result_artist_name}' == parent '{parent_name}' "
-                    f"(collab/compilation or missing name, not a correction)"
-                )
-                return True
-
-            logger.info(
-                f"Artist ID correction from {item['type']} '{item['name']}': "
-                f"updating parent artist Qobuz ID from {parent_qobuz_id} to {result_artist_id}"
-            )
-            self._correct_artist_qobuz_id(item, str(result_artist_id))
-
-        return True
-
-    def _correct_artist_qobuz_id(self, item: Dict[str, Any], correct_qobuz_id: str):
-        """Correct the parent artist's Qobuz id from a more specific album/track
-        match. The name guard in ``_verify_artist_id`` has already run."""
-        conn = None
-        try:
-            from core.library2.provider_writes import write_provider_enrichment
-
-            conn = self.db._get_connection()
-            artist_id = parent_artist_id(conn, item['type'], item['id'])
-            if artist_id is None:
-                return
-
-            row = conn.execute(
-                "SELECT name FROM lib2_artists WHERE id=?", (artist_id,)
-            ).fetchone()
-            this_name = (row[0] if row else '') or (item.get('artist') or '')
-            conflict = provider_id_conflict(
-                conn, 'qobuz', correct_qobuz_id, artist_id, this_name)
-            if conflict:
-                logger.warning(
-                    "Refusing Qobuz-ID correction: id %s is already held by "
-                    "'%s' (≠ '%s') — avoiding a shared/duplicate id (artist #%s)",
-                    correct_qobuz_id, conflict, this_name, artist_id,
-                )
-                return
-
-            write_provider_enrichment(
-                conn, entity_type='artist', entity_id=artist_id,
-                service='qobuz', provider_id=correct_qobuz_id)
-            conn.commit()
-
-            logger.info(f"Corrected artist #{artist_id} Qobuz ID to {correct_qobuz_id}")
-
-        except Exception as e:
-            logger.error(f"Error correcting artist Qobuz ID: {e}")
-        finally:
-            if conn:
-                conn.close()
 
     @with_job("qobuz", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -378,51 +293,8 @@ class QobuzWorker:
 
     def _process_artist(self, artist_id: int, artist_name: str):
         """Process an artist: search Qobuz, verify, store metadata"""
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Qobuz ID for artist '{artist_name}': {existing_id}")
-            # Mark as matched so this row is not re-selected on every loop.
-            self._mark_status('artist', artist_id, 'matched')
-            return
-
-        result = self.client.search_artist(artist_name)
-
-        if result:
-            result_name = result.get('name', '')
-            qobuz_artist_id = result.get('id')
-            conn = self.db._get_connection()
-            try:
-                ok, reason = accept_artist_match(
-                    conn, 'qobuz', qobuz_artist_id, artist_id, artist_name, result_name,
-                )
-            finally:
-                conn.close()
-            if not ok:
-                self._mark_status('artist', artist_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Artist '{artist_name}' not matched: {reason}")
-            elif not qobuz_artist_id:
-                self._mark_status('artist', artist_id, 'error')
-                self.stats['errors'] += 1
-                logger.warning(f"Qobuz search result for '{artist_name}' has no ID")
-            else:
-                # Fetch full artist details
-                full_artist = None
-                try:
-                    full_artist = self.client.get_artist(qobuz_artist_id)
-                except Exception as e:
-                    logger.warning(f"Failed to fetch full artist details for '{artist_name}': {e}")
-
-                self._update_artist(artist_id, result, full_artist)
-                self.stats['matched'] += 1
-                logger.info(f"Matched artist '{artist_name}' -> Qobuz ID: {qobuz_artist_id}")
-        else:
-            if _qobuz_is_rate_limited():
-                logger.warning(f"Rate limited while searching artist '{artist_name}', will retry")
-                return
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No match for artist '{artist_name}'")
+        match_artist(self, 'qobuz', artist_id, artist_name, client=self.client, read=self.client.get_artist,
+                     search=self.client.search_artists)
 
     def _refresh_album_via_stored_id(self, album_id, stored_id, full_album_dict):
         """Issue #501 callback. Same shape as Tidal/Deezer — pass the
@@ -461,8 +333,6 @@ class QobuzWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
             return
-        artist = result.get('artist') or {}
-        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
         self._update_album(album_id, result, self._release(result['id']))
         self.stats['matched'] += 1
         logger.info(f"Matched album '{album_name}' -> Qobuz ID: {result['id']}")
@@ -521,8 +391,6 @@ class QobuzWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for track '{track_name}'")
             return
-        artist = result.get('artist') or result.get('performer') or {}
-        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
         self._update_track(track_id, result, self._whole(self.client.get_track, result['id']))
         self.stats['matched'] += 1
         logger.info(f"Matched track '{track_name}' -> Qobuz ID: {result['id']}")
@@ -605,7 +473,8 @@ class QobuzWorker:
         duration = data.get('duration')
         if isinstance(duration, (int, float)) and duration > 0:
             backfill['duration'] = int(duration * 1000)
-        self._write('track', track_id, search_data.get('id'), backfill=backfill)
+        self._write('track', track_id, search_data.get('id'), backfill=backfill,
+                    payload=said(data, search_data.get('id')))
 
     def _write(self, entity_type: str, entity_id: int, provider_id,
                backfill: Optional[Dict[str, Any]] = None,

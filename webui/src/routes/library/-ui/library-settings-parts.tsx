@@ -9,6 +9,8 @@
 
 import type { ReactNode } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import ls from './library-settings.module.css';
 
 export { ls };
@@ -235,16 +237,16 @@ export interface PreviewProvider {
 /** What one row of the track table reads like for a given column. A sample,
  *  not library data: it is here to show the layout the settings produce. */
 const SAMPLE_CELL: Record<string, string> = {
-  title: 'Track title',
+  title: i18nT('library.settings.sampleTitle', { defaultValue: 'Track title' }),
   disc: '1',
-  artists: 'Artist',
+  artists: i18nT('library.settings.sampleArtists', { defaultValue: 'Artist' }),
   duration: '3:42',
   bpm: '120',
   media_server: 'Plex',
-  profile: 'Default',
-  features: 'Lyrics',
-  metadata: 'Complete',
-  acoustid: 'Verified',
+  profile: i18nT('library.settings.sampleProfile', { defaultValue: 'Default' }),
+  features: i18nT('library.settings.sampleFeatures', { defaultValue: 'Lyrics' }),
+  metadata: i18nT('library.settings.sampleMetadata', { defaultValue: 'Complete' }),
+  acoustid: i18nT('library.settings.sampleAcoustid', { defaultValue: 'Verified' }),
   file_size: '24.6 MB',
   file_path: '…/Artist/Album/01 - Track title.flac',
   play: '▶',
@@ -269,8 +271,14 @@ export function TrackTablePreview({
   quality: readonly string[];
   providers: readonly PreviewProvider[];
 }) {
+  const { t } = useTranslation();
   return (
-    <div className={ls.strip} aria-label="How the track table looks with these settings">
+    <div
+      className={ls.strip}
+      aria-label={t('library.settings.tablePreviewAria', {
+        defaultValue: 'How the track table looks with these settings',
+      })}
+    >
       <table className={ls.stripTable}>
         <thead>
           <tr>

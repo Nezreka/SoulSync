@@ -4,6 +4,7 @@ the warning fired ~2,000 times a day with only the db path in it, so there
 was no way to tell which job or page was stuck behind the lock.
 """
 
+import itertools
 import sqlite3
 import threading
 
@@ -20,12 +21,13 @@ def test_slow_connect_warning_names_the_caller_and_thread(tmp_path, monkeypatch)
     # only the job's own thread sees the fake clock: mdb.time is the time
     # module, and a worker another test left running took these values
     real_perf = mdb.time.perf_counter
-    ticks = iter([0.0, 0.001])
+    # every look at it is half a second later, however many there are on the way
+    ticks = itertools.count(0.0, 0.5)
 
     def clock():
         if threading.current_thread().name != "watchlist-scan":
             return real_perf()
-        return next(ticks, 0.5)
+        return next(ticks)
 
     monkeypatch.setattr(mdb.time, "perf_counter", clock)
     monkeypatch.setattr(mdb.sqlite3, "connect", lambda *a, **k: real_connect(*a, **k))

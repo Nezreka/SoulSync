@@ -31,13 +31,13 @@ import threading
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from core.matching.recording_length import same_length
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.best_copy")
 
 SETTINGS_KEY = "best_copy"
 BUILT_KEY = "best_copy_built_at"
-LENGTH_SLACK_MS = 2000
 STALE_SECONDS = 6 * 3600
 
 _cache: Dict[str, Any] = {"at": 0.0, "conf": None}
@@ -107,7 +107,7 @@ def _same_recording(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
         return False
     if a["explicit"] != b["explicit"]:
         return False
-    if not a["duration"] or not b["duration"] or abs(a["duration"] - b["duration"]) > LENGTH_SLACK_MS:
+    if not same_length(a["duration"], b["duration"]):
         return False
     if not a["base"] or a["base"] != b["base"]:
         return False

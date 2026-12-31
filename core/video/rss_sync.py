@@ -241,8 +241,7 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
     for media_type, items in (("movie", db.movie_wishlist_to_download(due_only=False)),
                               ("episode", _with_scene_numbering(db.episode_wishlist_to_download(due_only=False), db))):
         if any(it.get("owned") for it in items):
-            per_item = vpw._cutoff_rank_for_item if any(
-                it.get("quality_profile_id") for it in items) else None
+            per_item = vpw.per_item_cutoff(items, media_type)
             items = vpw.annotate_upgrades(items, cutoff, cutoff_for=per_item,
                                           held=vpw.held_titles(db))
         target = vpw._default_target_dir(media_type)
@@ -254,6 +253,7 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
         # send every episode to the TV folder, anime included)
         anime_root = vpw._default_anime_dir() if media_type == "episode" else ""
         four_k_root = vpw._default_four_k_dir(media_type)
+        anime_4k_root = vpw._default_anime_4k_dir(media_type)
         for item in items:
             if vpw.in_flight(item, media_type, active):
                 continue
@@ -279,7 +279,7 @@ def _rss_pass_inner(*, fetch, log, extto=None) -> Dict[str, Any]:
                 continue
             folder = vpw.item_target_dir(item, media_type, target, anime_root, four_k_root,
                                          vpw._default_route_type, vpw._default_profile_library,
-                                         vpw._default_pick_library)
+                                         vpw._default_pick_library, anime_4k_root=anime_4k_root)
             # {ok, error}: a dict is always truthy, so a refused grab used to
             # count as grabbed (and its item as in flight)
             if vpw.enqueue_outcome(vpw._default_enqueue(item, best, cands, media_type, folder))["ok"]:

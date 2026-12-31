@@ -807,7 +807,7 @@ button.albumRenameBadge:focus-visible {
   height: 3px;
   border-radius: 2px;
   overflow: hidden;
-  background: var(--elev-a18);
+  background: var(--line-a18);
   flex: 0 0 auto;
 }
 
@@ -934,7 +934,7 @@ button.albumRenameBadge:focus-visible {
   bottom: 20%;
   right: 0;
   width: 1px;
-  background: var(--elev-a12);
+  background: var(--line-a12);
   transition:
     background 0.12s ease,
     box-shadow 0.12s ease;
@@ -2121,7 +2121,7 @@ button.statusWarn:disabled {
   height: 3px;
   overflow: hidden;
   border-radius: 999px;
-  background: var(--elev-a10);
+  background: var(--line-a10);
 }
 
 .grabProgress > span {
@@ -2243,7 +2243,7 @@ button.statusWarn:disabled {
   flex-shrink: 0;
   margin: 0;
   border-radius: 999px;
-  background: var(--elev-a14);
+  background: var(--line-a14);
   border: 1px solid var(--line-a18);
   cursor: pointer;
   transition:
@@ -3983,7 +3983,7 @@ button.statusWarn:disabled {
   margin: 0 3px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--elev-a40);
+  background: var(--line-a40);
 }
 
 .enrichDropdownLabel {
@@ -4437,7 +4437,7 @@ textarea.searchInput {
 
 .enrichDivider {
   height: 1px;
-  background: var(--elev-a08);
+  background: var(--line-a08);
   margin: 4px 0;
 }
 
@@ -4700,7 +4700,7 @@ textarea.searchInput {
 
 .toolMenuDivider {
   height: 1px;
-  background: var(--elev-a09);
+  background: var(--line-a09);
   margin: 6px 12px;
 }
 
@@ -7977,7 +7977,7 @@ textarea.searchInput {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a40);
+  background: var(--line-a40);
 }
 
 .historyOutcome[data-tone='ok'] {
@@ -8175,7 +8175,7 @@ textarea.searchInput {
 }
 
 .page .viewToggle .viewActive {
-  background: var(--elev-a14);
+  background: var(--line-a14);
   color: var(--text-1);
 }
 
@@ -8204,6 +8204,19 @@ textarea.searchInput {
 .page > .toolbar .select:focus {
   border-color: rgba(var(--accent-rgb), 0.5);
   background: var(--elev-a06);
+}
+
+/* a phone: every line of controls ends where the search field does */
+@media (max-width: 600px) {
+  .page > .toolbar > *,
+  .page > .toolbar .select,
+  .page .viewToggle button {
+    flex-grow: 1;
+  }
+
+  .page > .toolbar .btnGhost {
+    justify-content: center;
+  }
 }
 
 @media (max-width: 900px) {

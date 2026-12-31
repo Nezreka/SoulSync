@@ -8,6 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import {
   LIBRARY_V2_QUERY_KEY,
@@ -22,8 +23,58 @@ export const TYPE_TO_CONFIRM_ARTISTS = 5;
 export const TYPE_TO_CONFIRM_FILES = 200;
 export const CONFIRM_WORD = 'DELETE';
 
-const plural = (n: number, one: string, many = `${one}s`) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
+const artistCount = (n: number) =>
+  i18nT('library.bulkDelete.artistCount', {
+    count: n,
+    n: n.toLocaleString(),
+    defaultValue_one: '{{n}} artist',
+    defaultValue_other: '{{n}} artists',
+  });
+
+const albumCount = (n: number) =>
+  i18nT('library.bulkDelete.albumCount', {
+    count: n,
+    n: n.toLocaleString(),
+    defaultValue_one: '{{n}} album',
+    defaultValue_other: '{{n}} albums',
+  });
+
+const fileCount = (n: number) =>
+  i18nT('library.bulkDelete.fileCount', {
+    count: n,
+    n: n.toLocaleString(),
+    defaultValue_one: '{{n}} file',
+    defaultValue_other: '{{n}} files',
+  });
+
+const dayCount = (n: number) =>
+  i18nT('library.bulkDelete.dayCount', {
+    count: n,
+    n: n.toLocaleString(),
+    defaultValue_one: '{{n}} day',
+    defaultValue_other: '{{n}} days',
+  });
+
+const artistWord = (n: number) =>
+  i18nT('library.bulkDelete.artistWord', {
+    count: n,
+    defaultValue_one: 'artist',
+    defaultValue_other: 'artists',
+  });
+
+const albumWord = (n: number) =>
+  i18nT('library.bulkDelete.albumWord', {
+    count: n,
+    defaultValue_one: 'album',
+    defaultValue_other: 'albums',
+  });
+
+const fileWord = (n: number) =>
+  i18nT('library.bulkDelete.fileWord', {
+    count: n,
+    defaultValue_one: 'file',
+    defaultValue_other: 'files',
+  });
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -38,14 +89,29 @@ export function formatSize(bytes: number): string {
 }
 
 export function deleteSummary(preview: LibraryV2BulkFileDeletePreview): string {
-  return `Delete ${plural(preview.artists, 'artist')}: ${plural(preview.albums, 'album')}, ${plural(preview.files, 'file')}, ${formatSize(preview.total_size)}.`;
+  return i18nT('library.bulkDelete.summary', {
+    defaultValue: 'Delete {{artists}}: {{albums}}, {{files}}, {{size}}.',
+    artists: artistCount(preview.artists),
+    albums: albumCount(preview.albums),
+    files: fileCount(preview.files),
+    size: formatSize(preview.total_size),
+  });
 }
 
 export function restoreNote(preview: LibraryV2BulkFileDeletePreview): string {
-  if (preview.mode !== 'quarantine') return 'The files are deleted for good and can’t be restored.';
+  if (preview.mode !== 'quarantine')
+    return i18nT('library.bulkDelete.restorePermanent', {
+      defaultValue: 'The files are deleted for good and can’t be restored.',
+    });
   if (preview.keep_days > 0)
-    return `Files go to the deleted-files folder and can be restored for ${plural(preview.keep_days, 'day')}.`;
-  return 'Files go to the deleted-files folder and can be restored from there until you empty it.';
+    return i18nT('library.bulkDelete.restoreDays', {
+      defaultValue: 'Files go to the deleted-files folder and can be restored for {{days}}.',
+      days: dayCount(preview.keep_days),
+    });
+  return i18nT('library.bulkDelete.restoreFolder', {
+    defaultValue:
+      'Files go to the deleted-files folder and can be restored from there until you empty it.',
+  });
 }
 
 export function needsTypedConfirm(preview: LibraryV2BulkFileDeletePreview): boolean {
@@ -62,6 +128,7 @@ export function BulkDeleteFilesDialog({
   /** the preview, so the bar can skip what it already knows is refused */
   onConfirm: (preview: LibraryV2BulkFileDeletePreview) => void;
 }) {
+  const { t } = useTranslation();
   const [typed, setTyped] = useState('');
   const preview = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'bulk-delete-files-preview', ids],
@@ -82,14 +149,26 @@ export function BulkDeleteFilesDialog({
       }}
       className={`${styles.modal} ${styles.modalFramed}`}
     >
-      <DialogHeader title="Delete files" closeLabel="Close" compact className={styles.dialogHead} />
+      <DialogHeader
+        title={t('library.bulkDelete.deleteFiles', { defaultValue: 'Delete files' })}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+        compact
+        className={styles.dialogHead}
+      />
       <div className={styles.modalContent}>
         {preview.isLoading ? (
-          <p className={styles.muted}>Counting the files of {plural(ids.length, 'artist')}…</p>
+          <p className={styles.muted}>
+            {t('library.bulkDelete.countingFiles', {
+              defaultValue: 'Counting the files of {{artists}}…',
+              artists: artistCount(ids.length),
+            })}
+          </p>
         ) : null}
         {preview.isError ? (
           <div className={styles.mutationError} role="alert">
-            {preview.error instanceof Error ? preview.error.message : 'Delete preview failed'}
+            {preview.error instanceof Error
+              ? preview.error.message
+              : t('library.bulkDelete.previewFailed', { defaultValue: 'Delete preview failed' })}
           </div>
         ) : null}
         {data ? (
@@ -99,43 +178,63 @@ export function BulkDeleteFilesDialog({
             </p>
             <div className={styles.fileRemovalSummary}>
               <span>
-                <strong>{data.artists.toLocaleString()}</strong>{' '}
-                {data.artists === 1 ? 'artist' : 'artists'}
+                <strong>{data.artists.toLocaleString()}</strong> {artistWord(data.artists)}
               </span>
               <span>
-                <strong>{data.albums.toLocaleString()}</strong>{' '}
-                {data.albums === 1 ? 'album' : 'albums'}
+                <strong>{data.albums.toLocaleString()}</strong> {albumWord(data.albums)}
               </span>
               <span>
-                <strong>{data.files.toLocaleString()}</strong> {data.files === 1 ? 'file' : 'files'}
+                <strong>{data.files.toLocaleString()}</strong> {fileWord(data.files)}
               </span>
               <span>
-                <strong>{formatSize(data.total_size)}</strong> total
+                <strong>{formatSize(data.total_size)}</strong>{' '}
+                {t('library.bulkDelete.total', { defaultValue: 'total' })}
               </span>
             </div>
             <p>{restoreNote(data)}</p>
-            <p>The artists and their releases come off your library and every watchlist.</p>
+            <p>
+              {t('library.bulkDelete.releasesComeOff', {
+                defaultValue:
+                  'The artists and their releases come off your library and every watchlist.',
+              })}
+            </p>
             <InPlaylists what={{ artist_ids: ids }} />
             {data.missing > 0 ? (
               <div className={styles.mutedNotice}>
-                {plural(data.missing, 'file')} {data.missing === 1 ? 'is' : 'are'} already gone from
-                disk; only {data.missing === 1 ? 'its entry goes' : 'their entries go'}.
+                {t('library.bulkDelete.missingGone', {
+                  count: data.missing,
+                  n: data.missing.toLocaleString(),
+                  defaultValue_one: '{{n}} file is already gone from disk; only its entry goes.',
+                  defaultValue_other:
+                    '{{n}} files are already gone from disk; only their entries go.',
+                })}
               </div>
             ) : null}
             {data.blocked.length > 0 ? (
               <div className={styles.mutationError} role="alert">
-                {plural(data.blocked.length, 'artist')} will be skipped and keep{' '}
-                {data.blocked.length === 1 ? 'its' : 'their'} files:{' '}
-                {data.blocked.map((b) => `${b.name} (${b.reason})`).join('; ')}
+                {t('library.bulkDelete.blockedNotice', {
+                  count: data.blocked.length,
+                  n: data.blocked.length.toLocaleString(),
+                  names: data.blocked.map((b) => `${b.name} (${b.reason})`).join('; '),
+                  defaultValue_one: '{{n}} artist will be skipped and keep its files: {{names}}',
+                  defaultValue_other:
+                    '{{n}} artists will be skipped and keep their files: {{names}}',
+                })}
               </div>
             ) : null}
             {needsTypedConfirm(data) && deletable > 0 ? (
               <label className={styles.muted}>
-                Type {CONFIRM_WORD} to confirm
+                {t('library.bulkDelete.typeToConfirm', {
+                  defaultValue: 'Type {{word}} to confirm',
+                  word: CONFIRM_WORD,
+                })}
                 <input
                   type="text"
                   className={styles.searchInput}
-                  aria-label={`Type ${CONFIRM_WORD} to confirm`}
+                  aria-label={t('library.bulkDelete.typeToConfirm', {
+                    defaultValue: 'Type {{word}} to confirm',
+                    word: CONFIRM_WORD,
+                  })}
                   autoComplete="off"
                   spellCheck={false}
                   value={typed}
@@ -147,7 +246,7 @@ export function BulkDeleteFilesDialog({
         ) : null}
         <div className={styles.modalActions}>
           <button type="button" className={styles.btnGhost} onClick={onCancel}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button
             type="button"
@@ -155,7 +254,14 @@ export function BulkDeleteFilesDialog({
             disabled={!canDelete}
             onClick={() => data && onConfirm(data)}
           >
-            {data ? `Delete ${plural(data.files, 'file')}` : 'Delete files'}
+            {data
+              ? t('library.bulkDelete.deleteCount', {
+                  count: data.files,
+                  n: data.files.toLocaleString(),
+                  defaultValue_one: 'Delete {{n}} file',
+                  defaultValue_other: 'Delete {{n}} files',
+                })
+              : t('library.bulkDelete.deleteFiles', { defaultValue: 'Delete files' })}
           </button>
         </div>
       </div>

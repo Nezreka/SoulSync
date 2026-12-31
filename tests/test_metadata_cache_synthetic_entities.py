@@ -111,30 +111,32 @@ def test_full_retag_refreshes_the_same_provider_client_despite_cached_metadata(c
     db = cache._get_db()
     monkeypatch.setattr('core.deezer_client.get_metadata_cache', lambda: cache)
     client = DeezerClient()
-    old = {'id': 999, 'title': 'Old provider title', 'artist': {'name': 'Artist'},
+    old = {'id': 999, 'title': 'PROVIDER TITLE', 'artist': {'name': 'Artist'},
            'album': {'id': 888, 'title': 'Album'}, 'isrc': 'USABC2400001', 'bpm': 100,
            'track_position': 1, 'contributors': []}
     cache.store_entity('deezer', 'track', '999', old)
-    assert cache.get_entity('deezer', 'track', '999')['title'] == 'Old provider title'
+    assert cache.get_entity('deezer', 'track', '999')['title'] == 'PROVIDER TITLE'
     calls = []
     def fetch(path):
         calls.append(path)
-        return {**old, 'title': 'Fresh provider title', 'bpm': 125}
+        return {**old, 'title': 'Provider Title', 'bpm': 125}
     monkeypatch.setattr(client, '_api_get', fetch)
     monkeypatch.setattr('core.metadata.registry.get_client_for_source', lambda *a, **kw: client)
     monkeypatch.setattr('core.library2.match_status.configured_services', lambda: {'deezer'})
     with db._get_connection() as conn:
         aid = conn.execute("INSERT INTO lib2_artists(name) VALUES('Artist')").lastrowid
         album_id = conn.execute("INSERT INTO lib2_albums(primary_artist_id,title) VALUES(?,'Album')", (aid,)).lastrowid
-        tid = conn.execute("INSERT INTO lib2_tracks(album_id,title,external_ids) VALUES(?,'Old provider title',?)", (album_id, '{"deezer":"999"}')).lastrowid
-        conn.execute("INSERT INTO lib2_track_files(track_id,path) VALUES(?,'/missing/test.flac')", (tid,))
+        tid = conn.execute("INSERT INTO lib2_tracks(album_id,title,external_ids) VALUES(?,'PROVIDER TITLE',?)", (album_id, '{"deezer":"999"}')).lastrowid
+        # the file's own isrc: this is the song, so its title may be spelled anew
+        conn.execute("INSERT INTO lib2_track_files(track_id,path,tags_json) VALUES(?,'/missing/test.flac',?)",
+                     (tid, '{"title":"PROVIDER TITLE","isrc":"USABC2400001"}'))
         conn.commit()
     result = refresh_native_metadata(db, [tid])
     assert result['refreshed'] == 1 and not result['errors']
     assert calls == ['track/999']
     with db._get_connection() as conn:
-        assert conn.execute('SELECT title,bpm FROM lib2_tracks WHERE id=?', (tid,)).fetchone()[:] == ('Fresh provider title', 125)
-    assert cache.get_entity('deezer', 'track', '999')['title'] == 'Fresh provider title'
+        assert conn.execute('SELECT title,bpm FROM lib2_tracks WHERE id=?', (tid,)).fetchone()[:] == ('Provider Title', 125)
+    assert cache.get_entity('deezer', 'track', '999')['title'] == 'Provider Title'
 
 
 def test_provider_refresh_cache_bypass_is_scoped_and_keeps_offline_data(cache):

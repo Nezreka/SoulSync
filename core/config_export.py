@@ -21,12 +21,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, Tuple
 
-from utils.logging_config import get_logger
+from utils.logging_config import get_logger, redact
 
 logger = get_logger("config_export")
 
 BUNDLE_MARKER = "soulsync_config_export"
 BUNDLE_VERSION = 1
+_MASK = "__redacted_unchanged__"        # ConfigManager.REDACTED_SENTINEL
 
 # video_settings keys that are one-time flags / internal bookkeeping — never
 # migrate these (they'd re-suppress a fresh install's own first-run logic).
@@ -34,6 +35,37 @@ _VIDEO_EXCLUDE = frozenset({
     "studio_network_links_seeded", "avail_dates_logic", "details_synced_heal",
     "video_last_scan_at",
 })
+
+
+def _is_secret(path: str, value: Any) -> bool:
+    """by its name, or by what it is: a locked value, an address with a key in it"""
+    from core.settings_directory import is_secret
+    if isinstance(value, bool):
+        return False
+    # a bare "key" names a thing here (a quality tier), not a key
+    if is_secret(path) and not path.endswith(".key"):
+        return True
+    if isinstance(value, dict):
+        return any(_is_secret(f"{path}.{k}", v) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_is_secret(path, v) for v in value)
+    return isinstance(value, str) and (value.startswith("gAAAAA") or redact(value) != value)
+
+
+def _to_share(node: Dict[str, Any], prefix: str = "") -> Dict[str, Any]:
+    """the music side without anybody's keys. they are left out, not masked, so
+    an import never touches the one that's there; a list with one in it goes
+    whole, or the import would write it back without."""
+    out = {}
+    for name, value in node.items():
+        path = f"{prefix}{name}"
+        if value == _MASK:
+            out[name] = value
+        elif isinstance(value, dict) and value and not _is_secret(path, None):
+            out[name] = _to_share(value, path + ".")
+        elif not _is_secret(path, value):
+            out[name] = value
+    return out
 
 
 def build_bundle(config_manager, video_db, *, include_secrets: bool,
@@ -48,6 +80,11 @@ def build_bundle(config_manager, video_db, *, include_secrets: bool,
     except Exception:   # noqa: BLE001 - a video-side hiccup shouldn't sink a music export
         logger.exception("config export: video settings dump failed")
         video = {}
+    if not include_secrets:
+        # the video side keeps its keys in the open and nothing masked them
+        # here. an import writes its settings whole, so one goes whole too
+        music = _to_share(music)
+        video = {name: value for name, value in video.items() if not _is_secret(name, value)}
     return {
         BUNDLE_MARKER: True,
         "bundle_version": BUNDLE_VERSION,

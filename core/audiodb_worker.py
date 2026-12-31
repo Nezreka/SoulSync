@@ -1,17 +1,18 @@
 import json
-import re
 import threading
 import time
-from difflib import SequenceMatcher
+from contextlib import closing
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
-from core.audiodb_client import AudioDBClient
-from core.library2.worker_support import accept_artist_match, parent_artist_id, provider_id_conflict
-from core.worker_utils import interruptible_sleep
+from core.audiodb_client import AudioDBClient, as_record
+from core.library2.ours import Ours, said
+from core.library2.worker_support import MATCHED, NO_STORED_ID, honor_stored_match, match_artist, stored_provider_id
+from core.worker_utils import bare_name, interruptible_sleep
 from core import outage
 from core.item_clock import ItemClock
 
@@ -19,7 +20,10 @@ logger = get_logger("audiodb_worker")
 
 
 class AudioDBWorker:
-    """Background worker for enriching library artists, albums, and tracks with AudioDB metadata"""
+    """Background worker for enriching library artists, albums, and tracks with AudioDB metadata
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -180,9 +184,7 @@ class AudioDBWorker:
 
         Priority, retry window and the pinned-group override all live in
         ``core.library2.worker_queue`` — the same rules every enrichment worker
-        uses (docs §32.3.1 stage 2). ``include_parent_id`` puts the parent artist's
-        AudioDB id on an album or track item, which ``_verify_artist_id`` compares
-        the result against.
+        uses (docs §32.3.1 stage 2).
         """
         conn = None
         try:
@@ -195,7 +197,6 @@ class AudioDBWorker:
                 retry_after_days=self.retry_days,
                 pinned=read_enrichment_priority('audiodb') or None,
                 retry_statuses=self._RETRY_STATUSES,
-                include_parent_id=True,
             )
 
         except Exception as e:
@@ -206,95 +207,19 @@ class AudioDBWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize artist name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
-    def _verify_artist_id(self, item: Dict[str, Any], result: Dict[str, Any]) -> bool:
-        """Verify that the result's artist ID matches the parent artist's stored AudioDB ID.
-
-        If mismatched, the album/track search is more specific (uses artist+title),
-        so we trust it and correct the parent artist's audiodb_id — BUT only when
-        the result's artist *name* matches our parent artist. Without that guard,
-        a collaboration/compilation (a track our library credits to one artist
-        that lives on another artist's album) would stamp the wrong AudioDB id
-        onto our artist. See the Deezer fix for the full write-up."""
-        parent_audiodb_id = item.get('artist_audiodb_id')
-        if not parent_audiodb_id:
-            return True
-
-        result_artist_id = result.get('idArtist')
-        if not result_artist_id:
-            return True
-
-        if str(result_artist_id) != str(parent_audiodb_id):
-            # Guard: only correct on a POSITIVE name match. The old check
-            # skipped only on a CONFIRMED mismatch — a payload without
-            # strArtist fell through and rewrote the parent artist's
-            # audiodb_id unconditionally. Same failure the Deezer #988 fix
-            # closed: no name means no verification, so no correction.
-            parent_name = item.get('artist') or ''
-            result_artist_name = result.get('strArtist') or ''
-            if not (result_artist_name and parent_name
-                    and self._name_matches(parent_name, result_artist_name)):
-                logger.info(
-                    f"Skipping artist-ID correction from {item['type']} "
-                    f"'{item['name']}': cannot verify result artist "
-                    f"'{result_artist_name}' == parent '{parent_name}' "
-                    f"(collab/compilation or missing name, not a correction)"
-                )
-                return True
-
-            logger.info(
-                f"Artist ID correction from {item['type']} '{item['name']}': "
-                f"updating parent artist AudioDB ID from {parent_audiodb_id} to {result_artist_id}"
-            )
-            self._correct_artist_audiodb_id(item, str(result_artist_id))
-
-        return True
-
-    def _correct_artist_audiodb_id(self, item: Dict[str, Any], correct_audiodb_id: str):
-        """Correct the parent artist's AudioDB id from a more specific album/track
-        match. The name guard in ``_verify_artist_id`` has already run."""
-        conn = None
-        try:
-            from core.library2.provider_writes import write_provider_enrichment
-
-            conn = self.db._get_connection()
-            artist_id = parent_artist_id(conn, item['type'], item['id'])
-            if artist_id is None:
-                return
-
-            row = conn.execute(
-                "SELECT name FROM lib2_artists WHERE id=?", (artist_id,)
-            ).fetchone()
-            this_name = (row[0] if row else '') or (item.get('artist') or '')
-            conflict = provider_id_conflict(
-                conn, 'audiodb', correct_audiodb_id, artist_id, this_name)
-            if conflict:
-                logger.warning(
-                    "Refusing AudioDB-ID correction: id %s is already held by "
-                    "'%s' (≠ '%s') — avoiding a shared/duplicate id (artist #%s)",
-                    correct_audiodb_id, conflict, this_name, artist_id,
-                )
-                return
-
-            write_provider_enrichment(
-                conn, entity_type='artist', entity_id=artist_id,
-                service='audiodb', provider_id=correct_audiodb_id)
-            conn.commit()
-
-            logger.info(f"Corrected artist #{artist_id} AudioDB ID to {correct_audiodb_id}")
-
-        except Exception as e:
-            logger.error(f"Error correcting artist AudioDB ID: {e}")
-        finally:
-            if conn:
-                conn.close()
+    def _artists_found(self, artist_id: int, name: str) -> list:
+        """the artist of our MusicBrainz id, AudioDB keeps those. without one
+        the search's best, unless it is another MusicBrainz artist"""
+        with closing(self.db._get_connection()) as conn:
+            mbid = stored_provider_id(conn, 'artist', artist_id, 'musicbrainz')
+        found = self.client.lookup_artist_by_mbid(mbid) if mbid else None
+        if not found:
+            found = self.client.search_artist(name)
+            if mbid and found and (found.get('strMusicBrainzID') or mbid).lower() != mbid.lower():
+                found = None
+        return [{**found, 'id': found.get('idArtist'), 'name': found.get('strArtist')}] if found else []
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if AudioDB result name matches our query with fuzzy matching"""
@@ -312,27 +237,9 @@ class AudioDBWorker:
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
 
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
-
-    def _get_existing_id(self, entity_type: str, entity_id: int) -> Optional[str]:
-        """The AudioDB id already stored for this entity, if any.
-
-        Set by a manual match or an earlier run; honoring it is what keeps a manual
-        match from being searched over (issue #501).
-        """
-        conn = None
-        try:
-            from core.library2.worker_support import stored_provider_id
-
-            conn = self.db._get_connection()
-            return stored_provider_id(conn, entity_type, entity_id, 'audiodb')
-        except Exception:
-            return None
-        finally:
-            if conn:
-                conn.close()
 
     @with_job("audiodb", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -346,111 +253,36 @@ class AudioDBWorker:
 
             logger.debug(f"Processing {item_type} #{item_id}: {item_name}")
 
-            # Check for existing ID (manual match) — use direct lookup instead of name search
-            existing_id = self._get_existing_id(item_type, item_id)
-            if existing_id:
-                lookup_methods = {
-                    'artist': self.client.lookup_artist_by_id,
-                    'album': self.client.lookup_album_by_id,
-                    'track': self.client.lookup_track_by_id,
-                }
-                update_methods = {
-                    'artist': lambda r: self._update_artist(item_id, r),
-                    'album': lambda r: (self._verify_artist_id(item, r), self._update_album(item_id, r)),
-                    'track': lambda r: (self._verify_artist_id(item, r), self._update_track(item_id, r)),
-                }
-                lookup = lookup_methods.get(item_type)
-                update = update_methods.get(item_type)
-                if lookup and update:
-                    try:
-                        result = lookup(existing_id)
-                        if result:
-                            update(result)
-                            self.stats['matched'] += 1
-                            logger.info(f"Enriched {item_type} '{item_name}' from existing AudioDB ID: {existing_id}")
-                            return
-                    except Exception as e:
-                        logger.warning(f"Direct lookup failed for existing AudioDB ID {existing_id}: {e}")
-                    # Direct lookup returned no metadata (None) or raised — don't
-                    # fall through to the name-search path below, which could
-                    # overwrite a manually-matched audiodb_id with a wrong guess.
-                    # Mark status='error' so the queue's NULL-status filter stops
-                    # re-picking this row on every tick (issue #553: AudioDB
-                    # `track.php` timeouts caused infinite enrichment loops as
-                    # the row was repeatedly picked + re-attempted because it
-                    # never left the NULL state). The error-retry priority block
-                    # in `_get_next_item` re-attempts after `retry_days` so
-                    # transient AudioDB outages still recover automatically.
-                    self._mark_status(item_type, item_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.debug(
-                        f"Preserving manual match for {item_type} '{item_name}' "
-                        f"(AudioDB ID: {existing_id}); marked error pending retry"
-                    )
-                    return
-
             if item_type == 'artist':
-                result = self.client.search_artist(item_name)
-                if result:
-                    result_name = result.get('strArtist', '')
-                    conn = self.db._get_connection()
-                    try:
-                        ok, reason = accept_artist_match(
-                            conn, 'audiodb', result.get('idArtist'), item_id,
-                            item_name, result_name,
-                        )
-                    finally:
-                        conn.close()
-                    if ok:
-                        self._update_artist(item_id, result)
-                        self.stats['matched'] += 1
-                        logger.info(f"Matched artist '{item_name}' -> AudioDB ID: {result.get('idArtist')}")
-                    else:
-                        self._mark_status('artist', item_id, 'not_found')
-                        self.stats['not_found'] += 1
-                        logger.debug(f"Artist '{item_name}' not matched: {reason}")
-                else:
-                    self._mark_status('artist', item_id, 'not_found')
-                    self.stats['not_found'] += 1
-                    logger.debug(f"No match for artist '{item_name}'")
+                match_artist(self, 'audiodb', item_id, item_name, whole=True, read=self.client.lookup_artist_by_id,
+                             search=lambda name: self._artists_found(item_id, name))
+                return
 
-            elif item_type == 'album':
-                artist_name = item.get('artist', '')
-                result = self.client.search_album(artist_name, item_name)
-                if result:
-                    result_name = result.get('strAlbum', '')
-                    if self._name_matches(item_name, result_name):
-                        self._verify_artist_id(item, result)
-                        self._update_album(item_id, result)
-                        self.stats['matched'] += 1
-                        logger.info(f"Matched album '{item_name}' -> AudioDB ID: {result.get('idAlbum')}")
-                    else:
-                        self._mark_status('album', item_id, 'not_found')
-                        self.stats['not_found'] += 1
-                        logger.debug(f"Name mismatch for album '{item_name}' (got '{result_name}')")
-                else:
-                    self._mark_status('album', item_id, 'not_found')
-                    self.stats['not_found'] += 1
-                    logger.debug(f"No match for album '{item_name}'")
-
-            elif item_type == 'track':
-                artist_name = item.get('artist', '')
-                result = self.client.search_track(artist_name, item_name)
-                if result:
-                    result_name = result.get('strTrack', '')
-                    if self._name_matches(item_name, result_name):
-                        self._verify_artist_id(item, result)
-                        self._update_track(item_id, result)
-                        self.stats['matched'] += 1
-                        logger.info(f"Matched track '{item_name}' -> AudioDB ID: {result.get('idTrack')}")
-                    else:
-                        self._mark_status('track', item_id, 'not_found')
-                        self.stats['not_found'] += 1
-                        logger.debug(f"Name mismatch for track '{item_name}' (got '{result_name}')")
-                else:
-                    self._mark_status('track', item_id, 'not_found')
-                    self.stats['not_found'] += 1
-                    logger.debug(f"No match for track '{item_name}'")
+            of_album = item_type == 'album'
+            look_up = self.client.lookup_album_by_id if of_album else self.client.lookup_track_by_id
+            search = self.client.search_album if of_album else self.client.search_track
+            update = self._update_album if of_album else self._update_track
+            ours = (Ours.album if of_album else Ours.song)(self.db, item_id, 'audiodb')
+            # a stored id is refreshed, not searched over. a timeout is an
+            # error with a retry window, or the row comes up on every tick (#553)
+            stored = honor_stored_match(
+                self.db, entity_type=item_type, entity_id=item_id, service='audiodb',
+                fetch=lambda its_id: as_record(look_up(its_id)),
+                on_match=lambda entity_id, _its_id, data: update(entity_id, data),
+                log_prefix='AudioDB', ours=ours)
+            if stored != NO_STORED_ID:
+                self.stats['matched' if stored == MATCHED else 'errors'] += 1
+                return
+            result = as_record(search(item.get('artist', ''), item_name))
+            if ours.pick(item_name, [result] if result else [],
+                         lambda title: self._name_matches(item_name, title)):
+                update(item_id, result)
+                self.stats['matched'] += 1
+                logger.info(f"Matched {item_type} '{item_name}' -> AudioDB ID: {result['id']}")
+            else:
+                self._mark_status(item_type, item_id, 'not_found')
+                self.stats['not_found'] += 1
+                logger.debug(f"No match for {item_type} '{item_name}'")
 
         except Exception as e:
             logger.error(f"Error processing {item['type']} #{item['id']}: {e}")
@@ -484,7 +316,7 @@ class AudioDBWorker:
         self._write('track', track_id, data.get('idTrack'), data, {
             'style': data.get('strStyle'),
             'mood': data.get('strMood'),
-        })
+        }, payload=said(as_record(data), data.get('idTrack')))
 
     def _write(self, entity_type: str, entity_id: int, provider_id,
                data: Dict[str, Any], columns: Dict[str, Any],

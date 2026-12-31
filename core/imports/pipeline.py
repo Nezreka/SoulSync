@@ -44,6 +44,7 @@ from core.imports.file_integrity import (
     expected_duration_for_check,
     probe_decoded_duration,
     ran_longer_than_tolerance,
+    ran_shorter_than_tolerance,
     resolve_duration_tolerance,
 )
 from core.imports.filename import extract_track_number_from_filename
@@ -56,6 +57,7 @@ from core.imports.quarantine import (
     list_quarantine_entries,
 )
 from core.imports.version_mismatch_fallback import try_accept_version_mismatch_fallback
+from core.library import after_moves
 from core.imports.side_effects import (
     emit_track_downloaded,
     record_download_provenance,
@@ -141,6 +143,18 @@ def _retire_replaced_library_file(path: str, reason: str, context) -> None:
     every other removal. Raises like ``os.remove`` when it cannot be moved."""
     from core.library.deleted_quarantine import quarantine_mover
     quarantine_mover(transfer_root_for_context(context), reason)(path)
+    _clear_review_of_replaced(context, path)
+
+
+def _clear_review_of_replaced(context, *paths: str) -> None:
+    """a Review entry for a file this import replaced has no file any more: a
+    click on its "Delete file" went for the new one (#3030)"""
+    try:
+        from core.downloads.review_rows import file_was_replaced
+        keep = context.get('_history_id') if isinstance(context, dict) else None
+        file_was_replaced(get_database(), paths, keep_id=keep)
+    except Exception as exc:  # noqa: BLE001 - a stale entry never fails an import
+        logger.debug("review entries of a replaced file not cleared: %s", exc)
 
 
 def _audio_length_seconds(path: str) -> float:
@@ -616,7 +630,13 @@ def _keep_the_verified_file(snapshot: _UpgradeSnapshot, decision, context: dict)
     AcoustID knew the old file, so it knows this recording: a better copy of it
     should be known too. "Not found" is then a sign of another cut, not of a
     song nobody submitted. An outage or AcoustID switched off says nothing and
-    is no reason, and approving the file in Quarantine still imports it."""
+    is no reason, and approving the file in Quarantine still imports it.
+
+    Approved over the library's copy (#3040) it goes in whatever the two are:
+    somebody saw both and decided."""
+    if decision.applicable and context.get('_approved_replaces_library_copy') is True:
+        from dataclasses import replace
+        return replace(decision, allowed=True, reason="somebody chose it over the copy in the library")
     if not (decision.applicable and decision.allowed and snapshot.verified
             and context.get('_acoustid_unconfirmed')):
         return decision
@@ -747,6 +767,16 @@ def _is_staging_task(task_id) -> bool:
         return bool(download_tasks.get(task_id, {}).get('staging_match'))
 
 
+#: "only verified" is on, and AcoustID said nothing about the file
+_NOT_ASKED = "AcoustID could not be asked about the file and 'require verified' is on ({})"
+
+
+def _acoustid_required(context) -> bool:
+    """does the item's quality profile let in only what AcoustID confirms?"""
+    return bool(_resolve_context_quality_profile(context).get(
+        'acoustid_required', config_manager.get('acoustid.require_verified', False)))
+
+
 def _remember_quarantine(task_id, reason) -> None:
     """if the retry this precedes finds nothing, the task says the file was
     quarantined and why, not "no match found" (#2001)"""
@@ -796,6 +826,20 @@ def _record_failed_download_blocklist(task_id, reason):
                         f"import give-up: {reason}")
     except Exception as exc:  # noqa: BLE001 - defensive
         logger.debug(f"[FailedBlocklist] give-up record failed: {exc}")
+
+
+def _note_measured_release(context: dict) -> None:
+    """An upgrade's download was measured. When it came with a whole release
+    (Usenet, torrent), that counts for the release's other songs (#3175)."""
+    try:
+        with tasks_lock:
+            task = dict(download_tasks.get(context.get('task_id')) or {})
+        from core.downloads import measured_releases
+        measured_releases.remember(
+            get_database(), task.get('username'), task.get('filename'),
+            (task.get('picked_candidate') or {}).get('size'), context.get('_acquired_audio_quality'))
+    except Exception as exc:  # noqa: BLE001 - only a note for later
+        logger.debug("measured release not noted: %s", exc)
 
 
 def import_rejection_reason(context: dict) -> str | None:
@@ -907,6 +951,42 @@ def _settle_wishlist_for_kept_existing(context: dict, final_path: str) -> None:
                                        reason=REASON_ALREADY_OWNED)
     except Exception as exc:  # noqa: BLE001 - the wishlist cleanup catches it later
         logger.warning("[Protection] wishlist not settled for a kept library file: %s", exc)
+
+
+def _locked_against_us(file_path: str) -> bool:
+    """a file we can read but not tag: neither it nor its folder is ours to write"""
+    return not os.access(file_path, os.W_OK) and not os.access(os.path.dirname(file_path) or '.', os.W_OK)
+
+
+def _copy_we_may_tag(file_path: str, config_manager) -> str:
+    """the file to tag: itself, or a copy of ours when it's locked.
+
+    slskd running as another user leaves files SoulSync can read and not
+    change. every one of them went into the library without tags or a cover,
+    and only the log said so (#3058). the copy sits in the library's hidden
+    staging folder, so the move out of it is a rename. no room or no staging
+    folder: the file as it is, like before."""
+    if not _locked_against_us(file_path):
+        return file_path
+    import uuid
+    from core.downloads.atomic_album_publish import discard_unused_copy, note_copy, release_copies_dir
+    copies = release_copies_dir(docker_resolve_path(config_manager.get('soulseek.transfer_path', './Transfer')))
+    if not copies:
+        return file_path
+    copy = os.path.join(copies, uuid.uuid4().hex, os.path.basename(file_path))
+    try:
+        os.makedirs(os.path.dirname(copy))
+        shutil.copyfile(file_path, copy)   # not its mode: that one is why we're here
+        note_copy(copy, file_path)
+    except OSError as exc:
+        logger.warning("[Metadata] %s can't be tagged where it is, and copying it failed too: %s",
+                       os.path.basename(file_path), exc)
+        discard_unused_copy(copy, original=file_path)
+        return file_path
+    logger.warning("[Metadata] SoulSync may not change %s, so a copy of it is tagged and imported. Run your "
+                   "download client and SoulSync as the same user to stop files piling up in the download folder",
+                   file_path)
+    return copy
 
 
 def _is_soulsync_work_copy(file_path: str, config_manager) -> bool:
@@ -1307,6 +1387,49 @@ def _recover_moved_file_bookkeeping(context, artist_context=None, album_info=Non
     return True
 
 
+def _another_song_at(context, path) -> bool:
+    """the library knows the file at ``path`` as clearly another song than the
+    one being imported. unknown files, other spellings, other scripts and the
+    song's own file are not. never raises"""
+    if context.get('_library_reorganize') is True:
+        return False
+    title = get_import_clean_title(context, default='')
+    if not title:
+        return False
+    try:
+        from contextlib import closing
+
+        from core.imports.reassign_album import titles_conflict
+        from core.library2.autolink import context_track_id
+        from core.library2.track_files import path_spellings
+        from core.matching.script_compat import is_cross_script_mismatch
+        forms = path_spellings(path)
+        with closing(get_database()._get_connection()) as conn:
+            held = conn.execute(
+                "SELECT t.id, t.title FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+                f"WHERE f.path IN ({','.join('?' * len(forms))}) "
+                "AND COALESCE(f.file_state,'active')='active'", forms).fetchall()
+        own = str(context_track_id(context) or '')
+        return bool(held) and all(
+            str(row[0]) != own and titles_conflict(row[1], title)
+            and not is_cross_script_mismatch(row[1], title) for row in held)
+    except Exception as exc:  # noqa: BLE001 - no answer is the old behaviour
+        logger.debug("whose file is at %s: not checked: %s", path, exc)
+        return False
+
+
+def _path_beside(path, *, source_gone=False) -> str:
+    """the first free "name (2).ext" next to ``path``. with the download
+    already moved, the last one taken: that is where it went"""
+    stem, ext = os.path.splitext(str(path))
+    number = 2
+    while os.path.exists(f"{stem} ({number}){ext}"):
+        number += 1
+    if source_gone and number > 2:
+        number -= 1
+    return f"{stem} ({number}){ext}"
+
+
 def _confirm_existing_file_bookkeeping(context, artist_context=None, album_info=None):
     """Treat an already-moved destination as success only after lib2 owns it.
 
@@ -1548,6 +1671,37 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         if on_download_completed:
             on_download_completed(batch_id, task_id, success=success)
 
+    def _quarantine_after_acoustid(file_path, context, message, *, trigger):
+        try:
+            quarantine_path = move_to_quarantine(file_path, context, message, automation_engine, trigger=trigger)
+            _mark_task_quarantined(context, quarantine_path)
+            logger.error(f"File quarantined due to verification failure: {quarantine_path}")
+        except Exception as quarantine_error:
+            # Don't delete a file we couldn't quarantine — leave it for
+            # retry instead of forcing a re-download (data loss). The
+            # task is still marked failed / requeued below. See integrity.
+            logger.error(
+                f"Quarantine failed ({quarantine_error}) — leaving file "
+                f"in place for retry (not deleting): {file_path}"
+            )
+            _set_rejected_file_aside(file_path)
+
+        context['_acoustid_quarantined'] = True
+        context['_acoustid_failure_msg'] = message
+        with matched_context_lock:
+            if context_key in matched_downloads_context:
+                del matched_downloads_context[context_key]
+
+        task_id = context.get('task_id')
+        batch_id = context.get('batch_id')
+        if task_id:
+            with tasks_lock:
+                if task_id in download_tasks:
+                    download_tasks[task_id]['status'] = 'failed'
+                    download_tasks[task_id]['error_message'] = f"AcoustID verification failed: {message}"
+        if task_id and batch_id:
+            _notify_download_completed(batch_id, task_id, success=False)
+
     from core.imports.upgrade_intent import get_upgrade_intent
     _server_upgrade_intent = get_upgrade_intent(context)
     _upgrade_track_lock = None
@@ -1567,6 +1721,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
     from core.imports import in_flight as _in_flight
     _in_flight.hold(file_path)
     _held_final = None
+    _own_copy = _locked_source = None
     try:
         if not os.path.exists(file_path):
             existing_final = context.get('_final_processed_path')
@@ -1736,6 +1891,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # the normal tolerance. AcoustID not knowing it on top of that
             # points to another recording (a live take), see #2870 below
             context['_ran_longer_than_tolerance'] = ran_longer_than_tolerance(integrity.checks)
+            context['_ran_shorter_than_tolerance'] = ran_shorter_than_tolerance(integrity.checks)
 
         # Audio-completeness guard — runs right where the length is verified,
         # BEFORE the AcoustID/quality gates, so a truncated file (container
@@ -2006,6 +2162,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             try:
                 from core.acoustid_verification import AcoustIDVerification, VerificationResult
 
+                # the last file's, or this one's from when it was held
+                context.pop('_acoustid_not_asked', None)
                 verifier = AcoustIDVerification()
                 available, available_reason = verifier.quick_check_available()
                 if available:
@@ -2056,32 +2214,34 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         # confirm — no fingerprint match / cross-script metadata)
                         # is treated like a FAIL: quarantine + try the next
                         # candidate, instead of importing an unverified file.
-                        # ERROR (rate-limit / infra) is NOT blocked — that would
-                        # stall the whole pipeline during an outage; those still
-                        # import with their existing flag.
-                        require_verified = _resolve_context_quality_profile(context).get(
-                            'acoustid_required',
-                            config_manager.get('acoustid.require_verified', False))
+                        # ERROR (rate-limit / infra) says nothing about the file:
+                        # it is held, and no other candidate is fetched, that one
+                        # could be asked about just as little. the next try of the
+                        # song asks again (core/downloads/waiting_file.py).
+                        require_verified = _acoustid_required(context)
                         _skip_as_fail = raw_result == 'skip' and require_verified
                         # #2870: a file that only passed the length check on
                         # the longer-file allowance AND that AcoustID can't
                         # confirm is another version more often than not (a
                         # live take of the album track): it tries the next
                         # candidate, as require-verified would. each signal
-                        # alone still lets the file in
+                        # alone still lets the file in. the same for a shorter
+                        # one that got in because it ends on silence (#3028)
+                        _runs_longer = context.get('_ran_longer_than_tolerance') is True
                         _longer_unconfirmed = (
                             raw_result == 'skip' and not _skip_as_fail
-                            and context.get('_ran_longer_than_tolerance') is True
+                            and (_runs_longer or context.get('_ran_shorter_than_tolerance') is True)
                             and _resolve_context_quality_profile(context).get(
                                 'reject_unconfirmed_longer', True) is not False
                         )
                         if _longer_unconfirmed:
                             verification_msg = (
-                                f"runs longer than expected and AcoustID could not confirm it, "
+                                f"runs {'longer' if _runs_longer else 'shorter'} than expected "
+                                f"and AcoustID could not confirm it, "
                                 f"likely another version ({verification_msg})"
                             )
                             context['_acoustid_message'] = verification_msg
-                            logger.warning("[AcoustID] Longer and unconfirmed, SKIP treated as FAIL: %s",
+                            logger.warning("[AcoustID] Another length and unconfirmed, SKIP treated as FAIL: %s",
                                            verification_msg)
                             _skip_as_fail = True
                         if _skip_as_fail and not _longer_unconfirmed:
@@ -2117,7 +2277,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         else:
                             check_status = 'error'
                             reason_code = 'acoustid_result_error'
-                            decision = 'error_allowed'
+                            decision = 'error_held' if require_verified else 'error_allowed'
+                            if require_verified:
+                                context['_acoustid_not_asked'] = True
+                                verification_msg = _NOT_ASKED.format(verification_msg)
+                                context['_acoustid_message'] = verification_msg
                         _journal_pipeline_check(
                             context,
                             check='acoustic_id',
@@ -2131,45 +2295,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                             },
                         )
 
-                        if verification_failed:
-                            try:
-                                quarantine_path = move_to_quarantine(
-                                    file_path,
-                                    context,
-                                    verification_msg,
-                                    automation_engine,
-                                    trigger='acoustid_unverified' if _skip_as_fail else 'acoustid',
-                                )
-                                _mark_task_quarantined(context, quarantine_path)
-                                logger.error(f"File quarantined due to verification failure: {quarantine_path}")
-                            except Exception as quarantine_error:
-                                # Don't delete a file we couldn't quarantine — leave it for
-                                # retry instead of forcing a re-download (data loss). The
-                                # task is still marked failed / requeued below. See integrity.
-                                logger.error(
-                                    f"Quarantine failed ({quarantine_error}) — leaving file "
-                                    f"in place for retry (not deleting): {file_path}"
-                                )
-                                _set_rejected_file_aside(file_path)
-
-                            context['_acoustid_quarantined'] = True
-                            context['_acoustid_failure_msg'] = verification_msg
-                            with matched_context_lock:
-                                if context_key in matched_downloads_context:
-                                    del matched_downloads_context[context_key]
-
-                            task_id = context.get('task_id')
-                            batch_id = context.get('batch_id')
-                            if task_id:
-                                with tasks_lock:
-                                    if task_id in download_tasks:
-                                        download_tasks[task_id]['status'] = 'failed'
-                                        download_tasks[task_id]['error_message'] = (
-                                            f"AcoustID verification failed: {verification_msg}"
-                                        )
-
-                            if task_id and batch_id:
-                                _notify_download_completed(batch_id, task_id, success=False)
+                        if verification_failed or context.get('_acoustid_not_asked'):
+                            _quarantine_after_acoustid(
+                                file_path, context, verification_msg,
+                                trigger='acoustid_unverified' if _skip_as_fail or not verification_failed
+                                else 'acoustid')
                             return
                     else:
                         logger.warning("AcoustID verification not run: missing track/artist info")
@@ -2196,17 +2326,24 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         payload={'decision': 'not_run'},
                     )
             except Exception as verify_error:
-                logger.error(f"AcoustID verification error (continuing normally): {verify_error}")
+                _held = _acoustid_required(context)
+                logger.error(f"AcoustID verification error ({'held' if _held else 'continuing normally'}): "
+                             f"{verify_error}")
                 context['_acoustid_result'] = 'error'
-                context['_acoustid_message'] = str(verify_error)
+                context['_acoustid_message'] = _NOT_ASKED.format(verify_error) if _held else str(verify_error)
                 _journal_pipeline_check(
                     context,
                     check='acoustic_id',
                     status='error',
                     reason_code='verification_error',
-                    message=str(verify_error),
-                    payload={'decision': 'error_allowed'},
+                    message=context['_acoustid_message'],
+                    payload={'decision': 'error_held' if _held else 'error_allowed'},
                 )
+                if _held:
+                    context['_acoustid_not_asked'] = True
+                    _quarantine_after_acoustid(
+                        file_path, context, context['_acoustid_message'], trigger='acoustid_unverified')
+                    return
 
         # Upgrade authority is a sealed process-local object, never source_info
         # or any other client-/wishlist-serialisable JSON field.  The exact
@@ -2217,6 +2354,22 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         search_result = context.get('search_result', {}) or {}
         if not isinstance(search_result, dict):
             search_result = {}
+        # a playlist kept out of the library: every check is done, and it's
+        # filed apart (core/playlists/apart.py)
+        from core.playlists import apart as _apart
+        if _apart.goes_apart(context):
+            from database.music_database import get_database as _apart_db
+            _kept_at = _apart.take_in(_apart_db(), context, file_path)
+            if _kept_at:
+                cleanup_slskd_dedup_siblings(file_path)
+                with matched_context_lock:
+                    matched_downloads_context.pop(context_key, None)
+                context['_final_path'] = _kept_at
+                context['_simple_download_completed'] = True
+                context['_pipeline_import_succeeded'] = True
+                add_activity_item("", "Download Complete", os.path.basename(_kept_at), "Now")
+                return
+
         is_simple_download = search_result.get('is_simple_download', False)
         if is_simple_download:
             logger.info(f"Processing simple download (no metadata enhancement): {file_path}")
@@ -2289,6 +2442,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 ).start()
 
             context['_final_path'] = str(destination)
+            after_moves.imported(destination, manager=web_scan_manager)
             _persist_verification_status(context, destination)
             _attach_manual_skip_path(context_key, destination)
             record_download_provenance(context, True)
@@ -2672,6 +2826,12 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 )
             else:
                 logger.info("[Metadata Input] album_info: None (single track)")
+            # (a reorganize moves the library's own files: never a second copy of those)
+            _tagged = file_path if context.get('_library_reorganize') else _copy_we_may_tag(file_path, config_manager)
+            if _tagged != file_path:
+                _locked_source, _own_copy = file_path, _tagged
+                _in_flight.hold(_own_copy)
+                file_path = _own_copy
             _enhance_started = time.time()
             # a reused context must not carry an earlier attempt's release
             context.pop('_release_media', None)
@@ -2754,6 +2914,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         if _upgrade_snapshot is not None:
             file_path, _upgrade_companions = _prepare_upgrade_artifact(
                 file_path, context, _upgrade_snapshot.profile)
+            _note_measured_release(context)
             file_ext = os.path.splitext(file_path)[1]
             final_path, _ = build_final_path_for_track(
                 context, artist_context, album_info, file_ext)
@@ -2824,6 +2985,24 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         os.path.basename(_existing_path))
             # an exit that keeps the library's file confirms THAT file
             context['_final_processed_path'] = _existing_path
+        # approved in Quarantine with "keep both" (#3040)
+        _keeps_both = context.get('_approved_beside_library_copy') is True
+        if os.path.exists(_existing_path) and (_keeps_both or _another_song_at(context, _existing_path)):
+            # a file of another song under this song's name (a wrong download
+            # the library knows better by now): kept as our song, the wrong
+            # one counted as owned and the right one was thrown away (#3038).
+            # it stands beside it, Reorganize gives both their own names
+            _free = final_path if _keeps_both and not os.path.exists(final_path) else _path_beside(
+                final_path, source_gone=not os.path.exists(file_path))
+            logger.warning("[Protection] %s holds %s, importing beside it: %s",
+                           os.path.basename(_existing_path),
+                           'the copy to keep' if _keeps_both else 'another song', os.path.basename(_free))
+            final_path = _existing_path = _free
+            context['_final_processed_path'] = final_path
+            _in_flight.hold(final_path)
+            if _held_final:
+                _in_flight.release(_held_final)
+            _held_final = final_path
         if os.path.exists(_existing_path):
             if not os.path.exists(file_path):
                 logger.info(f"[Protection] Destination exists and source already gone - file already transferred: {os.path.basename(final_path)}")
@@ -3026,6 +3205,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     "previous file kept and incoming artifact left recoverable"
                 )
             if (_upgrade_old_local and os.path.exists(_upgrade_old_local)
+                    and context.get('_approved_replaces_library_copy') is not True
                     and not _replacement_length_is_safe(
                         _upgrade_old_local, file_path)):
                 raise RuntimeError(
@@ -3033,14 +3213,19 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                     "shorter than the current primary"
                 )
 
-        if _replace_reason in ('force', 'enhance') and os.path.exists(final_path):
+        if ((_replace_reason in ('force', 'enhance')
+             or context.get('_approved_replaces_library_copy') is True) and os.path.exists(final_path)):
             # A forced or approved replacement at the same path overwrote the
             # old file outright; like every other removal it stays restorable.
             try:
                 _retire_replaced_library_file(final_path, _replace_reason, context)
             except OSError as retire_error:
                 logger.warning("[Replace] Old file overwritten, not retired: %s", retire_error)
+        _overwrites = (os.path.exists(final_path) and os.path.normcase(os.path.abspath(file_path))
+                       != os.path.normcase(os.path.abspath(final_path)))
         safe_move_file(file_path, final_path)
+        if _overwrites:
+            _clear_review_of_replaced(context, final_path)
         if (_replace_reason and _existing_path != final_path
                 and os.path.exists(_existing_path)):
             # the import replaced the song under another extension (lossy
@@ -3155,6 +3340,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         cleanup_empty_directories(downloads_path, file_path)
 
         logger.info(f"Post-processing complete for: {context.get('_final_processed_path', final_path)}")
+        after_moves.imported(context.get('_final_processed_path', final_path),
+                             context.get('_replaced_file_paths') or (), web_scan_manager)
 
         # Genuine downloads run both catalogue writers before the registration
         # gate. Reorganize is excluded: the runner updates the one existing
@@ -3274,6 +3461,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 except OSError as _left_err:
                     logger.debug("unused lossy copy not removed (%s): %s", _left, _left_err)
         _in_flight.release(file_path)
+        if _own_copy:
+            from core.downloads.atomic_album_publish import discard_unused_copy
+            _in_flight.release(_own_copy)
+            _in_flight.release(_locked_source)
+            discard_unused_copy(_own_copy, original=_locked_source)
         _in_flight.release(_held_final)
         file_lock.release()
         with post_process_locks_lock:
@@ -3501,7 +3693,8 @@ def post_process_matched_download_with_verification(context_key, context, file_p
             with matched_context_lock:
                 matched_downloads_context.pop(context_key, None)
             _remember_quarantine(task_id, f"verification failed: {failure_msg}")
-            if _requeue_quarantined_task_for_retry(task_id, batch_id, 'acoustid'):
+            _judged = not context.get('_acoustid_not_asked')     # else nothing speaks against the file
+            if _judged and _requeue_quarantined_task_for_retry(task_id, batch_id, 'acoustid'):
                 logger.info(
                     f"AcoustID mismatch for task {task_id} — retrying next-best candidate: {failure_msg}"
                 )
@@ -3509,10 +3702,11 @@ def post_process_matched_download_with_verification(context_key, context, file_p
             # Retries exhausted. Opt-in last resort: if every quarantined
             # candidate for this track failed the SAME version mismatch (e.g. all
             # instrumental), accept the best one rather than leaving it missing.
-            if _attempt_version_mismatch_fallback(context, task_id, batch_id, runtime, metadata_runtime):
+            if _judged and _attempt_version_mismatch_fallback(context, task_id, batch_id, runtime, metadata_runtime):
                 return
             logger.info(f"File was quarantined by AcoustID verification (task={task_id}): {failure_msg}")
-            _record_failed_download_blocklist(task_id, f"AcoustID verification failed: {failure_msg}")
+            if _judged:
+                _record_failed_download_blocklist(task_id, f"AcoustID verification failed: {failure_msg}")
             with tasks_lock:
                 if task_id in download_tasks:
                     download_tasks[task_id]['status'] = 'failed'

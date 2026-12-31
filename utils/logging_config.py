@@ -25,8 +25,9 @@ _SECRET_QUERY_RE = re.compile(
 # names that are a credential on one API and an ordinary word on another
 # (SoulSync's own `?key=now_playing` names a list): only a key-shaped value
 _SHORT_NAME_QUERY_RE = re.compile(r"(?i)([?&;](?:key|sk|sig)=)[A-Za-z0-9._~%+/-]{16,}")
-# subsonic (navidrome) carries the password or its salted hash as p / t / s
-_SUBSONIC_RE = re.compile(r"(?i)([?&](?:p|t|s)=)[^&\s\"'<>#)\]]+")
+# subsonic (navidrome) carries the password or its salted hash as p / t / s,
+# and who it is as u: logs get pasted into issues (#3161)
+_SUBSONIC_RE = re.compile(r"(?i)([?&](?:p|t|s|u)=)[^&\s\"'<>#)\]]+")
 # an Authorization header as text or as a logged dict, and a bare bearer token
 _AUTHORIZATION_RE = re.compile(
     r"(?i)(authorization['\"]?\s*[:=]\s*['\"]?(?:(?:bearer|basic|token|mediabrowser)\s+)?)"

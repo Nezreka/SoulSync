@@ -1,6 +1,9 @@
 import type { ResponsePromise } from 'ky';
 
+import type { ApproveAnswer } from '@/shell/quarantine-approve';
+
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   AdlDeletedList,
@@ -160,7 +163,10 @@ export async function fetchQuarantine(page?: {
     );
     if (data?.success && Array.isArray(data.entries))
       return { entries: data.entries, total: data.total ?? data.entries.length };
-    return { error: data?.error || 'the server said no' };
+    return {
+      error:
+        data?.error || i18nT('downloads.api.serverSaidNo', { defaultValue: 'the server said no' }),
+    };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
   }
@@ -321,13 +327,21 @@ export function verificationApprove(historyId: string): Promise<AdlResult> {
   );
 }
 
-export function verificationDelete(historyId: string): Promise<AdlResult> {
-  return readJson<AdlResult>(
+export interface VerificationDeleteResult extends AdlResult {
+  /** false when the entry's own file was gone already: nothing was deleted */
+  file_deleted?: boolean;
+  /** the file the song has now, which was left alone (#3030) */
+  other_file?: string | null;
+}
+export function verificationDelete(historyId: string): Promise<VerificationDeleteResult> {
+  return readJson<VerificationDeleteResult>(
     apiClient.post(`verification/${encodeURIComponent(historyId)}/delete`),
   );
 }
 
 export interface WrongSongResult extends AdlResult {
+  /** false when the recorded file was already gone, so nothing left the disk. */
+  file_deleted?: boolean;
   /** the song that was asked for, back on the wishlist to search for again. */
   wishlist_track?: { id: string; name: string; artist?: string; album?: string };
 }
@@ -350,22 +364,34 @@ export function verificationCleanOrphans(): Promise<CleanOrphansResult> {
 
 // ── Quarantine (never imported) ───────────────────────────────────────────
 
+// a small machine with hundreds of files held needs more than ky's 10s: the
+// page called an approve failed that went through a second later (#3182)
+const HELD_FILE_TIMEOUT_MS = 60_000;
+
 export function quarantinePlay(id: string): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post(`quarantine/${encodeURIComponent(id)}/play`));
+  return readJson<AdlResult>(
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/play`, { timeout: HELD_FILE_TIMEOUT_MS }),
+  );
 }
 
 export function quarantineCompareStream(id: string): Promise<CompareStreamResult> {
   return readJson<CompareStreamResult>(
-    apiClient.post(`quarantine/${encodeURIComponent(id)}/compare-stream`),
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/compare-stream`, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
   );
 }
 
 export function quarantineEntry(id: string): Promise<EntryResult> {
-  return readJson<EntryResult>(apiClient.get(`quarantine/${encodeURIComponent(id)}/entry`));
+  return readJson<EntryResult>(
+    apiClient.get(`quarantine/${encodeURIComponent(id)}/entry`, { timeout: HELD_FILE_TIMEOUT_MS }),
+  );
 }
 
-export interface QuarantineApproveResult extends AdlResult {
+export interface QuarantineApproveResult extends AdlResult, ApproveAnswer {
   removed_siblings?: unknown[];
+  /** nobody was asked and the library's copy is as good: this one stays held (#3040) */
+  kept_library_copy?: boolean;
 }
 
 export interface QuarantineDeleteResult extends AdlResult {
@@ -380,17 +406,25 @@ export interface QuarantineDeleteResult extends AdlResult {
  * usually has several rejected candidates alongside it, and approving one
  * without clearing the rest leaves duplicates behind in the queue.
  */
-export function quarantineApprove(id: string): Promise<QuarantineApproveResult> {
+export function quarantineApprove(
+  id: string,
+  extra: Record<string, unknown> = {},
+): Promise<QuarantineApproveResult> {
   return readJson<QuarantineApproveResult>(
     apiClient.post(`quarantine/${encodeURIComponent(id)}/approve`, {
-      json: { remove_siblings: true },
+      json: { remove_siblings: true, ...extra },
+      timeout: HELD_FILE_TIMEOUT_MS,
     }),
   );
 }
 
 /** For legacy sidecars with no embedded context — the only option they have. */
 export function quarantineRecover(id: string): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post(`quarantine/${encodeURIComponent(id)}/recover`));
+  return readJson<AdlResult>(
+    apiClient.post(`quarantine/${encodeURIComponent(id)}/recover`, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
+  );
 }
 
 /**
@@ -404,17 +438,51 @@ export function quarantineDelete(
 ): Promise<QuarantineDeleteResult> {
   const path = `quarantine/${encodeURIComponent(id)}`;
   return readJson<QuarantineDeleteResult>(
-    apiClient.delete(options.siblings ? `${path}?siblings=1` : path),
+    apiClient.delete(options.siblings ? `${path}?siblings=1` : path, {
+      timeout: HELD_FILE_TIMEOUT_MS,
+    }),
   );
 }
 
 /** Delete exactly these entries: the review menu's "Delete all <group>". */
 export function quarantineDeleteMany(ids: string[]): Promise<QuarantineDeleteResult> {
-  return readJson<QuarantineDeleteResult>(apiClient.post('quarantine/delete', { json: { ids } }));
+  // thousands of files on a small machine take longer than ky's 10s
+  return readJson<QuarantineDeleteResult>(
+    apiClient.post('quarantine/delete', { json: { ids }, timeout: 300000 }),
+  );
+}
+
+/**
+ * The ids of everything held, from one look at the folder, or only of what one
+ * check stopped or what one click can approve. Throws when the server says no.
+ */
+export async function quarantineIds(
+  only: { trigger?: string; approvable?: boolean } = {},
+): Promise<string[]> {
+  const data = await readJson<AdlResult & { ids?: string[] }>(
+    apiClient.get('quarantine/ids', {
+      timeout: 60000,
+      searchParams: {
+        ...(only.trigger ? { trigger: only.trigger } : {}),
+        ...(only.approvable ? { approvable: 1 } : {}),
+      },
+    }),
+  );
+  if (!data.success || !Array.isArray(data.ids)) throw new Error(data.error || '');
+  return data.ids;
+}
+
+/** Which of these entries (500 at most) hold a song the library has. */
+export async function quarantineIdsInLibrary(ids: string[]): Promise<string[]> {
+  const data = await readJson<AdlResult & { ids?: string[] }>(
+    apiClient.post('quarantine/in-library', { timeout: 60000, json: { ids } }),
+  );
+  if (!data.success || !Array.isArray(data.ids)) throw new Error(data.error || '');
+  return data.ids;
 }
 
 export function quarantineClear(): Promise<AdlResult> {
-  return readJson<AdlResult>(apiClient.post('quarantine/clear'));
+  return readJson<AdlResult>(apiClient.post('quarantine/clear', { timeout: 300000 }));
 }
 
 // ── The Clients tab (external download clients) ───────────────────────────
@@ -435,7 +503,13 @@ async function fetchClientOverview<T>(path: string): Promise<ClientFetch<T>> {
       // than ky's 10s default.
       apiClient.get(path, { timeout: 30000 }),
     );
-    if (!data?.success) return { ok: false, message: data?.error || 'the server said no' };
+    if (!data?.success)
+      return {
+        ok: false,
+        message:
+          data?.error ||
+          i18nT('downloads.api.serverSaidNo', { defaultValue: 'the server said no' }),
+      };
     return {
       ok: true,
       overview: {
@@ -669,10 +743,22 @@ async function submitMatch(call: () => ResponsePromise): Promise<MatchOutcome> {
   try {
     const data = await readJson<{ ok?: boolean; success?: boolean; error?: string }>(call());
     const ok = Boolean(data.ok ?? data.success);
-    return { ok, error: ok ? '' : data.error || 'The match was not accepted.' };
+    return {
+      ok,
+      error: ok
+        ? ''
+        : data.error ||
+          i18nT('downloads.api.matchNotAccepted', { defaultValue: 'The match was not accepted.' }),
+    };
   } catch (err) {
     // readJson carries the server's reason (already followed, no library folder)
-    return { ok: false, error: err instanceof Error ? err.message : 'The match failed.' };
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : i18nT('downloads.api.matchFailed', { defaultValue: 'The match failed.' }),
+    };
   }
 }
 

@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 /**
  * The video wishlist's server shapes, traced from api/video/wishlist.py
  * (query_wishlist, _annotate_live_state, _annotate_trouble) and
@@ -5,21 +7,31 @@
  * is one those builders write.
  */
 
-/** The three video tabs. Their URL values sit beside music and audiobooks. */
-export type VideoMedia = 'movies' | 'tv' | 'youtube';
+/**
+ * The video tabs. Their URL values sit beside music and audiobooks. Anime is
+ * a tab only while an anime library is usable (the counts carry `anime`);
+ * TV then leaves anime out.
+ */
+export type VideoMedia = 'movies' | 'tv' | 'anime' | 'youtube';
 
-export const VIDEO_MEDIA: readonly VideoMedia[] = ['movies', 'tv', 'youtube'];
+export const VIDEO_MEDIA: readonly VideoMedia[] = ['movies', 'tv', 'anime', 'youtube'];
 
 export function isVideoMedia(value: unknown): value is VideoMedia {
-  return value === 'movies' || value === 'tv' || value === 'youtube';
+  return value === 'movies' || value === 'tv' || value === 'anime' || value === 'youtube';
 }
 
 /** The kind the list endpoint and the clear endpoint take for each tab. */
-export const MEDIA_KIND: Record<VideoMedia, 'movie' | 'show' | 'youtube'> = {
+export const MEDIA_KIND: Record<VideoMedia, 'movie' | 'show' | 'anime' | 'youtube'> = {
   movies: 'movie',
   tv: 'show',
+  anime: 'anime',
   youtube: 'youtube',
 };
+
+/** the tabs that list shows (grouped by show, season, episode) */
+export function isShowMedia(media: VideoMedia): boolean {
+  return media === 'tv' || media === 'anime';
+}
 
 /** What one source did on the row's last search (core: source_outcome). */
 export interface VideoSourceOutcome {
@@ -149,6 +161,9 @@ export interface VideoWishlistCounts {
   movie?: number;
   show?: number;
   episode?: number;
+  /** only while an anime library is usable; show / episode then leave anime out */
+  anime?: number;
+  anime_episode?: number;
   total?: number;
   channel?: number;
   video?: number;
@@ -169,10 +184,30 @@ export interface VideoWishlistResponse<T> {
 export type VideoSort = 'added' | 'oldest' | 'wanted' | 'title';
 
 export const VIDEO_SORTS: { key: VideoSort; label: string }[] = [
-  { key: 'added', label: 'Recently added' },
-  { key: 'oldest', label: 'Oldest first' },
-  { key: 'wanted', label: 'Most wanted' },
-  { key: 'title', label: 'A–Z' },
+  {
+    key: 'added',
+    get label() {
+      return i18nT('wishlist.videoTypes.sortRecentlyAdded', { defaultValue: 'Recently added' });
+    },
+  },
+  {
+    key: 'oldest',
+    get label() {
+      return i18nT('wishlist.videoTypes.sortOldestFirst', { defaultValue: 'Oldest first' });
+    },
+  },
+  {
+    key: 'wanted',
+    get label() {
+      return i18nT('wishlist.common.mostWanted', { defaultValue: 'Most wanted' });
+    },
+  },
+  {
+    key: 'title',
+    get label() {
+      return i18nT('wishlist.common.sortAZ', { defaultValue: 'A–Z' });
+    },
+  },
 ];
 
 /** The diagnostics drawer payload (GET /wishlist/diagnostics). */

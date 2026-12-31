@@ -54,10 +54,12 @@ async function ask<T>(path: string, body?: unknown): Promise<T> {
   return data;
 }
 
-/** what may be copied from the friend being visited; null at home, for a
- *  member, or while the friend allows none */
-export function useCopying(): { place: Place; kinds: CopiedAs[]; asks: boolean } | null {
-  const place = currentPlace();
+/** what may be copied from the friend being visited, or ``from``; null at
+ *  home, for a member, or while the friend allows none */
+export function useCopying(
+  from?: Place,
+): { place: Place; kinds: CopiedAs[]; asks: boolean } | null {
+  const place = from ?? currentPlace();
   const { isAdmin } = useMyPermissions();
   const about = useQuery({
     queryKey: ['friend-copying', place?.id ?? 0],
@@ -133,6 +135,7 @@ export function CopyButton({
   season,
   label = 'Copy to our server',
   small = false,
+  from,
 }: {
   kind: CopyKind;
   id: string;
@@ -141,8 +144,10 @@ export function CopyButton({
   season?: number;
   label?: string;
   small?: boolean;
+  /** the friend it's at, when you aren't visiting */
+  from?: Place;
 }) {
-  const copying = useCopying();
+  const copying = useCopying(from);
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<keyof typeof WORDS | null>(null);

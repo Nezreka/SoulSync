@@ -218,3 +218,58 @@ def test_the_build_leaves_no_temp_tables_behind(db):
         pp._ensure_owned_ids(conn)
         left = {row[0] for row in conn.execute("SELECT name FROM sqlite_temp_master")}
     assert left == {"owned_pool", "owned_pool_version"}
+
+
+def _a_mixed_library(db):
+    """every kind of row there is: owned by each id, two pool rows of one song,
+    no file, and strangers"""
+    rows = [db.pool("one", spotify="sp1"), db.pool("one again", spotify="sp1"), db.pool("two", itunes="22"),
+            db.pool("three", deezer="33"), db.pool("both", spotify="sp5", deezer="55")]
+    db.pool("no file", spotify="sp6")
+    db.pool("not owned", spotify="sp7", itunes="77", deezer="88")
+    db.pool("no ids")
+    db.own(spotify="sp1")
+    db.own(itunes="22")
+    db.own(deezer="33")
+    db.own(spotify="sp5", deezer="55")
+    db.own(spotify="sp6", with_file=False)
+    return rows
+
+
+def test_the_lookup_and_the_full_read_say_the_same(db):
+    """the lookup asks the library's indexes per pool song. 23 s of a cold
+    Popular Picks went into reading every id of the library instead"""
+    owned = _a_mixed_library(db)
+    with db._get_connection() as conn:
+        looked_up = pp._build_owned_pool_ids(conn)
+        assert list(looked_up) == sorted(owned)
+        assert tuple(looked_up) == tuple(pp._build_owned_pool_ids_by_reading_all(conn))
+
+
+def test_an_id_kept_as_a_number_or_with_a_space_is_the_same_id(db):
+    """the full read missed these two"""
+    owned = [db.pool("number", deezer="33"), db.pool("spaced", deezer=" 44 ")]
+    db.own(deezer=33)
+    db.own(deezer="44")
+    with db._get_connection() as conn:
+        assert list(pp._build_owned_pool_ids(conn)) == owned
+
+
+@pytest.mark.parametrize("index", [lookup[1] for lookup in pp._OWNED_LOOKUPS])
+def test_without_one_of_the_indexes_it_still_answers(db, index):
+    owned = _a_mixed_library(db)
+    with db._get_connection() as conn:
+        conn.execute(f"DROP INDEX {index}")
+        assert list(pp._build_owned_pool_ids(conn)) == sorted(owned)
+
+
+def test_the_lookup_reads_no_whole_library(db):
+    _a_mixed_library(db)
+    said = []
+    with db._get_connection() as conn:
+        conn.set_trace_callback(said.append)
+        pp._build_owned_pool_ids(conn)
+        conn.set_trace_callback(None)
+        plans = [str(row[3]) for sql in said if "INDEXED BY" in sql
+                 for row in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+    assert plans and not [step for step in plans if step.startswith("SCAN") and "lib2_tracks" in step], plans

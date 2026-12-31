@@ -107,6 +107,11 @@ _LONG_TRACK_THRESHOLD_S = 600.0  # 10 minutes
 # more drift in the longer direction and keep the tight bound for short files. A wrong-song
 # match still trips this — it's usually off by far more than 15s. (#937)
 _LONGER_VERSION_TOLERANCE_S = 15.0
+# a shorter file isn't always cut off either: a stream can end on more silence
+# than the CD, and the only lossless copy went to quarantine for that (#3028). a
+# cut-off download stops in the middle of the music, so a file that ends on this
+# much silence gets the same room
+_ENDS_ON_SILENCE_S = 1.0
 
 # Upper bound for the user-configurable override. Anything past 60s
 # means the check is effectively off — cap defends against accidental
@@ -155,6 +160,14 @@ def ran_longer_than_tolerance(checks: Any) -> bool:
     if actual <= 0 or expected <= 0 or tolerance <= 0:
         return False
     return actual - expected > tolerance
+
+
+def ran_shorter_than_tolerance(checks: Any) -> bool:
+    """the same for the shorter side: it only got in because it ends on
+    silence (#3028)"""
+    if not isinstance(checks, dict) or checks.get("length_check") != "passed":
+        return False
+    return float(checks.get("silence_at_the_end_s") or 0) >= _ENDS_ON_SILENCE_S
 
 
 def expected_duration_for_check(expected_ms: Any, is_local_import: bool) -> Optional[int]:
@@ -640,6 +653,15 @@ def _check_audio_integrity_tier1(
     effective_tolerance_s = length_tolerance_s
     if signed_drift_s > 0 and not user_pinned_tolerance:
         effective_tolerance_s = max(length_tolerance_s, _LONGER_VERSION_TOLERANCE_S)
+    if (not user_pinned_tolerance and signed_drift_s < 0
+            and effective_tolerance_s < drift_s <= _LONGER_VERSION_TOLERANCE_S):
+        from core.imports.silence import silence_at_the_end
+        silence_s = silence_at_the_end(file_path)
+        checks["silence_at_the_end_s"] = round(silence_s, 1)
+        if silence_s >= _ENDS_ON_SILENCE_S:
+            effective_tolerance_s = _LONGER_VERSION_TOLERANCE_S
+            logger.info("[Integrity] %s is %.1fs shorter than expected but ends on %.1fs of silence — "
+                        "not cut off, accepting", os.path.basename(file_path), drift_s, silence_s)
     checks["effective_tolerance_s"] = effective_tolerance_s
 
     if drift_s > effective_tolerance_s:

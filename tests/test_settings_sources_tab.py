@@ -128,6 +128,25 @@ def _test_all(model: str) -> str:
     return model.split("async function testAll(", 1)[1].split("\n  return {", 1)[0]
 
 
+def _nav_pill(nav: str, key: str) -> str:
+    """A pill's block in nav.ts: its key up to the next pill's key. Its label is
+    a lazy getter over the i18n catalog now, not a literal on the key line."""
+    at = nav.index(f"key: '{key}',")
+    nxt = nav.find("key: '", at + 1)
+    return nav[at:nxt if nxt != -1 else len(nav)]
+
+
+def _nav_pills(block: str) -> list[tuple[str, str]]:
+    """(key, English label) of every pill in a stretch of nav.ts: the label is
+    the getter's defaultValue in the catalog (or a bare literal)."""
+    pills = []
+    for key in re.findall(r"key: '(\w+)',", block):
+        pin = _nav_pill(block, key)
+        m = re.search(r"defaultValue: '([^']+)'", pin) or re.search(r"label: '([^']+)'", pin)
+        pills.append((key, m.group(1) if m else ""))
+    return pills
+
+
 def test_the_shared_tabs_carry_no_side_gating(index):
     """The Sources, Downloads, Library and Quality tabs are fully shared:
     identical content on both sides. The invariant that keeps them that way is that nothing on either tab
@@ -488,7 +507,7 @@ def test_the_library_tab_speaks_one_card_language():
     """
     nav = _read("webui/src/features/settings/nav.ts")
     library = nav.split("key: 'library',", 1)[1].split("},\n  {", 1)[0]
-    pills = re.findall(r"\{ key: '(\w+)', label: '([^']+)'", library)
+    pills = _nav_pills(library)
     assert pills == [
         ("folders", "Folders"),
         ("naming", "Naming"),
@@ -500,7 +519,9 @@ def test_the_library_tab_speaks_one_card_language():
     ], pills
     # subtitles shows on both sides: the music side's whisper lyrics use its
     # models (#2442)
-    assert "{ key: 'subtitles', label: 'Subtitles' }" in library
+    subtitles = _nav_pill(library, "subtitles")
+    assert "settings.page.nav.libViewSubtitles" in subtitles
+    assert "side:" not in subtitles and "of:" not in subtitles
     # every pill but Subtitles has its music and video kinds side by side
     page = _read("webui/src/features/settings/tabs/library/library-page.tsx")
     pages = page.split("const PAGES", 1)[1].split("\n};", 1)[0]
@@ -609,8 +630,8 @@ def test_a_failed_settings_load_does_not_summarise_an_empty_form(js):
     # form has nothing to misread there; a warning on a row waits for a load
     # (the install folder default on Library > Folders)
     about = _read("webui/src/features/settings/tabs/about.ts")
-    # plain words, read from nothing
-    assert "import " not in about
+    # plain words, read from nothing: the only import is the translation helper
+    assert re.findall(r"(?m)^import .*$", about) == ["import { t as i18nT } from '@/i18n';"]
     folders = _read("webui/src/features/settings/tabs/library-folders.tsx")
     assert "const installDefault = loads && !docker && defaultOut;" in folders
 
@@ -622,7 +643,8 @@ def test_the_two_sides_name_their_sections_the_same_way():
     page = _read("webui/src/features/settings/tabs/library/library-page.tsx")
     for component in ("MusicFolders", "VideoFoldersBody", "MusicNaming", "<VideoNaming />"):
         assert component in page, component
-    assert "return kinds.includes(side) ? side : (kinds[0] ?? 'music');" in page
+    # and not on one that's off for the whole server (#3051)
+    assert "return startKind(kinds, kinds.includes(side) ? side : (kinds[0] ?? 'music'), sidesOffNow());" in page
 
 
 def test_a_settings_row_reads_left_to_right_the_same_way_everywhere(index):
@@ -708,9 +730,14 @@ def test_no_two_cards_share_a_name():
     # (settings-bic phase 3) each is its own Quality pill, named for its kind
     nav = (Path(__file__).resolve().parent.parent / "webui/src/features/settings/nav.ts").read_text(
         encoding="utf-8")
-    assert "{ key: 'music', label: 'Music' }" in nav
-    # (and goes with its side, #2973)
-    assert "{ key: 'video', label: 'Movies and TV', of: 'video' }" in nav
+    # (and goes with its side, #2973, #3051)
+    music = _nav_pill(nav, "music")
+    assert "settings.page.nav.qualityViewMusic" in music and "defaultValue: 'Music'" in music
+    assert "of: 'music'" in music
+    video = _nav_pill(nav, "video")
+    assert "settings.page.nav.qualityViewVideo" in video
+    assert "defaultValue: 'Movies and TV'" in video
+    assert "of: 'video'" in video
 
 
 # ── Connections: services as tiles ─────────────────────────────────────────
@@ -737,6 +764,23 @@ def _fn(src, name):
     return src[start:src.index("\n}\n", start)]
 
 
+def _object_block(src, marker):
+    """The brace-balanced block opened by the marker's last '{'. Its labels are
+    lazy getters over the i18n catalog now, so a fixed window would stop short."""
+    at = src.index(marker)
+    start = at + marker.rindex("{")
+    depth, i = 0, start
+    while i < len(src):
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return src[start:i + 1]
+        i += 1
+    raise AssertionError(f"unbalanced braces after {marker!r}")
+
+
 def _video_cards():
     """the React video cards' ids (SETTINGS_PORT.md video pass V3a), each a
     <Card service="..."> drawn by ServiceFrame kind="video", whose frame carries
@@ -744,7 +788,13 @@ def _video_cards():
     cards = _read(_TABS + "connections-video-api.tsx")
     assert '<ServiceFrame\n      kind="video"' in cards
     services = _read(_TABS + "connections-services.tsx")
-    assert "video: { label: 'Video', attr: 'data-video-service' }" in services
+    kinds = _object_block(
+        services,
+        "export const SERVICE_KINDS: Record<Kind, { label: string; attr: string }> = {",
+    )
+    video = _object_block(kinds, "video: {")
+    assert "i18nT('settings.connections.services.kindVideo', { defaultValue: 'Video' })" in video
+    assert "attr: 'data-video-service'" in video
     assert "{...{ [attr]: service }}" in _fn(services, "ServiceFrame")
     return re.findall(r'<Card\s+service="([^"]+)"', cards)
 
@@ -913,7 +963,9 @@ def test_the_media_tab_owns_the_whole_connections_tab(index, tiles):
     # own section: no old group to switch on with svc-side-active
     assert '<VideoServerConnection onView={() => setVideoSheet(true)} />' in page
     build = _fn(tiles, "ServicesPart")
-    assert "title={state.kind === 'video' ? 'Video services' : 'Services'}" in build
+    assert "state.kind === 'video'" in build
+    assert "t('settings.connections.services.videoServices', { defaultValue: 'Video services' })" in build
+    assert "t('settings.connections.services.servicesTitle', { defaultValue: 'Services' })" in build
 
 
 def test_the_server_override_can_actually_win():
@@ -962,7 +1014,12 @@ def test_both_server_sections_use_the_same_copy_style(index):
     # (settings-bic phase 3) both are the parts' Card with a one-line hint,
     # and the closing note is the card's quiet foot line
     servers = _read(_TABS + "connections-servers.tsx")
-    assert 'title="Server connections"' in seg and 'title="Server connections"' in servers
+    for src in (seg, servers):
+        assert re.search(
+            r"t\('settings\.page\.headings\.serverConnections',\s*\{\s*"
+            r"defaultValue: 'Server connections',?\s*\}\)",
+            src,
+        ), "a server section lost its shared 'Server connections' heading"
     assert '<p className={s.cardFoot}>' in seg
 
 def test_the_music_tab_shows_every_music_server_from_either_side():
@@ -1130,4 +1187,6 @@ def test_every_connections_service_sits_in_a_named_group(index, tiles):
     assert len(ids) >= 20, f"only found {len(ids)} services, the page split is off"
     assert ids - grouped == set(), f"services with no group: {sorted(ids - grouped)}"
 
-    assert "label: 'Other'" in _fn(tiles, "readGroups"), "an unlisted service would vanish from the grid"
+    assert "i18nT('settings.connections.services.groupOther', { defaultValue: 'Other' })" in _fn(
+        tiles, "readGroups"
+    ), "an unlisted service would vanish from the grid"

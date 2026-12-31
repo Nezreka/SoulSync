@@ -18,16 +18,22 @@ import {
   type ThemeId,
 } from '@/lib/visualizer';
 
-import { canRetryArt, retryArt } from '../../-lib/images';
+import { loadCover } from '../../-skins/cover';
+import { DEFAULT_SKIN } from '../../-skins/shelf';
+import { skins, useSkins } from '../../-skins/store';
 import { RetryImg } from '../retry-img';
 import { VisualsIcon } from './icons';
 import { PopMenu, type MenuOption } from './menu';
 import s from './music-view.module.css';
+import { setOrbit, useOrbit } from './orbit';
 import { getEngine } from './use-player';
 
-const KEY = 'ss-player:visual';
+/** a skin has its own background: a visual goes behind one only when it's picked there */
+const KEYS = { cover: 'ss-player:visual', skin: 'ss-player:skin_visual' } as const;
+type Under = keyof typeof KEYS;
+const under = (): Under => (skins.get().on === DEFAULT_SKIN ? 'cover' : 'skin');
 const DRIFT_KEY = 'ss-player:moving_bg';
-let theme: ThemeId | null = null;
+const theme: Partial<Record<Under, ThemeId>> = {};
 let drift: boolean | null = null;
 const listeners = new Set<() => void>();
 
@@ -67,20 +73,23 @@ export function useMovingBg(): boolean {
   );
 }
 
-function read(): ThemeId {
+function read(at: Under): ThemeId {
   try {
-    const v = localStorage.getItem(KEY);
+    const v = localStorage.getItem(KEYS[at]);
     if (v) return normalizeTheme(v);
   } catch {
     /* no storage */
   }
-  return reducedMotion() ? 'none' : 'aurora';
+  return at === 'skin' || reducedMotion() ? 'none' : 'aurora';
 }
 
+const picked = (at: Under = under()): ThemeId => (theme[at] ??= read(at));
+
 export function setVisual(id: ThemeId) {
-  theme = id;
+  const at = under();
+  theme[at] = id;
   try {
-    localStorage.setItem(KEY, id);
+    localStorage.setItem(KEYS[at], id);
   } catch {
     /* private window: it lasts the visit */
   }
@@ -88,23 +97,24 @@ export function setVisual(id: ThemeId) {
 }
 
 export function cycleVisual() {
-  setVisual(nextTheme(theme ?? read(), true));
+  setVisual(nextTheme(picked(), true));
 }
 
 export function useVisual(): ThemeId {
+  useSkins();
   return useSyncExternalStore(
     (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    () => (theme ??= read()),
+    () => picked(),
     () => 'none',
   );
 }
 
 /** h steps through milkdrop's presets while it's the visual showing */
 export function stepMilkdrop(back: boolean) {
-  if ((theme ?? read()) !== 'milkdrop') return;
+  if (picked() !== 'milkdrop') return;
   if (back) milkdrop.previous();
   else milkdrop.next();
 }
@@ -176,37 +186,62 @@ function useMilkdropOptions(on: boolean): MenuOption[] {
   ];
 }
 
-export function VisualsMenu() {
+/** every visual, and what the one that's on can do. the ring is offered where
+ * a song goes on endlessly and its cover is there to make room */
+export function useVisualOptions(ring = false): MenuOption[] {
   const current = useVisual();
+  const skinned = useSkins().on !== DEFAULT_SKIN;
   const movingBg = useMovingBg();
   const presets = useMilkdropOptions(current === 'milkdrop');
+  const orbit = useOrbit();
+  return [
+    ...(ring
+      ? [
+          {
+            key: '__orbit__',
+            label: orbit ? 'Endless ring: On' : 'Endless ring: Off',
+            detail: 'The whole song and every place it can jump',
+            selected: orbit,
+            keepOpen: true,
+            onSelect: () => setOrbit(!orbit),
+          },
+        ]
+      : []),
+    ...presets,
+    // a skin's background moves by itself
+    ...(skinned && current === 'none'
+      ? []
+      : [
+          {
+            key: '__drift__',
+            group: presets.length ? 'Background' : undefined,
+            label: movingBg ? 'Moving background: On' : 'Moving background: Off',
+            detail: 'Cover palette drifts slowly (respects reduced motion)',
+            selected: movingBg,
+            keepOpen: true,
+            onSelect: () => setMovingBg(!movingBg),
+          },
+        ]),
+    ...THEMES.map((t, i) => ({
+      key: t.id,
+      group: presets.length && !i ? 'Visuals' : undefined,
+      label: t.name,
+      detail: t.id !== 'none' ? t.blurb : skinned ? 'The skin’s own' : 'Just the cover’s colours',
+      selected: t.id === current,
+      keepOpen: true,
+      onSelect: () => setVisual(t.id),
+    })),
+  ];
+}
+
+export function VisualsMenu({ ring }: { ring?: boolean }) {
   return (
     <PopMenu
       label="Visuals"
       title="Visuals (v)"
       below
       icon={<VisualsIcon />}
-      options={[
-        ...presets,
-        {
-          key: '__drift__',
-          group: presets.length ? 'Background' : undefined,
-          label: movingBg ? 'Moving background: On' : 'Moving background: Off',
-          detail: 'Cover palette drifts slowly (respects reduced motion)',
-          selected: movingBg,
-          keepOpen: true,
-          onSelect: () => setMovingBg(!movingBg),
-        },
-        ...THEMES.map((t, i) => ({
-          key: t.id,
-          group: presets.length && !i ? 'Visuals' : undefined,
-          label: t.name,
-          detail: t.id === 'none' ? 'Just the cover’s colours' : t.blurb,
-          selected: t.id === current,
-          keepOpen: true,
-          onSelect: () => setVisual(t.id),
-        })),
-      ]}
+      options={useVisualOptions(ring)}
     />
   );
 }
@@ -258,21 +293,7 @@ export function Visuals({
   useEffect(() => {
     const view = root.current?.parentElement;
     if (!art || !view) return;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-    let gone = false;
-    let tries = 0;
-    img.onerror = () => {
-      // the library's art may be fetched on first ask: try again a moment later
-      if (gone || !canRetryArt(art) || tries >= 3) return;
-      tries += 1;
-      window.setTimeout(() => {
-        if (!gone) img.src = retryArt(art, tries);
-      }, 1500 * tries);
-    };
-    img.onload = () => {
-      if (gone) return;
+    return loadCover(art, (img) => {
       const colors = ambientColorsFromImage(img);
       if (colors) {
         view.style.setProperty('--amb-rgb', `${colors.main.r}, ${colors.main.g}, ${colors.main.b}`);
@@ -283,11 +304,7 @@ export function Visuals({
         viz.current?.setPalette(colors.main, colors.accent);
       }
       viz.current?.setArt(img);
-    };
-    img.src = art;
-    return () => {
-      gone = true;
-    };
+    });
   }, [art, on]);
 
   return (

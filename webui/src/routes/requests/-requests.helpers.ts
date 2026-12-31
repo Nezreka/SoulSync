@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type {
   MediaRequest,
   MusicRequestList,
@@ -11,14 +13,46 @@ import type {
   RequestTab,
 } from './-requests.types';
 
+// labels are getters: the text is looked up when a tab is drawn, not when
+// this module is first imported (the language may change later)
 export const REQUEST_TABS: ReadonlyArray<{ id: RequestTab; label: string }> = [
-  { id: 'waiting', label: 'Waiting' },
+  {
+    id: 'waiting',
+    get label() {
+      return i18nT('requests.helpers.tabs.waiting', { defaultValue: 'Waiting' });
+    },
+  },
   // approved, waiting for a release pick (#2199): deciders only, see showPickTab
-  { id: 'pick', label: 'Pick a release' },
-  { id: 'on-the-way', label: 'On the way' },
-  { id: 'available', label: 'Available' },
-  { id: 'declined', label: 'Declined' },
-  { id: 'all', label: 'All' },
+  {
+    id: 'pick',
+    get label() {
+      return i18nT('requests.helpers.tabs.pick', { defaultValue: 'Pick a release' });
+    },
+  },
+  {
+    id: 'on-the-way',
+    get label() {
+      return i18nT('requests.helpers.tabs.onTheWay', { defaultValue: 'On the way' });
+    },
+  },
+  {
+    id: 'available',
+    get label() {
+      return i18nT('requests.helpers.tabs.available', { defaultValue: 'Available' });
+    },
+  },
+  {
+    id: 'declined',
+    get label() {
+      return i18nT('requests.helpers.tabs.declined', { defaultValue: 'Declined' });
+    },
+  },
+  {
+    id: 'all',
+    get label() {
+      return i18nT('requests.helpers.tabs.all', { defaultValue: 'All' });
+    },
+  },
 ];
 
 function isVideoRow(
@@ -118,7 +152,11 @@ export function countForTab(items: RequestItem[], tab: RequestTab): number {
 /** "Waiting · 3" for the tabs that are worth a number, plain label otherwise. */
 export function tabLabel(tab: { id: RequestTab; label: string }, count: number): string {
   if ((tab.id === 'waiting' || tab.id === 'on-the-way' || tab.id === 'pick') && count > 0) {
-    return `${tab.label} · ${count}`;
+    return i18nT('requests.helpers.tabLabel.withCount', {
+      defaultValue: '{{label}} · {{n}}',
+      label: tab.label,
+      n: count,
+    });
   }
   return tab.label;
 }
@@ -126,17 +164,21 @@ export function tabLabel(tab: { id: RequestTab; label: string }, count: number):
 export function statusText(item: RequestItem): string {
   switch (item.status) {
     case 'pending':
-      return 'Waiting';
+      return i18nT('requests.helpers.status.waiting', { defaultValue: 'Waiting' });
     case 'approved':
-      return 'On the way';
+      return i18nT('requests.helpers.status.onTheWay', { defaultValue: 'On the way' });
     case 'awaiting_selection':
-      return 'Approved, waiting for a release to be picked';
+      return i18nT('requests.helpers.status.awaitingPick', {
+        defaultValue: 'Approved, waiting for a release to be picked',
+      });
     case 'available':
-      return 'In your library';
+      return i18nT('requests.helpers.status.available', { defaultValue: 'In your library' });
     case 'declined':
-      return 'Declined';
+      return i18nT('requests.helpers.status.declined', { defaultValue: 'Declined' });
     case 'removed':
-      return 'Removed before it arrived';
+      return i18nT('requests.helpers.status.removed', {
+        defaultValue: 'Removed before it arrived',
+      });
   }
 }
 
@@ -153,10 +195,11 @@ export function itemKey(item: RequestItem): string {
 }
 
 export function itemTitle(item: RequestItem): string {
+  const untitled = () => i18nT('requests.helpers.untitled', { defaultValue: 'Untitled' });
   const stored = storedOf(item);
-  if (stored) return stored.title || 'Untitled';
-  if (item.source !== 'pending' && item.source !== 'history') return 'Untitled';
-  return (item.source === 'pending' ? item.group.title : item.row.title) || 'Untitled';
+  if (stored) return stored.title || untitled();
+  if (item.source !== 'pending' && item.source !== 'history') return untitled();
+  return (item.source === 'pending' ? item.group.title : item.row.title) || untitled();
 }
 
 export type RequestItemKind =
@@ -177,13 +220,13 @@ export function itemKind(item: RequestItem): RequestItemKind {
 /** the word on a row's kind pill */
 export function kindLabel(kind: RequestItemKind): string {
   return {
-    album: 'Album',
-    track: 'Track',
-    playlist: 'Playlist',
-    video: 'Music video',
-    audiobook: 'Audiobook',
-    podcast: 'Podcast episode',
-    game: 'Game',
+    album: i18nT('requests.helpers.kind.album', { defaultValue: 'Album' }),
+    track: i18nT('requests.helpers.kind.track', { defaultValue: 'Track' }),
+    playlist: i18nT('requests.helpers.kind.playlist', { defaultValue: 'Playlist' }),
+    video: i18nT('requests.helpers.kind.video', { defaultValue: 'Music video' }),
+    audiobook: i18nT('requests.helpers.kind.audiobook', { defaultValue: 'Audiobook' }),
+    podcast: i18nT('requests.helpers.kind.podcast', { defaultValue: 'Podcast episode' }),
+    game: i18nT('requests.helpers.kind.game', { defaultValue: 'Game' }),
   }[kind];
 }
 
@@ -209,7 +252,12 @@ export function itemTracks(item: RequestItem) {
 export function subLine(item: RequestItem): string {
   if (item.source === 'video-pending' || item.source === 'video-history') {
     const channel = item.video.channel;
-    return channel ? `${channel} · Music video` : 'Music video';
+    return channel
+      ? i18nT('requests.helpers.subLine.channelVideo', {
+          defaultValue: '{{channel}} · Music video',
+          channel,
+        })
+      : i18nT('requests.helpers.subLine.musicVideo', { defaultValue: 'Music video' });
   }
   if (item.source === 'media-pending' || item.source === 'media-history') {
     return item.media.subtitle || '';
@@ -223,9 +271,25 @@ export function subLine(item: RequestItem): string {
   if (artist) bits.push(artist);
   if (itemKind(item) === 'playlist') {
     // a playlist is many artists: the line says how much was asked for
-    if (count) bits.push(`${count} song${count === 1 ? '' : 's'} from this playlist`);
+    if (count) {
+      bits.push(
+        i18nT('requests.helpers.subLine.playlistSongs', {
+          count,
+          defaultValue_one: '{{count}} song from this playlist',
+          defaultValue_other: '{{count}} songs from this playlist',
+        }),
+      );
+    }
   } else if (itemKind(item) === 'album') {
-    if (count) bits.push(`${count} track${count === 1 ? '' : 's'}`);
+    if (count) {
+      bits.push(
+        i18nT('requests.helpers.subLine.tracks', {
+          count,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        }),
+      );
+    }
   } else if (
     item.source === 'pending' &&
     item.group.album &&
@@ -276,7 +340,7 @@ export function whoAsked(
         ? item.row.requester_name
         : storedOf(item)?.requester_name;
   const mine = viewerId != null && itemOwner(item) === viewerId;
-  const who = showNames && !mine ? name || 'Someone' : 'You';
+  const named = showNames && !mine;
   const when =
     item.source === 'pending'
       ? item.group.created_at
@@ -286,10 +350,39 @@ export function whoAsked(
           ? storedOf(item)?.created_at
           : storedOf(item)?.resolved_at;
   const ago = relativeTime(when, now);
-  if (item.status === 'pending') {
-    return ago ? `${who} asked · ${ago}` : `${who} asked`;
+  const decided = item.status !== 'pending';
+  if (!named) {
+    if (!ago) {
+      return i18nT('requests.helpers.whoAsked.youAsked', { defaultValue: 'You asked' });
+    }
+    return decided
+      ? i18nT('requests.helpers.whoAsked.youAskedDecided', {
+          defaultValue: 'You asked · decided {{ago}}',
+          ago,
+        })
+      : i18nT('requests.helpers.whoAsked.youAskedAgo', {
+          defaultValue: 'You asked · {{ago}}',
+          ago,
+        });
   }
-  return ago ? `${who} asked · decided ${ago}` : `${who} asked`;
+  const who = name || i18nT('requests.helpers.whoAsked.someone', { defaultValue: 'Someone' });
+  if (!ago) {
+    return i18nT('requests.helpers.whoAsked.asked', {
+      defaultValue: '{{name}} asked',
+      name: who,
+    });
+  }
+  return decided
+    ? i18nT('requests.helpers.whoAsked.askedDecided', {
+        defaultValue: '{{name}} asked · decided {{ago}}',
+        name: who,
+        ago,
+      })
+    : i18nT('requests.helpers.whoAsked.askedAgo', {
+        defaultValue: '{{name}} asked · {{ago}}',
+        name: who,
+        ago,
+      });
 }
 
 // sqlite hands back "YYYY-MM-DD HH:MM:SS" in utc with no zone
@@ -305,24 +398,51 @@ export function relativeTime(value: string | null | undefined, now = Date.now())
   const ms = parseServerTime(value);
   if (ms == null) return '';
   const secs = Math.max(0, Math.round((now - ms) / 1000));
-  if (secs < 60) return 'just now';
+  if (secs < 60) return i18nT('requests.helpers.time.justNow', { defaultValue: 'just now' });
   const mins = Math.round(secs / 60);
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 60) {
+    return i18nT('requests.helpers.time.minutesAgo', {
+      count: mins,
+      defaultValue: '{{count}} min ago',
+    });
+  }
   const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  if (hours < 24) {
+    return i18nT('requests.helpers.time.hoursAgo', {
+      count: hours,
+      defaultValue_one: '{{count}} hour ago',
+      defaultValue_other: '{{count}} hours ago',
+    });
+  }
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days} day${days === 1 ? '' : 's'} ago`;
+  if (days < 30) {
+    return i18nT('requests.helpers.time.daysAgo', {
+      count: days,
+      defaultValue_one: '{{count}} day ago',
+      defaultValue_other: '{{count}} days ago',
+    });
+  }
   const months = Math.round(days / 30);
-  if (months < 12) return `${months} month${months === 1 ? '' : 's'} ago`;
+  if (months < 12) {
+    return i18nT('requests.helpers.time.monthsAgo', {
+      count: months,
+      defaultValue_one: '{{count}} month ago',
+      defaultValue_other: '{{count}} months ago',
+    });
+  }
   const years = Math.round(months / 12);
-  return `${years} year${years === 1 ? '' : 's'} ago`;
+  return i18nT('requests.helpers.time.yearsAgo', {
+    count: years,
+    defaultValue_one: '{{count}} year ago',
+    defaultValue_other: '{{count}} years ago',
+  });
 }
 
 export function exactTime(value: string | null | undefined): string {
   const ms = parseServerTime(value);
   if (ms == null) return '';
   try {
-    return new Date(ms).toLocaleString(undefined, {
+    return new Date(ms).toLocaleString(dateLocale(), {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -365,21 +485,35 @@ export function itemTargetLibrary(item: RequestItem): string {
   const m = itemMeta(item);
   if (m.target_library_name) return m.target_library_name;
   const kind = itemKind(item);
-  if (kind === 'audiobook') return 'Audiobooks';
-  if (kind === 'podcast') return 'Podcasts';
-  if (kind === 'game') return 'Games';
-  if (kind === 'video') return 'Music Videos';
-  return 'Music';
+  if (kind === 'audiobook') {
+    return i18nT('requests.helpers.targetLibrary.audiobooks', { defaultValue: 'Audiobooks' });
+  }
+  if (kind === 'podcast') {
+    return i18nT('requests.helpers.targetLibrary.podcasts', { defaultValue: 'Podcasts' });
+  }
+  if (kind === 'game') {
+    return i18nT('requests.helpers.targetLibrary.games', { defaultValue: 'Games' });
+  }
+  if (kind === 'video') {
+    return i18nT('requests.helpers.targetLibrary.musicVideos', { defaultValue: 'Music Videos' });
+  }
+  return i18nT('requests.helpers.targetLibrary.music', { defaultValue: 'Music' });
 }
 
 export function itemQualityProfile(item: RequestItem): string {
   const m = itemMeta(item);
   if (m.quality_profile_name) return m.quality_profile_name;
   const kind = itemKind(item);
-  if (kind === 'video') return 'Video';
-  if (kind === 'audiobook' || kind === 'podcast') return 'Audio';
-  if (kind === 'game') return 'Verified ROM';
-  return 'Default';
+  if (kind === 'video') {
+    return i18nT('requests.helpers.quality.video', { defaultValue: 'Video' });
+  }
+  if (kind === 'audiobook' || kind === 'podcast') {
+    return i18nT('requests.helpers.quality.audio', { defaultValue: 'Audio' });
+  }
+  if (kind === 'game') {
+    return i18nT('requests.helpers.quality.verifiedRom', { defaultValue: 'Verified ROM' });
+  }
+  return i18nT('requests.helpers.quality.default', { defaultValue: 'Default' });
 }
 
 export function itemSourceLabel(item: RequestItem): string {
@@ -389,7 +523,10 @@ export function itemSourceLabel(item: RequestItem): string {
 }
 
 export function itemRequesterName(item: RequestItem): string {
-  return itemMeta(item).requester_name || 'Someone';
+  return (
+    itemMeta(item).requester_name ||
+    i18nT('requests.helpers.requester.someone', { defaultValue: 'Someone' })
+  );
 }
 
 export function itemRequestedAt(item: RequestItem): string | null {
@@ -405,12 +542,14 @@ export function itemLastModifiedAt(item: RequestItem): string | null {
 export function itemHistoryEvents(item: RequestItem): RequestHistoryEvent[] {
   const m = itemMeta(item);
   if (Array.isArray(m.history) && m.history.length > 0) return m.history;
+  const someone = () => i18nT('requests.helpers.requester.someone', { defaultValue: 'Someone' });
+  const admin = () => i18nT('requests.helpers.history.admin', { defaultValue: 'Admin' });
   const events: RequestHistoryEvent[] = [];
   if (m.created_at) {
     events.push({
       event_type: 'submitted',
       actor_id: itemOwner(item),
-      actor_name: m.requester_name || 'Someone',
+      actor_name: m.requester_name || someone(),
       actor_avatar_url: m.requester_avatar_url,
       actor_avatar_color: m.requester_avatar_color,
       source: m.source || 'soulsync',
@@ -427,18 +566,22 @@ export function itemHistoryEvents(item: RequestItem): RequestHistoryEvent[] {
   ) {
     events.push({
       event_type: 'approved',
-      actor_name: m.approved_by_name || 'Admin',
+      actor_name: m.approved_by_name || admin(),
       actor_avatar_url: m.approved_by_avatar_url,
       actor_avatar_color: m.approved_by_avatar_color,
       source: 'soulsync',
       details:
-        item.status === 'awaiting_selection' ? 'Held for release pick' : (m.admin_response ?? null),
+        item.status === 'awaiting_selection'
+          ? i18nT('requests.helpers.history.heldForPick', {
+              defaultValue: 'Held for release pick',
+            })
+          : (m.admin_response ?? null),
       created_at: m.resolved_at,
     });
   } else if (item.status === 'declined' && m.resolved_at) {
     events.push({
       event_type: 'declined',
-      actor_name: m.approved_by_name || 'Admin',
+      actor_name: m.approved_by_name || admin(),
       actor_avatar_url: m.approved_by_avatar_url,
       actor_avatar_color: m.approved_by_avatar_color,
       source: 'soulsync',
@@ -449,9 +592,12 @@ export function itemHistoryEvents(item: RequestItem): RequestHistoryEvent[] {
   if (m.available_at) {
     events.push({
       event_type: 'available',
-      actor_name: 'System',
+      actor_name: i18nT('requests.helpers.history.system', { defaultValue: 'System' }),
       source: 'system',
-      details: `Available in ${itemTargetLibrary(item)}`,
+      details: i18nT('requests.helpers.history.availableIn', {
+        defaultValue: 'Available in {{library}}',
+        library: itemTargetLibrary(item),
+      }),
       created_at: m.available_at,
     });
   }
@@ -523,35 +669,84 @@ export function applyFiltersAndSort(
 
 export function emptyText(tab: RequestTab, isAdmin: boolean, asksFirst: boolean): string {
   if (tab === 'waiting') {
-    if (isAdmin) return 'Nothing waiting. When someone asks for something, it lands here.';
+    if (isAdmin) {
+      return i18nT('requests.helpers.empty.waitingAdmin', {
+        defaultValue: 'Nothing waiting. When someone asks for something, it lands here.',
+      });
+    }
     return asksFirst
-      ? 'Nothing waiting. Add an album or track to your wishlist and it comes here as a request.'
-      : 'Nothing waiting.';
+      ? i18nT('requests.helpers.empty.waitingAsksFirst', {
+          defaultValue:
+            'Nothing waiting. Add an album or track to your wishlist and it comes here as a request.',
+        })
+      : i18nT('requests.helpers.empty.waiting', { defaultValue: 'Nothing waiting.' });
   }
-  if (tab === 'on-the-way') return 'Nothing on the way right now.';
-  if (tab === 'pick') return 'Nothing waiting for a release pick.';
-  if (tab === 'available') return 'Nothing has arrived yet.';
-  if (tab === 'declined') return 'Nothing declined.';
-  return isAdmin ? 'No requests yet.' : 'You haven’t asked for anything yet.';
+  if (tab === 'on-the-way') {
+    return i18nT('requests.helpers.empty.onTheWay', {
+      defaultValue: 'Nothing on the way right now.',
+    });
+  }
+  if (tab === 'pick') {
+    return i18nT('requests.helpers.empty.pick', {
+      defaultValue: 'Nothing waiting for a release pick.',
+    });
+  }
+  if (tab === 'available') {
+    return i18nT('requests.helpers.empty.available', {
+      defaultValue: 'Nothing has arrived yet.',
+    });
+  }
+  if (tab === 'declined') {
+    return i18nT('requests.helpers.empty.declined', { defaultValue: 'Nothing declined.' });
+  }
+  return isAdmin
+    ? i18nT('requests.helpers.empty.allAdmin', { defaultValue: 'No requests yet.' })
+    : i18nT('requests.helpers.empty.all', {
+        defaultValue: 'You haven’t asked for anything yet.',
+      });
 }
 
 function quotaSpan(days: number): string {
-  if (days === 1) return 'today';
-  if (days === 7) return 'this week';
-  if (days === 30) return 'this month';
-  return `in the last ${days} days`;
+  if (days === 1) {
+    return i18nT('requests.helpers.quota.span.today', { defaultValue: 'today' });
+  }
+  if (days === 7) {
+    return i18nT('requests.helpers.quota.span.thisWeek', { defaultValue: 'this week' });
+  }
+  if (days === 30) {
+    return i18nT('requests.helpers.quota.span.thisMonth', { defaultValue: 'this month' });
+  }
+  return i18nT('requests.helpers.quota.span.lastDays', {
+    count: days,
+    defaultValue: 'in the last {{count}} days',
+  });
 }
 
 /** "2 of 3 music requests left this week", or that they're used up. '' with
  *  no limit. this page's limit is music's (movies and TV have their own). */
 export function quotaLine(quota: RequestQuota | null | undefined): string {
   if (!quota || quota.limit <= 0) return '';
-  const noun = quota.limit === 1 ? 'music request' : 'music requests';
   const span = quotaSpan(quota.days);
   if (quota.remaining <= 0) {
-    return quota.limit === 1
-      ? `You’ve used your music request ${span}`
-      : `You’ve used all ${quota.limit} music requests ${span}`;
+    if (quota.limit === 1) {
+      return i18nT('requests.helpers.quota.usedOne', {
+        defaultValue: 'You’ve used your music request {{span}}',
+        span,
+      });
+    }
+    return i18nT('requests.helpers.quota.usedAll', {
+      count: quota.limit,
+      defaultValue_one: 'You’ve used all {{count}} music request {{span}}',
+      defaultValue_other: 'You’ve used all {{count}} music requests {{span}}',
+      span,
+    });
   }
-  return `${quota.remaining} of ${quota.limit} ${noun} left ${span}`;
+  return i18nT('requests.helpers.quota.left', {
+    count: quota.limit,
+    defaultValue_one: '{{remaining}} of {{limit}} music request left {{span}}',
+    defaultValue_other: '{{remaining}} of {{limit}} music requests left {{span}}',
+    remaining: quota.remaining,
+    limit: quota.limit,
+    span,
+  });
 }

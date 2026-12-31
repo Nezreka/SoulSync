@@ -32,6 +32,19 @@ BUSY_POLL_SECONDS = 0.5
 #: stream or a long poll stays open for minutes and must not hold the warmer
 BUSY_REQUEST_SECONDS = 30.0
 
+_asked: set = set()
+
+
+def asks_for(paths: Iterable[str]) -> None:
+    """the shelves the warmer builds again on every sweep"""
+    _asked.update(p if '?' in p else f"{p}?" for p in paths)
+
+
+def renews(full_path: str) -> bool:
+    """does the warmer ask for this one too (flask's request.full_path)"""
+    return full_path in _asked
+
+
 _lock = threading.Lock()
 _seen: Dict[int, float] = {}
 _in_flight: Dict[int, float] = {}
@@ -68,15 +81,36 @@ def people_busy(now: Optional[float] = None) -> bool:
         return any(now - began <= BUSY_REQUEST_SECONDS for began in _in_flight.values())
 
 
+def wait_for_playback(max_wait: float = 60.0, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Give a busy player a head start once per sweep, never once per shelf."""
+    from core.background_work.governor import SAMPLE_SECONDS, playback_under_pressure
+    deadline = clock() + max_wait
+    while playback_under_pressure():
+        left = deadline - clock()
+        if left <= 0:
+            return
+        sleep(min(left, SAMPLE_SECONDS))
+
+
 def wait_for_quiet(max_wait: float = BUSY_WAIT_SECONDS, sleep=time.sleep,
                    clock=time.monotonic) -> bool:
-    """wait while a person's request is in flight; True when it went quiet"""
-    deadline = clock() + max_wait
-    while people_busy(clock()):
-        if clock() >= deadline:
+    """Wait briefly for foreground requests and playback pressure to subside."""
+    from core.background_work.governor import HEAVY, SAMPLE_SECONDS, current_governor
+    monitor = current_governor()
+    start = clock()
+    while True:
+        now = clock()
+        # A long conversion must not add the full page wait to every shelf.
+        # Give it one governor sampling interval between requests.
+        if people_busy(now):
+            budget = max_wait
+        elif monitor and monitor.pressed(HEAVY):
+            budget = min(max_wait, SAMPLE_SECONDS)
+        else:
+            return True
+        if now - start >= budget:
             return False
         sleep(BUSY_POLL_SECONDS)
-    return True
 
 
 def recently_seen(now: Optional[float] = None) -> set:

@@ -18,6 +18,9 @@ const h = vi.hoisted(() => ({
   said: [] as { text: string; act?: { label: string; run: () => void } }[],
   people: [] as { id: number; name: string }[],
   social: true,
+  link: vi.fn(),
+  endLink: vi.fn(),
+  pin: vi.fn(),
   engine: {} as Record<string, ReturnType<typeof vi.fn>>,
 }));
 
@@ -36,8 +39,21 @@ vi.mock('../../-player.api', async (original) => ({
   watchPartyApi: new Proxy({}, { get: (_t, k: string) => h.api[k] }),
 }));
 
-import { joinListening, leaveListening, listeningRoom } from '../../-lib/listening';
+vi.mock('../../-lib/share-links', async (original) => ({
+  ...(await original<object>()),
+  createShareLink: (ask: object) => h.link(ask),
+  endShareLink: (id: number) => h.endLink(id),
+  setPartyPin: (id: number, on: boolean) => h.pin(id, on),
+}));
+
+import {
+  joinListening,
+  leaveListening,
+  listeningRoom,
+  showListeningRoom,
+} from '../../-lib/listening';
 import { QueuePanel } from '../playback/queue-panel';
+import { JukeboxBar, useJukebox } from './jukebox-bar';
 import { ListenTogetherButton, ListenTogetherHost, openListenTogether } from './listen-together';
 import { ListeningParties } from './listening-parties';
 
@@ -128,7 +144,18 @@ beforeEach(() => {
     h.engine[k] = vi.fn();
   h.engine.getState = vi.fn(() => h.state);
   h.engine.place = vi.fn(() => 5);
-  for (const k of ['listen', 'join', 'get', 'state', 'changeSong', 'leave', 'remove', 'chat'])
+  for (const k of [
+    'listen',
+    'join',
+    'get',
+    'state',
+    'changeSong',
+    'leave',
+    'remove',
+    'chat',
+    'invite',
+    'putGuestOut',
+  ])
     h.api[k] = vi.fn(async () => party());
 });
 afterEach(async () => {
@@ -184,6 +211,114 @@ describe('starting one', () => {
   });
 });
 
+describe('a jukebox', () => {
+  const Bar = () => {
+    const room = useJukebox();
+    return room ? <JukeboxBar room={room} /> : null;
+  };
+  const asked = [
+    song(1, { asked: 0 }),
+    song(4, { added_by: 2, asked: 1, profile: { name: 'Ben' } }),
+    song(5, { added_by: 3, asked: 1, profile: { name: 'Cleo' } }),
+    song(2, { asked: 0 }),
+  ];
+  const jukebox = (over: Partial<WatchParty> = {}, music: Partial<WatchParty['music']> = {}) =>
+    party(
+      { is_host: false, ...over },
+      { sound: 'host', plays: false, adds: 'everyone', can_add: 'yes', songs: asked, ...music },
+    );
+  const open = async (p: WatchParty) => {
+    show(
+      <>
+        <Bar />
+        <ListenTogetherHost />
+      </>,
+    );
+    await inRoom(p);
+    fireEvent.click(screen.getByRole('button', { name: /^Jukebox/ }));
+    return screen.getByRole('dialog', { name: 'Friday' });
+  };
+
+  it('is started from the same sheet, on this device', async () => {
+    h.api.listen.mockResolvedValue(party({}, { sound: 'host', plays: true }));
+    show(<ListenTogetherHost />);
+    act(() => openListenTogether({ items: [track('1')], index: 0 }));
+    fireEvent.click(screen.getByRole('radio', { name: 'One device' }));
+    const adds = screen.getByRole('radiogroup', { name: 'Who adds songs' });
+    expect(within(adds).getByRole('radio', { name: 'Everyone' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Start the jukebox' }));
+    await waitFor(() => expect(h.api.listen).toHaveBeenCalledTimes(1));
+    expect(h.api.listen.mock.calls[0][0]).toMatchObject({ sound: 'host', adds: 'everyone' });
+    // it plays here, so the player is the room's
+    await waitFor(() => expect(h.engine.setRoom).toHaveBeenCalledWith(expect.any(Function)));
+  });
+
+  it("leaves everybody else's player alone", async () => {
+    await open(jukebox());
+    expect(h.engine.setRoom).not.toHaveBeenCalled();
+    expect(h.engine.roomQueue).not.toHaveBeenCalled();
+    expect(h.engine.roomSong).not.toHaveBeenCalled();
+    await act(() => leaveListening());
+    expect(h.engine.setRoom).not.toHaveBeenCalled();
+  });
+
+  it('shows who picked what, and only your own is yours to take back', async () => {
+    const sheet = await open(jukebox());
+    const next = within(sheet).getByRole('list', { name: 'Next up' });
+    expect(
+      within(next)
+        .getAllByRole('listitem')
+        .map((x) => x.textContent),
+    ).toEqual([
+      expect.stringContaining('Someone · you picked it'),
+      expect.stringContaining('Someone · Cleo picked it'),
+      expect.stringMatching(/Song 2Someone$/),
+    ]);
+    expect(within(next).queryByRole('button', { name: /Song 5|Song 2/ })).toBeNull();
+    fireEvent.click(within(next).getByRole('button', { name: 'Take back Song 4' }));
+    expect(h.api.changeSong).toHaveBeenCalledWith('room', 4, 'remove', undefined);
+    // no buttons to steer it, on the bar or in the sheet
+    expect(screen.queryByRole('button', { name: /^(Pause|Next|Previous)$/ })).toBeNull();
+  });
+
+  it('is steered from here by who may', async () => {
+    show(<Bar />);
+    await inRoom(jukebox({ control_mode: 'everyone' }));
+    const bar = screen.getByRole('region', { name: "Ana's jukebox" });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Next' }));
+    expect(h.api.state).toHaveBeenLastCalledWith('room', { action: 'next', song_id: 1 });
+    fireEvent.click(within(bar).getByRole('button', { name: 'Pause' }));
+    expect(h.api.state).toHaveBeenLastCalledWith('room', {
+      action: 'pause',
+      position: expect.closeTo(5, 0),
+    });
+  });
+
+  it("moves to this device from another of the host's own", async () => {
+    const sheet = await open(jukebox({ is_host: true }));
+    h.api.state.mockResolvedValue(jukebox({ is_host: true }, { plays: true }));
+    await act(async () => {
+      fireEvent.click(within(sheet).getByRole('button', { name: 'Play it here' }));
+    });
+    expect(h.api.state).toHaveBeenCalledWith('room', { player: expect.stringMatching(/^web-/) });
+    expect(h.engine.setRoom).toHaveBeenCalledWith(expect.any(Function));
+    expect(h.engine.roomQueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes quiet here once the host makes a jukebox of the party', async () => {
+    await inRoom(party({ is_host: false }));
+    h.engine.setRoom.mockClear();
+    h.engine.asRoom.mockImplementation((run: () => void) => run());
+    h.engine.pause = vi.fn();
+    h.api.chat.mockResolvedValue(undefined);
+    h.api.changeSong.mockResolvedValue(jukebox());
+    const { changeRoomSong } = await import('../../-lib/listening');
+    await act(async () => void (await changeRoomSong(3, 'remove')));
+    expect(h.engine.pause).toHaveBeenCalledTimes(1);
+    expect(h.engine.setRoom).toHaveBeenCalledWith(null);
+  });
+});
+
 describe('the room', () => {
   const open = async (p: WatchParty) => {
     show(
@@ -201,7 +336,7 @@ describe('the room', () => {
     const asked = song(9, { added_by: 2, profile: { name: 'Ben' } });
     const sheet = await open(party({}, { suggestions: [asked] }));
     expect(within(sheet).getByText('2 listening')).toBeInTheDocument();
-    expect(within(sheet).queryByText('Cleo')).toBeNull();
+    expect(within(sheet).queryByText('Cleo', { selector: 'li *' })).toBeNull();
     expect(within(sheet).getByText('Someone · from Ben')).toBeInTheDocument();
     fireEvent.click(within(sheet).getByRole('button', { name: 'Add Song 9 to the queue' }));
     fireEvent.click(within(sheet).getByRole('button', { name: 'Turn down Song 9' }));
@@ -217,6 +352,30 @@ describe('the room', () => {
     });
     expect(h.api.remove).toHaveBeenCalledWith('room');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('anyone asks more people along, each of them once', async () => {
+    const sheet = await open(party({ is_host: false }));
+    const faces = await within(sheet).findByRole('group', { name: 'Invite more people' });
+    // Ben is here already
+    expect(within(faces).queryByText('Ben')).toBeNull();
+    const cleo = within(faces).getByRole('checkbox', { name: 'Cleo' });
+    fireEvent.click(cleo);
+    fireEvent.click(cleo);
+    await waitFor(() => expect(cleo).toBeChecked());
+    expect(h.api.invite.mock.calls).toEqual([['room', [3]]]);
+  });
+
+  it("an invite that didn't go out can be sent again", async () => {
+    h.api.invite.mockRejectedValueOnce(new Error('No connection'));
+    const sheet = await open(party());
+    const cleo = await within(sheet).findByRole('checkbox', { name: 'Cleo' });
+    fireEvent.click(cleo);
+    await waitFor(() => expect(h.said.at(-1)?.text).toBe('No connection'));
+    expect(cleo).not.toBeChecked();
+    fireEvent.click(cleo);
+    await waitFor(() => expect(cleo).toBeChecked());
+    expect(h.api.invite).toHaveBeenCalledTimes(2);
   });
 
   it('a guest can take back their own, talk and leave, and no more', async () => {
@@ -236,6 +395,80 @@ describe('the room', () => {
       fireEvent.click(within(sheet).getByRole('button', { name: 'Leave' }));
     });
     expect(h.api.leave).toHaveBeenCalledWith('room');
+  });
+
+  it('the host makes a link for people with no account, and turns it off', async () => {
+    h.link.mockResolvedValue({
+      link: { id: 7, kind: 'party', title: 'Friday' },
+      url: 'https://music.example/share/tok',
+      reach: 'home',
+      no_login: false,
+    });
+    h.endLink.mockResolvedValue({ success: true });
+    show(<ListenTogetherHost />);
+    await inRoom(party({ guest_link: 'off' }));
+    act(() => showListeningRoom());
+    fireEvent.click(await screen.findByRole('button', { name: 'Make a link' }));
+    expect(await screen.findByRole('textbox', { name: 'The link' })).toHaveValue(
+      'https://music.example/share/tok',
+    );
+    expect(h.link).toHaveBeenCalledWith({ kind: 'party', id: 'room', title: 'Friday' });
+    expect(screen.getByRole('img', { name: 'A code to scan, for the same link' })).toBeTruthy();
+    expect(screen.getByText(/only opens on your home network/)).toBeTruthy();
+    // a PIN besides it, another one, and none again
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: '0412' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask for a PIN' }));
+    expect(await screen.findByText('0412')).toBeTruthy();
+    expect(h.pin).toHaveBeenLastCalledWith(7, true);
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: '7700' } });
+    fireEvent.click(screen.getByRole('button', { name: 'New PIN' }));
+    expect(await screen.findByText('7700')).toBeTruthy();
+    h.pin.mockResolvedValueOnce({ link: { id: 7, pin: null } });
+    fireEvent.click(screen.getByRole('button', { name: 'No PIN' }));
+    expect(await screen.findByRole('button', { name: 'Ask for a PIN' })).toBeTruthy();
+    expect(h.pin).toHaveBeenLastCalledWith(7, false);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn the link off' }));
+    await waitFor(() => expect(h.endLink).toHaveBeenCalledWith(7));
+    expect(await screen.findByRole('button', { name: /Make a link/ })).toBeTruthy();
+  });
+
+  it.each([
+    ['the host may not share', { guest_link: 'no' as const }],
+    ["an older server doesn't say", {}],
+    ['a member', { is_host: false, guest_link: 'on' as const }],
+  ])('no link for people without an account: %s', async (_, over) => {
+    show(<ListenTogetherHost />);
+    await inRoom(party(over));
+    act(() => showListeningRoom());
+    expect(await screen.findByText('Chat')).toBeTruthy();
+    expect(screen.queryByText('People without an account')).toBeNull();
+  });
+
+  it('only the host can ask someone who came by link to go', async () => {
+    const guest = (you: boolean) => {
+      const p = party({ is_host: !you });
+      p.members.push({
+        ...p.members[1],
+        profile_id: -9,
+        you: false,
+        profile: { name: 'Ann (guest)', guest: true, guest_id: 31 },
+      });
+      return p;
+    };
+    show(<ListenTogetherHost />);
+    await inRoom(guest(false));
+    act(() => showListeningRoom());
+    const putOut = await screen.findByRole('button', { name: 'Ask Ann (guest) to leave' });
+    // opening the room doesn't put a finger on it
+    expect(putOut).not.toHaveFocus();
+    fireEvent.click(putOut);
+    await waitFor(() => expect(h.api.putGuestOut).toHaveBeenCalledWith('room', 31));
+    expect(screen.queryByRole('button', { name: 'Ask Ben to leave' })).toBeNull();
+    await act(async () => leaveListening());
+    await inRoom(guest(true));
+    act(() => showListeningRoom());
+    expect(await screen.findByText('Ann (guest)')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Ask .* to leave/ })).toBeNull();
   });
 
   it("a song that isn't for them is not named", async () => {
@@ -297,7 +530,7 @@ describe('the queue in a room', () => {
 
   it('with everyone in control they do it all', async () => {
     await panel(party({ is_host: false, control_mode: 'everyone' }));
-    expect(tools()).toHaveLength(6);
+    expect(tools()).toEqual(['Move Song 2', 'Remove Song 2', 'Move Song 3', 'Remove Song 3']);
   });
 });
 

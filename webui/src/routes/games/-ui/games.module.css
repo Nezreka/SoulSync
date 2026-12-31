@@ -32,7 +32,7 @@
 
 .navLinkActive {
   color: var(--text-1);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 /* ── dashboard ─────────────────────────────────────────────────── */
@@ -263,6 +263,7 @@
 }
 
 .shots {
+  composes: hscroll-fade from global;
   display: flex;
   gap: 10px;
   overflow-x: auto;

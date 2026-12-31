@@ -54,6 +54,8 @@ export interface ConvertingStatus {
   four_k?: 'ask' | 'allow' | 'never';
   /** max video bitrate (Mbps) for remote non-LAN viewers; 0 = unlimited */
   remote_bitrate_mbps?: number;
+  /** a sleeping drive starts when a title's page opens */
+  wake_drives?: boolean;
   slots_range: [number, number];
   modes: GpuMode[];
   ffmpeg: boolean;
@@ -113,7 +115,10 @@ export const convertingQuery = () =>
 
 export function saveConverting(
   changes: Partial<
-    Pick<ConvertingStatus, 'slots' | 'gpu' | 'device' | 'four_k' | 'remote_bitrate_mbps'>
+    Pick<
+      ConvertingStatus,
+      'slots' | 'gpu' | 'device' | 'four_k' | 'remote_bitrate_mbps' | 'wake_drives'
+    >
   > & {
     song_cache_gb?: number;
   },

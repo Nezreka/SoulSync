@@ -29,6 +29,7 @@ from core.async_utils import run_blocking
 
 # Import Soulseek data structures for drop-in replacement compatibility
 from core.playlists import source_state
+from core.playlists.account_lists import ListUnavailable, account_mark
 from core.download_plugins.types import TrackResult, AlbumResult, DownloadStatus
 from core.quality.source_map import quality_from_qobuz, quality_tier_for_source
 
@@ -115,6 +116,10 @@ class QobuzClient(DownloadSourcePlugin):
     Provides search, matching, and download capabilities as a drop-in alternative to Soulseek/YouTube/Tidal.
     """
 
+    # where its session is kept. the login that only plays has its own
+    # (core/player/own_services.py)
+    SESSION_KEY = 'qobuz.session'
+
     def __init__(self, download_path: str = None):
         # Use Soulseek download path for consistency (post-processing expects files here)
         if download_path is None:
@@ -167,7 +172,7 @@ class QobuzClient(DownloadSourcePlugin):
         """Try to restore saved session from config."""
         from core.boot_phase import is_boot_phase
 
-        saved = config_manager.get('qobuz.session', {})
+        saved = config_manager.get(self.SESSION_KEY, {}) or {}
         app_id = saved.get('app_id', '')
         app_secret = saved.get('app_secret', '')
         user_auth_token = saved.get('user_auth_token', '')
@@ -208,7 +213,7 @@ class QobuzClient(DownloadSourcePlugin):
 
     def _save_session(self):
         """Persist session to config."""
-        config_manager.set('qobuz.session', {
+        config_manager.set(self.SESSION_KEY, {
             'app_id': self.app_id or '',
             'app_secret': self.app_secret or '',
             'user_auth_token': self.user_auth_token or '',
@@ -533,7 +538,7 @@ class QobuzClient(DownloadSourcePlugin):
         self._auth_error = None
         self.session.headers.pop('X-User-Auth-Token', None)
         self.session.headers.pop('X-App-Id', None)
-        config_manager.set('qobuz.session', {})
+        config_manager.set(self.SESSION_KEY, {})
         logger.info("Qobuz session cleared")
 
     def reload_credentials(self) -> None:
@@ -554,7 +559,7 @@ class QobuzClient(DownloadSourcePlugin):
         network — the caller has just authenticated, so the token is known
         good.
         """
-        saved = config_manager.get('qobuz.session', {}) or {}
+        saved = config_manager.get(self.SESSION_KEY, {}) or {}
         new_app_id = saved.get('app_id', '') or None
         new_app_secret = saved.get('app_secret', '') or None
         new_token = saved.get('user_auth_token', '') or None
@@ -644,21 +649,19 @@ class QobuzClient(DownloadSourcePlugin):
 
     # ── Enrichment API Methods ──
 
-    def search_artist(self, name: str):
-        """Search for an artist by name. Returns first result as raw dict or None."""
+    def search_artists(self, name: str, limit: int = 5) -> List[Dict[str, Any]]:
+        """The artists a search finds, Qobuz' best first, as raw dicts."""
         try:
-            data = self._api_request('artist/search', {
-                'query': name,
-                'limit': 1,
-            })
-            if data and 'artists' in data:
-                items = data['artists'].get('items', [])
-                if items:
-                    return items[0]
-            return None
+            data = self._api_request('artist/search', {'query': name, 'limit': limit}) or {}
+            return (data.get('artists') or {}).get('items') or []
         except Exception as e:
             logger.error(f"Error searching Qobuz artist: {e}")
-            return None
+            return []
+
+    def search_artist(self, name: str):
+        """Search for an artist by name. Returns first result as raw dict or None."""
+        found = self.search_artists(name, limit=1)
+        return found[0] if found else None
 
     def find_albums(self, artist: str, title: str) -> List[Dict[str, Any]]:
         """the albums Qobuz finds, its best first, as raw dicts"""
@@ -837,6 +840,7 @@ class QobuzClient(DownloadSourcePlugin):
         on-demand via `get_playlist()` when the user selects one.
         Matches the Tidal `get_user_playlists_metadata_only` contract
         so the Sync page renderer can treat both services uniformly.
+        raises ListUnavailable unless every page of them came (#3157).
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot list playlists")
@@ -850,7 +854,13 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                if not self.is_authenticated():
+                    raise ListUnavailable("Qobuz wants you to sign in again, in Settings > Connections.", signed_out=True)
+                raise ListUnavailable(
+                    "Qobuz got too many requests and doesn't answer for a moment. Your sign-in is fine."
+                    if _qobuz_is_rate_limited() else
+                    "Qobuz isn't answering at the moment. Your sign-in is kept, try again in a minute.",
+                    got=playlists)
 
             container = data.get('playlists') or {}
             items = container.get('items', []) or []
@@ -870,6 +880,10 @@ class QobuzClient(DownloadSourcePlugin):
 
         logger.info(f"Retrieved {len(playlists)} Qobuz user playlists")
         return playlists
+
+    def account_mark(self) -> str:
+        """which account is signed in, without asking qobuz"""
+        return account_mark(self.user_auth_token)
 
     def get_playlist(self, playlist_id: str) -> Optional[Dict[str, Any]]:
         """Fetch a Qobuz playlist with its full tracklist.

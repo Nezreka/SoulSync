@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
@@ -30,6 +31,7 @@ interface Props {
  * with no popularity data shows no empty panel.
  */
 export function TopTracksSidebar({ artistId, artistName }: Props) {
+  const { t } = useTranslation();
   const [state, setState] = useState<TopTracksState>(EMPTY_TOP_TRACKS);
 
   useEffect(() => {
@@ -78,16 +80,31 @@ export function TopTracksSidebar({ artistId, artistName }: Props) {
       if (data?.success) {
         // a profile that asks first hears who it went to instead
         if (!window.announceWishlistRequest?.()) {
-          window.showToast?.(`Added "${track.name}" to wishlist`, 'success');
+          window.showToast?.(
+            t('artist.topTracks.addedToast', {
+              defaultValue: 'Added "{{name}}" to wishlist',
+              name: track.name,
+            }),
+            'success',
+          );
         }
       } else {
         window.showToast?.(
-          `Failed to wishlist "${track.name}": ${data?.error || 'unknown'}`,
+          t('artist.topTracks.wishlistFailed', {
+            defaultValue: 'Failed to wishlist "{{name}}": {{error}}',
+            name: track.name,
+            error: data?.error || t('artist.topTracks.unknownError', { defaultValue: 'unknown' }),
+          }),
           'error',
         );
       }
     } catch {
-      window.showToast?.('Failed to add track to wishlist', 'error');
+      window.showToast?.(
+        t('artist.topTracks.wishlistAddFailed', {
+          defaultValue: 'Failed to add track to wishlist',
+        }),
+        'error',
+      );
     }
   };
 
@@ -123,7 +140,7 @@ export function TopTracksSidebar({ artistId, artistName }: Props) {
             <button
               type="button"
               className="hero-top-track-play"
-              title="Play"
+              title={t('artist.topTracks.play', { defaultValue: 'Play' })}
               onClick={(e) => {
                 e.stopPropagation();
                 play(track);
@@ -148,7 +165,11 @@ export function TopTracksSidebar({ artistId, artistName }: Props) {
                 type="button"
                 className="hero-top-track-download"
                 data-index={index}
-                title={asksFirst ? 'Request' : 'Add to wishlist'}
+                title={
+                  asksFirst
+                    ? t('artist.topTracks.request', { defaultValue: 'Request' })
+                    : t('artist.topTracks.addToWishlist', { defaultValue: 'Add to wishlist' })
+                }
                 onClick={(e) => {
                   e.stopPropagation();
                   void wishlist(track);
@@ -173,7 +194,9 @@ export function TopTracksSidebar({ artistId, artistName }: Props) {
             downloadAll();
           }}
         >
-          {asksFirst ? 'Request All' : 'Download All'}
+          {asksFirst
+            ? t('artist.topTracks.requestAll', { defaultValue: 'Request All' })
+            : t('artist.topTracks.downloadAll', { defaultValue: 'Download All' })}
         </button>
       ) : null}
     </div>

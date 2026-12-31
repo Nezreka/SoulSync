@@ -47,6 +47,16 @@ def _sweep_player_profile_data(profile_id: int) -> None:
         logging.getLogger("api_profiles").debug(
             "review sweep failed for %s", profile_id, exc_info=True)
     try:
+        # its page on metasync goes too, and needs the row to do it
+        from core.settings import config_manager
+        from core.social import metasync_social
+        from database.player_database import get_player_database
+        metasync_social.profile_removed(get_player_database(), config_manager, profile_id)
+    except Exception:   # noqa: BLE001 - the sweep below still runs
+        import logging
+        logging.getLogger("api_profiles").debug(
+            "social profile sweep failed for %s", profile_id, exc_info=True)
+    try:
         from database.player_database import get_player_database
         get_player_database().delete_profile_data(profile_id)
         from core.player import lineup, presence, settings

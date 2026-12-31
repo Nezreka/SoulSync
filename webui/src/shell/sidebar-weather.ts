@@ -25,6 +25,7 @@ import {
   type HolidayId,
   type HolidaySky,
 } from './holidays';
+import { MANAGER_COVERED_EVENT, managerRests } from './manager-rest';
 import { mountHoliday, unmountHoliday } from './sidebar-holiday';
 import {
   conditionsFromWeather,
@@ -35,6 +36,7 @@ import {
   type SceneConditions,
   type SceneExtras,
 } from './weather-scene';
+import { whenPageReady } from './when-page-ready';
 
 export interface WeatherDailyRow {
   date: string;
@@ -744,7 +746,7 @@ function startScene(
   /** run only while there is something to look at */
   function sync(): void {
     if (!running || typeof window.requestAnimationFrame !== 'function') return;
-    const wanted = onScreen && !document.hidden && !sidebarCollapsed();
+    const wanted = onScreen && !managerRests() && !sidebarCollapsed();
     if (!wanted) {
       stop();
     } else if (raf === null) {
@@ -767,6 +769,7 @@ function startScene(
       : null;
   io?.observe(sidebar);
   document.addEventListener('visibilitychange', sync);
+  window.addEventListener(MANAGER_COVERED_EVENT, sync);
   const stopCollapseWatch = watchSidebarCollapse(sync);
   engine.frame(0, 0); // one static frame even without rAF
   sync();
@@ -778,6 +781,7 @@ function startScene(
   return () => {
     running = false;
     document.removeEventListener('visibilitychange', sync);
+    window.removeEventListener(MANAGER_COVERED_EVENT, sync);
     stopCollapseWatch();
     ro?.disconnect();
     io?.disconnect();
@@ -1106,16 +1110,12 @@ function startClockTick(): void {
   }, msToNextMinute);
 }
 
-/** DOMContentLoaded entry; exported on window through the shell index. */
+/** the page's start; exported on window through the shell index. */
 export function initSidebarWeather(): void {
   if (listenerInstalled) return;
   listenerInstalled = true;
   const start = () => {
     void bootSidebarWeather();
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
-  }
+  whenPageReady(start);
 }

@@ -47,16 +47,21 @@ def test_warning_serves_both_audiences_not_just_docker():
 def test_labels_dropped_the_ambiguous_transfer_language():
     # sentence case, no colon (settings-bic phase 4); the flow line says which
     # is the input and which the output
-    assert 'label="Download folder"' in _FOLDERS
-    assert 'label="Music library folder"' in _FOLDERS
-    assert "<b>Download folder</b>" in _FOLDERS and "<b>Music library</b>" in _FOLDERS
+    # the words live in the catalog now: the keys and their English defaults stay
+    assert "settings.library.folders.music.downloadLabel" in _FOLDERS
+    assert "settings.library.folders.music.libraryLabel" in _FOLDERS
+    assert "defaultValue: 'Download folder'" in _FOLDERS
+    assert "defaultValue: 'Music library folder'" in _FOLDERS
+    assert "settings.library.folders.music.flowLibrary" in _FOLDERS
+    assert "defaultValue: 'Music library'" in _FOLDERS
     for ui in (_INDEX, _FOLDERS):
         assert "Input Folder (Download Dir):" not in ui
         assert "Output Folder (Music Library):" not in ui
 
 
 def test_extra_libraries_section_stops_being_a_red_herring():
-    assert 'title="Additional music libraries"' in _FOLDERS
+    assert "settings.library.folders.music.additionalTitle" in _FOLDERS
+    assert "defaultValue: 'Additional music libraries'" in _FOLDERS
     for ui in (_INDEX, _FOLDERS):
         assert "<h3>Music Library Paths</h3>" not in ui
     assert "need to repeat it here" in _FOLDERS_FLAT
@@ -71,7 +76,8 @@ def test_docs_and_setup_tell_the_same_story():
 
 
 def test_podcasts_folder_field_present():
-    assert 'label="Podcasts folder"' in _FOLDERS
+    assert "settings.library.folders.podcasts.label" in _FOLDERS
+    assert "defaultValue: 'Podcasts folder'" in _FOLDERS
     assert 'id="podcasts-path"' in _FOLDERS
     # behind its Unlock button, like the other folders
     field = _FOLDERS.split('id="podcasts-path"', 1)[0].rsplit("<LibPath", 1)[1]
@@ -83,7 +89,8 @@ def test_podcast_path_template_field_present():
     # Library > Naming, Podcasts (settings-bic phase 4)
     card = (Path(__file__).resolve().parent.parent / "webui/src/features/settings/tabs"
             / "library-organization.tsx").read_text(encoding="utf-8")
-    assert 'label="Podcast path template"' in card
+    assert "label={t('settings.common.libraryOrg.podcastPathLabel', {" in card
+    assert "defaultValue: 'Podcast path template'" in card
     assert 'id="template-podcast-path"' in card
     assert 'placeholder="$show/Season $season/$title"' in card
 

@@ -172,6 +172,33 @@ describe('library v2 match chips (deep-dive A8)', () => {
     expect(await screen.findByText('54M followers · 97 popularity')).toBeInTheDocument();
   });
 
+  it('a source without a key says so, never "No results" (#3185)', async () => {
+    server.use(
+      http.post('/api/library/search-service', () =>
+        HttpResponse.json({
+          success: false,
+          service: 'discogs',
+          why: 'not_set_up',
+          error: "Discogs isn't set up yet, so it couldn't be searched.",
+        }),
+      ),
+    );
+    renderWithClient(
+      <MatchChips
+        entityType="artist"
+        entityName="I Marc 4"
+        services={[
+          service({ service: 'discogs', label: 'Discogs', status: 'pending', external_id: null }),
+        ]}
+      />,
+    );
+    fireEvent.click(screen.getByText('Discogs'));
+    expect(await screen.findByText('Not matched on Discogs yet.')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Search' }));
+    expect(await screen.findByText(/Discogs isn't set up yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/No results/)).not.toBeInTheDocument();
+  });
+
   it('§52.5: omits the stats line when a candidate carries none', async () => {
     server.use(
       http.post('/api/library/search-service', () =>

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from contextlib import closing
+
 from core.library2.catalogue_duplicates import auto_merge_proven, find_catalogue_duplicates
 from core.library2.duplicate_review import (
     DEFAULT_SETTINGS, find_album_duplicates, find_duplicate_candidates,
@@ -11,7 +14,8 @@ from core.library2.maintenance_subjects import (
 )
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, artist_scoped_subjects, get_scope_file_paths,
+    SCOPE_FILES, JobContext, JobResult, RepairJob, artist_scoped_subjects, compares_outside,
+    file_path_in_scope, get_scope_file_paths,
 )
 from utils.logging_config import get_logger
 
@@ -30,6 +34,30 @@ _NOT_REVIEW_SETTINGS = frozenset({
 # each album, which is what nobody wants twice; a song's single, album and
 # compilation copies are only compared in a run for one artist or selection.
 MAX_LIBRARY_FILES = 400_000
+
+
+def _compared_with(db, asked) -> tuple:
+    """What a run on one album or song compares its files with: ``(their albums, the
+    albums and the files of everybody credited on them)``. The other copy of a
+    song sits on another album, so reading only the asked files finds none."""
+    each = "(SELECT value FROM json_each(?))"
+    with closing(db._get_connection()) as conn:
+        songs = [row for row in conn.execute(
+            "SELECT f.path, t.id, t.album_id FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+            "WHERE f.path IS NOT NULL AND f.path<>''") if file_path_in_scope(row[0], asked)]
+        tracks, albums = (json.dumps(sorted({int(row[i]) for row in songs})) for i in (1, 2))
+        # with their aliases, one artist on the page
+        theirs = json.dumps([row[0] for row in conn.execute(
+            "SELECT id FROM lib2_artists WHERE COALESCE(canonical_artist_id, id) IN ("
+            " SELECT COALESCE(a.canonical_artist_id, a.id) FROM lib2_artists a WHERE a.id IN ("
+            f"  SELECT artist_id FROM lib2_track_artists WHERE track_id IN {each}"
+            f"  UNION SELECT artist_id FROM lib2_album_artists WHERE album_id IN {each}))", (tracks, albums))])
+        on_albums = f"SELECT album_id FROM lib2_album_artists WHERE artist_id IN {each}"
+        compared = sorted({int(row[0]) for row in conn.execute(on_albums, (theirs,))})
+        files = [row[0] for row in conn.execute(SCOPE_FILES.format(
+            what=f"(t.album_id IN ({on_albums}) OR t.id IN ("
+                 f"SELECT track_id FROM lib2_track_artists WHERE artist_id IN {each}))"), (theirs, theirs))]
+    return {int(row[2]) for row in songs}, compared, files
 
 
 @register_job
@@ -153,6 +181,11 @@ class NativeDuplicateDetectorJob(RepairJob):
         scope = None if context.scope is None else dict(context.scope)
         artist = context.scope_artist_name()
         name_only = bool(artist) and get_scope_file_paths(context) is None
+        # a run on one album or one song
+        asked = get_scope_file_paths(context) if compares_outside(context) else None
+        asked_albums, compared = set(), None
+        if asked is not None:
+            asked_albums, compared, scope["file_paths"] = _compared_with(context.db, asked)
         total = 0
 
         def begin(files: int):
@@ -200,14 +233,17 @@ class NativeDuplicateDetectorJob(RepairJob):
             )
             if context.check_stop():
                 return result
-            release_candidates = find_catalogue_duplicates(context.db, scope=context.scope,
-                                                           check_stop=context.check_stop)
+            release_scope = context.scope if asked is None else None
+            release_candidates = [
+                c for c in find_catalogue_duplicates(context.db, scope=release_scope,
+                                                     check_stop=context.check_stop, album_ids=compared)
+                if asked is None or not asked_albums.isdisjoint(a["id"] for a in c["albums"])]
             reviewed_catalogue = len(release_candidates)
             merged_catalogue = False
             if settings.get("auto_merge_catalogue") is True:
                 if context.wait_if_paused():
                     return result
-                applied = auto_merge_proven(context.db, scope=context.scope, check_stop=stop,
+                applied = auto_merge_proven(context.db, scope=release_scope, check_stop=stop,
                                             candidates=release_candidates)
                 if stop():
                     if not context.check_stop():
@@ -247,6 +283,8 @@ class NativeDuplicateDetectorJob(RepairJob):
             for candidate in candidates:
                 if context.check_stop() or context.wait_if_paused():
                     return result
+                if asked is not None and not any(file_path_in_scope(f["path"], asked) for f in candidate["tracks"]):
+                    continue
                 keeper = next(f for f in candidate["tracks"] if f["file_id"] == candidate["recommended_file_id"])
                 produced[frozenset(int(f["file_id"]) for f in candidate["tracks"])] = f'lib2:{keeper["track_id"]}'
                 if not context.create_finding:

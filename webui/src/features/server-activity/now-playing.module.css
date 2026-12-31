@@ -84,7 +84,7 @@
   margin-top: 8px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a07);
+  background: var(--line-a07);
 }
 
 .cap i {
@@ -288,7 +288,7 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a50);
+  background: var(--line-a50);
 }
 
 .state[data-state='buffering'] i,
@@ -413,7 +413,7 @@
   height: 3px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a09);
+  background: var(--line-a09);
 }
 
 .buffer,
@@ -434,7 +434,7 @@
 }
 
 .card[data-state='paused'] .fill {
-  background: var(--elev-a45);
+  background: var(--line-a45);
 }
 
 .bookBar {

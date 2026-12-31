@@ -34,7 +34,7 @@ from utils.logging_config import get_logger
 import os
 import re
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Tuple
 
 from unidecode import unidecode
@@ -198,6 +198,47 @@ def _same_track_marks(first: str, second: str) -> bool:
     return w1 == w2
 
 
+_locked_folders_said: set = set()
+
+
+def _note_locked_folder(error: OSError) -> None:
+    """os.walk skips a folder it may not open without a word, and the file in
+    it was only ever "not found" (#3058). said once per folder."""
+    folder = getattr(error, "filename", None) or ""
+    if not isinstance(error, PermissionError) or folder in _locked_folders_said:
+        return
+    if len(_locked_folders_said) > 500:
+        _locked_folders_said.clear()
+    _locked_folders_said.add(folder)
+    logger.warning("SoulSync isn't allowed to open %s, so a download in it can't be found", folder)
+
+
+def why_not_found(download_dir: str) -> str:
+    """what to tell someone whose finished download isn't in the download
+    folder: the folder is missing, one in it can't be opened, or the client
+    saves somewhere else."""
+    if not os.path.isdir(download_dir):
+        return f"the download folder ({download_dir}) doesn't exist"
+    locked: list[str] = []
+
+    def _locked(error: OSError) -> None:
+        if isinstance(error, PermissionError):
+            locked.append(str(getattr(error, "filename", "") or download_dir))
+
+    # an album folder, or a user's folder with album folders in it
+    for root, dirs, _files in os.walk(download_dir, onerror=_locked):
+        if locked:
+            return (f"it finished, but SoulSync isn't allowed to open {locked[0]}. "
+                    "Run slskd and SoulSync as the same user (the same PUID and PGID in Docker)")
+        if os.path.relpath(root, download_dir).count(os.sep) >= 1:
+            dirs[:] = []
+    if locked:
+        return (f"it finished, but SoulSync isn't allowed to open {locked[0]}. "
+                "Run slskd and SoulSync as the same user (the same PUID and PGID in Docker)")
+    return (f"it finished, but the file isn't in SoulSync's download folder ({download_dir}). "
+            "slskd has to save into that same folder")
+
+
 def _search_in_directory(
     search_dir: str,
     location_name: str,
@@ -226,7 +267,7 @@ def _search_in_directory(
     exact_matches: list[str] = []
 
     deadline = None if not budget_s else clock() + budget_s
-    for root, dirs, files in os.walk(search_dir):
+    for root, dirs, files in os.walk(search_dir, onerror=_note_locked_folder):
         if deadline is not None and clock() >= deadline:
             logger.warning(
                 "Stopped searching %s after %.0fs without an exact match for %s",
@@ -298,12 +339,12 @@ def _search_in_directory(
             normalized_file = _normalize_for_finding(filename)
             normalized_stem = _normalize_for_finding(stem)
             similarity = max(
-                SequenceMatcher(
-                    None, normalized_target, normalized_file,
-                ).ratio(),
-                SequenceMatcher(
-                    None, normalized_target, normalized_stem,
-                ).ratio(),
+                sequence_ratio(
+                    normalized_target, normalized_file,
+                ),
+                sequence_ratio(
+                    normalized_target, normalized_stem,
+                ),
             )
             # a close name is not the same file when what tells two tracks
             # apart differs: "01 - Intro" and "02 - Intro" score 0.93,
@@ -404,4 +445,4 @@ def find_completed_audio_file(
     return (None, None)
 
 
-__all__ = ['find_completed_audio_file', 'AUDIO_EXTENSIONS']
+__all__ = ['find_completed_audio_file', 'why_not_found', 'AUDIO_EXTENSIONS']

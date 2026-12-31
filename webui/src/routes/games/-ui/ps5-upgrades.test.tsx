@@ -444,6 +444,15 @@ describe('4. Measured latency (FrameDisplayLatencyMeter, HUD, and 240 fps flash 
     expect(meter.medianMs()).toBe(12.5);
   });
 
+  it('bounds the per-frame processing sample window and rejects invalid durations', () => {
+    const meter = new FrameDisplayLatencyMeter(100);
+    for (let ms = 0; ms <= 100; ms++) meter.noteDuration(ms);
+    meter.noteDuration(Number.NaN);
+    expect(meter.count).toBe(100);
+    expect(meter.percentile(0.95)).toBe(95);
+    expect(meter.percentile(0.99)).toBe(99);
+  });
+
   it('shows arrival-to-display latency, zero-copy CUDA indicator, and Latency test toggle in F9 HUD', () => {
     const onToggle = vi.fn();
     render(
@@ -457,6 +466,12 @@ describe('4. Measured latency (FrameDisplayLatencyMeter, HUD, and 240 fps flash 
           fps: 60,
           framesDropped: 0,
           freezeCount: 0,
+          inputLatencyMs: 31,
+          inputLatencyP95Ms: 41,
+          inputLatencyP99Ms: 51,
+          decodeP95Ms: 3,
+          decodeP99Ms: 4,
+          frameDisplayP99Ms: 19,
           frameDisplayLatencyMs: 11.4,
           host: {
             emu_fps: 60,
@@ -481,6 +496,8 @@ describe('4. Measured latency (FrameDisplayLatencyMeter, HUD, and 240 fps flash 
       />,
     );
 
+    expect(screen.getByText(/Press to screen 31\.0 ms · p95 41\.0 ms · p99 51\.0 ms/)).toBeTruthy();
+    expect(screen.getByText(/Decode p95 3\.0 ms · p99 4\.0 ms/)).toBeTruthy();
     expect(screen.getByText(/Arrival to display 11\.4 ms/)).toBeTruthy();
     expect(screen.getByText(/zero-copy CUDA/)).toBeTruthy();
     expect(screen.getByText('30.2 Mbps')).toBeTruthy();

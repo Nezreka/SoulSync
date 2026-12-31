@@ -19,6 +19,8 @@ import type {
 import type { GuideProgram } from './schedule';
 
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from './images';
+import { friendSongItem } from './merged-friends';
+import { missingItemId } from './missing-songs';
 import { backdropUrl, bookCover, episodeKey, posterUrl, youtubeVideoHref } from './rails';
 
 export function movieItem(
@@ -81,7 +83,6 @@ function artistsOf(t: LibTrack, fallback?: string | null) {
   return names.length ? names.join(', ') : (fallback ?? undefined);
 }
 
-/** an album's playable tracks, in disc and track order */
 /** True only when a library_v2 album track actually has a playable file/stream. */
 export function isLibTrackOwned(t: LibTrack): boolean {
   if (t.id === null || t.id === undefined || t.is_missing) return false;
@@ -90,30 +91,51 @@ export function isLibTrackOwned(t: LibTrack): boolean {
   return true;
 }
 
-export function albumItems(album: LibAlbumDetail): PlayItem[] {
+/** a song that isn't in the library can be looked for by its name and its artist's */
+function canBeFound(t: LibTrack, album: LibAlbumDetail) {
+  return !!t.title?.trim() && !!artistsOf(t, album.primary_artist?.name);
+}
+
+/** an album's songs as a queue takes them, in disc and track order. ``missing``:
+ *  with the ones that aren't in the library, found online when they play (usePlaysMissing) */
+export function albumSongs(
+  album: LibAlbumDetail,
+  missing = false,
+): { track: LibTrack; item: PlayItem }[] {
   const art = libraryThumb(album.image_url);
   return album.tracks
-    .filter(isLibTrackOwned)
+    .filter((t) => isLibTrackOwned(t) || (missing && canBeFound(t, album)))
     .slice()
     .sort(
       (a, b) =>
         (a.disc_number ?? 1) - (b.disc_number ?? 1) ||
         (a.track_number ?? 0) - (b.track_number ?? 0),
     )
-    .map((t) => ({
-      type: 'track' as const,
-      id: String(t.id),
-      title: t.title,
-      subtitle: artistsOf(t, album.primary_artist?.name),
-      artwork: art,
-      href: `/player/music/album/${album.id}`,
-      duration: t.duration ? t.duration / 1000 : null,
-      parentId: String(album.id),
-      parentTitle: album.title,
-      trackNumber: t.track_number ?? null,
-      discNumber: t.disc_number ?? null,
-    }));
+    .map((track) => {
+      const artist = artistsOf(track, album.primary_artist?.name);
+      return {
+        track,
+        item: {
+          type: 'track' as const,
+          ...(isLibTrackOwned(track)
+            ? { id: String(track.id) }
+            : { id: missingItemId(track.title, artist ?? ''), missing: true }),
+          title: track.title,
+          subtitle: artist,
+          artwork: art,
+          href: `/player/music/album/${album.id}`,
+          duration: track.duration ? track.duration / 1000 : null,
+          parentId: String(album.id),
+          parentTitle: album.title,
+          trackNumber: track.track_number ?? null,
+          discNumber: track.disc_number ?? null,
+        },
+      };
+    });
 }
+
+export const albumItems = (album: LibAlbumDetail, missing = false): PlayItem[] =>
+  albumSongs(album, missing).map((x) => x.item);
 
 export function bookItem(book: OwnedBook): PlayItem {
   return {
@@ -226,15 +248,19 @@ export function channelQueue(
 
 /** library songs (the songs list), each with its album's art */
 export function songItems(songs: readonly LibSong[]): PlayItem[] {
-  return songs.map((x) => ({
-    type: 'track' as const,
-    id: String(x.id),
-    title: x.title,
-    subtitle: x.artist_name ?? undefined,
-    artwork: albumArtwork(x.album_id),
-    href: x.album_id ? `/player/music/album/${x.album_id}` : '/player/music',
-    duration: x.duration ? x.duration / 1000 : null,
-    parentId: x.album_id ? String(x.album_id) : undefined,
-    parentTitle: x.album_title ?? undefined,
-  }));
+  return songs.map((x) =>
+    x.friend
+      ? friendSongItem(x.friend, x)
+      : {
+          type: 'track' as const,
+          id: String(x.id),
+          title: x.title,
+          subtitle: x.artist_name ?? undefined,
+          artwork: albumArtwork(x.album_id),
+          href: x.album_id ? `/player/music/album/${x.album_id}` : '/player/music',
+          duration: x.duration ? x.duration / 1000 : null,
+          parentId: x.album_id ? String(x.album_id) : undefined,
+          parentTitle: x.album_title ?? undefined,
+        },
+  );
 }

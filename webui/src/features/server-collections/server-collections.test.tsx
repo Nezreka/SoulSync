@@ -13,7 +13,10 @@ const rows: ServerCollection[] = ['Alien', 'Bond', 'Cars', 'Dune', 'Elf'].map((n
   section: 'Films',
   smart: name === 'Bond',
   managed: name === 'Dune',
+  follows: false,
 }));
+let server = '';
+let moved: Record<string, unknown> = {};
 const toast = vi.fn();
 let status: Record<string, unknown> = {};
 let posts: { url: string; body: { ids?: string[]; items?: { name: string }[] } }[] = [];
@@ -21,17 +24,24 @@ let posts: { url: string; body: { ids?: string[]; items?: { name: string }[] } }
 beforeEach(() => {
   posts = [];
   status = {};
+  server = 'plex';
+  moved = {};
+  rows[2].follows = false;
   localStorage.clear();
   toast.mockClear();
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
       if (init?.method === 'POST') posts.push({ url, body: JSON.parse(String(init.body)) });
-      const body = url.endsWith('/status')
-        ? { running: false, ...(url.includes('/adopt/') ? status : {}) }
-        : init?.method === 'POST'
-          ? { ok: true, total: JSON.parse(String(init.body)).items?.length ?? 1 }
-          : { ok: true, collections: rows };
+      const body = url.includes('/convert/status')
+        ? { running: false, results: [], next: 0, ...moved }
+        : url.includes('/convert/history')
+          ? { ok: true, items: [] }
+          : url.endsWith('/status')
+            ? { running: false, ...(url.includes('/adopt/') ? status : {}) }
+            : init?.method === 'POST'
+              ? { ok: true, total: JSON.parse(String(init.body)).items?.length ?? 1 }
+              : { ok: true, server, collections: rows };
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     }),
   );
@@ -117,6 +127,65 @@ it("adopts only what SoulSync doesn't manage yet", async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Adopt' }));
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0].body.items?.map((i) => i.name)).toEqual(['Alien', 'Bond', 'Cars', 'Elf']);
+});
+
+it('finds what the ticked ones could follow, but not for smart, empty or followed ones (#2966)', async () => {
+  rows[2].follows = true;
+  await open();
+  // Alien is empty, Bond is smart, Cars follows something: Dune and Elf are left
+  fireEvent.click(screen.getByRole('checkbox', { name: /Select all/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep 2 up to date' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Keep collections up to date' });
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].url).toContain('/convert/plan');
+  // only told which: what they are is found from what they hold
+  expect(posts[0].body.items).toEqual([
+    { server_id: '3', name: 'Dune' },
+    { server_id: '4', name: 'Elf' },
+  ]);
+  moved = {
+    running: false,
+    phase: 'done',
+    what: 'plan',
+    done: 2,
+    total: 2,
+    next: 2,
+    results: [
+      {
+        ok: true,
+        server_id: '3',
+        name: 'Dune',
+        section: 'Films',
+        media_type: 'movie',
+        kind: 'list',
+        definition: { source: 'tmdb_collection', collection_id: 726871 },
+        label: 'The Dune franchise',
+        held: 3,
+        add: 1,
+        extra: 0,
+        missing: 0,
+        unknown: 0,
+        add_titles: ['Dune: Part Three'],
+        extra_titles: [],
+      },
+      { ok: false, server_id: '4', name: 'Elf', skipped: true, error: 'nothing in common' },
+    ],
+  };
+  expect(await within(dialog).findByText('The Dune franchise')).toBeTruthy();
+  expect(within(dialog).getByText(/nothing in common/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Keep 1.*up to date$/ }));
+  await waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[1].url).toMatch(/\/convert$/);
+  expect(posts[1].body.items).toMatchObject([
+    { server_id: '3', kind: 'list', definition: { source: 'tmdb_collection' } },
+  ]);
+});
+
+it('offers that for Plex only: other servers can’t change a collection in place', async () => {
+  server = 'jellyfin';
+  await open();
+  fireEvent.click(box('Elf'));
+  expect(screen.queryByRole('button', { name: /up to date/ })).toBeNull();
 });
 
 const LEFT = [

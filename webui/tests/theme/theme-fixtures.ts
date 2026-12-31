@@ -230,22 +230,23 @@ const GENRES: Record<string, string> = {
 };
 
 // [id, title, year, minutes, rating, content rating, genre ids, added (days ago), studio, tmdb]
-const MOVIES: [number, string, number, number, number, string, number[], number, string, number][] = [
-  [101, 'Dune: Part Two', 2024, 166, 8.2, 'PG-13', [1, 5], 1, 'Legendary', 693134],
-  [102, 'Arrival', 2016, 116, 7.9, 'PG-13', [1, 3, 8], 2, 'Paramount', 329865],
-  [103, 'Blade Runner 2049', 2017, 164, 8.0, 'R', [1, 3], 2, 'Alcon', 335984],
-  [104, 'Past Lives', 2023, 106, 7.8, 'PG-13', [3], 3, 'A24', 666277],
-  [105, 'Everything Everywhere All at Once', 2022, 139, 7.8, 'R', [2, 6, 1], 4, 'A24', 545611],
-  [106, 'Spirited Away', 2001, 125, 8.5, 'PG', [7, 10], 5, 'Studio Ghibli', 129],
-  [107, 'Knives Out', 2019, 130, 7.8, 'PG-13', [6, 9, 8], 6, 'Lionsgate', 546554],
-  [108, 'Mad Max: Fury Road', 2015, 120, 7.6, 'R', [2, 5, 1], 7, 'Warner Bros.', 76341],
-  [109, 'Parasite', 2019, 132, 8.5, 'R', [3, 4, 6], 8, 'CJ Entertainment', 496243],
-  [110, 'Interstellar', 2014, 169, 8.4, 'PG-13', [1, 3, 5], 9, 'Paramount', 157336],
-  [111, 'The Grand Budapest Hotel', 2014, 99, 8.0, 'R', [6, 3], 10, 'Fox Searchlight', 120467],
-  [112, 'Oppenheimer', 2023, 180, 8.1, 'R', [3], 11, 'Universal', 872585],
-  [113, 'Prisoners', 2013, 153, 8.1, 'R', [9, 3, 4], 12, 'Alcon', 146233],
-  [114, 'Ex Machina', 2015, 108, 7.6, 'R', [1, 3, 4], 13, 'A24', 264660],
-];
+const MOVIES: [number, string, number, number, number, string, number[], number, string, number][] =
+  [
+    [101, 'Dune: Part Two', 2024, 166, 8.2, 'PG-13', [1, 5], 1, 'Legendary', 693134],
+    [102, 'Arrival', 2016, 116, 7.9, 'PG-13', [1, 3, 8], 2, 'Paramount', 329865],
+    [103, 'Blade Runner 2049', 2017, 164, 8.0, 'R', [1, 3], 2, 'Alcon', 335984],
+    [104, 'Past Lives', 2023, 106, 7.8, 'PG-13', [3], 3, 'A24', 666277],
+    [105, 'Everything Everywhere All at Once', 2022, 139, 7.8, 'R', [2, 6, 1], 4, 'A24', 545611],
+    [106, 'Spirited Away', 2001, 125, 8.5, 'PG', [7, 10], 5, 'Studio Ghibli', 129],
+    [107, 'Knives Out', 2019, 130, 7.8, 'PG-13', [6, 9, 8], 6, 'Lionsgate', 546554],
+    [108, 'Mad Max: Fury Road', 2015, 120, 7.6, 'R', [2, 5, 1], 7, 'Warner Bros.', 76341],
+    [109, 'Parasite', 2019, 132, 8.5, 'R', [3, 4, 6], 8, 'CJ Entertainment', 496243],
+    [110, 'Interstellar', 2014, 169, 8.4, 'PG-13', [1, 3, 5], 9, 'Paramount', 157336],
+    [111, 'The Grand Budapest Hotel', 2014, 99, 8.0, 'R', [6, 3], 10, 'Fox Searchlight', 120467],
+    [112, 'Oppenheimer', 2023, 180, 8.1, 'R', [3], 11, 'Universal', 872585],
+    [113, 'Prisoners', 2013, 153, 8.1, 'R', [9, 3, 4], 12, 'Alcon', 146233],
+    [114, 'Ex Machina', 2015, 108, 7.6, 'R', [1, 3, 4], 13, 'A24', 264660],
+  ];
 
 // [id, title, year, network, rating, genre ids, added (days ago), episodes]
 const SHOWS: [number, string, number, string, number, number[], number, number][] = [
@@ -468,9 +469,24 @@ const HOME_ROWS = [
 
 const watchlist = {
   items: [
-    { item_type: 'movie', item_id: '108', meta: { title: 'Mad Max: Fury Road', artwork: null }, added_at: ago(600) },
-    { item_type: 'show', item_id: '207', meta: { title: 'Dark', artwork: null }, added_at: ago(900) },
-    { item_type: 'movie', item_id: '112', meta: { title: 'Oppenheimer', artwork: null }, added_at: ago(1500) },
+    {
+      item_type: 'movie',
+      item_id: '108',
+      meta: { title: 'Mad Max: Fury Road', artwork: null },
+      added_at: ago(600),
+    },
+    {
+      item_type: 'show',
+      item_id: '207',
+      meta: { title: 'Dark', artwork: null },
+      added_at: ago(900),
+    },
+    {
+      item_type: 'movie',
+      item_id: '112',
+      meta: { title: 'Oppenheimer', artwork: null },
+      added_at: ago(1500),
+    },
   ],
 };
 
@@ -482,6 +498,9 @@ const PLAYER_SETTINGS = {
   skip_credits: 'ask',
   skip_recap: 'ask',
   next_at_credits: true,
+  audio_language: 'en',
+  subtitle_language: 'en',
+  subtitles: 'auto',
   ask_resume: true,
   show_movie_ratings: true,
   show_tv_episode_count: true,
@@ -505,6 +524,11 @@ const playerShell = [
     HttpResponse.json({
       settings: PLAYER_SETTINGS,
       about: {},
+      languages: [
+        { code: 'en', name: 'English' },
+        { code: 'de', name: 'German' },
+        { code: 'ja', name: 'Japanese' },
+      ],
       server: { name: 'SoulSync', sidebar_order: [], sidebar_hidden: [] },
     }),
   ),
@@ -522,6 +546,10 @@ const playerShell = [
   http.get('*/api/player/notifications', json({ notifications: [], unread: 0, latest_id: 0 })),
   http.get('*/api/player/guide/reminders', json({ reminders: [] })),
   http.get('*/api/player/guide/premieres', json({ premieres: [] })),
+  http.get(
+    '*/api/games/player/catalog',
+    json({ ready: true, games: [], systems: [], continue_playing: [], live_sessions: [] }),
+  ),
   http.get('*/api/player/offline/settings', () =>
     HttpResponse.json({
       success: true,
@@ -563,7 +591,10 @@ const playerShell = [
     }),
   ),
   http.get('*/api/player/playlists', json({ yours: [], mirrored: [] })),
-  http.get('*/api/video/requests/options', json({ modes: { movie: 'download', show: 'download', youtube: 'download' } })),
+  http.get(
+    '*/api/video/requests/options',
+    json({ modes: { movie: 'download', show: 'download', youtube: 'download' } }),
+  ),
   http.get('*/api/player/presence', json({ sessions: [], sharing: false })),
   http.delete('*/api/player/presence', json({ success: true })),
   http.get('*/api/player/video-catalog', json(videoCatalog)),
@@ -574,7 +605,11 @@ const playerShell = [
   http.get('*/api/library/v2/enabled', json({ success: true, enabled: true, can_write: true })),
   http.get('*/api/player/home-layout', () =>
     HttpResponse.json({
-      layout: { version: 1, billboard: true, rows: HOME_ROWS.map((id) => ({ id, style: 'standard', on: true })) },
+      layout: {
+        version: 1,
+        billboard: true,
+        rows: HOME_ROWS.map((id) => ({ id, style: 'standard', on: true })),
+      },
       scope: 'all',
     }),
   ),
@@ -624,7 +659,14 @@ const album = {
       file:
         i === 8
           ? null
-          : { file_id: 9000 + i, format: 'FLAC', bitrate: 1010, sample_rate: 44100, bit_depth: 16, quality_tier: 'lossless' },
+          : {
+              file_id: 9000 + i,
+              format: 'FLAC',
+              bitrate: 1010,
+              sample_rate: 44100,
+              bit_depth: 16,
+              quality_tier: 'lossless',
+            },
     })),
   },
 };
@@ -740,11 +782,23 @@ const downloads = [
         dl(1, 'downloading', 'Come Find Me', 'Caribou', 'Honey', {
           progress: 23,
           quality: 'FLAC',
-          live_detail: { source: 'Soulseek', username: 'deepcuts_92', speed: 1_100_000, size: 28_000_000, bytes: 6_440_000 },
+          live_detail: {
+            source: 'Soulseek',
+            username: 'deepcuts_92',
+            speed: 1_100_000,
+            size: 28_000_000,
+            bytes: 6_440_000,
+          },
         }),
         dl(2, 'searching', 'Volume', 'Caribou', 'Honey', {
           download_source: '',
-          live_detail: { query: 'Caribou Volume', query_index: 1, query_count: 3, responses: 14, results: 9 },
+          live_detail: {
+            query: 'Caribou Volume',
+            query_index: 1,
+            query_count: 3,
+            responses: 14,
+            results: 9,
+          },
         }),
         dl(3, 'queued', 'Over Now', 'Caribou', 'Honey', { download_source: '' }),
         dl(4, 'completed', 'Broke My Heart', 'Caribou', 'Honey', {
@@ -763,7 +817,11 @@ const downloads = [
           download_source: 'Tidal',
           live_detail: { source: 'Tidal', speed: 5_800_000, size: 12_000_000, bytes: 10_560_000 },
         }),
-        dl(7, 'completed', 'Atlas', 'Bicep', 'Isles', { progress: 100, quality: 'FLAC 16/44.1', download_source: 'Tidal' }),
+        dl(7, 'completed', 'Atlas', 'Bicep', 'Isles', {
+          progress: 100,
+          quality: 'FLAC 16/44.1',
+          download_source: 'Tidal',
+        }),
         dl(8, 'completed', 'Kerala', 'Bonobo', 'Migration', {
           progress: 100,
           quality: 'FLAC 16/44.1',
@@ -825,7 +883,10 @@ const downloads = [
   ),
   http.get('*/api/library/history', json({ success: true, total: 1284, entries: [] })),
   http.get('*/api/verification/config', json({ acoustid_enabled: true, require_verified: false })),
-  http.get('*/api/review-queue/summary', json({ success: true, quarantine: 2, unverified: 1, total: 3 })),
+  http.get(
+    '*/api/review-queue/summary',
+    json({ success: true, quarantine: 2, unverified: 1, total: 3 }),
+  ),
   http.get('*/api/video/downloads/active', json({ success: true, downloads: [] })),
 ];
 
@@ -862,20 +923,22 @@ const dashboard = [
   http.get('*/api/library/recently-added', () =>
     HttpResponse.json({
       success: true,
-      albums: RECENT_ADDED.map(([artist_name, album_name, track_count, quality, download_source], i) => ({
-        artist_name,
-        album_name,
-        thumb_url: art(`${artist_name} ${album_name}`),
-        artist_thumb_url: art(artist_name),
-        added_at: iso(60 * 3 + i * 300),
-        track_count,
-        quality,
-        download_source,
-        play_title: null,
-        play_file_path: null,
-        album_id: 300 + i,
-        artist_id: 40 + i,
-      })),
+      albums: RECENT_ADDED.map(
+        ([artist_name, album_name, track_count, quality, download_source], i) => ({
+          artist_name,
+          album_name,
+          thumb_url: art(`${artist_name} ${album_name}`),
+          artist_thumb_url: art(artist_name),
+          added_at: iso(60 * 3 + i * 300),
+          track_count,
+          quality,
+          download_source,
+          play_title: null,
+          play_file_path: null,
+          album_id: 300 + i,
+          artist_id: 40 + i,
+        }),
+      ),
     }),
   ),
   http.get('*/api/watchlist/recent-releases', () =>
@@ -945,21 +1008,34 @@ const dashboard = [
         name,
         image_url: art(name),
       })),
-      sleeves: ['Jamie xx In Waves', 'Kelly Lee Owens Dreamstate', 'Fred again.. ten days', 'Mount Kimbie', 'Nala Sinephro'].map(
-        (name) => ({ name, image_url: art(name) }),
-      ),
+      sleeves: [
+        'Jamie xx In Waves',
+        'Kelly Lee Owens Dreamstate',
+        'Fred again.. ten days',
+        'Mount Kimbie',
+        'Nala Sinephro',
+      ].map((name) => ({ name, image_url: art(name) })),
       facts: {
         watchlist: {
           released_month: 3,
           releases_month: 9,
           added_week: 2,
-          newest: { album: 'In Waves', artist: 'Jamie xx', date: '2025-01-10', image_url: art('Jamie xx In Waves') },
+          newest: {
+            album: 'In Waves',
+            artist: 'Jamie xx',
+            date: '2025-01-10',
+            image_url: art('Jamie xx In Waves'),
+          },
         },
         wishlist: {
           albums: 14,
           artists: 9,
           kinds: { album: 9, single: 3, ep: 2 },
-          newest: { name: 'Dreamstate', artist: 'Kelly Lee Owens', image_url: art('Kelly Lee Owens Dreamstate') },
+          newest: {
+            name: 'Dreamstate',
+            artist: 'Kelly Lee Owens',
+            image_url: art('Kelly Lee Owens Dreamstate'),
+          },
         },
       },
     }),

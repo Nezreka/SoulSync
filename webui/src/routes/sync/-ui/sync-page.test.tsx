@@ -11,6 +11,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { askForAddPlaylist } from '@/features/onboarding/handoff';
+
 import type { AutoSyncModalProps } from './autosync-modal';
 import type { SyncModalsProps } from './sync-modals';
 
@@ -166,6 +168,29 @@ describe('the Auto-Sync action groups', () => {
   });
 });
 
+describe('a playlist another page asked for', () => {
+  it.each([
+    [{ openMirrored: 44 }, '/api/mirrored-playlists/44'],
+    [{ openMine: 7 }, '/api/mirrored-playlists/7'],
+  ])('%o opens its window, once', async (ask, path) => {
+    const onOpened = vi.fn();
+    const { rerender } = render(<SyncPage {...ask} onOpened={onOpened} />);
+    const asked = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.map(
+          ([x]) => new URL(typeof x === 'string' ? x : (x as Request).url, 'http://x'),
+        )
+        .filter((u) => u.pathname === path);
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    expect(onOpened).toHaveBeenCalledOnce();
+    // the address is clean again: nothing opens a second time
+    rerender(<SyncPage onOpened={onOpened} />);
+    expect(onOpened).toHaveBeenCalledOnce();
+    expect(asked()).toHaveLength(1);
+  });
+});
+
 describe('the modal mount', () => {
   it('is absent until the header button is pressed, and closes back', () => {
     render(<SyncPage />);
@@ -225,6 +250,15 @@ describe('the panel map', () => {
       'success',
     );
     expect(document.querySelector('#mirrored-tab-content')?.className ?? '').toMatch(/active/);
+  });
+
+  it("opens the window when the first day's card asked for it, and only then", () => {
+    askForAddPlaylist();
+    const { unmount } = render(<SyncPage />);
+    expect(screen.getByLabelText('Paste a link or search by name')).toBeInTheDocument();
+    unmount();
+    render(<SyncPage />);
+    expect(screen.queryByLabelText('Paste a link or search by name')).toBeNull();
   });
 
   it('the ListenBrainz panel opens from Add playlist', () => {

@@ -152,6 +152,7 @@ def _match_liked_artists_to_all_sources(database, profile_id: int):
 
     api_calls = 0
     matched = 0
+    capped = False
 
     for entry in pending:
         name = entry['artist_name']
@@ -241,6 +242,7 @@ def _match_liked_artists_to_all_sources(database, profile_id: int):
             if not client:
                 continue
             if api_calls >= 200:  # Hard cap per refresh cycle
+                capped = True
                 break
             try:
                 results = client.search_artists(name, limit=5)
@@ -272,6 +274,10 @@ def _match_liked_artists_to_all_sources(database, profile_id: int):
                 image_url=best_image, all_ids=harvested_ids
             )
             matched += 1
+        elif not capped:
+            # nothing anywhere: try the others first next time. past the cap nobody
+            # was asked about this one, so it isn't tried and keeps its place in front
+            database.mark_liked_artist_match_attempted(pool_id)
 
     database.sync_liked_artists_watchlist_flags(profile_id)
     logger.info(f"[Your Artists] Matched {matched}/{len(pending)} artists to {len(search_clients)} sources ({api_calls} API calls)")
@@ -292,6 +298,12 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
         placeholder_clause = " ".join(
             "OR image_url LIKE '%' || ? || '%'" for _ in PLACEHOLDER_IMAGE_MARKERS
         )
+        # only rows this pass can fill: an artist with neither id was picked
+        # again every run, and 100 of them kept every other artist waiting
+        fillable = ["(deezer_artist_id IS NOT NULL AND deezer_artist_id != '')"]
+        spotify = getattr(search_clients.get('spotify'), 'sp', None)
+        if spotify:
+            fillable.append("(spotify_artist_id IS NOT NULL AND spotify_artist_id != '')")
         cursor.execute(f"""
             SELECT id, artist_name, spotify_artist_id, itunes_artist_id, deezer_artist_id
             FROM liked_artists_pool
@@ -299,6 +311,8 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
               AND (image_url IS NULL OR image_url = ''
                    {placeholder_clause}
                    OR image_url NOT LIKE 'http%')
+              AND ({' OR '.join(fillable)})
+            ORDER BY match_attempted_at IS NOT NULL, match_attempted_at, id
             LIMIT 100
         """, (profile_id, *PLACEHOLDER_IMAGE_MARKERS))
         rows = cursor.fetchall()
@@ -313,15 +327,14 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
             image_url = None
 
             # Try Spotify artist lookup (has best images)
-            if r.get('spotify_artist_id') and 'spotify' in search_clients:
+            if r.get('spotify_artist_id') and spotify:
                 try:
-                    sp = search_clients['spotify']
-                    if hasattr(sp, 'sp') and sp.sp:
-                        artist_data = sp.sp.artist(r['spotify_artist_id'])
-                        if artist_data and artist_data.get('images'):
-                            image_url = artist_data['images'][0]['url']
+                    artist_data = spotify.artist(r['spotify_artist_id'])
+                    if artist_data and artist_data.get('images'):
+                        image_url = artist_data['images'][0]['url']
                 except Exception as e:
                     logger.debug("spotify artist image fetch failed: %s", e)
+                time.sleep(0.3)
 
             # Try Deezer (direct image URL from ID)
             if not image_url and r.get('deezer_artist_id'):
@@ -334,12 +347,15 @@ def _backfill_liked_artist_images(database, profile_id: int, search_clients: dic
                         "UPDATE liked_artists_pool SET image_url = ? WHERE id = ?",
                         (image_url, r['id'])
                     )
+                    # one at a time: kept open, the write lock was held through every wait
+                    conn.commit()
                     filled += 1
                 except Exception as e:
                     logger.debug("liked artist image update failed: %s", e)
-                time.sleep(0.3)
+            else:
+                # no picture there: the ones without one yet go first next time
+                database.mark_liked_artist_match_attempted(r['id'])
 
-        conn.commit()
         if filled:
             logger.info(f"[Your Artists] Backfilled {filled}/{len(rows)} artist images")
     except Exception as e:

@@ -96,6 +96,24 @@ def _mark_wanted_episodes(db, data) -> None:
                 ep["wanted"] = wanted.get((season.get("season_number"), ep.get("episode_number")))
 
 
+def _mark_anime(db, data, tmdb_id) -> dict:
+    """``is_anime`` on a show's payload, only when it changes this profile's
+    Request / Get button: its tv and anime switches or get modes differ
+    (access.splits_gets, the gate's own rule). otherwise the page does no
+    lookup and the dialog asks the server, which places the show itself.
+    the anime rule here is the one an ask is placed by. (``anime`` on these
+    payloads is the AniList layer, so the mark is ``is_anime``.)"""
+    from . import access
+    if not tmdb_id or not access.anime_live() or not access.splits_gets():
+        return data
+    try:
+        anime = access.place_show(db, tmdb_id) == "anime"
+    except Exception:   # noqa: BLE001 - unplaceable reads as tv, like an ask
+        logger.debug("couldn't place show %s", tmdb_id, exc_info=True)
+        anime = False
+    return dict(data, is_anime=anime)
+
+
 def register_routes(bp):
     # ── how this profile likes its movie and show pages (#2498) ──────────────
     @bp.route("/detail-layout", methods=["GET"])
@@ -124,10 +142,10 @@ def register_routes(bp):
 
         A show in a library reports its library's answer (source 'library').
         A show in no library reports its stored hint ('hint-user' / 'hint-tmdb'),
-        or nothing yet. ``?suggest=1`` from an admin, with an anime folder set,
-        asks TMDB once and stores the suggestion first (the approve sheet)."""
-        from flask import g
-
+        or nothing yet. ``?suggest=1``, with an anime folder set, asks TMDB once
+        and stores the suggestion first, for anyone who opens the show page (and
+        the approve sheet): the same answer a follow, wish, approval or the drain
+        would store, and never over a type an admin chose."""
         from . import get_video_db
         db = get_video_db()
         anime_folder = bool(db.get_setting("anime_path"))
@@ -135,8 +153,7 @@ def register_routes(bp):
             return jsonify({"owned": True, "series_type": db.routing_series_type(tmdb_id=tmdb_id),
                             "source": "library", "anime_folder": anime_folder})
         hint = db.show_type_hint(tmdb_id)
-        is_admin = bool(getattr(g, "is_admin", getattr(g, "profile_id", 1) == 1))
-        if not hint and anime_folder and is_admin and request.args.get("suggest") in ("1", "true"):
+        if not hint and anime_folder and request.args.get("suggest") in ("1", "true"):
             from core.video.anime_hint import ensure_show_type_hint
             ensure_show_type_hint(db, tmdb_id)
             hint = db.show_type_hint(tmdb_id)
@@ -163,46 +180,60 @@ def register_routes(bp):
         return jsonify({"success": True, "series_type": st, "source": "hint-user"})
 
     # ── packs numbered another way than TMDB (#2861) ──────────────────────────
-    def _show_tmdb_id(db, library_id):
+    def _show_ids(db, library_id):
+        """(tmdb id, tvdb id) of a show, None for what it has no match for"""
         conn = db._get_connection()
         try:
-            row = conn.execute("SELECT tmdb_id FROM shows WHERE id=?", (int(library_id),)).fetchone()
-            return row[0] if row else None
+            row = conn.execute("SELECT tmdb_id, tvdb_id FROM shows WHERE id=?",
+                               (int(library_id),)).fetchone()
+            return (row[0], row[1]) if row else (None, None)
         finally:
             conn.close()
 
     @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["GET"])
     def video_show_pack_numbering(library_id):
         """{current: {id, name} | null, groups: [{id, name, type_name, seasons,
-        episodes, description}], note?}: the orders TMDB keeps for the show, and
-        the one its packs follow. groups is [] with a note when TMDB can't answer."""
+        episodes, description}], note?}: the orders TMDB and TVDB keep for the
+        show, and the one its packs follow. note says which of the two didn't
+        answer."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import describe_groups
+        from core.video.pack_numbering import describe_groups, describe_tvdb
 
         from . import get_video_db
         db = get_video_db()
-        tmdb_id = _show_tmdb_id(db, library_id)
+        tmdb_id, tvdb_id = _show_ids(db, library_id)
         current = db.show_pack_numbering(library_id)
         cur = {"id": current.get("id"), "name": current.get("name")} if current else None
         if not tmdb_id:
             return jsonify({"success": True, "current": cur, "groups": [],
                             "note": "This show has no TMDB match yet."})
+        clients, groups, quiet = build_clients(db), [], []
         try:
-            groups = describe_groups(build_clients(db)["tmdb"].episode_groups(tmdb_id))
+            groups = describe_groups(clients["tmdb"].episode_groups(tmdb_id))
         except Exception as exc:  # noqa: BLE001 - said on the sheet
             logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
-            return jsonify({"success": True, "current": cur, "groups": [],
-                            "note": "TMDB didn't answer. Try again in a minute."})
-        return jsonify({"success": True, "current": cur, "groups": groups})
+            quiet.append("TMDB")
+        # TVDB has orders TMDB lacks: Hunter x Hunter's 7 season DVD cut (#3036)
+        tvdb = clients.get("tvdb")
+        if tvdb_id and tvdb is not None and tvdb.enabled:
+            try:
+                groups += describe_tvdb(tvdb.season_orders(tvdb_id))
+            except Exception as exc:  # noqa: BLE001 - said on the sheet
+                logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
+                quiet.append("TVDB")
+        out = {"success": True, "current": cur, "groups": groups}
+        if quiet:
+            out["note"] = "%s didn't answer. Try again in a minute." % " and ".join(quiet)
+        return jsonify(out)
 
     @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["PUT"])
     def video_show_pack_numbering_set(library_id):
-        """Body {group_id}: the TMDB episode group this show's packs are
-        numbered by, or null for TMDB's own numbering (admin; the suffix is
-        admin-gated for writes). The translation is read from TMDB now and
-        kept, so imports never wait on TMDB."""
+        """Body {group_id}: the TMDB episode group (or "tvdb:<order>") this
+        show's packs are numbered by, or null for TMDB's own numbering (admin;
+        the suffix is admin-gated for writes). The translation is read now and
+        kept, so imports never wait on TMDB or TVDB."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import build
+        from core.video.pack_numbering import TVDB_PREFIX, build, build_tvdb
 
         from . import get_video_db
         db = get_video_db()
@@ -211,15 +242,26 @@ def register_routes(bp):
             if not db.set_show_pack_numbering(library_id, None):
                 return jsonify({"success": False, "error": "No such show."}), 404
             return jsonify({"success": True, "current": None})
+        group_id = str(group_id)
+        whose = "TVDB" if group_id.startswith(TVDB_PREFIX) else "TMDB"
         try:
-            numbering = build(build_clients(db)["tmdb"].episode_group(str(group_id)))
+            if whose == "TVDB":
+                tvdb, tvdb_id = build_clients(db)["tvdb"], _show_ids(db, library_id)[1]
+                kind = group_id[len(TVDB_PREFIX):]
+                order = next((o for o in tvdb.season_orders(tvdb_id) if o["type"] == kind), None)
+                numbering = build_tvdb(order, tvdb.order_episodes(tvdb_id, kind),
+                                       tvdb.order_episodes(tvdb_id, "official"),
+                                       db.episode_days(library_id)) if order else None
+            else:
+                numbering = build(build_clients(db)["tmdb"].episode_group(group_id))
         except Exception as exc:  # noqa: BLE001 - said on the sheet
-            logger.info("TMDB episode group %s failed: %s", group_id, exc)
+            logger.info("%s order %s failed: %s", whose, group_id, exc)
             return jsonify({"success": False,
-                            "error": "TMDB didn't answer. Try again in a minute."}), 502
+                            "error": "%s didn't answer. Try again in a minute." % whose}), 502
         if not numbering:
             return jsonify({"success": False,
-                            "error": "That order lists no episodes on TMDB."}), 400
+                            "error": "That order lists no episodes on %s that this show has." % whose
+                            if whose == "TVDB" else "That order lists no episodes on TMDB."}), 400
         if not db.set_show_pack_numbering(library_id, numbering):
             return jsonify({"success": False, "error": "No such show."}), 404
         return jsonify({"success": True,
@@ -436,23 +478,30 @@ def register_routes(bp):
     @device_playback
     def video_show_detail(show_id):
         from . import get_video_db
-        from .kids import rating_allowed, restricted_response, video_cap
+        from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
         from core.video.watch_scope import current_watcher
         watcher = current_watcher()
-        data = get_video_db().show_detail(show_id, watcher=watcher.rows)
+        db = get_video_db()
+        guide = request.args.get("view") == "guide"
+        data = db.show_detail(show_id, guide=True) if guide else db.show_detail(show_id, watcher=watcher.rows)
         if not data:
             return jsonify({"error": "not found"}), 404
-        data["hands_off"] = get_video_db().is_hands_off("show", show_id)
-        _mark_wanted_episodes(get_video_db(), data)
+        if not guide:
+            data["hands_off"] = db.is_hands_off("show", show_id)
+            data = _mark_anime(db, data, data.get("tmdb_id"))
+            _mark_wanted_episodes(db, data)
         from .library import _display_titles
-        _display_titles(get_video_db(), "show", [data])
-        # a profile with no watch state of its own gets no watched toggle (#1941)
-        data["can_mark_watched"] = watcher.can_mark
-        _episode_places(data, watcher)
-        # kids profiles: over the cap (or unrated) is a hard no
+        _display_titles(db, "show", [data])
+        if not guide:
+            data["can_mark_watched"] = watcher.can_mark
+            _episode_places(data, watcher)
+        # kids profiles: over the cap (or unrated) is a hard no. an anime show
+        # is held to the anime rows
         cap = video_cap()
-        if cap is not None and not rating_allowed(cap, "show", data.get("content_rating")):
-            return restricted_response("show")
+        if cap is not None:
+            ck = title_cap_kind(get_video_db(), cap, "show", library_id=show_id)
+            if not rating_allowed(cap, ck, data.get("content_rating")):
+                return restricted_response(ck)
         return jsonify(data)
 
     @bp.route("/detail/movie/<int:movie_id>", methods=["GET"])
@@ -473,6 +522,14 @@ def register_routes(bp):
         cap = video_cap()
         if cap is not None and not rating_allowed(cap, "movie", data.get("content_rating")):
             return restricted_response("movie")
+        # the tv pages name a file's first language: the one it will play in
+        several = [f for f in data.get("files") or [] if "," in str(f.get("audio_languages") or "")]
+        if several:
+            from api.player_tracks import wanted_sound
+            from core.player.track_choice import yours_first
+            said = wanted_sound("movie", movie_id)
+            for f in several:
+                f["audio_languages"] = yours_first(f["audio_languages"], said)
         return jsonify(data)
 
     @bp.route("/detail/<kind>/<int:item_id>/freshen", methods=["GET", "POST"])
@@ -582,10 +639,15 @@ def register_routes(bp):
             return jsonify({"error": "not found"}), 404
         # a redirect points at the library detail, which does its own check
         if not d.get("redirect"):
-            from .kids import rating_allowed, restricted_response, video_cap
+            from . import get_video_db
+            if kind == "show":
+                d = _mark_anime(get_video_db(), d, tmdb_id)
+            from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
             cap = video_cap()
-            if cap is not None and not rating_allowed(cap, kind, d.get("content_rating")):
-                return restricted_response(kind)
+            if cap is not None:
+                ck = title_cap_kind(get_video_db(), cap, kind, tmdb_id=tmdb_id)
+                if not rating_allowed(cap, ck, d.get("content_rating")):
+                    return restricted_response(ck)
         return jsonify(d)
 
     @bp.route("/tmdb/show/<int:tv_id>/season/<int:season_number>", methods=["GET"])
@@ -734,6 +796,8 @@ def register_routes(bp):
         cap = video_cap()
         if cap is not None and not library_title_allowed(get_video_db(), kind, item_id, cap):
             return restricted_response()
+        from core.player import wake
+        wake.page_opened(get_video_db(), kind, item_id)
         try:
             from core.video.enrichment.engine import get_video_enrichment_engine
             from core.video.watch_scope import current_watcher

@@ -6,6 +6,7 @@ from flask import request, current_app
 from . import key_store
 from .auth import SCOPE_ADMIN, VALID_SCOPES, require_api_key
 from .helpers import api_success, api_error
+from core.database_i18n import settings_text as _t
 from core.profile_context import admin_only
 from core.security.step_up import recent_auth
 
@@ -37,18 +38,14 @@ _SENSITIVE_KEYS = {
 
 
 def _is_secret(full_key):
-    """this route's own list (matched by prefix, as it always was), and every
-    secret the config keeps encrypted (ConfigManager._SENSITIVE_PATHS): the
+    """this route's own list (matched by prefix, as it always was), every
+    secret the config keeps encrypted, and whatever its name calls one: the
     deezer arl, torrent/usenet passwords and the rest used to go out to any
     api key here because only the short list above was checked"""
     if any(full_key.startswith(s) for s in _SENSITIVE_KEYS):
         return True
-    try:
-        from core.settings import ConfigManager
-        paths = ConfigManager._SENSITIVE_PATHS
-    except Exception:  # noqa: BLE001 - the short list still holds
-        return False
-    return any(full_key == p or full_key.startswith(p + ".") for p in paths)
+    from core.settings_directory import is_secret
+    return is_secret(full_key)
 
 
 def register_routes(bp):
@@ -77,7 +74,12 @@ def register_routes(bp):
         """
         body = request.get_json(silent=True) or {}
         if not body:
-            return api_error("BAD_REQUEST", "Empty body.", 400)
+            return api_error("BAD_REQUEST", _t('errors.emptyBody', "Empty body."), 400)
+
+        # whether an ai may delete files is a person's to say, and a key is what
+        # the ai holds
+        if "mcp.allow_delete" in body or (isinstance(body.get("mcp"), dict) and "allow_delete" in body["mcp"]):
+            return api_error("FORBIDDEN", _t('errors.mcpAllowDeleteOnlyPage', "Only the settings page can change mcp.allow_delete."), 403)
 
         try:
             cfg = current_app.soulsync["config_manager"]
@@ -103,7 +105,7 @@ def register_routes(bp):
                 cfg.set(key, value)
                 updated.append(key)
 
-            return api_success({"message": "Settings updated.", "updated_keys": updated})
+            return api_success({"message": _t('messages.updated', "Settings updated."), "updated_keys": updated})
         except Exception as e:
             return api_error("SETTINGS_ERROR", str(e), 500)
 
@@ -134,7 +136,8 @@ def register_routes(bp):
         scope = body.get("scope", SCOPE_ADMIN)
         if scope not in VALID_SCOPES:
             return api_error("BAD_REQUEST",
-                             f"scope must be one of: {', '.join(VALID_SCOPES)}.", 400)
+                             _t('errors.scopeInvalid', "scope must be one of: {{scopes}}.",
+                                scopes=', '.join(VALID_SCOPES)), 400)
 
         try:
             cfg = current_app.soulsync["config_manager"]
@@ -150,8 +153,8 @@ def register_routes(bp):
         try:
             cfg = current_app.soulsync["config_manager"]
             if not key_store.revoke_key(cfg, key_id):
-                return api_error("NOT_FOUND", "API key not found.", 404)
-            return api_success({"message": "API key revoked."})
+                return api_error("NOT_FOUND", _t('errors.keyNotFound', "API key not found."), 404)
+            return api_success({"message": _t('messages.keyRevoked', "API key revoked.")})
         except Exception as e:
             return api_error("SETTINGS_ERROR", str(e), 500)
 
@@ -169,14 +172,14 @@ def register_routes(bp):
         """
         if not _bootstrap_allowed():
             return api_error("FORBIDDEN",
-                             "Sign in as an admin, or create the first key in Settings.", 403)
+                             _t('errors.bootstrapNeedsAdmin', "Sign in as an admin, or create the first key in Settings."), 403)
         try:
             cfg = current_app.soulsync["config_manager"]
             body = request.get_json(silent=True) or {}
             created = key_store.bootstrap_key(cfg, body.get("label", "Default"))
             if created is None:
                 return api_error("FORBIDDEN",
-                                 "API keys already exist. Use an authenticated request to create more.", 403)
+                                 _t('errors.keysAlreadyExist', "API keys already exist. Use an authenticated request to create more."), 403)
             return api_success(key_store.created_view(*created), status=201)
         except Exception as e:
             return api_error("SETTINGS_ERROR", str(e), 500)

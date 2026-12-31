@@ -8,10 +8,11 @@
 import { useId } from 'react';
 
 import { Switch } from '@/components/form/form';
+import { useTranslation } from '@/i18n';
 
 import type { FeaturesAdminPayload, PermMap } from './types';
 
-import { type Model } from './model';
+import { type Model, animeLive } from './model';
 import styles from './person-editor.module.css';
 
 export interface LookState {
@@ -60,7 +61,8 @@ type ShellHome = {
 /** the pages this draft can open, and its sides, for the home menu */
 export function pagesFor(model: Model, eff: PermMap): { sides: string; pages: string[] | null } {
   const music = !!eff['music.access'];
-  const video = !!eff['movies.access'] || !!eff['tv.access'];
+  const video =
+    !!eff['movies.access'] || !!eff['tv.access'] || (animeLive(model) && !!eff['anime.access']);
   const sides = music && video ? 'both' : video ? 'video' : 'music';
   const pageRows = model.catalogue.rows.filter((r) => r.pages?.length && r.stored);
   const on = pageRows.filter(
@@ -98,6 +100,7 @@ export function SidebarLook({
   state: LookState;
   onChange: (next: LookState) => void;
 }) {
+  const { t } = useTranslation();
   const homeId = useId();
   const lockId = useId();
   const lockDesc = useId();
@@ -129,20 +132,36 @@ export function SidebarLook({
           <div className={styles.group}>
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Start from</div>
+                <div className={styles.rowTitle}>
+                  {t('settings.people.editor.look.startFrom', { defaultValue: 'Start from' })}
+                </div>
                 <div className={styles.rowDesc}>
-                  {presetNow?.desc ?? `${state.off.length} parts hidden by hand.`}
+                  {presetNow?.desc ??
+                    t('settings.people.editor.look.partsHidden', {
+                      count: state.off.length,
+                      defaultValue: '{{count}} parts hidden by hand.',
+                    })}
                 </div>
                 <div className={styles.prov}>
                   {following ? (
                     <span className={styles.from}>
                       {p.default?.template
-                        ? `From ${p.default.template}`
-                        : 'Follows what new profiles see'}
+                        ? t('settings.people.editor.look.fromTemplate', {
+                            template: p.default.template,
+                            defaultValue: 'From {{template}}',
+                          })
+                        : t('settings.people.editor.look.followsNew', {
+                            defaultValue: 'Follows what new profiles see',
+                          })}
                     </span>
                   ) : (
                     <>
-                      <span className={styles.mine}>Set for {name}</span>
+                      <span className={styles.mine}>
+                        {t('settings.people.editor.look.setFor', {
+                          name,
+                          defaultValue: 'Set for {{name}}',
+                        })}
+                      </span>
                       <button
                         type="button"
                         className={styles.rowReset}
@@ -159,15 +178,26 @@ export function SidebarLook({
                         }}
                       >
                         {p.default?.template
-                          ? `Back to ${p.default.template}`
-                          : 'Back to the default'}
+                          ? t('settings.people.editor.look.backToTemplate', {
+                              template: p.default.template,
+                              defaultValue: 'Back to {{template}}',
+                            })
+                          : t('settings.people.editor.look.backToDefault', {
+                              defaultValue: 'Back to the default',
+                            })}
                       </button>
                     </>
                   )}
                 </div>
               </div>
               <div className={styles.rowCtl}>
-                <div className={styles.seg} role="group" aria-label="Start from">
+                <div
+                  className={styles.seg}
+                  role="group"
+                  aria-label={t('settings.people.editor.look.startFrom', {
+                    defaultValue: 'Start from',
+                  })}
+                >
                   {p.presets.map((pr) => (
                     <button
                       key={pr.id}
@@ -184,19 +214,38 @@ export function SidebarLook({
             {p.own_off && !state.reset ? (
               <p className={styles.rowNote}>
                 {state.offDirty
-                  ? `${name} picked their own before. Saving replaces it with this.`
+                  ? t('settings.people.editor.look.pickedOwnReplace', {
+                      name,
+                      defaultValue:
+                        '{{name}} picked their own before. Saving replaces it with this.',
+                    })
                   : state.locked
-                    ? `${name} picked their own before. It's ignored while this is locked.`
-                    : `${name} picked their own, so that's what shows for them. Changing anything here replaces it.`}
+                    ? t('settings.people.editor.look.pickedOwnLocked', {
+                        name,
+                        defaultValue:
+                          "{{name}} picked their own before. It's ignored while this is locked.",
+                      })
+                    : t('settings.people.editor.look.pickedOwnShown', {
+                        name,
+                        defaultValue:
+                          "{{name}} picked their own, so that's what shows for them. Changing anything here replaces it.",
+                      })}
               </p>
             ) : null}
             <div className={styles.row}>
               <div className={styles.rowText}>
                 <div className={styles.rowTitle} id={lockId}>
-                  Let {name} change it
+                  {t('settings.people.editor.look.letChange', {
+                    name,
+                    defaultValue: 'Let {{name}} change it',
+                  })}
                 </div>
                 <div className={styles.rowDesc} id={lockDesc}>
-                  Off: {name} sees exactly this and Customize goes away for them.
+                  {t('settings.people.editor.look.letChangeDesc', {
+                    name,
+                    defaultValue:
+                      'Off: {{name}} sees exactly this and Customize goes away for them.',
+                  })}
                 </div>
               </div>
               <div className={styles.rowCtl}>
@@ -211,9 +260,13 @@ export function SidebarLook({
             <div className={styles.row}>
               <div className={styles.rowText}>
                 <label className={styles.rowTitle} htmlFor={homeId}>
-                  Opens on
+                  {t('settings.people.editor.look.opensOn', { defaultValue: 'Opens on' })}
                 </label>
-                <div className={styles.rowDesc}>Automatic is the first page they can use.</div>
+                <div className={styles.rowDesc}>
+                  {t('settings.people.editor.look.automaticDesc', {
+                    defaultValue: 'Automatic is the first page they can use.',
+                  })}
+                </div>
               </div>
               <div className={styles.rowCtl}>
                 <select
@@ -222,7 +275,9 @@ export function SidebarLook({
                   value={homeKnown ? state.home : ''}
                   onChange={(e) => onChange({ ...state, home: e.target.value })}
                 >
-                  <option value="">Automatic</option>
+                  <option value="">
+                    {t('settings.people.editor.look.automatic', { defaultValue: 'Automatic' })}
+                  </option>
                   {options.map((o) => (
                     <option key={o.value} value={o.value}>
                       {o.label}
@@ -233,11 +288,21 @@ export function SidebarLook({
             </div>
             <div className={styles.row}>
               <div className={styles.rowText}>
-                <div className={styles.rowTitle}>Theme and accent</div>
-                <div className={styles.rowDesc}>Always theirs. Harmless, so never locked.</div>
+                <div className={styles.rowTitle}>
+                  {t('settings.people.editor.look.themeAccent', {
+                    defaultValue: 'Theme and accent',
+                  })}
+                </div>
+                <div className={styles.rowDesc}>
+                  {t('settings.people.editor.look.themeDesc', {
+                    defaultValue: 'Always theirs. Harmless, so never locked.',
+                  })}
+                </div>
               </div>
               <div className={styles.rowCtl}>
-                <span className={styles.fixed}>Theirs</span>
+                <span className={styles.fixed}>
+                  {t('settings.people.editor.look.theirs', { defaultValue: 'Theirs' })}
+                </span>
               </div>
             </div>
           </div>
@@ -266,7 +331,12 @@ export function SidebarLook({
           })}
         </>
       ) : state.error ? null : (
-        <p className={styles.quiet}>Loading what shows for {name}…</p>
+        <p className={styles.quiet}>
+          {t('settings.people.editor.look.loading', {
+            name,
+            defaultValue: 'Loading what shows for {{name}}…',
+          })}
+        </p>
       )}
     </>
   );

@@ -156,13 +156,13 @@ describe('the window bridge', () => {
     expect(bridge?.latestVersion()).toBe(now);
   });
 
-  it('importing the module publishes nothing: mountHelpHost installs it and the modal', () => {
+  it('importing the module publishes nothing: the big part of help installs it and the modal', () => {
     const src = readFileSync(resolve(process.cwd(), 'src/features/help/release-notes.ts'), 'utf8');
     expect(src).not.toMatch(/^installReleaseNotes\(\);/m);
-    const host = readFileSync(resolve(process.cwd(), 'src/features/help/host.tsx'), 'utf8');
-    const mount = host.slice(host.indexOf('export function mountHelpHost'));
-    expect(mount).toContain('installReleaseNotes();');
-    expect(mount).toContain('installReleaseModal();');
-    expect(mount).toContain('installTours();');
+    const rest = readFileSync(resolve(process.cwd(), 'src/features/help/rest.ts'), 'utf8');
+    const install = rest.slice(rest.indexOf('export function installRest'));
+    expect(install).toContain('installReleaseNotes();');
+    expect(install).toContain('installReleaseModal();');
+    expect(install).toContain('installTours();');
   });
 });

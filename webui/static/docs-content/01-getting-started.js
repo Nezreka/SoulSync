@@ -69,6 +69,8 @@ The first time you open SoulSync, setup takes over the screen. While the welcome
 
 **Finish later** closes setup without saving; it comes back next time, where you left off (passwords and keys are never kept in the browser). Whatever you skip shows up as a **Finish setting up** checklist on the dashboard, and ticks itself off when you do it anywhere in the app.
 
+While your library has no music yet, the dashboard also shows **Get your first music**: search for something, paste a playlist link, bring in files you have (they are tagged and moved into your library), or put artists on your Watchlist. **Show me how** walks you through the first download. With a media server, scan it first. The card leaves with the first song.
+
 > [!TIP]
 > Moving to a new machine? **Restore from a SoulSync backup** on the welcome page loads a config export and skips setup.
 
@@ -131,7 +133,7 @@ If you skipped the wizard (or want to double-check), open **Settings** and confi
 
 ## Tips per service
 
-- **Spotify** — create the app at [developer.spotify.com](https://developer.spotify.com/dashboard), then paste the Client ID and Secret into SoulSync and click Authenticate. The **Redirect URI** in SoulSync must also be registered in the Spotify dashboard and match **exactly** (scheme, host, port, path). Spotify only allows plain \`http://\` for loopback addresses — use \`http://127.0.0.1:8888/callback\` when SoulSync runs on the same machine as your browser (note: \`localhost\` is rejected, use the literal IP). **NAS / Docker / remote server:** Spotify requires **HTTPS** for anything that isn't loopback. Put an HTTPS proxy in front of SoulSync, paste the proxy's URL (e.g. \`https://<your-host>/callback\`) into the **Redirect URI** field under Settings → Connections → Spotify, and register that exact same URI in the Spotify dashboard. With Tailscale: \`sudo docker exec tailscale tailscale serve --bg --https=443 http://127.0.0.1:8008/\` — this assumes the tailscale container can reach SoulSync at 127.0.0.1:8008 (host networking, or SoulSync running on the host); otherwise substitute SoulSync's container address — then register \`https://<nas-name>.<tailnet>.ts.net/callback\`. The dashboard edit can be done from any browser, but click Authenticate from one that can reach the URL.
+- **Spotify** — create the app at [developer.spotify.com](https://developer.spotify.com/dashboard), then paste the Client ID and Secret into SoulSync and click Authenticate. The **Redirect URI** in SoulSync must also be registered in the Spotify dashboard and match **exactly** (scheme, host, port, path). Spotify only allows plain \`http://\` for loopback addresses — use \`http://127.0.0.1:8888/callback\` when SoulSync runs on the same machine as your browser (note: \`localhost\` is rejected, use the literal IP). **NAS / Docker / remote server:** Spotify requires **HTTPS** for anything that isn't loopback. Put an HTTPS proxy in front of SoulSync, paste the proxy's URL (e.g. \`https://<your-host>/callback\`) into the **Redirect URI** field under Settings → Connections → Spotify, and register that exact same URI in the Spotify dashboard. With Tailscale: \`sudo docker exec tailscale tailscale serve --bg --https=443 http://127.0.0.1:8008/\` — this assumes the tailscale container can reach SoulSync at 127.0.0.1:8008 (host networking, or SoulSync running on the host); otherwise substitute SoulSync's container address — then register \`https://<nas-name>.<tailnet>.ts.net/callback\`. The dashboard edit can be done from any browser, but click Authenticate from one that can reach the URL. Signing in again always replaces the old sign-in, so you can change the account or the Spotify app at any time.
 - **slskd** — SoulSync talks to slskd over HTTP. In Docker, use the container name (e.g. \`http://slskd:5030\`); outside Docker, \`http://localhost:5030\`. Paste the API key from slskd's own config.
 - **Deezer ARL** — copy the \`arl\` cookie value while logged into deezer.com in your browser's dev tools.
 - **Qobuz** — username + password works for most accounts; if login fails, a user auth token captured from the Qobuz web player's dev tools also works.
@@ -183,7 +185,7 @@ The entry's count is the one that needs you most; each tab has its own. If your 
 
 ## Show only what you use
 
-That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Once nobody uses a whole side (Movies & TV, Audiobooks, Podcasts or Games), an admin can turn it off for the server, and then nothing of it runs at all. Here for the music alone? **Music only** does that for all four at once. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
+That's a lot of pages, and most people use a few. **Customize**, at the bottom of the sidebar, opens **Make SoulSync yours**. Pick **Simple** (music, Discover, playlists and import) or **Everything**, then switch single parts on or off. A part you switch off leaves the sidebar, the dashboard and the tabs that lead to it. It keeps working in the background, and it comes back with the same switch. Those switches are yours alone. **For the whole server**, at the top, an admin turns Music, Movies & TV, Games, Audiobooks or Podcasts off for everyone, and then nothing of it runs at all. Here for the music alone? **Music only** turns the other four off at once. Each profile picks its own, and an admin can set it for someone and lock it. See [Show Only What You Use](#prof-features).
 
 ## Video side pages
 
@@ -483,7 +485,7 @@ Requires Python 3.11.
 | slskd downloads | \`/app/downloads\` | Same physical folder slskd writes completed downloads to |
 | Music library | \`/app/Transfer\` | Your media server's monitored music folder (\`:rw\`) |
 | Staging | \`/app/Staging\` | (Optional) Drop files here for the Import feature |
-| Config | \`/app/config\` | \`config.json\` — persists settings |
+| Config | \`/app/config\` | \`config.json\`, read once on the very first start. Settings live in the database |
 | Logs | \`/app/logs\` | \`app.log\`, post-processing logs |
 | Database | \`/app/data\` | database + \`.encryption_key\` + \`server_key\` (sit next to the db, not in config) — **Named volume only** — never a host path |
 
@@ -496,7 +498,7 @@ Requires Python 3.11.
 > [!NOTE]
 > **Podman / rootless Docker:** supported — the entrypoint handles permission alignment automatically.
 >
-> **Config migration:** when upgrading from older versions, SoulSync automatically migrates \`config.json\` settings into the database on first startup. No manual migration needed.
+> **Config migration:** when upgrading from older versions, SoulSync automatically migrates \`config.json\` settings into the database on first startup. No manual migration needed. After that the file is not read again: change settings in the browser, editing \`config.json\` does nothing.
 `
         },
     ]

@@ -76,8 +76,19 @@ def scan(ffmpeg: str, source: str, start: float, length: float, keyframes_only: 
     times = [float(x) for x in _PTS.findall(res.stderr.decode("utf-8", "replace"))]
     size = W * H
     n = min(len(times), len(res.stdout) // size)
-    raw = np.frombuffer(res.stdout[: n * size], dtype=np.uint8).reshape(n, H, W) if n else []
-    return [features(raw[i], times[i]) for i in range(n)]
+    raw = np.frombuffer(res.stdout, count=n * size, dtype=np.uint8).reshape(n, size)
+    return _frames(raw, times)
+
+
+def _frames(raw: np.ndarray, times: List[float]) -> List[Frame]:
+    """Reduce up to 128 frames together, retaining float32 mean and std."""
+    frames = []
+    for start in range(0, len(raw), 128):
+        px = raw[start:start + 128].astype(np.float32)
+        values = (px.mean(axis=1), px.std(axis=1), (px < 40).mean(axis=1), (px > 150).mean(axis=1))
+        frames.extend(Frame(times[start + i], float(m), float(s), float(d), float(b))
+                      for i, (m, s, d, b) in enumerate(zip(*values, strict=True)))
+    return frames
 
 
 @dataclass

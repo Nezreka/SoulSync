@@ -53,6 +53,9 @@
       "settings": {
         "title": "Settings"
       },
+      "social": {
+        "title": "Social"
+      },
       "tools": {
         "title": "Tools"
       },
@@ -116,9 +119,13 @@
       "collapse": "Collapse sidebar",
       "games": "Games",
       "switch": "Switch between Audio, Video and Games",
+      "taglineAudio": "Podcasts & Audiobooks",
       "taglineGames": "Retro Games & Emulation",
       "taglineVideo": "Movies, TV & YouTube",
       "video": "Video"
+    },
+    "social": {
+      "title": "Social"
     },
     "stats": {
       "title": "Stats"
@@ -168,6 +175,9 @@
       },
       "settings": {
         "title": "Settings"
+      },
+      "social": {
+        "title": "Social"
       },
       "tools": {
         "title": "Tools"

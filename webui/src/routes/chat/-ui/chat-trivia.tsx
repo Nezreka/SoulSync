@@ -8,6 +8,8 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ChatProtocolEvent } from '../-chat.types';
 
 import { store } from '../-use-chat';
@@ -97,6 +99,7 @@ export function TriviaCard({
   isMod: boolean;
   send: (p: Record<string, unknown>) => void;
 }) {
+  const { t: tr } = useTranslation();
   const [guess, setGuess] = useState('');
   const [dismissedAt, setDismissedAt] = useState<string | number | null>(null);
   if (t.closed && dismissedAt === t.at) return null;
@@ -108,11 +111,15 @@ export function TriviaCard({
     send({ k: 'trv.guess', id: t.id, a: a.slice(0, 120) });
   };
   return (
-    <div className="chat-pollcard chat-trivcard" aria-label="Trivia">
+    <div
+      className="chat-pollcard chat-trivcard"
+      aria-label={tr('chat.trivia.aria', { defaultValue: 'Trivia' })}
+    >
       <div className="chat-poll-head">
         🎓 <b>{t.q}</b>
         <span className="chat-jbx-meta">
-          {t.pot ? `🪙${t.pot} pot · ` : ''}asked by {t.by}
+          {t.pot ? tr('chat.trivia.potTag', { defaultValue: '🪙{{pot}} pot · ', pot: t.pot }) : ''}
+          {tr('chat.trivia.askedBy', { defaultValue: 'asked by {{name}}', name: t.by })}
         </span>
         {!t.closed && canSend && (mine || isMod) ? (
           <button
@@ -120,15 +127,15 @@ export function TriviaCard({
             className="chat-fmt-btn"
             onClick={() => send({ k: 'trv.end', id: t.id, ans: answerStore(t.id) })}
           >
-            End &amp; reveal
+            {tr('chat.trivia.endReveal', { defaultValue: 'End & reveal' })}
           </button>
         ) : null}
         {t.closed ? (
           <button
             type="button"
             className="chat-pin-del"
-            title="Dismiss"
-            aria-label="Dismiss"
+            title={tr('chat.trivia.dismiss', { defaultValue: 'Dismiss' })}
+            aria-label={tr('chat.trivia.dismiss', { defaultValue: 'Dismiss' })}
             onClick={() => setDismissedAt(t.at)}
           >
             ×
@@ -147,15 +154,27 @@ export function TriviaCard({
       ) : null}
       {t.winner ? (
         <div className="chat-triv-winline">
-          🏆 <b>{t.winner}</b> takes {t.pot ? `the 🪙${t.pot} pot` : 'it'}: “{t.winAnswer}”
+          🏆 <b>{t.winner}</b>{' '}
+          {t.pot
+            ? tr('chat.trivia.takesPot', { defaultValue: 'takes the 🪙{{pot}} pot', pot: t.pot })
+            : tr('chat.trivia.takesIt', { defaultValue: 'takes it' })}
+          : “{t.winAnswer}”
         </div>
       ) : t.closed ? (
         <div className="chat-triv-winline">
-          Nobody got it
+          {tr('chat.trivia.nobodyGotIt', { defaultValue: 'Nobody got it' })}
           {t.answer ? (
             <>
-              : the answer was “{t.answer}”
-              {t.verified ? null : <span className="chat-jbx-meta"> (unverified)</span>}
+              {tr('chat.trivia.answerWas', {
+                defaultValue: ': the answer was “{{answer}}”',
+                answer: t.answer,
+              })}
+              {t.verified ? null : (
+                <span className="chat-jbx-meta">
+                  {' '}
+                  {tr('chat.trivia.unverified', { defaultValue: '(unverified)' })}
+                </span>
+              )}
             </>
           ) : null}
           .
@@ -172,21 +191,25 @@ export function TriviaCard({
             className="chat-input chat-triv-in"
             type="text"
             maxLength={120}
-            placeholder="Your answer…"
-            aria-label="Your answer"
+            placeholder={tr('chat.trivia.answerPlaceholder', { defaultValue: 'Your answer…' })}
+            aria-label={tr('chat.trivia.answerAria', { defaultValue: 'Your answer' })}
             autoComplete="off"
             value={guess}
             onChange={(e) => setGuess(e.target.value)}
           />
           <button type="submit" className="chat-send-btn">
-            Answer
+            {tr('chat.trivia.answerButton', { defaultValue: 'Answer' })}
           </button>
         </form>
       ) : (
         <div className="chat-jbx-meta">
           {mine
-            ? "Your question: you can't win your own pot."
-            : 'Watching only: sending is admin-only here.'}
+            ? tr('chat.trivia.yourQuestion', {
+                defaultValue: "Your question: you can't win your own pot.",
+              })
+            : tr('chat.trivia.watchingOnly', {
+                defaultValue: 'Watching only: sending is admin-only here.',
+              })}
         </div>
       )}
     </div>
@@ -203,6 +226,7 @@ export function TriviaAsk({
   send: (p: Record<string, unknown>) => void;
   toast: (m: string, t?: 'error') => void;
 }) {
+  const { t } = useTranslation();
   const [q, setQ] = useState('');
   const [a, setA] = useState('');
   const [pot, setPot] = useState('');
@@ -211,7 +235,12 @@ export function TriviaAsk({
     const cp = (globalThis as { ChatProtocol?: Cp }).ChatProtocol;
     if (!H || !cp?.normalizeTriviaAnswer) return;
     if (!q.trim() || !a.trim()) {
-      toast('A question and its answer are both required', 'error');
+      toast(
+        t('chat.trivia.askRequired', {
+          defaultValue: 'A question and its answer are both required',
+        }),
+        'error',
+      );
       return;
     }
     let id = '';
@@ -236,17 +265,21 @@ export function TriviaAsk({
         className="chat-settings-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Ask the room"
+        aria-label={t('chat.trivia.askRoom', { defaultValue: 'Ask the room' })}
         onKeyDown={(e) => e.key === 'Escape' && onClose()}
       >
-        <h3 className="chat-settings-title">🎓 Ask the room</h3>
+        <h3 className="chat-settings-title">
+          {t('chat.trivia.askTitle', { defaultValue: '🎓 Ask the room' })}
+        </h3>
         <label className="chat-settings-label">
-          Question
+          {t('chat.trivia.questionLabel', { defaultValue: 'Question' })}
           <input
             className="chat-input"
             type="text"
             maxLength={200}
-            placeholder="Which album did Aphex Twin release in 1992?"
+            placeholder={t('chat.trivia.questionPlaceholder', {
+              defaultValue: 'Which album did Aphex Twin release in 1992?',
+            })}
             autoComplete="off"
             autoFocus
             value={q}
@@ -254,9 +287,12 @@ export function TriviaAsk({
           />
         </label>
         <label className="chat-settings-label">
-          Answer{' '}
+          {t('chat.trivia.answerLabel', { defaultValue: 'Answer' })}{' '}
           <span className="chat-settings-hint">
-            kept secret: only its fingerprint is shared; spelling and caps don't matter
+            {t('chat.trivia.answerHint', {
+              defaultValue:
+                "kept secret: only its fingerprint is shared; spelling and caps don't matter",
+            })}
           </span>
           <input
             className="chat-input"
@@ -269,9 +305,11 @@ export function TriviaAsk({
           />
         </label>
         <label className="chat-settings-label">
-          Pot{' '}
+          {t('chat.trivia.potLabel', { defaultValue: 'Pot' })}{' '}
           <span className="chat-settings-hint">
-            🪙 from your bank to the winner (0–500, optional)
+            {t('chat.trivia.potHint', {
+              defaultValue: '🪙 from your bank to the winner (0–500, optional)',
+            })}
           </span>
           <input
             className="chat-input"
@@ -286,10 +324,10 @@ export function TriviaAsk({
         </label>
         <div className="chat-settings-actions">
           <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           <button type="button" className="modal-button modal-button--primary" onClick={ask}>
-            Ask the room
+            {t('chat.trivia.askRoom', { defaultValue: 'Ask the room' })}
           </button>
         </div>
       </div>

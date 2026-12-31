@@ -10,11 +10,15 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useCardSize, type CardSizeRange } from '@/components/card-size';
+import { useLibraryMusic } from '@/features/playback/library-music';
+import { useLastSide } from '@/features/playback/one-at-a-time';
+import { installAsPlayer } from '@/platform/install-as';
 import { appURL } from '@/platform/url-base';
 
 import type { PlayerLibrary } from '../-player.types';
 
 import { arrangeNav } from '../-lib/nav-order';
+import { type MyPlugin, useMyPlugins } from '../-lib/plugins';
 import {
   playerSettingsQuery,
   profilesQuery,
@@ -23,6 +27,7 @@ import {
   watchingNowQuery,
   type PlayerAccentColor,
 } from '../-player.api';
+import { unreadQuery } from '../social/-messages.api';
 import { PlayerSetupHost } from './player-setup';
 
 export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: string }> = {
@@ -35,16 +40,17 @@ export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: 
 };
 import { AddToVideoPlaylistHost } from './add-to-video-playlist';
 import { PlayerBootOverlay } from './boot-loader';
-import { ContextMenuHost } from './context-menu';
 import { BackIcon, CamcorderIcon, ChevronIcon, ExitIcon, GearIcon, MoreIcon } from './icons';
-import { ItemInfoHost } from './item-info';
-import { AddToPlaylistHost } from './music/add-to-playlist';
-import { AdventureHost } from './music/sonic-adventure';
+import { ManagerLink } from './manager-link';
+import { MenuHosts } from './menu-hosts';
+import { AddByLinkHost } from './music/add-by-link-host';
+import { FolderHost } from './music/playlist-folders';
 import { NoticeHost } from './notice';
 import { NotificationBell } from './notifications';
 import { useNowPlaying } from './now-playing';
 import { PlaceSwitcher } from './place-switcher';
 import { FourKAskHost } from './playback/fourk-ask';
+import { LibraryBar } from './playback/library-bar';
 import { MusicView } from './playback/music-view';
 import { ElsewhereBar, OtherBrowserHost, useElsewhere } from './playback/other-browser';
 import { usePlayerSync } from './playback/presence';
@@ -53,18 +59,19 @@ import { ResumeAsk } from './playback/resume';
 import { ServerOrderHost } from './playback/server-orders';
 import { TransportBar } from './playback/transport-bar';
 import { ChannelBanner } from './playback/tuner';
+import { getEngine } from './playback/use-player';
 import { VideoPlayer } from './playback/video-player';
 import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
-import { RateSheetHost } from './ratings/rate-sheet';
+import { RulesHost } from './rules-host';
 import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV_GROUPS, navFor, useSections, type NavEntry } from './sections';
-import { ShareLinkHost } from './share-link';
 import { Sheet } from './sheet';
+import { SIDE_PLAYLISTS, SidePlaylists } from './side-playlists';
+import { JukeboxBar, useJukebox } from './social/jukebox-bar';
 import { ListenTogetherHost } from './social/listen-together';
-import { SendSheetHost } from './social/send-sheet';
 import { useShownPath } from './use-shown-path';
 import { focusFirstIn, useSpatialNav } from './use-spatial-nav';
 
@@ -164,12 +171,15 @@ function MoreSheet({
   entries,
   homes = [],
   watching,
+  written,
   onClose,
 }: {
   entries: NavEntry[];
   /** home video libraries: on a phone they're reached from here */
   homes?: PlayerLibrary[];
   watching: number;
+  /** messages from friends you haven't read */
+  written: number;
   onClose: () => void;
 }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
@@ -185,6 +195,9 @@ function MoreSheet({
           <Link key={e.to} to={e.to as '/player'} className={s.moreItem} data-nav>
             <span className={s.navIcon}>{e.icon}</span>
             <span>{e.label}</span>
+            {e.to === '/player/social' && written ? (
+              <span className={s.navBadge}>{written > 99 ? '99+' : written}</span>
+            ) : null}
             {e.to === '/player/watching' && watching ? (
               <span className={s.navBadge}>{watching}</span>
             ) : null}
@@ -210,12 +223,12 @@ function MoreSheet({
           </span>
           <span>Settings</span>
         </Link>
-        <a className={s.moreItem} href={appURL('/')} data-nav>
+        <ManagerLink className={s.moreItem} data-nav>
           <span className={s.navIcon}>
             <ExitIcon />
           </span>
           <span>Back to SoulSync</span>
-        </a>
+        </ManagerLink>
       </nav>
     </Sheet>
   );
@@ -227,6 +240,8 @@ export interface NavPlace {
   label: string;
   entry: NavEntry;
   library?: PlayerLibrary;
+  /** a plugin's own page */
+  plugin?: string;
 }
 
 /** the page a library with a page of its own sits after (home videos: after TV, else Movies) */
@@ -245,14 +260,26 @@ export function libraryPath(lib: PlayerLibrary): string {
       : '/player/tv';
 }
 
+/** the plugins whose page this profile put in the sidebar */
+export function usePinnedPlugins(): MyPlugin[] {
+  const pinned = useQuery(playerSettingsQuery()).data?.settings.sidebar_plugins ?? [];
+  return useMyPlugins().filter((p) => p.page && pinned.includes(p.id));
+}
+
 /** the sidebar's places in their usual order */
-export function navPlaces(entries: NavEntry[], ownPages: PlayerLibrary[]): NavPlace[] {
+export function navPlaces(
+  entries: NavEntry[],
+  ownPages: PlayerLibrary[],
+  plugins: { id: string; name: string }[] = [],
+): NavPlace[] {
   const out: NavPlace[] = [];
   for (const entry of entries) {
     out.push({ id: entry.to, label: entry.label, entry });
     for (const lib of ownPages)
       if (entry.to === libraryAnchor(lib, entries))
         out.push({ id: `lib:${lib.id}`, label: lib.name, entry, library: lib });
+    if (entry.to === '/player/plugins')
+      for (const p of plugins) out.push({ id: `plug:${p.id}`, label: p.name, entry, plugin: p.id });
   }
   return out;
 }
@@ -265,6 +292,9 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const onSettings = pathname === '/player/settings' || pathname.startsWith('/player/settings/');
   // how many others are playing something right now
   const watching = useQuery(watchingNowQuery()).data?.sessions.filter((x) => !x.you).length ?? 0;
+  const written =
+    useQuery({ ...unreadQuery(), enabled: !!sections.friends && !sections.visiting }).data
+      ?.unread ?? 0;
   const [more, setMore] = useState(false);
   // libraries with a page of their own (none until an admin sets one up)
   const ownPages = (
@@ -288,12 +318,15 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   // the name the admin gave the server (player setup)
   const serverName = prefs?.server?.name;
   const places = arrangeNav(
-    navPlaces(entries, ownPages),
+    navPlaces(entries, ownPages, usePinnedPlugins()),
     // a profile's own order wins; otherwise the one the admin set for the server
     mine?.sidebar_order?.length ? mine.sidebar_order : prefs?.server?.sidebar_order,
     [...(prefs?.server?.sidebar_hidden ?? []), ...(mine?.sidebar_hidden ?? [])],
   );
-  const currentId = onLibrary ? `lib:${onLibrary}` : (current?.to ?? '');
+  const onPlugin = places.find((p) => p.plugin && pathname === `/player/plugins/${p.plugin}`);
+  const currentId = onLibrary ? `lib:${onLibrary}` : (onPlugin?.id ?? current?.to ?? '');
+  const listsToo =
+    sections.music && !sections.visiting && !mine?.sidebar_hidden?.includes(SIDE_PLAYLISTS);
   return (
     <nav className={s.side} aria-label="Player" data-collapsed={collapsed ? 'true' : undefined}>
       <div className={s.brand}>
@@ -316,10 +349,16 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             {items.map((item) => (
               <Link
                 key={item.id}
-                to={(item.library ? libraryPath(item.library) : item.entry.to) as '/player/movies'}
+                to={
+                  (item.library
+                    ? libraryPath(item.library)
+                    : item.plugin
+                      ? `/player/plugins/${item.plugin}`
+                      : item.entry.to) as '/player/movies'
+                }
                 search={item.library ? { library: item.library.id } : undefined}
                 className={s.navLink}
-                data-tab={item.entry.tab && !item.library ? 'true' : undefined}
+                data-tab={item.entry.tab && !item.library && !item.plugin ? 'true' : undefined}
                 activeOptions={{ exact: true }}
                 data-current={item.id === currentId ? 'true' : undefined}
                 aria-current={item.id === currentId ? 'page' : undefined}
@@ -330,6 +369,11 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
                   {item.library?.kind === 'home' ? <CamcorderIcon /> : item.entry.icon}
                 </span>
                 <span className={s.navLabel}>{item.label}</span>
+                {item.id === '/player/social' && written ? (
+                  <span className={s.navBadge} aria-label={`${written} unread`}>
+                    {written > 99 ? '99+' : written}
+                  </span>
+                ) : null}
                 {item.id === '/player/watching' && watching ? (
                   <span className={s.navBadge} aria-label={`${watching} playing`}>
                     {watching}
@@ -343,6 +387,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           </div>
         );
       })}
+      {listsToo ? <SidePlaylists collapsed={collapsed} /> : null}
       <button
         type="button"
         className={s.navMore}
@@ -356,13 +401,14 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           <MoreIcon />
         </span>
         <span className={s.navLabel}>More</span>
-        {watching ? <span className={s.navBadge}>{watching}</span> : null}
+        {watching || written ? <span className={s.navBadge}>{watching + written}</span> : null}
       </button>
       {more ? (
         <MoreSheet
           homes={ownPages.filter((lib) => lib.kind === 'home')}
           entries={entries.filter((e) => !e.tab)}
           watching={watching}
+          written={written}
           onClose={() => setMore(false)}
         />
       ) : null}
@@ -455,9 +501,8 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           </span>
           <span className={s.navLabel}>Settings</span>
         </Link>
-        <a
+        <ManagerLink
           className={s.managerLink}
-          href={appURL('/')}
           title={collapsed ? 'Back to SoulSync' : undefined}
           data-nav
         >
@@ -465,7 +510,7 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
             <ExitIcon />
           </span>
           <span className={s.navLabel}>Back to SoulSync</span>
-        </a>
+        </ManagerLink>
         <button
           type="button"
           className={s.collapseBtn}
@@ -502,6 +547,11 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
   usePlayerSync();
   const nowPlaying = useNowPlaying();
   const elsewhere = useElsewhere();
+  const jukebox = useJukebox();
+  // the manager's music, when that started last or nothing is on in here
+  const managerLast = useLastSide() === 'manager';
+  const library = useLibraryMusic();
+  const music = managerLast || !nowPlaying ? library : null;
   // the header sits clear over a hero at the top, and goes solid once the
   // page scrolls under it, so nothing reads through the search bar
   const [scrolled, setScrolled] = useState(false);
@@ -559,10 +609,16 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
     // flashes; keep it while the player is up, and drop it on the way out so
     // Back into a manager page shows the manager
     document.documentElement.classList.add('ss-player-boot');
+    const installAsBefore = installAsPlayer();
     return () => {
       document.title = before;
+      installAsBefore();
       delete document.body.dataset.playerOpen;
       document.documentElement.classList.remove('ss-player-boot');
+      // music goes on in the manager (playback/player-mini.tsx). a video has
+      // nowhere to be there: it stops, and its place is kept
+      const engine = getEngine();
+      if (engine.getState().kind === 'video') engine.stop();
     };
   }, []);
 
@@ -573,7 +629,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       className={s.app}
       ref={rootRef}
       data-player-root
-      data-bar={nowPlaying || elsewhere ? 'true' : undefined}
+      data-bar={music || nowPlaying || jukebox || elsewhere ? 'true' : undefined}
       data-side-collapsed={collapsed ? 'true' : undefined}
       style={
         {
@@ -606,26 +662,31 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           <Outlet />
         </div>
       </main>
-      {nowPlaying ? <TransportBar /> : elsewhere ? <ElsewhereBar {...elsewhere} /> : null}
+      {music ? (
+        <LibraryBar music={music} />
+      ) : nowPlaying ? (
+        <TransportBar />
+      ) : jukebox ? (
+        <JukeboxBar room={jukebox} />
+      ) : elsewhere ? (
+        <ElsewhereBar {...elsewhere} />
+      ) : null}
       <VideoPlayer />
       <ResumeAsk />
       <MusicView />
       <ChannelBanner />
       <NoticeHost />
+      <RulesHost />
       <ServerOrderHost />
       <FourKAskHost />
       <ReminderBell />
-      <AddToPlaylistHost />
-      <AdventureHost />
+      <AddByLinkHost />
       <AddToVideoPlaylistHost />
-      <SendSheetHost />
       <ListenTogetherHost />
       <OtherBrowserHost />
-      <ShareLinkHost />
+      <FolderHost />
       <RatePromptHost />
-      <RateSheetHost />
-      <ContextMenuHost />
-      <ItemInfoHost />
+      <MenuHosts />
       {gate && profiles ? (
         <WhoGate profiles={profiles} currentId={profileId} onDone={() => setGate(false)} />
       ) : null}

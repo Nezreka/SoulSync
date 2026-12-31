@@ -27,11 +27,18 @@ function anchorIn(entry: SettingsEntry, source: string): boolean {
     const id = entry.anchor.id;
     // the People tab's part buttons: id={`ppl-pill-${id}`}, one per PILLS row
     const pill = /^ppl-pill-([a-z]+)$/.exec(id);
-    if (pill && source.includes('id={`ppl-pill-${id}`}')) return source.includes(`['${pill[1]}', `);
+    if (pill && source.includes('id={`ppl-pill-${id}`}'))
+      return source.includes(`['${pill[1]}', `) || source.includes(`pillEntry('${pill[1]}', `);
     return source.includes(`"${id}"`) || source.includes(`'${id}'`);
   }
   const h = entry.anchor.heading.replace(/&/g, '&amp;');
   const raw = entry.anchor.heading;
+  // a heading the page translates carries a catalog key; the tab must ask for
+  // that same key, or the Russian landing would look for English text
+  if (!('id' in entry.anchor) && entry.anchor.key) {
+    const key = entry.anchor.key;
+    return source.includes(`'${key}'`) || source.includes(`"${key}"`);
+  }
   return [h, raw].some(
     (t) =>
       source.includes(`title="${t}"`) ||

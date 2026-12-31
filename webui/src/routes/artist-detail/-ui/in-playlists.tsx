@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import styles from './in-playlists.module.css';
 
 export interface DeletingWhat {
@@ -21,29 +23,86 @@ export interface PlaylistsHolding {
 }
 
 const NAMED = 3;
-const lists = (n: number) => `${n.toLocaleString()} playlist${n === 1 ? '' : 's'}`;
+const lists = (n: number) =>
+  i18nT('artist.inPlaylists.playlistCount', {
+    count: n,
+    n: n.toLocaleString(),
+    defaultValue_one: '{{n}} playlist',
+    defaultValue_other: '{{n}} playlists',
+  });
 
 /** "In 5 of your playlists: Road trip, Gym, Kitchen and 2 more." */
 export function holdingText(found: PlaylistsHolding, one: boolean): string {
   if (!found.total && !found.others) return '';
   const out: string[] = [];
-  const least = found.partial ? 'at least ' : '';
-  const start = (text: string) => `In ${least}${text}`;
+  const partial = Boolean(found.partial);
   if (found.total) {
     const names = found.playlists.slice(0, NAMED).map((p) => p.name);
     const more = found.total - names.length;
     const said = more
-      ? `${names.join(', ')} and ${more.toLocaleString()} more`
-      : [names.slice(0, -1).join(', '), names.at(-1)].filter(Boolean).join(' and ');
-    out.push(start(`${found.total.toLocaleString()} of your playlists: ${said}`));
-    if (found.others) out.push(`${lists(found.others)} of other profiles too`);
+      ? i18nT('artist.inPlaylists.namesAndMore', {
+          defaultValue: '{{names}} and {{more}} more',
+          names: names.join(', '),
+          more: more.toLocaleString(),
+        })
+      : names.length > 1
+        ? i18nT('artist.inPlaylists.namesAnd', {
+            defaultValue: '{{head}} and {{last}}',
+            head: names.slice(0, -1).join(', '),
+            last: names.at(-1) ?? '',
+          })
+        : (names[0] ?? '');
+    const count = found.total.toLocaleString();
+    out.push(
+      partial
+        ? i18nT('artist.inPlaylists.yourPlaylistsPartial', {
+            defaultValue: 'In at least {{count}} of your playlists: {{said}}',
+            count,
+            said,
+          })
+        : i18nT('artist.inPlaylists.yourPlaylists', {
+            defaultValue: 'In {{count}} of your playlists: {{said}}',
+            count,
+            said,
+          }),
+    );
+    if (found.others)
+      out.push(
+        i18nT('artist.inPlaylists.othersToo', {
+          defaultValue: '{{lists}} of other profiles too',
+          lists: lists(found.others),
+        }),
+      );
   } else {
-    out.push(start(`${lists(found.others)} of other profiles`));
+    out.push(
+      partial
+        ? i18nT('artist.inPlaylists.otherProfilesPartial', {
+            defaultValue: 'In at least {{lists}} of other profiles',
+            lists: lists(found.others),
+          })
+        : i18nT('artist.inPlaylists.otherProfiles', {
+            defaultValue: 'In {{lists}} of other profiles',
+            lists: lists(found.others),
+          }),
+    );
   }
-  const stays = one
-    ? "It stays listed there but won't play."
-    : "They stay listed there but won't play.";
-  return `${out.join(', and ')}. ${stays}`;
+  const what =
+    out.length > 1
+      ? i18nT('artist.inPlaylists.join', {
+          defaultValue: '{{a}}, and {{b}}',
+          a: out[0],
+          b: out[1],
+        })
+      : (out[0] ?? '');
+  return one
+    ? i18nT('artist.inPlaylists.messageOne', {
+        defaultValue: "{{what}}. It stays listed there but won't play.",
+        what,
+      })
+    : i18nT('artist.inPlaylists.messageMany', {
+        defaultValue: "{{what}}. They stay listed there but won't play.",
+        what,
+      });
 }
 
 export function InPlaylists({ what, one = false }: { what: DeletingWhat; one?: boolean }) {

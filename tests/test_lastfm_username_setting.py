@@ -75,9 +75,8 @@ def test_the_key_path_is_the_one_the_importer_reads():
 def test_lastfm_is_a_section_the_server_persists():
     """A section missing from the server's list is accepted and silently
     dropped — the class test_settings_persist_whitelist.py exists for."""
-    server = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="ignore")
-    line = next(ln for ln in server.splitlines() if "for service in [" in ln)
-    assert "'lastfm'" in line
+    from core.settings_directory import SECTIONS
+    assert "lastfm" in SECTIONS
 
 
 def test_status_returns_corrected_configuration_instead_of_failed_username(monkeypatch):

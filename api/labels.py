@@ -79,7 +79,12 @@ def _fetch_catalog(mbid: str) -> List[Dict[str, Any]]:
     if hit and (now - hit['at']) < _CATALOG_TTL_S:
         return hit['items']
     from core.metadata import label_catalog as lc
-    items = lc.label_catalog(mbid, mb_getter=_mb_getter)
+    failed: List[bool] = []
+    items = lc.label_catalog(mbid, mb_getter=_mb_getter, on_failure=lambda: failed.append(True))
+    if failed:
+        # musicbrainz didn't answer: a list that ends early isn't kept, and the
+        # last whole one is better. the next visit asks again
+        return hit['items'] if hit else items
     put_bounded(_catalog_cache, mbid, {'at': now, 'items': items}, 64)
     return items
 

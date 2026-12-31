@@ -39,6 +39,7 @@ If Spotify is connected, opening the Spotify panel from **+ Add playlist** lists
 - **Import** brings a playlist into SoulSync and opens it under **Mirrored**, where it identifies itself and **Sync & download** does the rest
 - A playlist that's already in says **In SoulSync**; clicking it opens it
 - **Import all** brings in every playlist that isn't in yet
+- When Spotify doesn't answer, or has had too many requests, you see the last list that came through, with the reason and its time above it. Your sign-in stays. The Tidal, Qobuz and Deezer tabs do the same
 - Nothing is imported until you ask: loading the list doesn't create any mirrors
 - **Keep your own copy** (the button on a playlist's cover) puts it in **My Playlists** instead of Mirrored: an editable playlist that never refreshes from the source, so **Sync & download** leaves its songs as they are. Good as a base to build on. The songs remember where they came from, so identifying them stays exact. Offered on the account, link, ListenBrainz and Last.fm tabs; Beatport has its own frozen copy, **Save snapshot**
 
@@ -181,7 +182,7 @@ Opening a chart, top 10 or release list imports it into SoulSync and lands you o
             title: 'Import from File',
             lede: 'Turn a CSV, M3U, plain text track list, or NewPipe backup into mirrored playlists.',
             body: `
-Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your playlists from a **NewPipe backup**. Drag and drop a file or click to browse. SoulSync parses the file, lets you preview and map columns, then creates a mirrored playlist for discovery and download.
+Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your playlists from a **NewPipe backup**. Drag and drop files or click to browse. SoulSync parses the file, lets you preview and map columns, then creates a mirrored playlist for discovery and download.
 
 ![The Add a playlist modal's import-from-file option for CSV, TSV, TXT and M3U files](sync-import-file.jpg)
 
@@ -191,6 +192,26 @@ Import track lists from **CSV, TSV, M3U/M3U8, or plain text files**, or your pla
 - **NewPipe backup** — the ZIP from NewPipe's *Settings → Backup and restore → Export* (or the \`newpipe.db\` inside it). Every local playlist is listed; tick the ones you want and each becomes its own mirrored playlist. Importing a newer backup later **updates** those mirrors instead of adding copies. Bookmarked YouTube playlists are only a link in the backup, so add those from the YouTube tab
 - Preview parsed tracks before importing
 - Name your playlist and it becomes a mirrored playlist for sync
+- A file that names each song's Spotify id or ISRC (Exportify, TuneMyMusic, Soundiiz) has those songs fetched exactly instead of searched for
+
+### Many files at once
+
+Pick or drop as many files as you like, or a **ZIP** of them. SoulSync reads them all and lists what it found: tick the playlists you want and they go in one after the other. A file it can't read is named with the reason, and the others still go in. A TuneMyMusic table with every playlist in one file is split into its playlists.
+
+Under **Mirrored**, importing the same file again updates the playlist it made instead of adding a second one.
+
+### Watched folder
+
+Admins can turn on **Watched folder** on the same page and just drop files into a folder on the server.
+
+- Files and ZIPs right in the folder are read one at a time, the oldest first. The next one waits while three playlists are still being identified, so a hundred of them don't push everything else aside
+- A file that's in moves to \`processed\`, one that can't be read to \`failed\`, with the reason in a text file beside it
+- The files are the queue: after a restart it goes on where it was
+- Each file becomes a mirrored playlist of the admin who turned the folder on. The same file name dropped again updates its playlist
+- Left empty, the folder is \`playlist-files\` beside SoulSync's database. In Docker any other folder has to be mapped into the container first
+- It can't be a folder inside your music library, your download folder or the Import folder
+
+NewPipe backups aren't taken from the folder. Import those on the page, where you can pick from them.
 `
         },
         {
@@ -216,6 +237,9 @@ Open a playlist and the line under its title says where its tracks are: **in lib
 - A track marked **not downloaded** by that check is looked at again on a later open, so a song you downloaded since shows up as **in library** without a sync
 - **In library** is SoulSync's answer, your server playlist is your server's. After a sync SoulSync reads the server playlist back, and when they differ a second line says so: **not on the Jellyfin playlist** (your server doesn't have that file yet: scan the library on the server, on Plex update the library in SoulSync too, then press **Sync again**) and **share a file with another track** (two tracks matched the same file, and a server playlist holds a file once). Click either to see those tracks. A track your server hasn't scanned yet is never sent to it, and in **Find & Add** it shows as **Not on server yet** until it has been scanned
 - **The same recording under another name counts.** A playlist says "Sandstorm (Radio Edit)", your library says "Sandstorm": when both are as long as each other, give or take three seconds, it's one song, for the sync, the wishlist and the player. Live versions, remixes, instrumentals and extended mixes stay songs of their own
+- **A song on a soundtrack or compilation counts by who sings it.** "Go Easy" by Dua Lipa is filed under Grand Theft Auto VI, and still goes on a playlist that asks for Dua Lipa
+- **A song you own isn't left off.** What the first look doesn't find is looked for once more: by its recording id (ISRC or MusicBrainz), and on the media server by its file, when the last library update hasn't reached it yet. **Download missing** and the wishlist check the recording id too, so they don't fetch a second copy of a song you have under another name. An album you want whole still gets all of its own songs
+- **Wrong song? Put it right on its own row.** Point at the row and press **Pick the right song**, or click its **not downloaded** or **not on Plex yet**. On a phone, press **Select** and tick the song. Search your library, choose the right one, and **Sync now** puts it on the playlist
 - **A renamed file keeps its place on a Jellyfin playlist.** Jellyfin gives a file a new id when it is renamed or moved, by Organize too. So right before a playlist is written, SoulSync asks Jellyfin which ids it doesn't know any more, looks for those files there and sends the new ids. Songs the last library update hasn't reached yet are looked up the same way, on Navidrome too
 - **Sync & download** is the one button for the whole job: refresh from the source, identify, push to your server and download what's missing
 
@@ -275,6 +299,10 @@ Every change says what it did with an **Undo** beside it, and one press puts all
 
 **Pin** a playlist from its **⋯** menu, on the Playlists page or in the player, and it stays at the top whatever you sort by. **Your order** is a sort of its own: drag the covers where you want them, or move them from the menu on a phone or with a remote. A new playlist comes right after the pinned ones, so it never gets lost at the end. Both are yours alone, also for a playlist you share, and the player follows the same order. **Reset your order** goes back to the usual one and keeps the pins.
 
+## Folders
+
+**+ New folder** on the Playlists page makes one. Drag a cover onto it, use **Move to a folder** in a playlist's **⋯** menu, or tick several with **Select** and move them together. Folders go in folders. Open one to rename, move or delete it: what was in a deleted folder moves up one level. They're the same folders the player shows, and everyone has their own. A search or a filter looks through all of them.
+
 ## When a playlist is gone at its source
 
 When a service won't hand a playlist over any more, its card says why: **Deleted on YouTube**, **Private on Tidal now**, **Sign in to Spotify again**. Its songs stay. You're told once, and SoulSync looks again after a day, then after 2, 4 and 7 days, instead of failing on every run. When only half of a playlist loads, the refresh is dropped and your songs stay as they were. **Refresh** always looks right away, and a playlist that's back carries on as before. An account that's signed out is one message for all its playlists.
@@ -317,10 +345,11 @@ To put your own cover on any playlist (mirrored, yours, or a request list), open
 - **Restore original cover** (in the same menu, the **⋯** menu, or the playlist's **Settings**) puts the source's artwork back, and the next sync sends it to your server. A playlist with no source artwork goes back to its collage
 - A request list made from a playlist keeps that playlist's cover and its original
 
-Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. Two styles: **From the album art** (the default) is made right here from the playlist's own album covers, the four it uses most in a grid washed in their colour, at once, offline and with no mark. **AI image** reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
+Pick **Generate cover art** from a playlist card's **⋯** menu, or the **⋯** inside an open playlist. **From the album art** (the default) is made right here from the playlist's own album covers, at once, offline and with no mark. Pick a look: **Collage**, **Big type**, **Duotone**, **Haze** or **Poster**. **AI image** reads the playlist's genres, mood and era from your library (and the playlist's name) and asks [Pollinations](https://pollinations.ai) for an image.
 
 - It opens as a preview. **Try another** paints it again in a different style; **Use this cover** keeps it
 - The playlist's name and where it's from ("Tidal playlist") go across the top. **Show name on cover** in the preview takes them off or puts them back without making a new image
+- In the player, a click on a playlist's cover opens the same thing
 - A generated cover is your cover like any other: it stays through refreshes, syncs to your server, and **Restore original cover** undoes it
 - Free with no setup: one image every 45 seconds, with a small Pollinations mark in the corner. A key from enter.pollinations.ai in **Settings → Connections** (the Pollinations service) removes both
 
@@ -339,6 +368,18 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - Personalized playlists (Daily Mixes, Hidden Gems, Time Machine and the rest) synced by the **Personalized playlist pipeline** automation: tick **Rotating** in that automation, and each playlist it syncs cleans up after itself the same way. One you imported into your mirrored playlists uses its own Settings switch instead
 - A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
+
+## Keep a playlist out of the library
+
+For a mix you only want to try, or a playlist that changes every week: turn on **Keep out of the library** in its **Settings**. What it downloads from then on goes into a folder of its own instead of your music folder.
+
+- The songs play from the playlist, in the player on any device and in music apps. They're in no artist, album or song list, and not in your statistics of the library
+- **Add to library** on a song (or **Add all to library** on the playlist's page in the player) brings it in, through the same import as any download. So does liking it, adding it to your wishlist, or having it in a playlist that isn't kept out
+- A song that left the playlist is deleted a day later, unless you added it
+- Plex, Jellyfin and Navidrome don't get these songs, so the playlist there only has what is in your library
+- Turn it off and all of its songs come into the library
+- It goes for that profile's playlist alone: nobody else's profile plays or adds them. Request lists, Liked Songs and playlists with **Organize by playlist** can't be kept out
+- The folder is \`_flows\`, next to SoulSync's databases. The setting \`SOULSYNC_FLOWS_DIR\` in the environment puts it somewhere else
 
 ## Arrange a mirror yourself
 

@@ -59,7 +59,7 @@ describe('RC1 — the global 38px touch-target rule must not stretch designed-sh
 describe('RC2 — tab rails that #1661 could not reach', () => {
   it('watchlist page tabs opt into the global [role="tablist"] rail rule', () => {
     expect(WATCHLIST_TSX).toContain('role="tablist"');
-    expect(WATCHLIST_TSX).toContain('aria-selected={search.tab ===');
+    expect(WATCHLIST_TSX).toContain('aria-selected={tab ===');
   });
 });
 

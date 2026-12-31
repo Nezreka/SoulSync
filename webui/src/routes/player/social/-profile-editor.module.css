@@ -1,0 +1,412 @@
+/* the form of your own profile. what sits in .preview and .mini is dressed by
+   the picked template (-looks.ts), the rest looks like the player */
+
+/* cards outside a dressed page keep the player's corners */
+.editor {
+  --radius-look: var(--radius-xl);
+
+  margin-top: calc(var(--u) * 1.5);
+  container: editor / inline-size;
+}
+
+.panes,
+.left,
+.right {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.1);
+  min-width: 0;
+}
+
+@container editor (min-width: 58em) {
+  .panes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+}
+
+/* ── the preview ───────────────────────────────────────────────────────── */
+
+.preview {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: calc(var(--u) * 17);
+  padding: calc(var(--u) * 6) calc(var(--u) * 1.4) calc(var(--u) * 1.3);
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-xl);
+  background: rgb(var(--pf-scrim));
+  color: var(--pf-banner-ink);
+}
+
+.previewBanner {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+
+.previewWho {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--u) * 1.2);
+  min-width: 0;
+}
+
+.previewFace {
+  --avatar-size: calc(var(--u) * 6.5);
+
+  position: relative;
+  flex: none;
+  padding: calc(var(--u) * 0.2);
+  border: none;
+  border-radius: var(--radius-circle);
+  background: linear-gradient(140deg, var(--accent), var(--pf-accent-to));
+  box-shadow: var(--pf-glow, none);
+  font: inherit;
+  filter: var(--pf-filter, none);
+  cursor: pointer;
+}
+
+.previewFace > span:first-child {
+  display: grid;
+}
+
+.pencil {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  width: calc(var(--u) * 2);
+  height: calc(var(--u) * 2);
+  border-radius: var(--radius-circle);
+  background: var(--accent);
+  color: var(--pf-on-accent);
+  place-items: center;
+}
+
+.pencil svg {
+  width: calc(var(--u) * 1);
+  height: calc(var(--u) * 1);
+}
+
+.previewText {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.2);
+  min-width: 0;
+  text-shadow: 0 0 calc(var(--u) * 1) rgba(var(--pf-scrim), 0.75);
+}
+
+.previewName {
+  font-family: var(--pf-head);
+  font-size: calc(var(--u) * 2.1);
+  font-weight: var(--pf-head-weight, 700);
+  letter-spacing: var(--pf-head-track, -0.02em);
+  line-height: 1.08;
+  overflow-wrap: anywhere;
+}
+
+.previewHandle {
+  color: var(--pf-banner-ink-2);
+  font-size: calc(var(--u) * 0.92);
+}
+
+.previewBio {
+  font-size: calc(var(--u) * 0.92);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* ── the fields ────────────────────────────────────────────────────────── */
+
+.fields {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1);
+}
+
+.fields > :last-child {
+  border-bottom: none;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--u) * 13), 1fr));
+  gap: calc(var(--u) * 1);
+}
+
+.labelRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+/* ── the looks ─────────────────────────────────────────────────────────── */
+
+.looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--u) * 1);
+}
+
+@container editor (min-width: 82em) {
+  .looks {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.look {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.55);
+  min-width: 0;
+  padding: calc(var(--u) * 0.45);
+  border: 2px solid transparent;
+  border-radius: var(--radius-xl);
+  background: var(--elev-a05);
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.look:hover {
+  background: var(--elev-a10);
+}
+
+.look[aria-checked='true'] {
+  border-color: var(--accent);
+}
+
+.lookText {
+  display: flex;
+  flex-direction: column;
+  padding: 0 calc(var(--u) * 0.35) calc(var(--u) * 0.3);
+}
+
+.check {
+  position: absolute;
+  top: calc(var(--u) * -0.5);
+  right: calc(var(--u) * -0.5);
+  display: grid;
+  width: calc(var(--u) * 1.7);
+  height: calc(var(--u) * 1.7);
+  border-radius: var(--radius-circle);
+  background: var(--accent);
+  color: var(--pl-bg);
+  place-items: center;
+}
+
+.check svg {
+  width: calc(var(--u) * 1);
+  height: calc(var(--u) * 1);
+}
+
+.mini {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--pl-bg);
+  color: var(--pl-text);
+  filter: var(--pf-filter, none);
+}
+
+.miniBanner {
+  display: block;
+  height: calc(var(--u) * 5);
+  border-bottom: calc(var(--u) * 0.16) solid var(--accent);
+  background: rgb(var(--pf-scrim));
+}
+
+.miniBanner img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: var(--pf-focus-at);
+}
+
+.miniWho {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+  height: calc(var(--u) * 1.7);
+  padding: 0 calc(var(--u) * 0.6);
+}
+
+.miniFace {
+  flex: none;
+  width: calc(var(--u) * 2.2);
+  height: calc(var(--u) * 2.2);
+  margin-top: calc(var(--u) * -1.1);
+  border: calc(var(--u) * 0.16) solid var(--pl-bg);
+  border-radius: var(--radius-circle);
+  background: linear-gradient(140deg, var(--accent), var(--pf-accent-to));
+}
+
+.miniName {
+  overflow: hidden;
+  font-family: var(--pf-head);
+  font-size: calc(var(--u) * 0.86);
+  font-weight: var(--pf-head-weight, 700);
+  letter-spacing: var(--pf-head-track, -0.02em);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.miniCards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: calc(var(--u) * 0.35);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.6) calc(var(--u) * 0.6);
+}
+
+.miniCard {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.3);
+  padding: calc(var(--u) * 0.35) var(--pf-card-side, calc(var(--u) * 0.4));
+  border: 1px solid var(--pl-line);
+  border-width: var(--pf-card-border, 1px);
+  border-radius: var(--radius-look-in);
+  background: var(--pf-card);
+}
+
+.miniHead {
+  font-family: var(--pf-head);
+  font-size: calc(var(--u) * 0.72);
+  font-weight: var(--pf-head-weight, 700);
+  line-height: 1;
+}
+
+.miniLine {
+  display: block;
+  height: calc(var(--u) * 0.24);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a14);
+}
+
+.miniLine > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--accent), var(--pf-accent-to));
+}
+
+/* ── the accent ────────────────────────────────────────────────────────── */
+
+.accents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.55);
+  margin-bottom: calc(var(--u) * 0.7);
+}
+
+.accent {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+  padding: calc(var(--u) * 0.2);
+  border: 2px solid transparent;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.accent[aria-checked='true'] {
+  border-color: currentcolor;
+}
+
+.accent:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.accentOwn {
+  padding-right: calc(var(--u) * 0.8);
+  background: var(--pl-bg);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.86);
+  font-weight: 600;
+}
+
+.dot {
+  display: block;
+  width: calc(var(--u) * 1.8);
+  height: calc(var(--u) * 1.8);
+  border-radius: var(--radius-circle);
+  background: linear-gradient(140deg, var(--accent), var(--pf-accent-to));
+  box-shadow: inset 0 0 0 1px var(--line-a14);
+}
+
+/* ── the rest ──────────────────────────────────────────────────────────── */
+
+.codeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 1.2);
+}
+
+.codeSide {
+  display: flex;
+  flex: 1 1 calc(var(--u) * 16);
+  flex-direction: column;
+  gap: calc(var(--u) * 0.7);
+}
+
+.qr {
+  flex: none;
+  width: calc(var(--u) * 8);
+  border-radius: var(--radius-md);
+}
+
+.warn {
+  margin: 0 0 calc(var(--u) * 0.8);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.9);
+}
+
+.bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.8);
+  margin-top: calc(var(--u) * 1.4);
+  /* a manager page has its bell and help button over this corner */
+  padding: calc(var(--u) * 0.9) var(--pl-corner, 0px) calc(var(--u) * 0.9) 0;
+  border-top: 1px solid var(--pl-line);
+  background: var(--pl-bg);
+}
+
+.bar p {
+  flex: 1 1 calc(var(--u) * 16);
+  margin: 0;
+}
+
+.state {
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.9);
+}
+
+.barButtons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(var(--u) * 0.6);
+}

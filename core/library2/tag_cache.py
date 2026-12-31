@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import math
 import re
-import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 from typing import Any, Callable, Dict, Optional
 
+from core.library2 import field_history
 from utils.logging_config import get_logger
 
 from .status import EXPECTED_TAGS
@@ -96,15 +97,17 @@ def _same_list(stored_json: Any, value: Any) -> bool:
 
 
 def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], config_manager=None, *,
-                              source='scan'):
+                              source='scan', stored=None):
     """``persist_tag_cache``, returning ``(read ok, anything written)``.
 
     reads come first and a row is only written when it changes: a rescan of a
     file nobody touched takes no write lock (an UPDATE that changes nothing
     still takes it, and holds it to the commit)."""
-    stored = conn.execute(
-        "SELECT tags_json, missing_tags_json, metadata_gaps_json FROM lib2_track_files WHERE id=?",
-        (int(file_id),)).fetchone()
+    # A rescan already has these three columns from this same connection.
+    if stored is None:
+        stored = conn.execute(
+            "SELECT tags_json, missing_tags_json, metadata_gaps_json FROM lib2_track_files WHERE id=?",
+            (int(file_id),)).fetchone()
     if file_tags.get("error"):
         if stored is not None and (stored[0], stored[1], stored[2]) == ("{}", "null", "null"):
             return False, False
@@ -243,6 +246,8 @@ def file_isrc(conn, track_id: int) -> Optional[str]:
 
 def adopt_file_isrc(conn, file_id: int, value: Any) -> bool:
     """adopt_track_isrc, for the track whose primary file this is"""
+    if not value:
+        return False
     row = conn.execute(
         "SELECT track_id FROM lib2_track_files WHERE id=? AND is_primary=1",
         (int(file_id),),
@@ -375,6 +380,11 @@ def _precache_max_workers(config_manager, default: int = 3) -> int:
         return default
 
 
+# One page of paths and futures at a time, even on a first import.
+_TAG_PAGE_SIZE = 256
+_NEEDS_TAGS = "path IS NOT NULL AND path <> '' AND tags_json = '{}'"
+
+
 def precache_tag_cache(database, config_manager, *, progress=None,
                        wait: Optional[Callable[[], Any]] = None) -> Dict[str, int]:
     """Populate ``tags_json`` (has_replaygain/has_lyrics/etc.) for files the
@@ -397,25 +407,17 @@ def precache_tag_cache(database, config_manager, *, progress=None,
     from core.library2.paths import resolve_lib2_path
 
     counts = {"scanned": 0, "updated": 0}
+    # Bound the pass to the original range. Seek by id: successful reads
+    # disappear from the query, while unreachable files may stay in it.
     try:
-        conn = database._get_connection()
-    except Exception:  # noqa: BLE001
-        return counts
-    try:
-        rows = conn.execute(
-            "SELECT id, path FROM lib2_track_files "
-            "WHERE path IS NOT NULL AND path <> '' AND tags_json = '{}'"
-        ).fetchall()
+        with closing(database._get_connection()) as conn:
+            total, first, last = conn.execute(
+                f"SELECT COUNT(*), MIN(id), MAX(id) FROM lib2_track_files WHERE {_NEEDS_TAGS}"
+            ).fetchone()
     except Exception as e:  # noqa: BLE001
         logger.debug("tag cache precache query failed: %s", e)
         return counts
-    finally:
-        conn.close()
 
-    pending = [(int(r["id"]), r["path"]) for r in rows]
-    total = len(pending)
-    progress_lock = threading.Lock()
-    done = [0]
     if progress:
         progress("tags", 0, total)
 
@@ -426,11 +428,12 @@ def precache_tag_cache(database, config_manager, *, progress=None,
         if not path:
             return False
         try:
+            tags = read_tag_snapshot(path)
             thread_conn = database._get_connection()
         except Exception:  # noqa: BLE001
             return False
         try:
-            updated = persist_tag_cache(thread_conn, file_id, read_tag_snapshot(path), config_manager, source='precache')
+            updated = persist_tag_cache(thread_conn, file_id, tags, config_manager, source='precache')
             thread_conn.commit()
             from core.library2.validation import notify_changes
             notify_changes([file_id])
@@ -442,22 +445,28 @@ def precache_tag_cache(database, config_manager, *, progress=None,
             thread_conn.close()
 
     try:
-        if pending:
-            max_workers = _precache_max_workers(config_manager)
+        if total:
             with ThreadPoolExecutor(
-                max_workers=max_workers, thread_name_prefix="Lib2TagCache"
+                max_workers=_precache_max_workers(config_manager), thread_name_prefix="Lib2TagCache"
             ) as executor:
-                futures = {
-                    executor.submit(_read_one, fid, p): fid for fid, p in pending
-                }
-                for future in as_completed(futures):
-                    counts["scanned"] += 1
-                    if future.result():
-                        counts["updated"] += 1
-                    with progress_lock:
-                        done[0] += 1
-                        if progress and (done[0] % 50 == 0 or done[0] == total):
-                            progress("tags", done[0], total)
+                read_one = field_history.carry(_read_one)
+                while first <= last:
+                    with closing(database._get_connection()) as conn:
+                        rows = conn.execute(
+                            f"SELECT id, path FROM lib2_track_files WHERE {_NEEDS_TAGS} "
+                            "AND id BETWEEN ? AND ? ORDER BY id LIMIT ?",
+                            (first, last, _TAG_PAGE_SIZE),
+                        ).fetchall()
+                    if not rows:
+                        break
+                    first = rows[-1]["id"] + 1
+                    futures = [executor.submit(read_one, row["id"], row["path"]) for row in rows]
+                    for future in as_completed(futures):
+                        counts["scanned"] += 1
+                        if future.result():
+                            counts["updated"] += 1
+                        if progress and counts["scanned"] % 50 == 0:
+                            progress("tags", min(counts["scanned"], total), total)
     except Exception as e:  # noqa: BLE001
         logger.debug("tag cache precache error: %s", e)
     if progress:

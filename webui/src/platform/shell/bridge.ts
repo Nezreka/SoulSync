@@ -2,8 +2,6 @@ import type { AnyRouter } from '@tanstack/react-router';
 
 import { appURL } from '@/platform/url-base';
 
-import type { ShellStatusPayload } from './status';
-
 import {
   getShellRouteByPageId,
   normalizeShellPath,
@@ -24,7 +22,6 @@ export interface ShellProfileContext {
 export interface ShellContext {
   bridge: ShellBridge;
   profile: ShellProfileContext;
-  status?: ShellStatusPayload | null;
 }
 
 export type ShellBridge = NonNullable<typeof window.SoulSyncWebShellBridge>;
@@ -59,7 +56,12 @@ const HOME_FALLBACK_EXCLUDED: ReadonlySet<ShellPageId> = new Set([
 ]);
 
 export function getProfileHomePath(bridge = getShellBridge()): `/${string}` {
-  const pageId = bridge?.getProfileHomePage() ?? 'discover';
+  const home = bridge?.getProfileHomePage() ?? 'discover';
+  // a video landing (no music page opens for them, or their home is a video
+  // page): the page's own url. the catch-all route hands it to the video
+  // side, which knows where each of its pages lives
+  if (isVideoPageId(home)) return `/${home}`;
+  const pageId = home;
   const isAllowed = (id: ShellPageId) => bridge?.isPageAllowed(id) ?? true;
 
   // iss29-B10: every route guard redirects here when it denies access, so a
@@ -81,9 +83,32 @@ export function getProfileHomePath(bridge = getShellBridge()): `/${string}` {
   return reachable?.path ?? '/help';
 }
 
+/** A video side page id (video-discover). The landing can be one. */
+export type VideoPageId = `video-${string}`;
+
+function isVideoPageId(pageId: string): pageId is VideoPageId {
+  return pageId.startsWith('video-');
+}
+
+/** the player's first page, before the manager's scripts are in: the profile
+ *  the page was sent for (app/player-first.ts). null for every other page, and
+ *  once the shell can say it itself */
+export function earlyShellContext(pathname: string): ShellContext | null {
+  const profile = window.SOULSYNC_PLAYER_FIRST ? window.SOULSYNC_BOOT_PROFILE : null;
+  if (!profile || getShellContext()) return null;
+  if (!/^\/player(\/|$)/.test(normalizeShellPath(pathname))) return null;
+  return {
+    // nothing in /player asks the bridge, and who does looks whether it's there
+    bridge: null as unknown as ShellBridge,
+    profile: { profileId: Number(profile.id), isAdmin: Boolean(profile.is_admin) },
+  };
+}
+
 export async function waitForShellContext(): Promise<ShellContext> {
   const currentContext = getShellContext();
   if (currentContext) return currentContext;
+  // back from the player before the manager's scripts were asked for
+  void window.SoulSyncManagerScripts?.now();
 
   return await new Promise<ShellContext>((resolve) => {
     const cleanup = () => {
@@ -113,11 +138,17 @@ export async function waitForShellContext(): Promise<ShellContext> {
   });
 }
 
-export function bindWindowWebRouter(router: AnyRouter) {
+/** `begun`: the app is on the page. asked to go somewhere before that, it goes then */
+export function bindWindowWebRouter(router: AnyRouter, begun?: Promise<void>) {
+  let waiting = begun;
+  void begun?.then(() => (waiting = undefined));
   window.SoulSyncWebRouter = {
     routeManifest: [...shellRouteManifest],
     getCurrentPath() {
       return normalizeShellPath(window.location.pathname);
+    },
+    getRouterPath() {
+      return normalizeShellPath(router.state.location.pathname);
     },
     resolvePageId(pathname: string) {
       return resolveShellPageFromPath(pathname);
@@ -164,6 +195,7 @@ export function bindWindowWebRouter(router: AnyRouter) {
         }
       }
 
+      if (waiting) await waiting;
       await router.navigate({ href: appURL(href), replace: options?.replace === true });
       return true;
     },
@@ -172,6 +204,7 @@ export function bindWindowWebRouter(router: AnyRouter) {
       if (!href.startsWith('/') || href.startsWith('//')) return false;
       const pageId = resolveShellPageFromPath(new URL(href, window.location.origin).pathname);
       if (!pageId || getShellRouteByPageId(pageId)?.kind !== 'react') return false;
+      if (waiting) await waiting;
       await router.navigate({ href: href as `/${string}`, replace: options?.replace === true });
       return true;
     },

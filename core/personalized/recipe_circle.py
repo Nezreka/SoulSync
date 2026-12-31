@@ -1,8 +1,9 @@
 """Who is like the artists a mix starts from, and what to play by them.
 
 The similar artists stored here cover the artists you watch and own. A mix can
-start from anybody, so one we know too few about is looked up (last.fm, then
-listenbrainz, then deezer, all remembered), and the artists like those come
+start from anybody, so one we know too few about is looked up (the taste map on
+this server first, then last.fm, listenbrainz and deezer, all remembered), and
+the artists like those come
 after the ones like the seed. A new artist nothing here has a song by is asked
 for their best known ones: the mix was two songs long when the seed was new.
 """
@@ -120,7 +121,9 @@ def similar(database, seeds: Sequence[str], until: Optional[float] = None) -> Di
     def look_up(name: str) -> List[str]:
         from core.lastfm_fallback import similar_artists
         return [r["name"] for r in similar_artists(name, limit=EACH)[0] if r.get("name")]
-    found = ask(look_up, few, until)
+    from core.discovery import taste_map
+    found = {s: them for s in few if len(them := taste_map.like(s, EACH)) >= FEW}
+    found.update(ask(look_up, [s for s in few if s not in found], until))
     merged = {}
     for s in seeds:
         them: Dict[str, str] = {}

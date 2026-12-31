@@ -8,6 +8,8 @@
  * removed videos (no channel) and everything else stay here.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import { isZip, readZipEntries } from './-spotify-history';
 
 export type YoutubePlayRow = {
@@ -108,14 +110,30 @@ export async function readYoutubeTakeout(
   return { rows, tally };
 }
 
-function count(n: number, one: string, many: string): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-}
-
 /** What stayed on the device, in words, or '' when nothing did. */
-export function youtubeLeftOutLine(t: YoutubeTally): string {
+export function youtubeLeftOutLine(tally: YoutubeTally): string {
   const parts: string[] = [];
-  if (t.videos) parts.push(count(t.videos, 'YouTube video', 'YouTube videos'));
-  if (t.removed) parts.push(count(t.removed, 'removed video', 'removed videos'));
-  return parts.length ? `Left out: ${parts.join(', ')}.` : '';
+  if (tally.videos)
+    parts.push(
+      i18nT('stats.import.youtube.leftVideos', {
+        count: tally.videos,
+        formatted: tally.videos.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} YouTube video',
+        defaultValue_other: '{{formatted}} YouTube videos',
+      }),
+    );
+  if (tally.removed)
+    parts.push(
+      i18nT('stats.import.youtube.leftRemoved', {
+        count: tally.removed,
+        formatted: tally.removed.toLocaleString(dateLocale()),
+        defaultValue_one: '{{formatted}} removed video',
+        defaultValue_other: '{{formatted}} removed videos',
+      }),
+    );
+  if (!parts.length) return '';
+  return i18nT('stats.import.youtube.leftOut', {
+    parts: parts.join(', '),
+    defaultValue: 'Left out: {{parts}}.',
+  });
 }

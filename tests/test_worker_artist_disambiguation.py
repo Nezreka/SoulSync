@@ -1,130 +1,104 @@
 """Per-worker same-name artist disambiguation (#868).
 
-Each enrichment worker, when several same-name candidates clear the name gate,
-must pick the one whose catalog overlaps the albums the library actually owns —
-not whichever the source ranked first. Covers Spotify (also the Spotify-Free
-path, same client surface), iTunes, Deezer, and MusicBrainz.
+When several artists of a name come back, each enrichment worker takes the one
+with the library's own releases, not whichever the source ranked first. The rule
+is ``core.library2.whose_artist``'s; here each worker asks it through its own
+client, in the shapes that one answers with.
 """
 
 from __future__ import annotations
 
+import importlib
 import types
+from contextlib import closing
 
+import pytest
 
-# A query-aware fake DB: owned-albums query → owned titles; the id-conflict query
-# → no conflict. Both table names are served because the workers are being moved to
-# Library v2 one at a time (docs §32.3.1 stage 2) — Spotify/iTunes/MusicBrainz read
-# `lib2_albums` now, Deezer still reads `albums`.
-class _Cur:
-    def __init__(self, rows):
-        self._rows = rows
-
-    def fetchall(self):
-        return self._rows
-
-
-class _Conn:
-    def __init__(self, owned):
-        self._owned = owned
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-    def execute(self, sql, params=()):
-        if 'FROM albums' in sql or 'FROM lib2_albums' in sql:
-            return _Cur([(t,) for t in self._owned])
-        return _Cur([])  # conflict check → none
-
-    def cursor(self):
-        return self
-
-    def commit(self):
-        pass
-
-    def close(self):
-        pass
-
-
-class _DB:
-    def __init__(self, owned):
-        self._owned = owned
-
-    def _get_connection(self):
-        return _Conn(self._owned)
-
+from core.library2.provider_writes import write_provider_enrichment
+from database.music_database import MusicDatabase
+from tests.lib2_seed import RowDb, track
 
 # The owned library: the RIGHT "Rone" made these.
 OWNED = ['Tohu Bohu', 'Creatures', 'Mirapolis']
-WRONG = types.SimpleNamespace(id='wrong_rone', name='Rone')
-RIGHT = types.SimpleNamespace(id='right_rone', name='Rone')
-ALBUMS = {
-    'wrong_rone': [{'title': 'Mixtape Vol 1'}, {'title': 'Random Single'}],
-    'right_rone': [{'title': 'Tohu Bohu (Deluxe)'}, {'title': 'Creatures'}],
-}
+#: a Spotify id is never all digits, an iTunes one always is
+WRONG, RIGHT = '1', '2'
+ALBUMS = {WRONG: ['Mixtape Vol 1', 'Random Single'], RIGHT: ['Tohu Bohu (Deluxe)', 'Creatures']}
 
 
-def test_spotify_picks_artist_overlapping_owned_catalog():
-    from core.spotify_worker import SpotifyWorker
-    w = object.__new__(SpotifyWorker)
-    w.db = _DB(OWNED)
-    w.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-    w.client = types.SimpleNamespace(
-        search_artists=lambda name, limit=5, **k: [WRONG, RIGHT],   # wrong ranked first
-        get_artist_albums=lambda aid: ALBUMS.get(aid, []),
-    )
-    captured = {}
-    w._get_existing_id = lambda *a: None
-    w._mark_status = lambda *a: None
-    w._name_similarity = lambda a, b: 1.0       # both "Rone" clear the gate
-    w._is_spotify_id = lambda i: True
-    w._update_artist = lambda artist_id, obj: captured.update(id=obj.id)
+class _Client:
+    """two Rones, the wrong one ranked first. every service by its own names"""
 
-    w._process_artist({'id': 5, 'name': 'Rone'})
-    assert captured.get('id') == 'right_rone'
-    assert w.stats['matched'] == 1
+    def __init__(self, service):
+        self.service = service
 
+    def id(self, page):
+        return page.rjust(22, 's') if self.service == 'spotify' else page
 
-def test_itunes_picks_artist_overlapping_owned_catalog():
-    from core.itunes_worker import iTunesWorker
-    w = object.__new__(iTunesWorker)
-    w.db = _DB(OWNED)
-    w.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-    w.client = types.SimpleNamespace(
-        search_artists=lambda name, limit=5: [WRONG, RIGHT],
-        get_artist_albums=lambda aid: ALBUMS.get(aid, []),
-    )
-    captured = {}
-    w._get_existing_id = lambda *a: None
-    w._mark_status = lambda *a: None
-    w._is_itunes_id = lambda i: True
-    w._update_artist = lambda artist_id, obj: captured.update(id=obj.id)
+    def _page(self, page):
+        return {'id': self.id(page), 'name': 'Rone'}
 
-    w._process_artist({'id': 5, 'name': 'Rone'})
-    assert captured.get('id') == 'right_rone'
-    assert w.stats['matched'] == 1
+    def search_artists(self, _name, limit=5, **_k):
+        found = [self._page(WRONG), self._page(RIGHT)]
+        return [types.SimpleNamespace(**one) for one in found] if self.service in (
+            'spotify', 'itunes', 'deezer', 'discogs', 'jiosaavn') else found
+
+    def get_artist_albums(self, page, **_k):
+        return [types.SimpleNamespace(name=title) for title in ALBUMS.get(str(page).strip('s'), [])]
+
+    def get_artist_albums_list(self, page):
+        return [{'title': title} for title in ALBUMS.get(page, [])]
+
+    def get_artist(self, page):
+        titles = ALBUMS.get(str(page), [])
+        return {**self._page(str(page)), 'albums': {'total': len(titles), 'items': [{'title': one} for one in titles]}}
+
+    get_artist_info = _fetch_and_cache_artist = get_artist
 
 
-def test_deezer_picks_artist_overlapping_owned_catalog():
-    from core.deezer_worker import DeezerWorker
-    w = object.__new__(DeezerWorker)
-    w.db = _DB(OWNED)
-    w.stats = {'matched': 0, 'not_found': 0, 'errors': 0}
-    w.client = types.SimpleNamespace(
-        search_artists=lambda name, limit=5: [WRONG, RIGHT],
-        get_artist_albums_list=lambda aid: ALBUMS.get(aid, []),
-        get_artist_info=lambda aid: {'id': aid, 'name': 'Rone'},
-    )
-    captured = {}
-    w._get_existing_id = lambda *a: None
-    w._mark_status = lambda *a: None
-    w._update_artist = lambda artist_id, data: captured.update(id=data.get('id'))
+@pytest.fixture
+def library(tmp_path):
+    path = str(tmp_path / 'music.db')
+    with closing(MusicDatabase(path)._get_connection()) as conn:
+        for title in OWNED:
+            track(conn, 'Rone', title, f'{title} Song', duration=200_000)
+        conn.commit()
+    return RowDb(path)
 
-    w._process_artist(5, 'Rone')
-    assert captured.get('id') == 'right_rone'
-    assert w.stats['matched'] == 1
+
+def _process(library, service, cls):
+    worker = object.__new__(type('Worker', (getattr(importlib.import_module(f'core.{service}_worker'), cls),),
+                                 {'client': _Client(service)}))
+    worker.db, worker.retry_days, worker.name_similarity_threshold = library, 30, 0.80
+    worker.stats = {'matched': 0, 'not_found': 0, 'pending': 0, 'errors': 0}
+    worker._update_artist = lambda _artist_id, page: found.append(page['id'] if isinstance(page, dict) else page.id)
+    found = []
+    worker._process_item({'type': 'artist', 'id': 1, 'name': 'Rone'})
+    return [str(page).strip('s') for page in found], worker.stats
+
+
+@pytest.mark.parametrize('service, cls', [
+    ('spotify', 'SpotifyWorker'), ('itunes', 'iTunesWorker'), ('deezer', 'DeezerWorker'),
+    ('qobuz', 'QobuzWorker'), ('discogs', 'DiscogsWorker')])
+def test_a_worker_takes_the_artist_with_the_owned_releases(library, service, cls):
+    found, stats = _process(library, service, cls)
+    assert found == [RIGHT] and stats['matched'] == 1
+
+
+@pytest.mark.parametrize('service, cls', [
+    ('tidal', 'TidalWorker'), ('jiosaavn', 'JioSaavnWorker'), ('genius', 'GeniusWorker')])
+def test_where_nobody_lists_the_releases_the_songs_say_it(library, service, cls):
+    """these can't list what is on a page, so until a song is matched there
+    nobody can tell the two Rones apart"""
+    assert _process(library, service, cls) == ([], {'matched': 0, 'not_found': 1, 'pending': 0, 'errors': 0})
+    with closing(library._get_connection()) as conn:
+        for track_id, title in conn.execute('SELECT id, title FROM lib2_tracks').fetchall():
+            write_provider_enrichment(
+                conn, entity_type='track', entity_id=track_id, service=service, provider_id=f't{track_id}',
+                payload={'provider_entity_id': f't{track_id}', 'title': title, 'duration_ms': 200_000, 'isrc': None,
+                         'artists': [{'id': RIGHT, 'name': 'Rone'}]})
+        conn.commit()
+    found, stats = _process(library, service, cls)
+    assert found == [RIGHT] and stats['matched'] == 1
 
 
 def _mb_service(owned_release_groups):
@@ -138,7 +112,8 @@ def _mb_service(owned_release_groups):
             {'id': 'wrong_mbid', 'name': 'Rone', 'score': 100},  # ranked first
             {'id': 'right_mbid', 'name': 'Rone', 'score': 90},
         ],
-        get_artist=lambda mbid, includes=None, raise_on_error=False: owned_release_groups.get(mbid),
+        browse_artist_release_groups=lambda mbid, limit=100, raise_on_error=False: (
+            owned_release_groups.get(mbid) or {}).get('release-groups'),
     )
     return s
 

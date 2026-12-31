@@ -142,8 +142,22 @@ def migration_required(database: Any) -> bool:
         return True
 
 
+def _music_off() -> bool:
+    """every worker that comes through here is a music worker, and with music
+    off for the server none starts (#3051). core.music_side starts them when
+    it's turned on again"""
+    try:
+        from core import music_side
+        return music_side.is_off()
+    except Exception:  # noqa: BLE001 - can't tell: run as always
+        return False
+
+
 def defer_or_start(worker: Any, database: Any) -> bool:
     """Start a worker now, or hold it unstarted until migration completes."""
+    if _music_off():
+        logger.info("Music is off on this server, %s not started", _worker_name(worker))
+        return False
     if not migration_required(database):
         worker.start()
         return True
@@ -201,13 +215,25 @@ def _staggered(items: List[Any], act: Callable[[Any], None], label: Callable[[An
     return len(items)
 
 
+def _start_deferred(worker: Any) -> None:
+    if _music_off():   # turned off since: it waits here until it's on again
+        with _deferred_lock:
+            if worker not in _deferred_workers:
+                _deferred_workers.append(worker)
+        return
+    worker.start()
+
+
 def start_deferred_workers(database: Any) -> int:
     if migration_required(database):
         return 0
+    keep_workers = _music_off()
     with _deferred_lock:
-        workers, _deferred_workers[:] = list(_deferred_workers), []
+        workers = [] if keep_workers else list(_deferred_workers)
+        if not keep_workers:
+            _deferred_workers[:] = []
         callbacks, _deferred_callbacks[:] = list(_deferred_callbacks), []
-    started = _staggered(workers, lambda worker: worker.start(), _worker_name)
+    started = _staggered(workers, _start_deferred, _worker_name)
     for label, callback in callbacks:
         try:
             callback()

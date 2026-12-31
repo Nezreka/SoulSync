@@ -114,20 +114,15 @@
     }
     // Build the wishlist payload from the modal's selection and POST it; for a
     // show, optionally also follow it (the "Add to watchlist" tick).
-    function submitWishlist(ov, stay) {
+    function submitWishlist(ov) {
         if (!modalState || !modalState.tmdbId) { toast('Missing title info', 'error'); return; }
-        var btn = stay ? ov.querySelector('[data-vgm-plan-add]') : ov.querySelector('[data-vgm-wishlist]');
+        var btn = ov.querySelector('[data-vgm-wishlist]');
         if (btn) btn.disabled = true;
         var fail = function () { if (btn) btn.disabled = false; toast('Could not add to wishlist', 'error'); };
         var done = function (msg) {
             toast(msg, 'success');
             document.dispatchEvent(new CustomEvent('soulsync:video-wishlist-changed'));
-            if (!stay) { closeModal(); return; }
-            // the panel's own Add (#2720): the modal stays, the panel says
-            // it's on the wishlist and keeps following it
-            modalState.wished = true;
-            updateFooter();
-            refreshMovieState(ov);
+            closeModal();
         };
 
         if (modalState.kind === 'movie') {
@@ -146,21 +141,39 @@
                 title: m.title, air_date: m.air_date, still_url: m.still, overview: m.overview,
                 season_poster_url: (modalState.seasonPoster || {})[p[0]] });
         });
-        if (!eps.length) { if (btn) btn.disabled = false; toast('Select at least one episode', 'info'); return; }
-
         var aw = ov.querySelector('[data-vgm-add-watch]');
         var alsoWatch = !!(aw && aw.checked);
-        if (alsoWatch) {
-            postJSON('/api/video/watchlist/add', { kind: 'show', tmdb_id: modalState.tmdbId, title: modalState.title,
-                poster_url: modalState.poster, library_id: modalState.libraryId })
-                .then(function () { document.dispatchEvent(new CustomEvent('soulsync:video-watchlist-changed')); })
-                .catch(function () { /* best-effort */ });
+        if (!eps.length && !alsoWatch) {
+            if (btn) btn.disabled = false;
+            toast('Select at least one episode', 'info');
+            return;
         }
-        postJSON('/api/video/wishlist/add', { show: { tmdb_id: modalState.tmdbId, title: modalState.title,
-            poster_url: modalState.poster, library_id: modalState.libraryId }, episodes: eps })
+        var watching = !alsoWatch ? null : postJSON('/api/video/watchlist/add', { kind: 'show',
+            tmdb_id: modalState.tmdbId, title: modalState.title,
+            poster_url: modalState.poster, library_id: modalState.libraryId })
+            .then(function (d) {
+                if (d && d.success) document.dispatchEvent(new CustomEvent('soulsync:video-watchlist-changed'));
+                return d;
+            });
+        if (!eps.length) {   // nothing picked, just what comes next
+            watching.then(function (d) {
+                if (d && d.success) return done('On your watchlist. New episodes come in as they air');
+                if (btn) btn.disabled = false;
+                toast('Could not add to watchlist', 'error');
+            }).catch(fail);
+            return;
+        }
+        if (watching) watching.catch(function () { /* best-effort */ });
+        // unticked: the server remembers it, or owning these would put the
+        // show on the watchlist by itself (#3082)
+        var body = { show: { tmdb_id: modalState.tmdbId, title: modalState.title,
+            poster_url: modalState.poster, library_id: modalState.libraryId }, episodes: eps };
+        if (aw && !alsoWatch) body.watch = false;
+        postJSON('/api/video/wishlist/add', body)
             .then(function (d) {
                 if (!d || !d.success) return fail();
-                done(eps.length + ' episode' + (eps.length === 1 ? '' : 's') + ' added' + (alsoWatch ? ' · now watching' : ''));
+                done(eps.length + ' episode' + (eps.length === 1 ? '' : 's') + ' added' +
+                    (alsoWatch ? ' · now watching' : aw ? ' · new ones stay off' : ''));
             })
             .catch(fail);
     }
@@ -265,7 +278,6 @@
             if (e.target.closest('[data-vgm-download]')) { enterDownload(ov, o); return; }
             if (e.target.closest('[data-vgm-back]')) { exitDownload(ov); return; }
             if (e.target.closest('[data-vgm-wishlist]')) { submitWishlist(ov); return; }
-            if (e.target.closest('[data-vgm-plan-add]')) { submitWishlist(ov, true); return; }
             var retry = e.target.closest('[data-vgm-plan-retry]');
             if (retry) { retryMovieDownload(ov, retry); }
         });
@@ -342,8 +354,11 @@
         var addLbl = modalEl.querySelector('[data-vgm-add-label]');   // set label only (keep the icon)
         if (modalState && modalState.kind === 'show') {
             if (cnt) cnt.textContent = n + ' episode' + (n === 1 ? '' : 's') + ' selected';
-            if (addLbl) addLbl.textContent = '+ Add ' + n + ' to Wishlist';
-            if (add) add.disabled = n === 0;
+            // nothing picked but the watchlist ticked: only what comes next
+            var aw = modalEl.querySelector('[data-vgm-add-watch]');
+            var onlyNew = n === 0 && !!(aw && aw.checked);
+            if (addLbl) addLbl.textContent = onlyNew ? 'Only new episodes' : '+ Add ' + n + ' to Wishlist';
+            if (add) add.disabled = n === 0 && !onlyNew;
         } else if (modalState && modalState.kind === 'movie' && modalState.owned) {
             // Already owned — the action is a re-grab, not a new want.
             if (cnt) cnt.textContent = '';
@@ -667,9 +682,10 @@
 
     // ── the movie's Get panel (#2720) ─────────────────────────────────────────
     // One answer to "where is this movie": in the library, downloading (with
-    // progress), failed (Retry), on the wishlist, or ready to get (Add). The
-    // badges are information; the two actions are real buttons, shown only
-    // to a profile allowed to get movies.
+    // progress), failed (Retry), on the wishlist, or ready to get. The badges
+    // are information; Retry is a real button, shown only to a profile allowed
+    // to get movies. adding is the footer's button: a second one here did the
+    // same thing (#3007).
     var _LIVE_DL = { queued: 1, downloading: 1, searching: 1, importing: 1, verifying: 1, extracting: 1 };
     function moviePlanHtml(d, wished, st, metric) {
         var dl = st && st.download, wish = st && st.wish;
@@ -703,11 +719,8 @@
             badge = metric('wishlisted', '✓', 'vgm-plan-ok');
         } else {
             title = 'Ready to get';
-            hint = 'Add it to the wishlist or open the download picker';
-            badge = canGet
-                ? '<button type="button" class="vgm-plan-metric vgm-plan-action vgm-plan-want" data-vgm-plan-add>' +
-                    '<span class="vgm-plan-num">+</span><span class="vgm-plan-label">Wishlist</span></button>'
-                : metric('missing', '–', 'vgm-plan-missing');
+            hint = 'Add it to the wishlist or choose a release';
+            badge = canGet ? '' : metric('missing', '–', 'vgm-plan-missing');
         }
         return '<div class="vgm-plan-copy">' +
             '<span class="vgm-plan-k">' + title + '</span>' +
@@ -851,8 +864,9 @@
     }
 
     // Airing show you don't follow yet → offer to start watching it (default on),
-    // so grabbing episodes also keeps you current. Hidden for ended shows (can't
-    // "watch" for new) and shows you already follow.
+    // so grabbing episodes also keeps you current; unticked, it stays just what
+    // was picked (#3082). Hidden for ended shows (can't "watch" for new) and
+    // shows you already follow.
     function maybeFollow(d) {
         var fw = modalEl.querySelector('[data-vgm-follow]'); if (!fw) return;
         if (!d.tmdb_id || !isAiring(d.status)) { fw.hidden = true; return; }
@@ -863,7 +877,15 @@
                 if (!modalEl) return;
                 if (res && res.results && res.results[String(d.tmdb_id)]) { fw.hidden = true; return; }
                 fw.innerHTML = '<label class="vgm-follow-row"><input type="checkbox" data-vgm-add-watch checked>' +
-                    '<span class="vgm-follow-txt"><strong>Add to watchlist</strong> — automatically get new episodes as they air</span></label>';
+                    '<span class="vgm-follow-txt"><strong>Add to watchlist too</strong> <span data-vgm-follow-says></span></span></label>';
+                var box = fw.querySelector('[data-vgm-add-watch]'), says = fw.querySelector('[data-vgm-follow-says]');
+                var paint = function () {
+                    says.textContent = box.checked ? 'New episodes come in as they air.'
+                        : 'You only get the episodes you pick here.';
+                    updateFooter();
+                };
+                box.addEventListener('change', paint);
+                paint();
                 fw.hidden = false;
             }).catch(function () { /* skip the row */ });
     }
@@ -891,9 +913,10 @@
     // may this profile get this kind right away? per kind (#2166): movies and
     // shows each have their own mode, which VideoRequests loads at start.
     // until it's in, the old one switch answers
-    function canGetKind(kind) {
+    // ``anime``: the card's anime mark (an anime show goes by anime's mode)
+    function canGetKind(kind, anime) {
         var vr = window.VideoRequests;
-        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind);
+        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind, anime);
         return (typeof canDownload !== 'function') || canDownload();
     }
 
@@ -902,7 +925,7 @@
         // a profile that can't get this kind right away asks instead (or gets
         // nothing, when it can't request it at all): the get modal and the
         // watchlist are gated for it. owned titles have nothing left to ask for.
-        if ((o.kind === 'movie' || o.kind === 'show') && !canGetKind(o.kind)) {
+        if ((o.kind === 'movie' || o.kind === 'show') && !canGetKind(o.kind, o.anime)) {
             var ask = (o.source !== 'library' && window.VideoRequests) ? VideoRequests.cardButton(o) : '';
             return ask ? '<span class="vcard-ctrls">' + ask + '</span>' : '';
         }

@@ -227,7 +227,7 @@ _CSS = (_ROOT / "webui" / "static" / "wishlist-premier.css").read_text(encoding=
 def test_js_status_pill_tells_the_truth():
     fn = _HELPERS.split("export function liveStatus")[1].split("export function sourceLines")[0]
     assert "it.downloading" in fn and "it.upgrade_from" in fn
-    assert "monitored:" in _HELPERS and "upgrade:" in _HELPERS     # the STATUS entries
+    assert "get monitored()" in _HELPERS and "get upgrade()" in _HELPERS     # the STATUS entries
     # the movie panel and the episode row both derive from reality
     assert "liveStatus(movie)" in _SHEETS and "liveStatus(ep, show.muted)" in _SHEETS
 
@@ -250,7 +250,9 @@ def test_js_search_all_button_wired_and_scoped():
     # be waiting out a retry backoff the only override was clicking every row.
     # Same button, different verb: it searches on the TMDB tabs and downloads on
     # YouTube, through the drain's own enqueue path.
-    assert "{media === 'youtube' ? 'Download all waiting' : 'Search all missing'}" in _PAGE
+    button = _PAGE[_PAGE.index("t('wishlist.videoPage.bulkYoutubeButton'") - 60:][:300]
+    assert "media === 'youtube'" in button and "'Download all waiting'" in button
+    assert "t('wishlist.videoPage.bulkButton', { defaultValue: 'Search all missing' })" in button
     assert "apiClient.post('video/wishlist/youtube/download-all')" in _API
     bulk = _ACTIONS[_ACTIONS.index("const bulk = () =>"):_ACTIONS.index("const removed = async")]
     assert bulk.index("downloadAllYoutubeWaiting()") < bulk.index("searchAllVideoMissing()")

@@ -73,7 +73,7 @@ def test_the_worker_takes_albums_after_songs(legacy_db, imported_conn):
 
 def test_the_songs_are_walked_once_a_pass_not_for_every_album(legacy_db, monkeypatch):
     walks, albums = [], [7, 8, 9]
-    monkeypatch.setattr(W, "next_backlog_file", lambda conn, after, now=None: walks.append(after))
+    monkeypatch.setattr(W, "next_backlog_file", lambda conn, after, now=None, skip=None: walks.append(after))
     monkeypatch.setattr(W, "next_album_without_gain",
                         lambda conn, after: next((a for a in albums if a > after), None))
     worker = W.LoudnessWorker(legacy_db)

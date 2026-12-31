@@ -381,11 +381,7 @@ function applyMaxPerformance(enabled) {
                 setTimeout(() => fireToast(tries + 1), 250);
             }
         };
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', () => fireToast(0));
-        } else {
-            fireToast(0);
-        }
+        whenPageReady(() => fireToast(0));
     }
 
     const reduceEffectsSaved = localStorage.getItem('soulsync-reduce-effects');
@@ -535,8 +531,7 @@ function bootstrapServerAppearanceForAdmin(profile) {
         observer.observe(document.body, { childList: true, subtree: true });
     };
     const start = () => { sweep(); startObserving(); };
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
+    whenPageReady(start);
 
     // Benchmark hook (not used by the app): toggle the suppression at runtime so a
     // before/after can be measured without rebuilding. disable() strips the ignore
@@ -685,33 +680,73 @@ function normalizeProfilePageList(pageIds) {
     return pageIds.map(normalizeProfilePageId);
 }
 
-// always a music page the profile can open: the react router and the denied
-// page bounce both land here, so a home they can't see would loop or render
-// the page they were refused. video homes are handled at boot
-// (profileVideoHomePage), the video side's landing in video-side.js.
+// where the profile lands, for every path in: the bare address, the react
+// router's root and guards, and the denied page bounce. always a page they
+// can open, so a bounce never loops. their own home wins on either side
+// when they can open it; else the music side's landing when any music
+// landing page opens for them; else the video side's; else help. a video
+// answer is a video page id (video-discover), opened by the video side.
 function getProfileHomePage() {
     if (!currentProfile) return 'dashboard';
     const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
+    if (home.startsWith('video-') && profileVideoLandingPage() === home) return home;
     const nav = window.SoulSyncProfileNav;
+    return profileMusicHomePage() || profileVideoLandingPage()
+        // music and video off for the server (#3051): games is what's left
+        || (nav && nav.audioMenuGone() && isPageAllowed('games') ? 'games' : 'help');
+}
+
+// the music side's landing: their music home when they can open it, else
+// discover, else the first music page they have and haven't hidden (#2154).
+// '' when the music side has no landing page for them
+function profileMusicHomePage() {
+    if (!currentProfile) return 'dashboard';
+    if (profileAllowedSides() === 'video') return '';
+    const home = currentProfile.home_page ? normalizeProfilePageId(currentProfile.home_page) : '';
+    const nav = window.SoulSyncProfileNav;
+    if (nav.audioMenuGone()) return '';
     return nav.landingPage({
         home: home && !home.startsWith('video-') ? home : '',
         isAdmin: !!currentProfile.is_admin,
         adminPage: 'dashboard',
-        // discover first, then the first page they have and haven't hidden
         order: nav.MUSIC_LANDING,
         allowed: isPageAllowed,
         hidden: nav.featureHiddenPages(),
-        fallback: 'help',
+        fallback: '',
     });
 }
 
-// a video page picked as home, when the profile can still reach it
-function profileVideoHomePage() {
-    if (!currentProfile || !currentProfile.home_page) return '';
-    const home = String(currentProfile.home_page);
-    if (!home.startsWith('video-')) return '';
-    if (profileAllowedSides() === 'music') return '';
-    return isPageAllowed(home) ? home : '';
+// the video side's landing, by the video side's own page rule: their video
+// home when they can open it, else video discover first for a member, the
+// video dashboard for an admin. '' when the video side is off for them
+function profileVideoLandingPage() {
+    if (!currentProfile || profileAllowedSides() === 'music') return '';
+    const home = currentProfile.home_page ? String(currentProfile.home_page) : '';
+    const nav = window.SoulSyncProfileNav;
+    const video = window.SoulSyncVideo;
+    const allowed = video && typeof video.pageAllowed === 'function' ? video.pageAllowed : isPageAllowed;
+    return nav.landingPage({
+        home: home.startsWith('video-') ? home : '',
+        isAdmin: !!currentProfile.is_admin || currentProfile.id === 1,
+        adminPage: 'video-dashboard',
+        order: nav.VIDEO_LANDING,
+        allowed,
+        hidden: nav.featureHiddenPages(),
+        fallback: '',
+    });
+}
+
+// open the landing page on its own side: a video page goes to the video
+// side, a music page through navigateToPage
+function openProfileHomePage(home, options = {}) {
+    if (String(home).startsWith('video-')) {
+        const video = window.SoulSyncVideo;
+        if (video && typeof video.openPage === 'function') {
+            video.openPage(home, options.replace === true ? 'replace' : undefined);
+        }
+        return;
+    }
+    navigateToPage(home, options);
 }
 
 function isPageAllowed(pageId) {
@@ -719,6 +754,11 @@ function isPageAllowed(pageId) {
     if (currentProfile.id === 1) return true;
     const normalizedPageId = normalizeProfilePageId(pageId);
     if (normalizedPageId === 'help' || normalizedPageId === 'issues') return true;
+    // friends and shared playlists: profile-nav.js holds the rule
+    if (/^(video-|games-)?social$/.test(normalizedPageId)) {
+        const nav = window.SoulSyncProfileNav;
+        return !nav || !nav.navButtonVisible || nav.navButtonVisible(currentProfile, 'social', false);
+    }
     // the player app gates each section by its own media access
     if (normalizedPageId === 'player') return true;
     // the games section is its own side, like the player: it is not one
@@ -958,6 +998,8 @@ async function pfFinishRemovals() {
 
 async function soulsyncLogout() {
     let next = null;
+    // the pages' last answers (src/app/kept-answers.ts)
+    try { indexedDB.deleteDatabase('soulsync-kept'); } catch (e) { /* none kept */ }
     await pfFinishRemovals();
     try {
         const res = await fetch('/api/auth/logout', { method: 'POST' });
@@ -2169,7 +2211,7 @@ function profileAllowedSides() {
 // ?media=... is gated by that video page's permission (and the video side
 // being on), not the music page's. /wishlist?media=tv is the video wishlist.
 const SHARED_VIDEO_VIEWS = {
-    wishlist: { media: ['movies', 'tv', 'youtube'], videoPage: 'video-wishlist' },
+    wishlist: { media: ['movies', 'tv', 'anime', 'youtube'], videoPage: 'video-wishlist' },
     // /tools?media=video is the video tools page
     tools: { media: ['video'], videoPage: 'video-tools' },
     // /calendar?media=video is the video calendar (music has none)
@@ -2181,6 +2223,8 @@ const SHARED_VIDEO_VIEWS = {
     automations: { media: ['video'], videoPage: 'video-automations', adminOnly: true },
     // /chat?media=video is the one chat page, opened from the video side
     chat: { media: ['video'], videoPage: 'video-chat' },
+    // /social?media=video, the same for friends and shared playlists
+    social: { media: ['video'], videoPage: 'video-social' },
 };
 
 function isPageAccessAllowed(pageId, search) {
@@ -2816,6 +2860,8 @@ function pfAuditSentence(entry) {
         case 'profile_enabled': return `${actor} turned ${theirs} profile back on`;
         case 'features_changed': return `${actor} changed what ${target} sees`;
         case 'feature_defaults_changed': return `${actor} changed what new profiles see`;
+        case 'side_turned_off': return `${actor} turned ${entry.target_name} off for everyone`;
+        case 'side_turned_on': return `${actor} turned ${entry.target_name} back on`;
         case 'device_signed_out': {
             // the device's label rides in detail when the server keeps it
             const where = entry.detail ? ` on ${entry.detail}` : ' on one device';
@@ -4368,10 +4414,13 @@ function _pfAfterSave() {
 // the page is loaded from a non-secure origin (SW requires HTTPS or
 // localhost).
 if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
+    const register = () => {
         navigator.serviceWorker.register(window.SoulSyncURL?.resolve('/sw.js') || '/sw.js', { scope: window.SoulSyncURL?.resolve('/') || '/' })
             .catch((err) => console.warn('[SW] registration failed:', err));
-    });
+    };
+    // opened on the player this file comes after the page has loaded
+    if (document.readyState === 'complete') register();
+    else window.addEventListener('load', register);
 }
 
 // ── Invite landing: /invite/<token> ────────────────────────────────────
@@ -4557,7 +4606,7 @@ function renderInviteProblem(inner, status) {
     setTimeout(() => go.focus(), 40);
 }
 
-document.addEventListener('DOMContentLoaded', async function () {
+whenPageReady(async function () {
     console.log('SoulSync WebUI initializing...');
 
     // an invite link comes before setup, login and the picker
@@ -4582,7 +4631,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             if (setupResp.ok) {
                 const setupData = await setupResp.json();
                 if (setupData.setup_complete === false) {
-                    showWizard = true;
+                    showWizard = !_setupPutOffJustNow();
                     localStorage.removeItem('soulsync_setup_complete');
                 }
             }
@@ -4593,7 +4642,7 @@ document.addEventListener('DOMContentLoaded', async function () {
 
     if (showWizard && await _setupFlowReady()) {
         window._onSetupWizardComplete = function () {
-            _continueAppInit();
+            _continueAppInit(true);
         };
         // the wizard runs before any profile is picked, let its calls through
         window.SoulSyncProfileGate?.setProfile(null);
@@ -4622,10 +4671,26 @@ function _setupFlowReady() {
     });
 }
 
-async function _continueAppInit() {
+// "Finish later" goes on to the profile picker, and a pick there loads the page
+// again. that load doesn't open the setup a second time. the next one does.
+const SETUP_PUT_OFF = 'ss-setup-put-off';
+function _setupPutOffJustNow() {
+    try {
+        const yes = sessionStorage.getItem(SETUP_PUT_OFF) === '1';
+        sessionStorage.removeItem(SETUP_PUT_OFF);
+        return yes;
+    } catch (e) {
+        return false;
+    }
+}
+
+async function _continueAppInit(afterSetup = false) {
     // Check profiles first — may show picker instead of app
     const profileReady = await initProfileSystem();
     if (!profileReady) {
+        if (afterSetup) {
+            try { sessionStorage.setItem(SETUP_PUT_OFF, '1'); } catch (e) { /* private mode: it asks again */ }
+        }
         console.log('Waiting for profile selection...');
         return; // App init deferred until profile is selected via picker
     }
@@ -4726,7 +4791,7 @@ const _DEEPLINK_VALID_PAGES = new Set([
     // miss and unreliable to depend on.
     'library', 'library-v2', 'import', 'settings', 'help', 'issues', 'stats', 'watchlist',
     'wishlist', 'active-downloads', 'artist-detail', 'playlist-explorer',
-    'hydrabase', 'tools', 'chat', 'podcasts', 'audiobooks', 'requests',
+    'hydrabase', 'tools', 'chat', 'social', 'podcasts', 'audiobooks', 'requests',
     'sample-studio', 'calendar'
 ]);
 
@@ -5256,7 +5321,8 @@ function navigateToPage(pageId, options = {}) {
     navigationEpoch += 1;
 
     const navTarget = _normalizeNavPath(_navGuardPath(pageId, options));
-    if (!options.forceReload
+    // a query asks for one list of a page, also when that page is open already
+    if (!options.forceReload && !options.query
         && (navTarget === _normalizeNavPath(window.location.pathname) || _isNavEcho(navTarget))) return;
     _noteNavTarget(navTarget);
 
@@ -5264,7 +5330,7 @@ function navigateToPage(pageId, options = {}) {
     if (!isPageAllowed(pageId)) {
         const home = getProfileHomePage();
         if (home !== currentPage && isPageAllowed(home)) {
-            navigateToPage(home, options);
+            openProfileHomePage(home, options);
         }
         return;
     }
@@ -5295,6 +5361,7 @@ function navigateToPage(pageId, options = {}) {
         }
         return router.navigateToPage(pageId, {
             replace: options.replace === true,
+            query: options.query,
             artistId: options.artistId,
             artistSource: options.artistSource,
             artistName: options.artistName,
@@ -5574,11 +5641,7 @@ async function loadPageData(pageId) {
         bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', attach);
-    } else {
-        attach();
-    }
+    whenPageReady(attach);
     // Also retry on full load — covers late-mounted markup.
     window.addEventListener('load', () => {
         attach();
@@ -5603,8 +5666,9 @@ async function loadInitialData() {
         const initialPath = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
         const initialNavigationEpoch = navigationEpoch;
 
-        // Snapshot hydration is best-effort chrome — bubbles and the discover
-        // download bar. It must never decide whether the app navigates.
+        // the downloads you left running (the bubbles, the discover bar) draw
+        // themselves when they're here. the page doesn't wait for them: it used
+        // to stay hidden through all three, one after the other, on every start.
         //
         // `hydrateDiscoverDownloadsFromSnapshot` is published by the REACT
         // bundle at module load (see -discover.use-download-bar.ts), unlike the
@@ -5614,11 +5678,11 @@ async function loadInitialData() {
         // navigateToPage() further down. The user got the shell with no page
         // inside it at all. One absent feature must not cost the whole startup.
         try {
-            await hydrateArtistBubblesFromSnapshot();
-            await hydrateSearchBubblesFromSnapshot();
+            void hydrateArtistBubblesFromSnapshot();
+            void hydrateSearchBubblesFromSnapshot();
             // typeof on an undeclared identifier is safe; a bare call is not.
             if (typeof hydrateDiscoverDownloadsFromSnapshot === 'function') {
-                await hydrateDiscoverDownloadsFromSnapshot();
+                void hydrateDiscoverDownloadsFromSnapshot();
             } else {
                 console.warn('[init] discover download hydration unavailable — the React bundle did not load');
             }
@@ -5640,6 +5704,16 @@ async function loadInitialData() {
             return;
         }
 
+        // the landing is a video page (their video home, or the video side's
+        // landing when no music page opens for them): the video side opens
+        // it and the music boot picks no page of its own, so the two never
+        // race for the screen. on the bare address only: any other url the
+        // music side doesn't know is the video side's own deep link.
+        if (targetPage.startsWith('video-')) {
+            if (PF_BOOT_PATH === '/') openProfileHomePage(targetPage, { replace: true });
+            return;
+        }
+
         // The pathname changing is NOT the same thing. React's root route
         // redirects "/" to the profile's home path in beforeLoad (see
         // routes/index.tsx), which rewrites location.pathname while this async
@@ -5653,18 +5727,6 @@ async function loadInitialData() {
             const redirectedPage = _getPageFromPath();
             if (redirectedPage && isPageAccessAllowed(redirectedPage, window.location.search)) {
                 targetPage = redirectedPage;
-            }
-        }
-
-        // a video page as home: opening the bare address lands there. the
-        // music boot below still runs underneath, like any side switch.
-        const videoHome = profileVideoHomePage();
-        if (videoHome && PF_BOOT_PATH === '/' && typeof window._switchAppSide === 'function') {
-            const videoNav = document.querySelector(`.video-nav .nav-button[data-video-page="${videoHome}"]`);
-            if (videoNav) {
-                document.querySelectorAll('.video-nav .nav-button.active').forEach(b => b.classList.remove('active'));
-                videoNav.classList.add('active');
-                window._switchAppSide('video');
             }
         }
 

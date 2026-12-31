@@ -215,6 +215,24 @@ def source_watermark(database: Any) -> str:
         return snapshot(conn)
 
 
+def same_source(one: Optional[str], other: Optional[str]) -> bool:
+    """do two watermarks stand for the same old library? who owns which folder
+    is in there too, for a run that has to resume. it says nothing about a
+    finished one: a new profile or another music folder walked the frozen
+    tables again on the next start, paused everything meanwhile and brought
+    back what was deleted since (#2542)"""
+    if one == other:
+        return True
+    try:
+        a, b = json.loads(one or ""), json.loads(other or "")
+        for watermark in (a, b):
+            for routing in ("_profiles", "_roots"):
+                watermark.pop(routing, None)
+        return a == b
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
 def source_row_count(watermark: str) -> int:
     try:
         data = json.loads(watermark or "{}")
@@ -1254,7 +1272,7 @@ def run_bootstrap_if_needed(database: Any, config_get, *,
     if state.get("status") in {"done", "waiting_for_source"}:
         # an empty catalogue with wishes behind it still has something to
         # import (F07): earlier builds parked exactly that as waiting
-        if state.get("source_watermark") == current_watermark and not (
+        if same_source(state.get("source_watermark"), current_watermark) and not (
                 state.get("status") == "waiting_for_source"
                 and legacy_user_state_waiting(database)):
             reason = "already_done" if state.get("status") == "done" else "empty_source"

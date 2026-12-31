@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import os
 from contextlib import closing
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -53,7 +53,7 @@ def _file_rows_in_scope(
     *,
     album_ids: Optional[List[int]] = None,
     file_ids: Optional[List[int]] = None,
-) -> List[Any]:
+) -> Iterable[Any]:
     # Scope contract: None = whole library, [] = nothing. An empty scope must
     # never widen to a full-library scan (an artist without albums would
     # otherwise probe every file in the database).
@@ -99,11 +99,13 @@ def _file_rows_in_scope(
                 chunk,
             ).fetchall())
         return rows
+    # The caller builds the scan snapshot as it iterates. A fetchall here
+    # would keep a second copy of every row until that snapshot is complete.
     return conn.execute(
         """SELECT id, track_id, path, size, file_state, missing_scan_count, source
              FROM lib2_track_files WHERE path IS NOT NULL AND path <> ''
               AND COALESCE(file_state,'active')<>'deleted'"""
-    ).fetchall()
+    )
 
 
 def _persist_missing_observation(
@@ -250,24 +252,30 @@ def _persist_present_observation(
     try:
         row = conn.execute(
             "SELECT file_state, missing_scan_count, missing_since, verification_status, "
+            "tags_json, missing_tags_json, metadata_gaps_json, "
             f"{', '.join(_QUALITY_COLUMNS)} FROM lib2_track_files WHERE id=?", (int(file_id),)
         ).fetchone()
         if not row:
             return {"updated": False, "recovered": False}
         row = dict(row)
-        warm_finding_links(conn)
         changed = False
         recovered = row["file_state"] in ("missing_suspected", "missing_confirmed")
+        reset_missing = int(row["missing_scan_count"] or 0) != 0 or row["missing_since"] is not None
+        # The tag writer warms finding links before its first write. Only
+        # warm here too if an earlier state change can take the lock.
+        if recovered or reset_missing:
+            warm_finding_links(conn)
         if recovered:
             set_file_state(conn, int(file_id), "active")
             changed = True
-        if int(row["missing_scan_count"] or 0) != 0 or row["missing_since"] is not None:
+        if reset_missing:
             conn.execute(
                 "UPDATE lib2_track_files SET missing_scan_count=0, missing_since=NULL WHERE id=?",
                 (int(file_id),),
             )
             changed = True
-        changed |= persist_tag_cache_changed(conn, int(file_id), file_tags, source=source)[1]
+        stored = None if changed else (row["tags_json"], row["missing_tags_json"], row["metadata_gaps_json"])
+        changed |= persist_tag_cache_changed(conn, int(file_id), file_tags, source=source, stored=stored)[1]
         changed |= _persist_verification_observation(conn, int(file_id), file_tags,
                                                      row["verification_status"])
         if quality is not None:
@@ -381,24 +389,24 @@ def rescan_files(
         "path_repointed": 0, "missing_suspected": 0, "missing_confirmed": 0,
         "recovered": 0, "moved_records": 0,
     }
+    from core.library.path_resolver import is_deleted_quarantine_path
+
     with closing(database._get_connection()) as conn:
-        # sqlite3.Row values remain tied to the result shape, so materialize
-        # plain dicts before closing the read snapshot connection.
+        # Finish the snapshot and close the connection before any file I/O.
         rows = [
             dict(row)
             for row in _file_rows_in_scope(
                 conn, album_ids=album_ids, file_ids=file_ids,
             )
+            if not is_deleted_quarantine_path(row["path"])
         ]
         # #2465: the tracks the import never gave a length, read on this same
         # snapshot (no extra connection) before any file is opened
-        need_length = _tracks_without_length(conn, [row.get("track_id") for row in rows])
+        need_length = _tracks_without_length(conn, (row.get("track_id") for row in rows))
         for row in rows:
             row["_needs_length"] = row.get("track_id") in need_length
 
-    from core.library.path_resolver import is_deleted_quarantine_path
-
-    rows = [row for row in rows if not is_deleted_quarantine_path(row["path"])]
+    del need_length
     total = len(rows)
     presence: List[int] = []
     confirmed: List[int] = []
@@ -562,7 +570,10 @@ def _probe_rows(database, rows, total, *, progress, stats,
 
     pending: list = []
     unresolved: List[Dict[str, Any]] = []
+    from core.background_work.governor import yield_scan_batch
     for i, row in enumerate(rows):
+        if i and i % 64 == 0:
+            yield_scan_batch()
         if progress and i % 25 == 0:
             progress("scan", i, total)
         if len(pending) >= _OBSERVATION_FLUSH_BATCH:
@@ -594,10 +605,6 @@ def _probe_rows(database, rows, total, *, progress, stats,
             size = None
         tier = None
         if quality is not None:
-            try:
-                size = os.path.getsize(path)
-            except OSError:
-                pass
             tier = quality_tier(quality.format, quality.bitrate, quality.bit_depth)
         pending.append(("present", row.get("track_id"), {
             "file_id": row["id"],

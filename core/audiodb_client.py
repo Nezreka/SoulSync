@@ -52,6 +52,17 @@ def rate_limited(func):
     return wrapper
 
 
+def as_record(data: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """an album or a song with the names ``core.library2.ours`` reads"""
+    if not data:
+        return None
+    return {**data, 'id': str(data.get('idTrack') or data.get('idAlbum') or ''),
+            'title': data.get('strTrack') or data.get('strAlbum'),
+            'duration_ms': int(data.get('intDuration') or 0) if data.get('idTrack') else 0,
+            'artists': [{'id': str(data.get('idArtist') or ''), 'name': data['strArtist']}]
+            if data.get('strArtist') else []}
+
+
 class AudioDBClient:
     """Client for interacting with TheAudioDB API"""
 

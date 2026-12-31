@@ -26,12 +26,12 @@ _MARKER = "guest_profile_v1"
 
 # what a guest can't do, on top of the adult template (all libraries)
 GUEST_OFF = {
-    "movies.get": "none", "tv.get": "none", "music.get": "none", "books.get": "none",
+    "movies.get": "none", "tv.get": "none", "anime.get": "none", "music.get": "none", "books.get": "none",
     "podcasts.get": "none",
     "chat.use": False, "automations.personal": False, "account.connect": False,
-    "account.own_library": False, "share.links": False, "music.playlist_sync": False, "music.import": False,
+    "account.own_library": False, "share.links": False, "share.files": False, "music.playlist_sync": False, "music.import": False,
     "music.watchlist": False, "music.wishlist": False, "music.downloads": False,
-    "music.sample_studio": False, "video.watchlist": False, "video.wishlist": False,
+    "music.sample_studio": False, "music.plugins": False, "video.watchlist": False, "video.wishlist": False,
     "video.downloads": False,
 }
 
@@ -194,11 +194,13 @@ _PLAY_WRITES = (
     "/api/devices/reachability", "/api/profiles/select", "/api/profiles/logout",
     "/api/profiles/verify-launch-pin", "/api/auth/",
     "/api/library/log-play",
+    # in a listening party by link: that link's own gate has the short list
+    "/api/shared/party/",
 )
 # kept for nobody: said yes to, saved nowhere, so a player doesn't show an error
 _DROPPED = (
     "/api/player/progress", "/api/player/progress/finish", "/api/player/watched",
-    "/api/player/subtitle-delay/", "/api/player/settings", "/api/player/home-layout",
+    "/api/player/subtitle-delay/", "/api/player/track-pick/", "/api/player/settings", "/api/player/home-layout",
     "/api/player/page-layout/", "/api/player/notifications/read",
 )
 

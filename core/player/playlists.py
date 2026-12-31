@@ -14,9 +14,14 @@ greyed out instead of failing when it comes up.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import sqlite3
+import threading
+import time
 from typing import Any, Dict, Iterable, List, Optional, Set
 
+from core.single_flight import SingleFlight, StillBuilding
 from utils.logging_config import get_logger
 
 logger = get_logger("player.playlists")
@@ -66,14 +71,18 @@ def summary(p: Dict[str, Any]) -> Dict[str, Any]:
         "shared_by": p.get("shared_by") or None,
         # why its service won't hand it over any more, None when it reads fine
         "source_problem": source_state.shown(p),
+        # its songs stay out of the library until one is saved (core/playlists/apart.py)
+        "kept_apart": bool(p.get("kept_apart")),
     }
 
 
 def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     """the profile's playlists: yours (Liked Songs first, newest edit next),
     then mirrored (newest first). request lists are a download tool, not
-    something to listen to, so they stay out. ``pinned`` and ``position`` say
-    how this profile arranged them; the order here doesn't change for it."""
+    something to listen to, so they stay out. ``pinned``, ``position`` and
+    ``folder_id`` say how this profile arranged them; the order here doesn't
+    change for it."""
+    from core.playlists.folders import listed
     from core.playlists.shelf_order import stamp
     from core.playlists.smart import refresh_soon
     refresh_soon(db, int(profile_id))
@@ -87,7 +96,7 @@ def list_for(db: Any, profile_id: int) -> Dict[str, List[Dict[str, Any]]]:
     mirrored = sorted((p for p in shelf if p["kind"] == "mirrored"),
                       key=lambda p: str(p["updated_at"] or ""), reverse=True)
     stamp(db, profile_id, shelf)
-    return {"yours": yours, "mirrored": mirrored}
+    return {"yours": yours, "mirrored": mirrored, "folders": listed(db, profile_id)}
 
 
 def _shared(db: Any, profile_id: int) -> List[Dict[str, Any]]:
@@ -165,32 +174,58 @@ def _facts(conn, ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
 _MATCH_TTL = 600.0
 _MATCH_MAX = 32
 _matches: Dict[Any, Any] = {}
+_match_reads = SingleFlight("playlist-match")
+_match_lock = threading.Lock()
+
+
+def cache_counts() -> Dict[str, int]:
+    with _match_lock:
+        return {"playlists": len(_matches),
+                "rows": sum(len(value[0]) for _, value in _matches.values())}
 
 
 def _forget_matches() -> None:
-    _matches.clear()
+    with _match_lock:
+        _matches.clear()
 
 
 def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: bool, playlist_id: int,
              strict: bool = False):
     """``strict``: a lookup that fails raises, for a caller that acts on
     what's missing"""
-    import time
-    key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
-           tuple((r.get("track_name"), r.get("artist_name"), r.get("album_name"),
-                       r.get("extra_data") if isinstance(r.get("extra_data"), str) else json.dumps(
-                           r.get("extra_data"), sort_keys=True, default=str)) for r in rows))
-    from core.subsonic.library import Library
+    # The key used to retain every extra_data blob for up to 32 playlists.
+    # Bounded chunks preserve order, duplicate songs and stamps without
+    # starting a JSON encoder and hashing separately for every song.
+    content = hashlib.sha256()
+    for offset in range(0, len(rows), 128):
+        batch = [(r.get("track_name"), r.get("artist_name"), r.get("album_name"), r.get("extra_data"))
+                 for r in rows[offset:offset + 128]]
+        content.update(json.dumps(batch, sort_keys=True, default=str).encode())
     with db._get_connection() as conn:
-        # a new file in the library (a download landing) is a new answer
         newest = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
-        key = key + (newest,)
-        hit = _matches.get(key)
-        if hit and time.monotonic() - hit[0] < _MATCH_TTL:
-            return hit[1]
+    key = (str(getattr(db, "database_path", id(db))), str(scope), bool(hide_explicit),
+           newest, content.digest())
+
+    def read():
+        with _match_lock:
+            hit = _matches.get(key)
+            if hit and time.monotonic() - hit[0] < _MATCH_TTL:
+                return hit[1]
+        return _read_matches(db, rows, scope, hide_explicit, playlist_id, strict, key)
+
+    # A strict caller must never join a best-effort lookup that can return
+    # a partial answer. No follower holds a connection while waiting.
+    try:
+        return _match_reads.lead_or_join((key, strict), read, timeout=30)
+    except StillBuilding:
+        return read()
+
+
+def _read_matches(db, rows, scope, hide_explicit, playlist_id, strict, key):
+    from core.subsonic.library import Library, stamped_tracks
+    with db._get_connection() as conn:
         lib = Library(conn, db_key=str(getattr(db, "database_path", id(db))), scope=scope,
                       hide_explicit=hide_explicit)
-        from core.subsonic.library import stamped_tracks
         ids: List[Optional[int]] = stamped_tracks(conn, rows)
         whole = True
         # the rest by name, in a few batched lookups
@@ -218,6 +253,7 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
                 again = open_lib.find_tracks([(rows[n].get("track_name") or "", rows[n].get("artist_name") or "",
                                                rows[n].get("album_name") or "") for n in off])
             except Exception:  # noqa: BLE001
+                whole = False
                 again = [None] * len(off)
             maybe = {n: ids[n] or tid for n, tid in zip(off, again, strict=True)}
             open_ok = playable_ids(conn, [t for t in maybe.values() if t], scope=scope, hide_explicit=False)
@@ -227,9 +263,13 @@ def _matched(db: Any, rows: List[Dict[str, Any]], *, scope: Any, hide_explicit: 
     if not whole:
         # half an answer isn't kept: the next open asks again
         return out
-    if len(_matches) >= _MATCH_MAX:
-        _matches.pop(next(iter(_matches)))
-    _matches[key] = (time.monotonic(), out)
+    with _match_lock:
+        now = time.monotonic()
+        for old in [k for k, (at, _) in _matches.items() if now - at >= _MATCH_TTL]:
+            del _matches[old]
+        if len(_matches) >= _MATCH_MAX and key not in _matches:
+            _matches.pop(next(iter(_matches)))
+        _matches[key] = (now, out)
     return out
 
 
@@ -242,8 +282,43 @@ def in_library(db: Any, rows: List[Dict[str, Any]], *, playlist_id: int) -> List
     return [tid is not None and tid in ok for tid in ids]
 
 
+def _guide_rows(conn, playlist_id: int, owner: int):
+    """Fetch all rows in one SQLite step without quoting the JSON stamps again.
+
+    The ordered subquery feeds both aggregates. Byte lengths preserve empty,
+    null and multi-byte stamps, even for old, malformed JSON. On databases
+    with blobs or a low SQLite value limit, read the same rows individually.
+    """
+    sql = """
+        SELECT track_name, artist_name, album_name, duration_ms, extra_data
+        FROM mirrored_playlist_tracks WHERE playlist_id = ? AND playlist_id IN
+            (SELECT id FROM mirrored_playlists WHERE profile_id = ?)
+        ORDER BY position"""
+    args = (playlist_id, owner)
+    try:
+        names, stamps = conn.execute("""
+            SELECT json_group_array(json_array(track_name, artist_name, album_name, duration_ms,
+                       CASE WHEN extra_data IS NOT NULL THEN length(CAST(extra_data AS BLOB)) END,
+                       typeof(extra_data) = 'blob')),
+                   CAST(group_concat(extra_data, '') AS BLOB)
+            FROM (""" + sql + ")", args).fetchone()
+        rows = []
+        offset = 0
+        for title, artist, album, duration, size, blob in json.loads(names):
+            extra = None
+            if size is not None:
+                raw = stamps[offset:offset + size]
+                extra = raw if blob else raw.decode()
+                offset += size
+            rows.append({"track_name": title, "artist_name": artist, "album_name": album,
+                         "duration_ms": duration, "extra_data": extra})
+        return rows
+    except (sqlite3.DatabaseError, UnicodeDecodeError):
+        return [dict(row) for row in conn.execute(sql, args)]
+
+
 def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
-           hide_explicit: bool) -> Optional[Dict[str, Any]]:
+           hide_explicit: bool, guide: bool = False) -> Optional[Dict[str, Any]]:
     """one of the profile's playlists with its songs, each with the library
     track it plays (or none) and whether this profile can play it. None:
     not this profile's playlist."""
@@ -259,7 +334,13 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
     if p.get("is_request_list"):
         return None
     owner = int(p.get("profile_id") or 1)
-    rows = db.get_mirrored_playlist_tracks(int(playlist_id), profile_id=owner) or []
+    if guide:
+        # Keep the same owner check, stamps and explicit masking as detail,
+        # without loading artwork, edit keys or cover fallback metadata.
+        with db._get_connection() as conn:
+            rows = _guide_rows(conn, int(playlist_id), owner)
+    else:
+        rows = db.get_mirrored_playlist_tracks(int(playlist_id), profile_id=owner) or []
     if role and hide_explicit:
         # the owner's explicit songs don't even show by name to a kids member
         collab.mask_explicit(db, rows)
@@ -271,6 +352,12 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
         playable = tid is not None and tid in ok
         f = facts.get(tid) if tid in ok else None
         length = (f or {}).get("duration_ms") or int(r.get("duration_ms") or 0)
+        if guide:
+            songs.append({"track_id": tid if playable else None,
+                          "title": (f or {}).get("title") or r.get("track_name") or "",
+                          "artist": (f or {}).get("artist") or r.get("artist_name") or "",
+                          "duration_ms": length, "album_id": (f or {}).get("album_id")})
+            continue
         total_ms += length
         songs.append({
             # 1-based, in order: what the edit routes (remove, reorder) take
@@ -290,6 +377,8 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
             # why it can't play: "explicit" (hidden for this profile) or "missing"
             "unplayable": None if playable else ("explicit" if (n - 1) in explicit else "missing"),
         })
+    if guide:
+        return {"songs": songs}
     if role:
         with db._get_connection() as conn:
             face = collab._profiles(conn, [owner]).get(owner) or {}
@@ -297,8 +386,19 @@ def detail(db: Any, profile_id: int, playlist_id: int, *, scope: Any,
     from core.playlists.shelf_order import stamp
     out = stamp(db, profile_id, [summary(p)])[0]
     out.update({"songs": songs, "duration_ms": total_ms, "hides_explicit": bool(hide_explicit),
-                "playable_count": sum(1 for s in songs if s["track_id"] is not None)})
+                "playable_count": sum(1 for s in songs if s["track_id"] is not None),
+                "may": may_change(p, role or collab.OWNER)})
     return out
+
+
+def may_change(p: Dict[str, Any], role: str) -> Dict[str, bool]:
+    """what this profile may do to a playlist: put songs in, out and in
+    another order, and name or delete it. the routes under
+    /api/user-playlists check the same."""
+    from core.playlists import collab
+    from core.playlists import user_playlists as up
+    return {"songs": up.is_editable(p) and collab.allows(role, "edit"),
+            "playlist": up.is_user_playlist(p) and not up.is_liked_playlist(p) and collab.allows(role, "own")}
 
 
 def top_tracks(conn, artist_id: int, *, scope: Any, hide_explicit: bool,
@@ -316,11 +416,11 @@ def top_tracks(conn, artist_id: int, *, scope: Any, hide_explicit: bool,
             f"al.id, al.title, t.play_count, t.explicit FROM lib2_tracks t "
             f"JOIN lib2_albums al ON al.id = t.album_id "
             f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
-            # their own albums, and the songs they're credited on (track credits,
-            # indexed). a LIKE on the track artist string scanned every track
-            # and matched "U2" inside other names
-            f"WHERE (al.primary_artist_id = ? OR t.id IN "
-            f"(SELECT ta.track_id FROM lib2_track_artists ta WHERE ta.artist_id = ?)) "
+            # Two indexed searches. An OR across credits and album artist
+            # made SQLite scan the album catalogue before applying the limit.
+            f"WHERE t.id IN (SELECT own.id FROM lib2_albums albums "
+            f"JOIN lib2_tracks own ON own.album_id = albums.id WHERE albums.primary_artist_id = ? "
+            f"UNION SELECT track_id FROM lib2_track_artists WHERE artist_id = ?) "
             f"AND {owned_sql('track', 't')}{hidden} "
             f"ORDER BY t.play_count DESC, COALESCE(al.year, 0) DESC, t.id DESC LIMIT ?",
             (int(artist_id), int(artist_id), max(1, min(int(limit), 50)) * 3)).fetchall()

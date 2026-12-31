@@ -7,18 +7,33 @@
  *
  * what someone does with the player goes to the room first (RoomAct). who
  * doesn't steer pauses for themselves only, and catches up when they play on.
+ *
+ * in a jukebox only the host's player is the room's. for the others it's a
+ * list to pick for: their own player stays theirs.
  */
 
 import { useSyncExternalStore } from 'react';
 
+import { visiting } from '@/platform/share-visit';
+
 import type { RoomAct, Status } from '../-engine/engine';
 import type { PlayItem } from '../-engine/types';
 
-import { type PartyAdds, type PartySong, type WatchParty, watchPartyApi } from '../-player.api';
+import {
+  type PartyAdds,
+  type PartySong,
+  type PartySound,
+  type WatchParty,
+  watchPartyApi,
+} from '../-player.api';
 import { notify } from '../-ui/notice';
 import { getEngine } from '../-ui/playback/use-player';
+import { type Bell, hearBell } from './party-bell';
+import { roomPlayer } from './room-player';
 
 const POLL_MS = 1_800;
+/** and this often while the doorbell says when to ask */
+const CALM_MS = 7_000;
 const FOLLOW_MS = 500;
 const STORE_KEY = 'ss-player:listening';
 
@@ -30,6 +45,14 @@ const TURN = 2.5;
 /** a seek needs a moment before it can be told whether it helped */
 const SEEK_REST_MS = 3_000;
 const PLAY_TRIES = 3;
+const OVER = 'The listening party is over';
+
+/** what a room is asked. a guest by link has their own few (share/party.ts) */
+export type RoomCalls = Pick<
+  typeof watchPartyApi,
+  'get' | 'addSongs' | 'changeSong' | 'chat' | 'leave' | 'state'
+> &
+  Partial<Pick<typeof watchPartyApi, 'events'>>;
 
 export interface ListeningRoom {
   party: WatchParty;
@@ -126,11 +149,22 @@ export function stepTo(here: Here, there: Place, length: number, seeked = false)
 // ── the room this player is in ────────────────────────────────────────
 
 let room: ListeningRoom | null = null;
+/** a guest's calls; without one it's a member's own */
+let theirs: RoomCalls | null = null;
+const calls = () => theirs ?? watchPartyApi;
+/** out of the room, and why; without words they left by themselves */
+let out: (words?: string) => void = (words) => {
+  if (words) notify(words);
+};
 let sheet: 'room' | null = null;
 let clock = { offset: 0, trip: Infinity, at: 0 };
 /** an answer asked for before the last thing done here is old news */
 let done = 0;
 let polling = false;
+/** something changed while an answer was on its way */
+let askAgain = false;
+let askedAt = 0;
+let bell: Bell | null = null;
 let timers: number[] = [];
 let startTimer = 0;
 let seekedAt = 0;
@@ -169,7 +203,11 @@ export function showListeningRoom(open = true) {
   emit();
 }
 
-export const steers = (party: WatchParty) => party.is_host || party.control_mode === 'everyone';
+export const steers = (party: WatchParty) =>
+  party.is_host || (party.control_mode === 'everyone' && !visiting());
+
+/** a jukebox that plays somewhere else: nothing of it is heard here */
+export const playsElsewhere = (party: Pick<WatchParty, 'music'>) => party.music?.plays === false;
 
 const now = () => Date.now() / 1000 + clock.offset;
 
@@ -196,7 +234,8 @@ export function roomItem(x: PartySong): PlayItem {
     title: x.title ?? '',
     subtitle: x.artist ?? undefined,
     artwork: x.artwork,
-    href: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
+    // a guest has no pages to go to
+    href: x.album_id && !visiting() ? `/player/music/album/${x.album_id}` : undefined,
     parentId: x.album_id ? String(x.album_id) : undefined,
     parentTitle: x.album ?? undefined,
     duration: seconds,
@@ -206,7 +245,7 @@ export function roomItem(x: PartySong): PlayItem {
 
 /** the line under the song when it isn't simply playing for you too */
 export function roomLine(r: ListeningRoom | null, item: PlayItem | null): string | null {
-  if (!r) return null;
+  if (!r || playsElsewhere(r.party)) return null;
   if (item?.barred) return "It's quiet here until the next one";
   if (r.away) return 'Paused here. Play joins the others';
   return r.party.music?.finished ? 'The queue is done. Add something' : null;
@@ -221,9 +260,10 @@ function setRoom(patch: Partial<ListeningRoom>) {
 /** the player to where the room is */
 function follow() {
   if (!room) return;
+  window.clearTimeout(startTimer);
+  if (playsElsewhere(room.party)) return;
   const engine = getEngine();
   const there = placeAt(room.party, room.songs, now());
-  window.clearTimeout(startTimer);
   if (there.startsIn) startTimer = window.setTimeout(follow, there.startsIn * 1000);
   if (room.away) return;
   const st = engine.getState();
@@ -278,7 +318,7 @@ function take(party: WatchParty, sent: number, got: number) {
     clock = { offset: party.server_now - (sent + got) / 2000, trip, at: got };
   if (party.status === 'ended' || !party.music) {
     leave();
-    notify('The listening party is over');
+    out(OVER);
     return;
   }
   const { songs, suggestions } = party.music;
@@ -302,36 +342,56 @@ function take(party: WatchParty, sent: number, got: number) {
     songs: songs ?? was.songs,
     suggestions: suggestions ?? was.suggestions,
   };
-  if (songs) {
-    const engine = getEngine();
+  const engine = getEngine();
+  const quiet = playsElsewhere(party);
+  const turned = quiet !== playsElsewhere(was.party);
+  if (turned && quiet) {
+    // the host made a jukebox of it: quiet here, and the player is yours again
+    engine.asRoom(() => engine.pause());
+    engine.setRoom(null);
+  } else if (turned) engine.setRoom(act);
+  if (!quiet && (songs || turned)) {
+    const list = room.songs;
     const on = engine.getState().item?.roomSong;
-    const kept = on ? songs.findIndex((x) => x.id === on) : -1;
-    const at = placeAt(party, songs, now()).index;
-    engine.roomQueue(songs.map(roomItem), kept >= 0 ? kept : at);
+    const kept = on ? list.findIndex((x) => x.id === on) : -1;
+    const at = placeAt(party, list, now()).index;
+    engine.roomQueue(list.map(roomItem), kept >= 0 ? kept : at);
   }
   follow();
   emit();
 }
 
+/** asked by the clock. a doorbell that works says when, and the clock only makes sure */
+function pollInTime() {
+  if (!bell?.working() || Date.now() - askedAt >= CALM_MS) void poll();
+}
+
 async function poll() {
-  if (!room || polling) return;
+  if (!room) return;
+  if (polling) {
+    askAgain = true;
+    return;
+  }
   polling = true;
+  askAgain = false;
+  askedAt = Date.now();
   const { party } = room;
   const asked = done;
   const sent = Date.now();
   try {
-    const got = await watchPartyApi.get(party.id, room.songs.length ? party.music?.rev : undefined);
+    const got = await calls().get(party.id, room.songs.length ? party.music?.rev : undefined);
     if (room?.party.id === party.id && asked === done) take(got, sent, Date.now());
   } catch (e) {
     // no answer: the clock knows the way. a room that's gone is another matter
-    const gone = (e as { response?: { status?: number } } | null)?.response?.status === 404;
-    if (gone && room?.party.id === party.id) {
+    const status = (e as { response?: { status?: number } } | null)?.response?.status;
+    if ((status === 404 || status === 410) && room?.party.id === party.id) {
       leave();
-      notify('The listening party is over');
+      out(status === 410 && e instanceof Error ? e.message : OVER);
     }
   } finally {
     polling = false;
   }
+  if (askAgain) void poll();
 }
 
 /** ask the room for something, and go where it says */
@@ -357,12 +417,19 @@ async function ask<T>(
   }
 }
 
-type Change = Parameters<typeof watchPartyApi.state>[1];
+type Change = Parameters<RoomCalls['state']>[1];
 export const tellRoom = (change: Change) =>
   ask(
-    (id) => watchPartyApi.state(id, change),
+    (id) => calls().state(id, change),
     (p) => p,
   );
+
+/** the host's jukebox, from another device of theirs to this one */
+export const playItHere = () => tellRoom({ player: roomPlayer() });
+
+/** heard by everyone, or a jukebox here */
+export const setSound = (sound: PartySound) =>
+  tellRoom(sound === 'host' ? { sound, player: roomPlayer() } : { sound });
 
 export const changeRoomSong = (
   song: number,
@@ -370,9 +437,20 @@ export const changeRoomSong = (
   before?: number | null,
 ) =>
   ask(
-    (id) => watchPartyApi.changeSong(id, song, action, before),
+    (id) => calls().changeSong(id, song, action, before),
     (p) => p,
   );
+
+/** someone who came by link has to go */
+export const putGuestOut = (guest: number) =>
+  ask(
+    (id) => watchPartyApi.putGuestOut(id, guest),
+    (p) => p,
+  );
+
+export const sayInRoom = async (text: string) => {
+  if (room) await calls().chat(room.party.id, 'chat', text);
+};
 
 /** the songs of these a room can play: ones in the library */
 function shareable(items: readonly PlayItem[]): number[] {
@@ -381,25 +459,30 @@ function shareable(items: readonly PlayItem[]): number[] {
     .map((x) => Number(x.id));
 }
 
-async function addSongs(items: readonly PlayItem[], how: 'end' | 'next' | 'now') {
-  if (!room) return;
+export async function addSongs(
+  items: readonly PlayItem[],
+  how: 'end' | 'next' | 'now',
+): Promise<boolean> {
+  if (!room) return false;
   if (room.party.music?.can_add === 'no') {
     notify('Only the host adds songs here');
-    return;
+    return false;
   }
   const tracks = shareable(items);
   if (!tracks.length) {
     notify('Only songs in the library can play here');
-    return;
+    return false;
   }
   const answer = await ask(
-    (id) => watchPartyApi.addSongs(id, tracks, how),
+    (id) => calls().addSongs(id, tracks, how),
     (a) => a.party,
   );
-  if (!answer) return;
+  if (!answer) return false;
   const what = tracks.length > 1 ? `${tracks.length} songs` : (items[0]?.title ?? 'It');
   if (answer.added === 'suggested') notify(`Suggested ${what} to the host`);
+  else if (playsElsewhere(room.party)) notify(`Added ${what} to the jukebox`);
   else if (how !== 'now') notify(`Added ${what} for everyone`);
+  return true;
 }
 
 const onlyHost = () => notify('Only the host can control the music here');
@@ -505,9 +588,17 @@ function enter(party: WatchParty, sent: number, got: number) {
   tries = 0;
   played = getEngine().getState().status === 'playing';
   room = { party, songs: [], suggestions: party.music?.suggestions ?? [], away: false };
-  getEngine().setRoom(act);
-  remember(party.id);
-  timers = [window.setInterval(() => void poll(), POLL_MS), window.setInterval(follow, FOLLOW_MS)];
+  if (!playsElsewhere(party)) getEngine().setRoom(act);
+  if (!visiting()) remember(party.id);
+  timers = [window.setInterval(pollInTime, POLL_MS), window.setInterval(follow, FOLLOW_MS)];
+  bell?.close();
+  const { events } = calls();
+  bell = events
+    ? hearBell(
+        (signal) => events(party.id, signal),
+        () => void poll(),
+      )
+    : null;
   take(party, sent, got);
 }
 
@@ -516,18 +607,36 @@ function leave() {
   if (!room) return;
   timers.forEach((t) => window.clearInterval(t));
   timers = [];
+  bell?.close();
+  bell = null;
   window.clearTimeout(startTimer);
+  const quiet = playsElsewhere(room.party);
   room = null;
   sheet = null;
   remember(null);
-  getEngine().setRoom(null);
+  if (!quiet) getEngine().setRoom(null);
   emit();
 }
 
 export async function leaveListening() {
   const id = room?.party.id;
   leave();
-  if (id) await watchPartyApi.leave(id).catch(() => undefined);
+  if (!id) return;
+  out();
+  await calls()
+    .leave(id)
+    .catch(() => undefined);
+}
+
+/** in by a link, with the few calls that has. ``gone``: out again, and why */
+export function enterAsGuest(
+  { party, sent, got }: { party: WatchParty; sent: number; got: number },
+  few: RoomCalls,
+  gone: (words?: string) => void,
+) {
+  theirs = few;
+  out = gone;
+  enter(party, sent, got);
 }
 
 /** the host is done: over for everyone */
@@ -555,6 +664,7 @@ export async function joinListening(id: string): Promise<boolean> {
 export interface ListenOptions {
   title?: string;
   adds: PartyAdds;
+  sound?: PartySound;
   control: 'host' | 'everyone';
   invite: number[];
   /** seconds into the first song */
@@ -565,7 +675,7 @@ export interface ListenOptions {
 export async function startListening(
   items: readonly PlayItem[],
   index: number,
-  { title, adds, control, invite, position = 0 }: ListenOptions,
+  { title, adds, sound = 'all', control, invite, position = 0 }: ListenOptions,
 ): Promise<number> {
   const tracks = shareable(items);
   if (!tracks.length) throw new Error('Only songs in the library can play here');
@@ -580,6 +690,8 @@ export async function startListening(
     title,
     adds,
     control_mode: control,
+    // an older server is asked for nothing it doesn't know
+    ...(sound === 'host' ? { sound } : {}),
     ...(invite.length ? { invite } : {}),
   });
   enter(party, sent, Date.now());

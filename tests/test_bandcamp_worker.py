@@ -137,7 +137,7 @@ def test_reenrichment_with_no_id_preserves_existing_bandcamp_id(worker):
         'title': 'Episode 1', 'tags': ['idm'], 'label': 'FBR',
     })
 
-    # Exactly what _process_album's stored-URL path passes: no numeric id.
+    # Exactly what the stored-URL path passes: no numeric id.
     worker._update_entity('album', 1, {
         'id': None, 'url': 'https://fbr.bandcamp.com/album/episode-1',
         'title': 'Episode 1', 'tags': ['idm'], 'label': 'Updated Label',
@@ -229,11 +229,11 @@ def test_stored_url_refreshes_by_fetch_not_search(worker):
     conn.commit()
     conn.close()
     worker.client = _FakeClient(release={
-        'url': 'https://x.bandcamp.com/album/y', 'title': 'Y', 'tags': ['idm'],
+        'url': 'https://x.bandcamp.com/album/y', 'title': 'Y', 'tags': ['idm'], 'artist': 'Some Artist',
         'label': 'FBR', 'release_date': '2021-01-01', 'total_tracks': 4,
     })
 
-    worker._process_album(1, 'Y', 'Artist')
+    worker._process_entity('album', 1, 'Y', 'Artist')
 
     assert worker.client.release_calls == ['https://x.bandcamp.com/album/y']
     assert worker.client.search_calls == [], "never re-searched"
@@ -254,7 +254,7 @@ def test_stored_url_refresh_failure_preserves_match_without_searching(worker):
         'id': 1, 'url': 'https://other.bandcamp.com/album/z', 'title': 'Y', 'tags': [], 'label': None,
     })
 
-    worker._process_album(1, 'Y', 'Artist')
+    worker._process_entity('album', 1, 'Y', 'Artist')
 
     # A transient fetch miss must NOT fall through to a name search that could
     # overwrite the manual match.
@@ -265,12 +265,12 @@ def test_stored_url_refresh_failure_preserves_match_without_searching(worker):
 
 def test_no_stored_url_falls_through_to_search(worker):
     worker.client = _FakeClient(search_result={
-        'id': 777, 'url': 'https://x.bandcamp.com/album/y', 'title': 'Pending Album',
+        'id': 777, 'url': 'https://x.bandcamp.com/album/y', 'title': 'Pending Album', 'artist': 'Some Artist',
         'tags': ['idm'], 'label': 'FBR', 'release_date': '2021-01-01',
         'total_tracks': 2,
     })
 
-    worker._process_album(1, 'Pending Album', 'Artist')
+    worker._process_entity('album', 1, 'Pending Album', 'Artist')
 
     assert worker.client.search_calls == [('Artist', 'Pending Album')]
     assert _bandcamp(worker)['id'] == '777'
@@ -333,8 +333,8 @@ def test_a_blocked_search_leaves_the_item_pending(worker, monkeypatch):
     monkeypatch.setattr(bw, "search_blocked", lambda: True)
     worker.client = _FakeClient(search_result=None)
 
-    worker._process_album(1, 'Pending Album', 'Artist')
-    worker._process_track(1, 'Pending Track', 'Artist')
+    worker._process_entity('album', 1, 'Pending Album', 'Artist')
+    worker._process_entity('track', 1, 'Pending Track', 'Artist')
 
     assert _status(worker) is None
     assert _status(worker, 'track') is None
@@ -346,6 +346,6 @@ def test_an_empty_answer_while_reachable_is_still_not_found(worker, monkeypatch)
     monkeypatch.setattr(bw, "search_blocked", lambda: False)
     worker.client = _FakeClient(search_result=None)
 
-    worker._process_album(1, 'Pending Album', 'Artist')
+    worker._process_entity('album', 1, 'Pending Album', 'Artist')
 
     assert _status(worker) == 'not_found'

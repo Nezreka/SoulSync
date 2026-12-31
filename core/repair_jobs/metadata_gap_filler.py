@@ -1,15 +1,19 @@
 """Metadata Gap Filler Job — finds tracks missing key metadata and locates it from APIs."""
 
 import json
+from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.library2.maintenance_subjects import subject_details
 from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
+from core.library2.ours import Ours
+from core.library2.worker_support import is_a_strangers
+from core.lookup_failures import watch_lookup_failures
 from core.metadata_service import get_client_for_source, get_primary_source, get_source_priority
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, artist_scoped_subjects, drop_hand_tagged_albums, get_scope_artist,
-    get_scope_file_paths, scoped_file_subjects,
+    JobContext, JobResult, RepairJob, artist_scoped_subjects, close_clean_findings, drop_hand_tagged_albums,
+    get_scope_artist, get_scope_file_paths, scoped_file_subjects,
 )
 from utils.logging_config import get_logger
 
@@ -25,8 +29,9 @@ class MetadataGapFillerJob(RepairJob):
         'Searches for tracks in your library that are missing important metadata identifiers: '
         'ISRC codes and MusicBrainz recording IDs. These identifiers are used for accurate '
         'matching, scrobbling, and enrichment.\n\n'
-        'For each track with gaps, the job queries MusicBrainz by title and artist to find '
-        'the correct IDs. Results are reported as findings for your review.\n\n'
+        'For each track with gaps, the job asks MusicBrainz for the recording that is the one on '
+        'disk: by its ISRC, then by title and artist, and never one of another length or version. '
+        'Results are reported as findings for your review.\n\n'
         'Settings:\n'
         '- Fill ISRC: Look up missing ISRC codes\n'
         '- Fill MusicBrainz ID: Look up missing MusicBrainz recording IDs'
@@ -62,11 +67,14 @@ class MetadataGapFillerJob(RepairJob):
             f"repair.metadata_gap.cursor:{int(bool(fill_isrc))}:"
             f"{int(bool(fill_mb_id))}:{scope_key or '*'}"
         )
-        cursor = _gap_cursor(context, cursor_key)
+        # a run on single files (one album, one song) starts at the first of
+        # them and leaves the library's own walk where it was
+        single = scope_key is None and get_scope_file_paths(context) is not None
+        cursor = 0 if single else _gap_cursor(context, cursor_key)
         # a run works one page past the cursor (or from the start once it
         # wrapped). a library-wide run reads only the albums of that page
         page = None
-        if scope_key is None and get_scope_file_paths(context) is None:
+        if scope_key is None and not single:
             page = _next_gap_page(context, cursor, fill_isrc, fill_mb_id)
             if page == [] and cursor:
                 page = _next_gap_page(context, 0, fill_isrc, fill_mb_id)
@@ -74,6 +82,10 @@ class MetadataGapFillerJob(RepairJob):
             page = self._page_from_every_file(context, cursor, fill_isrc, fill_mb_id)
         work = page
         total = len(work)
+        musicbrainz = None
+        if fill_mb_id and context.mb_client:
+            from core.musicbrainz_service import MusicBrainzService
+            musicbrainz = MusicBrainzService(context.db, client=context.mb_client)
 
         for index, subject in enumerate(work):
             if context.check_stop() or (index % 20 == 0 and context.wait_if_paused()):
@@ -87,6 +99,8 @@ class MetadataGapFillerJob(RepairJob):
             found: Dict[str, Any] = {}
             resolved_source = None
             resolved_track_id = None
+            # were both questions put to everybody who could answer them?
+            asked = bool(fill_isrc and musicbrainz)
 
             if fill_isrc and not subject.get("isrc"):
                 for source in order:
@@ -97,38 +111,49 @@ class MetadataGapFillerJob(RepairJob):
                         client = get_client_for_source(source)
                         getter = getattr(client, "get_track_details", None) if client else None
                         if not callable(getter):
+                            # Last.fm and the like never have one
+                            asked = asked and source not in source_priority
                             continue
                         # 3.6.1 paced these at half a second: up to a batch
                         # of back-to-back detail calls is how a Spotify
                         # rate-limit ban starts
                         if context.sleep_or_stop(0.5):
                             return result
-                        try:
-                            payload = getter(provider_id, allow_fallback=False)
-                        except TypeError:
-                            payload = getter(provider_id)
+                        with watch_lookup_failures() as health:
+                            try:
+                                payload = getter(provider_id, allow_fallback=False)
+                            except TypeError:
+                                payload = getter(provider_id)
+                        asked = asked and not health.count
                         value = _extract_isrc(payload)
-                        if value:
+                        # the code of a match that is another recording would
+                        # name that one from now on
+                        if value and not is_a_strangers(
+                                context.db, "track", subject["track_id"], source,
+                                Ours.song(context.db, subject["track_id"], source), payload):
                             found["isrc"] = value
                             resolved_source = source
                             resolved_track_id = provider_id
                             break
                     except Exception as exc:  # noqa: BLE001
+                        asked = False
                         logger.debug("%s ISRC lookup failed: %s", source, exc)
 
-            if fill_mb_id and not source_ids.get("musicbrainz") and context.mb_client:
+            if musicbrainz and not source_ids.get("musicbrainz"):
                 try:
-                    rows = context.mb_client.search_recording(
-                        subject.get("title"),
-                        artist_name=subject.get("artist_name"),
-                        limit=1,
-                    )
-                    if rows and rows[0].get("id"):
-                        found["musicbrainz_recording_id"] = rows[0]["id"]
+                    with watch_lookup_failures() as health:
+                        match = _its_recording_id(context.db, musicbrainz, subject)
+                    asked = asked and not health.count
+                    if match:
+                        found["musicbrainz_recording_id"] = match
                 except Exception as exc:  # noqa: BLE001
+                    asked = False
                     logger.debug("MusicBrainz recording lookup failed: %s", exc)
 
             if not found:
+                if asked:
+                    close_clean_findings(context.db, self.job_id, "metadata_gap", "track",
+                                         [f"lib2:{subject['track_id']}"])
                 result.skipped += 1
                 continue
             details = {
@@ -166,7 +191,7 @@ class MetadataGapFillerJob(RepairJob):
                     result.findings_skipped_dedup += 1
         if context.update_progress:
             context.update_progress(total, total)
-        if work:
+        if work and not single:
             _gap_cursor(context, cursor_key, int(work[-1]["track_id"]))
         return result
 
@@ -216,6 +241,17 @@ class MetadataGapFillerJob(RepairJob):
             return 0
 
 
+
+
+def _its_recording_id(db: Any, musicbrainz: Any, subject: Dict[str, Any]) -> Optional[str]:
+    """the recording the MusicBrainz worker would match this song to
+    (docs/library-v2-data-flow.md, "Is this really it?")"""
+    from core.musicbrainz_worker import library_song, match_song
+    with closing(db._get_connection()) as conn:
+        song = library_song(conn, subject["track_id"])
+    match = match_song(musicbrainz, {
+        "name": subject.get("title"), "artist": subject.get("album_artist_name"), **song})
+    return match["mbid"] if match else None
 
 
 def _extract_isrc(track_data):

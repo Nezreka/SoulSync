@@ -86,7 +86,8 @@ def test_which_part_an_automation_belongs_to():
     assert uf.feature_for_automation(PODCAST_AUTO) == 'podcasts'
     assert uf.feature_for_automation({'action_type': 'audiobook_scan_library'}) == 'audiobooks'
     assert uf.feature_for_automation({'trigger_type': 'audiobook_download_complete'}) == 'audiobooks'
-    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) is None
+    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) == 'music'
+    assert uf.feature_for_automation({'action_type': 'backup_database'}) is None
     assert uf.feature_for_automation(None) is None
 
 

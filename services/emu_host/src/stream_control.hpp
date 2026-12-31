@@ -30,6 +30,125 @@
 
 namespace soulsync {
 
+// No B frames. Keep a bounded history of submitted frames because
+// an asynchronous encoder can output a previous input (or several).
+struct FrameTiming {
+    int64_t pts = 0;
+    std::chrono::steady_clock::time_point queued{};
+    std::array<uint64_t, 4> seqs{};
+};
+
+class FrameTimeline {
+    static constexpr size_t capacity = 32;
+    std::array<FrameTiming, capacity> frames_{};
+    size_t head_ = 0, count_ = 0;
+public:
+    void clear() { count_ = 0; }
+    void submit(const FrameTiming &frame) {
+        if (count_ == capacity) pop();
+        frames_[(head_ + count_++) % capacity] = frame;
+    }
+    FrameTiming output(int64_t pts, bool stamped) {
+        // A packet without timestamps takes the oldest outstanding frame.
+        // Never label an unmatched packet with a later frame's controls.
+        if (!stamped && count_) return pop();
+        while (count_ && frames_[head_].pts < pts) pop();
+        if (count_ && frames_[head_].pts == pts) return pop();
+        return FrameTiming{pts};
+    }
+private:
+    FrameTiming pop() {
+        const auto frame = frames_[head_];
+        head_ = (head_ + 1) % capacity;
+        --count_;
+        return frame;
+    }
+};
+
+// Stereo interleaved PCM. Feed full packets directly out of the resampler
+// and keep only the incomplete tail across calls.
+template<size_t Samples>
+class StereoPackets {
+    std::array<int16_t, Samples * 2> tail_{};
+    size_t used_ = 0;
+public:
+    void clear() { used_ = 0; }
+    bool empty() const { return used_ == 0; }
+
+    template<class Encode>
+    void push(const int16_t *src, size_t frames, Encode encode) {
+        size_t n = frames * 2;
+        if (used_) {
+            const auto take = std::min(tail_.size() - used_, n);
+            std::copy_n(src, take, tail_.data() + used_);
+            used_ += take;
+            src += take;
+            n -= take;
+            if (used_ != tail_.size()) return;
+            encode(tail_.data());
+            used_ = 0;
+        }
+        while (n >= tail_.size()) {
+            encode(src);
+            src += tail_.size();
+            n -= tail_.size();
+        }
+        if (n) std::copy_n(src, n, tail_.data());
+        used_ = n;
+    }
+};
+
+// One counter per sending track, one sampling window per data channel. The
+// encoder setting is only a ceiling. A quiet scene can be far below it.
+struct Delivery {
+    double sent_kbps = 0;
+    double buffer_ms = 0;
+};
+
+class VideoRate {
+    uint64_t bytes_ = 0;
+    double at_ = -1;
+public:
+    double sample(uint64_t bytes, double now) {
+        const double span = now - at_;
+        const double rate = at_ >= 0 && span >= 0.5 && span <= 3 && bytes >= bytes_
+            ? (bytes - bytes_) * 0.008 / span : 0;
+        at_ = now;
+        bytes_ = bytes;
+        return rate;
+    }
+};
+
+// In auto mode compare render-thread cost at the same output size. Use the
+// ordinary readback for the first frames, then the CUDA pool. Exclude initial
+// allocations, require a measurable win, and decide only once per session.
+class TransferProbe {
+public:
+    static constexpr size_t kWarm = 4, kSample = 21, kCount = kWarm + kSample;
+    bool baseline() const { return cpu_count_ < kCount; }
+    bool done() const { return gpu_count_ == kCount; }
+    void readback(double ms) {
+        if (!baseline()) return;
+        if (cpu_count_ >= kWarm) cpu_[cpu_count_ - kWarm] = ms;
+        ++cpu_count_;
+    }
+    bool slower(double ms) {
+        if (baseline() || done()) return false;
+        if (gpu_count_ >= kWarm) gpu_[gpu_count_ - kWarm] = ms;
+        ++gpu_count_;
+        if (!done()) return false;
+        std::sort(cpu_.begin(), cpu_.end());
+        std::sort(gpu_.begin(), gpu_.end());
+        return gpu_[kSample / 2] >= cpu_[kSample / 2] * 0.95;
+    }
+    double cpu_ms() const { return cpu_[kSample / 2]; }
+    double gpu_ms() const { return gpu_[kSample / 2]; }
+private:
+    size_t cpu_count_ = 0, gpu_count_ = 0;
+    std::array<double, kSample> cpu_{}, gpu_{};
+};
+
+
 // Cores produce a frame's worth of sound at once. Space the 10 ms Opus
 // packets by their RTP clock, not by callback arrival. Never prime a buffer:
 // the first packet (also after a gap) is due immediately.
@@ -195,6 +314,32 @@ private:
     uint64_t granted_ = 0;
 };
 
+// Keep the fractional microseconds of e.g. 60000/1001 Hz. Quantizing to
+// integer microseconds per frame advances the core clock over a long session.
+inline int64_t frame_period_ns(double fps) {
+    return std::llround(1e9 / fps);
+}
+
+// Only an observed down/up pair between samples needs stretching. A release
+// after an observed press takes effect immediately. Direction changes always
+// use the newest state, so a fast reversal cannot press left and right.
+class ShortTaps {
+public:
+    void change(uint32_t old_mask, uint32_t mask) {
+        constexpr uint32_t directions = 0xf0u; // libretro up/down/left/right
+        pending_ |= mask & ~old_mask & ~directions;
+    }
+    uint32_t sample(uint32_t mask, bool new_frame) {
+        if (new_frame) held_ = 0;
+        held_ |= pending_ & ~mask;
+        pending_ = 0;
+        return mask | held_;
+    }
+private:
+    uint32_t pending_ = 0;
+    uint32_t held_ = 0;
+};
+
 /* The bitrate under what the receiver reports once a second over the data
  * channel: the share of packets lost (after NACK) and the round trip.
  *
@@ -208,10 +353,11 @@ private:
  *          running and still rising (a queue building): 0.85x; or four
  *          running (a queue standing full: a link sent exactly what it
  *          carries): to 0.85x of what the receiver got (its received kbps:
- *          the link's real size), at most 0.85x the target. a standing queue only cuts
- *          when the receiver got 70% of what was sent: high for four reports
- *          with far less arriving is a new path (wifi to LTE), and the round
- *          trip's base starts again there instead of sliding to the floor
+ *          the link's real size), at most 0.85x the target. Rebase on a
+ *          stable higher RTT with clean delivery: at the ceiling, when the
+ *          game sends far less than it may, or when a cut didn't shorten the
+ *          trip (a queue would be shorter). Only fall back to the old
+ *          quiet-scene heuristic when no sender sample is available.
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
  *          then +8% per 2 s probing past it to the ceiling; never more than
@@ -227,7 +373,8 @@ class RateController {
 public:
     static constexpr int kFloorKbps = 300;
 
-    explicit RateController(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
+    RateController() : RateController(8000) {}
+    explicit RateController(int ceiling_kbps) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
         ceiling_ = std::max(kFloorKbps, ceiling_kbps);
@@ -243,6 +390,7 @@ public:
     // trip, a queue, an episode) says nothing about this one
     void reset_link() {
         rtts_.clear();
+        delivered_run_ = 0;
         high_run_ = 0;
         high_jitter_run_ = 0;
         standing_ = false;
@@ -269,24 +417,59 @@ public:
     // 0 unknown). Reacts early to rising delay / jitter gradient before packet
     // loss occurs. returns the new target, or 0 if unchanged
     int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0,
-                  double applied_kbps = 0.0, double jitter_ms = 0.0) {
+                  double applied_kbps = 0.0, double jitter_ms = 0.0, Delivery delivery = {}) {
         if (applied_kbps <= 0) applied_kbps = target_;
         drain_ms_ = 0.0;
         bool high = false, rtt_trigger = false, jitter_trigger = false;
         standing_ = false;
         double base = 0.0;
+        if (rtt_ms <= 0) delivered_run_ = 0;
         if (rtt_ms > 0) {
             rtts_.push_back(rtt_ms);
             if (rtts_.size() > 30) rtts_.pop_front();
             base = *std::min_element(rtts_.begin(), rtts_.end());
             high = rtt_ms > std::max(base * 1.5, base + 30.0);
             high_run_ = high ? high_run_ + 1 : 0;
-            bool rising = high && prev_high_ && rtt_ms > prev_rtt_;
+            // A millisecond of noise on a higher-latency path is not a
+            // growing queue. Require corroboration before sacrificing detail.
+            bool rising = high && prev_high_ && rtt_ms > prev_rtt_ + 3.0;
             bool standing = high_run_ >= 4;
-            if (standing && !rising && recv_kbps > 0 && recv_kbps < applied_kbps * 0.7) {
-                // high and flat with far less arriving than sent: not a queue
-                // this rate built, a new path. its round trip is the base now
+            // Never rebase during a recovery probe. A rate just above the
+            // real limit can get nearly all its packets through a full queue.
+            // Compare against encoded payload, allowing packetization and
+            // sampling skew. Require four clean seconds and a flat RTT.
+            const bool measured = delivery.sent_kbps > 0;
+            const double sent = measured ? delivery.sent_kbps : applied_kbps;
+            // The sender and receiver do not sample on the same frame.
+            // Compare across the whole high-RTT window, so moving a large
+            // IDR across one sample boundary cannot cause a bitrate cut.
+            // Below the ceiling a rate just above the link's gets through a
+            // full queue too, so only when the game sends far less than it
+            // may, or when the last cut didn't move the round trip at all.
+            const bool telling = target_ == ceiling_ || (measured && sent < applied_kbps * 0.7) || cut_rtt_ > 0;
+            const bool clean = high && telling && loss_pct == 0 && jitter_ms < 10 &&
+                               delivery.buffer_ms < 45 && recv_kbps > 0;
+            if (!high) cut_rtt_ = 0;
+            if (!clean || high_run_ == 1) delivered_run_ = 0;
+            if (clean) {
+                if (!delivered_run_) window_sent_ = window_received_ = 0;
+                window_sent_ += sent;
+                window_received_ += recv_kbps;
+                ++delivered_run_;
+            }
+            bool delivered = false;
+            if (standing && delivered_run_ >= 4 && rtts_.size() >= 4) {
+                const auto range = std::minmax_element(rtts_.end() - 4, rtts_.end());
+                delivered = *range.second - *range.first <= 3.0 &&
+                            window_received_ >= window_sent_ * 0.98;
+                if (delivered && cut_rtt_ > 0 && target_ != ceiling_)
+                    delivered = std::abs(rtt_ms - cut_rtt_) <= 3.0;
+            }
+            if (standing && !rising && recv_kbps > 0 && ((!measured && recv_kbps < applied_kbps * 0.7) || delivered)) {
+                // A route change can arrive during ramp-up or at full rate.
+                // Keep the standing-queue response for partial delivery.
                 rtts_.assign(1, rtt_ms);
+                cut_rtt_ = 0;
                 high_run_ = 0;
                 high = false;
                 standing = false;
@@ -327,6 +510,8 @@ public:
             // target in steps, and a target it never reached worked for nobody
             const int sent = std::max(floor_, std::min(target_, static_cast<int>(applied_kbps)));
             if (rtt_trigger) high_run_ = 0;
+            // a queue is shorter four reports after this, a longer way isn't
+            if (standing_ && rtt_ms > 0) cut_rtt_ = rtt_ms;
             if (jitter_trigger) high_jitter_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
@@ -406,6 +591,10 @@ private:
     double prev_loss_ = 0.0;
     bool prev_high_ = false;
     int high_run_ = 0;
+    double window_sent_ = 0;
+    double window_received_ = 0;
+    double cut_rtt_ = 0;
+    int delivered_run_ = 0;
     int high_jitter_run_ = 0;
     bool standing_ = false;
     double prev_rtt_ = 0.0;
@@ -574,7 +763,7 @@ public:
     explicit PeerRatePool(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
-        ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
+        last_requested_ = ceiling_ = std::max(RateController::kFloorKbps, ceiling_kbps);
         for (size_t i = 0; i < kMaxPeers; ++i) {
             peers_[i].set_ceiling(ceiling_);
             seen_at_[i] = -1e9;
@@ -601,18 +790,23 @@ public:
         peers_[idx].start_at(std::min(ceiling_, kWanStartKbps));
         seen_at_[idx] = now_s;
         loss_[idx] = 0.0;
-        return effective_target(now_s);
+        last_requested_ = effective_target(now_s);
+        return last_requested_;
     }
 
     int on_report(size_t idx, double loss_pct, double rtt_ms, double now_s,
-                  double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0) {
+                  double recv_kbps = 0.0, double applied_kbps = 0.0, double jitter_ms = 0.0, Delivery delivery = {}) {
         if (idx >= kMaxPeers) return 0;
-        const int prev_eff = effective_target(now_s);
-        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms);
+        const int step = peers_[idx].on_report(loss_pct, rtt_ms, now_s, recv_kbps, applied_kbps, jitter_ms, delivery);
         seen_at_[idx] = now_s;
         loss_[idx] = std::clamp(loss_pct, 0.0, 100.0);
         const int next_eff = effective_target(now_s);
-        if (next_eff != prev_eff || step > 0) return next_eff;
+        // A peer can leave or time out between reports. Compare against the
+        // encoder request, since both snapshots taken now would omit that peer.
+        if (next_eff != last_requested_ || step > 0) {
+            last_requested_ = next_eff;
+            return next_eff;
+        }
         return 0;
     }
 
@@ -665,6 +859,7 @@ public:
 
 private:
     int ceiling_ = 8000;
+    int last_requested_ = 8000;
     std::array<RateController, kMaxPeers> peers_{};
     std::array<double, kMaxPeers> seen_at_{-1e9, -1e9, -1e9, -1e9, -1e9};
     std::array<double, kMaxPeers> loss_{};
@@ -716,6 +911,32 @@ inline bool parse_binary_input_packet(const uint8_t *data, size_t size, BinaryIn
     return true;
 }
 
+// A v4-capable peer accepts a v2 snapshot with at most two earlier
+// button transitions appended, oldest first. Only recover gaps in this
+// seat and handoff. The session still checks ownership, epoch and order.
+class PadHistory {
+    std::array<uint64_t, 4> last_{};
+public:
+    template<class Send>
+    void receive(const uint8_t *data, size_t size, Send send) {
+        BinaryInputPacket now{};
+        if (!parse_binary_input_packet(data, size, now)) return;
+        auto &last = last_[now.slot - 1];
+        if (data[1] == 2 && (size == 52 || size == 78)) {
+            for (size_t i = 26; i < size; i += 26) {
+                BinaryInputPacket old{};
+                if (data[i + 1] != 2 || !parse_binary_input_packet(data + i, 26, old) ||
+                    old.slot != now.slot || old.epoch != now.epoch ||
+                    old.seq <= last || old.seq >= now.seq) continue;
+                send(old);
+                last = old.seq;
+            }
+        }
+        send(now);
+        last = std::max(last, now.seq);
+    }
+};
+
 // a trigger as a core reads it (RETRO_DEVICE_INDEX_ANALOG_BUTTON, 0..0x7fff):
 // how far it's pulled, or all the way for one that's only a button
 inline int16_t trigger_axis(uint8_t pull, bool pressed) {
@@ -764,6 +985,23 @@ private:
     std::array<Motors, kPorts> sent_{};
     std::array<double, kPorts> sent_at_{};
 };
+
+// Run one real frame and show a speculative frame only after the
+// checkpoint succeeded. Failure disables further speculation for this
+// session. An unsaved canonical frame must never be advanced again.
+template<class Run, class Save, class Restore>
+bool run_ahead_tick(int extra, bool &suppress, Run run, Save save, Restore restore) {
+    suppress = true;
+    run();
+    if (!save()) {
+        suppress = false;
+        return false;
+    }
+    for (int i = 1; i < extra; ++i) run();
+    suppress = false;
+    run();
+    return restore();
+}
 
 /**
  * How many run-ahead frames a machine can afford. Each one is the whole game

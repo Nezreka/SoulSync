@@ -1,0 +1,386 @@
+{
+  "issues": {
+    "api": {
+      "alreadyReported": "Вы уже сообщали об этом. Проблема всё ещё открыта.",
+      "bulkFailed": "Не удалось обновить проблемы",
+      "deleteFailed": "Не удалось удалить проблему",
+      "loadCountsFailed": "Не удалось загрузить счётчики проблем",
+      "loadIssuesFailed": "Не удалось загрузить проблемы",
+      "merged": "Об этом уже кто-то сообщил. Вы узнаете, когда исправят.",
+      "notFound": "Проблема не найдена",
+      "replyFailed": "Не удалось отправить ответ",
+      "reported": "Сообщение отправлено",
+      "submitFailed": "Не удалось отправить сообщение",
+      "updateFailed": "Не удалось обновить проблему"
+    },
+    "bulk": {
+      "clearSelection": "Сбросить выбор",
+      "close": "Закрыть",
+      "closeTitle": "Закрыть без изменений",
+      "deleteMessage": "Сообщения и обсуждения под ними удаляются навсегда.",
+      "deleteTitleMany": "Удалить выбранные проблемы ({{count}})?",
+      "deleteTitleOne": "Удалить эту проблему?",
+      "priority": "Приоритет ▾",
+      "resolve": "Исправить",
+      "result": {
+        "deleted": "Удалено: {{count}}",
+        "dismissed": "Закрыто: {{count}}",
+        "failedTail": ", не изменилось: {{count}}",
+        "reopened": "Переоткрыто: {{count}}",
+        "resolved": "Исправлено: {{count}}",
+        "setPriorityHigh": "Приоритет «Высокий»: {{count}}",
+        "setPriorityLow": "Приоритет «Низкий»: {{count}}",
+        "setPriorityNormal": "Приоритет «Обычный»: {{count}}",
+        "started": "Взято в работу: {{count}}"
+      },
+      "selectAll": "Выбрать все ({{total}})",
+      "selected": "Выбрано: {{count}}",
+      "toolbarLabel": "Выбранные проблемы"
+    },
+    "button": {
+      "ariaNamed": "Сообщить о проблеме: {{name}}",
+      "report": "Сообщить"
+    },
+    "card": {
+      "by": "от {{name}}",
+      "new": "Новое",
+      "newTitle": "Новый ответ или смена статуса"
+    },
+    "categories": {
+      "audioQuality": {
+        "description": "Звук с дефектами: клиппинг, низкий битрейт и подобное",
+        "label": "Качество звука"
+      },
+      "controls": {
+        "description": "Геймпад или кнопки не работают",
+        "label": "Управление"
+      },
+      "discs": {
+        "description": "Не хватает диска или загружается не тот",
+        "label": "Диски"
+      },
+      "duplicateTracks": {
+        "description": "Один и тот же трек встречается в альбоме больше одного раза",
+        "label": "Дубли треков"
+      },
+      "graphics": {
+        "description": "Артефакты, пропавшая или сломанная графика",
+        "label": "Графика"
+      },
+      "incompleteAlbum": {
+        "description": "Альбом скачан не полностью",
+        "label": "Неполный альбом"
+      },
+      "missingTracks": {
+        "description": "Не хватает треков, которые должны быть здесь",
+        "label": "Не хватает треков"
+      },
+      "other": {
+        "description": "Любая другая проблема, которой нет в списке",
+        "label": "Другое"
+      },
+      "performance": {
+        "description": "Игра тормозит, дёргается или звук отстаёт от картинки",
+        "label": "Медленно или рассинхрон"
+      },
+      "saves": {
+        "description": "Сохранения или мгновенное продолжение не работают",
+        "label": "Сохранения"
+      },
+      "wontStart": {
+        "description": "Игра не запускается или показывает чёрный экран",
+        "label": "Не запускается"
+      },
+      "wrongAlbum": {
+        "description": "Трек относится к другому альбому",
+        "label": "Не тот альбом"
+      },
+      "wrongArtist": {
+        "description": "Трек приписан не тому исполнителю",
+        "label": "Не тот исполнитель"
+      },
+      "wrongCover": {
+        "description": "Обложка или фото неверные или отсутствуют",
+        "label": "Неверная обложка"
+      },
+      "wrongGame": {
+        "description": "Другая игра, регион или версия, не та, что ожидалась",
+        "label": "Не та игра или версия"
+      },
+      "wrongMetadata": {
+        "description": "Название, исполнитель, год или другие теги неверны",
+        "label": "Неверные метаданные"
+      },
+      "wrongTrack": {
+        "description": "В файле звучит другая песня, не та, что ожидалась",
+        "label": "Не тот трек"
+      }
+    },
+    "categoryGroups": {
+      "albums": "Проблемы с альбомами",
+      "games": "Проблемы с играми",
+      "several": "Разные",
+      "tracks": "Проблемы с треками"
+    },
+    "common": {
+      "cancel": "Отмена",
+      "delete": "Удалить",
+      "loading": "Загрузка…",
+      "priority": "Приоритет",
+      "save": "Сохранить",
+      "saved": "Сохранено",
+      "somethingWentWrong": "Что-то пошло не так",
+      "unknownError": "Неизвестная ошибка"
+    },
+    "detail": {
+      "admin": "Администратор",
+      "artSubtitle": "{{name}} · действует для SoulSync, вашего сервера и artist.jpg на диске",
+      "asReported": "Как было на момент сообщения",
+      "close": "Закрыть детали проблемы",
+      "deleteMessage": "Сообщение и обсуждение под ним удаляются навсегда.",
+      "detailsField": "Подробности",
+      "didItFix": "Это исправило проблему?",
+      "disc": "Диск {{number}}",
+      "editReportLabel": "Редактировать своё сообщение",
+      "externalLinkTitle": "{{service}} {{type}}: {{id}}",
+      "filePath": "Путь к файлу",
+      "hintDuplicates": "Показаны результаты «Поиска дубликатов» для этого элемента",
+      "hintEditArtist": "Нажмите «Изменить метаданные» сверху, чтобы поменять данные",
+      "hintEditTrack": "Нажмите на поле в строке трека, чтобы изменить его",
+      "hintPickArt": "Выберите новую обложку у альбома там",
+      "hintRedownload": "Откройте трек там и запустите интерактивный поиск копии получше",
+      "hintReidentify": "Откройте трек там и выберите «Переидентифицировать» в его меню",
+      "hintWishlist": "Добавьте недостающие треки альбома в «Список желаний» там",
+      "issueRemoved": "Проблема удалена",
+      "itemGoneTitle": "Элемента больше нет в библиотеке",
+      "itemRemoved": "Элемент удалён из библиотеки",
+      "loadFailed": "Не удалось загрузить проблему",
+      "loading": "Загрузка деталей проблемы…",
+      "markResolved": "Отметить исправленным",
+      "markedResolved": "Отмечено исправленным",
+      "menu": {
+        "addToWishlist": "Добавить альбом в «Список желаний»",
+        "album": "Альбом",
+        "deleteIssue": "Удалить проблему",
+        "dismiss": "Отклонить",
+        "downloadAlbum": "Скачать альбом",
+        "edit": "Редактировать",
+        "markInProgress": "Взять в работу",
+        "reopen": "Переоткрыть",
+        "withdraw": "Отозвать сообщение"
+      },
+      "meta": {
+        "bitrate": "Битрейт",
+        "bpm": "BPM",
+        "duration": "Длительность",
+        "format": "Формат",
+        "quality": "Качество",
+        "track": "Трек"
+      },
+      "moreActions": "Ещё действия",
+      "noDetails": "Без подробностей",
+      "noItemLink": "В этом сообщении не сохранилось ссылки на элемент",
+      "notYet": "Пока нет",
+      "open": {
+        "album": "Открыть альбом →",
+        "artist": "Открыть артиста →",
+        "game": "Открыть игру →",
+        "track": "Открыть трек →"
+      },
+      "replyLabel": "Ответ",
+      "replyPlaceholder": "Написать ответ…",
+      "replyPlaceholderAdmin": "Ответить автору…",
+      "reporter": "Автор сообщения",
+      "resolve": "Исправить",
+      "saving": "Сохранение…",
+      "sendReply": "Отправить ответ",
+      "sending": "Отправка…",
+      "someone": "Кто-то",
+      "threadLabel": "Обсуждение",
+      "title": "Проблема #{{id}}",
+      "titleField": "Заголовок",
+      "titleLoading": "Детали проблемы",
+      "trackCount_few": "{{count}} трека",
+      "trackCount_many": "{{count}} треков",
+      "trackCount_one": "{{count}} трек",
+      "trackCount_other": "{{count}} трека",
+      "trackDetails": "Детали трека",
+      "trackListing": "Список треков",
+      "withdraw": "Отозвать",
+      "withdrawMessage": "Ваше сообщение удаляется навсегда.",
+      "withdrawTitle": "Отозвать это сообщение?",
+      "you": "Вы"
+    },
+    "entities": {
+      "album": "Альбом",
+      "artist": "Артист",
+      "game": "Игра",
+      "track": "Трек"
+    },
+    "filters": {
+      "allStatuses": "Все статусы",
+      "dismissed": "Отклонённые",
+      "inProgress": "В работе",
+      "open": "Открытые",
+      "resolved": "Исправленные"
+    },
+    "helpers": {
+      "daysAgo": "{{count}} дн назад",
+      "defaultTitle": "{{label}}: {{name}}",
+      "entityFallback": "{{entity}} #{{id}}",
+      "followersMany_few": "{{name}} и ещё {{count}}: та же проблема",
+      "followersMany_many": "{{name}} и ещё {{count}}: та же проблема",
+      "followersMany_one": "{{name}} и ещё {{count}}: та же проблема",
+      "followersMany_other": "{{name}} и ещё {{count}}: та же проблема",
+      "followersSingle": "{{name}} тоже столкнулся с этим",
+      "hoursAgo": "{{count}} ч назад",
+      "issueWord": "Проблема",
+      "justNow": "только что",
+      "minutesAgo": "{{count}} мин назад",
+      "unknown": "Неизвестно"
+    },
+    "links": {
+      "album": "Альбом",
+      "artist": "Артист",
+      "recording": "Запись",
+      "release": "Релиз",
+      "track": "Трек"
+    },
+    "page": {
+      "allCategories": "Все категории",
+      "allItems": "Все элементы",
+      "categoryLabel": "Категория",
+      "emptyFiltered": "Попробуйте изменить фильтры",
+      "emptyNone": "Проблем пока никто не сообщал",
+      "emptyTitle": "Проблемы не найдены",
+      "filterAlbums": "Альбомы",
+      "filterArtists": "Артисты",
+      "filterGames": "Игры",
+      "filterTracks": "Треки",
+      "itemTypeLabel": "Тип элемента",
+      "loadFailed": "Не удалось загрузить проблемы",
+      "loadMore": "Загрузить ещё",
+      "loadingIssues": "Загрузка проблем…",
+      "loadingMore": "Загрузка…",
+      "scopeEveryone": "Все",
+      "scopeMine": "Мои",
+      "searchLabel": "Поиск проблем",
+      "searchPlaceholder": "Названия, элементы, люди…",
+      "selectRow": "Выбрать: {{title}}",
+      "showing": "Показано {{loaded}} из {{total}}",
+      "statusLabel": "Статус",
+      "subtitleAdmin": "Проблемы, о которых сообщают вручную, — автоматические сканирования живут в «Обслуживании библиотеки»",
+      "subtitleGamesAdmin": "Проблемы с играми, о которых сообщают пользователи",
+      "subtitleGamesMember": "Ваши сообщения о проблемах с играми",
+      "subtitleMember": "Ваши сообщения о проблемах — автоматические сканирования живут в «Обслуживании библиотеки»",
+      "title": "Проблемы",
+      "titleGames": "Проблемы с играми",
+      "whoseIssues": "Чьи проблемы"
+    },
+    "priorities": {
+      "high": "Высокий",
+      "low": "Низкий",
+      "normal": "Обычный"
+    },
+    "priorityTitles": {
+      "high": "высокий приоритет",
+      "low": "низкий приоритет",
+      "normal": "обычный приоритет"
+    },
+    "releaseTypes": {
+      "album": "Альбом",
+      "compilation": "Сборник",
+      "ep": "EP",
+      "single": "Сингл"
+    },
+    "report": {
+      "categoryHelp": "Выберите самый подходящий вариант.",
+      "categoryLabel": "В чём проблема?",
+      "close": "Закрыть окно сообщения о проблеме",
+      "detailsHelp": "Добавьте всё, что поможет разобраться с проблемой.",
+      "detailsLabel": "Подробности",
+      "detailsPlaceholder": "Опишите подробнее, что не так…",
+      "errors": {
+        "category": "Выберите категорию проблемы",
+        "profileLoading": "Профиль ещё загружается",
+        "title": "Укажите заголовок проблемы",
+        "unable": "Не удалось отправить сообщение"
+      },
+      "priorityHelp": "Укажите важность, если нужно быстрее.",
+      "submit": "Отправить сообщение",
+      "submitting": "Отправка…",
+      "titleAlbum": "Сообщить о проблеме с этим альбомом",
+      "titleArtist": "Сообщить о проблеме с этим артистом",
+      "titleGame": "Сообщить о проблеме с этой игрой",
+      "titleHelp": "Короткий заголовок, по которому проблема сразу понятна.",
+      "titleLabel": "Заголовок",
+      "titlePlaceholder": "Кратко о проблеме…",
+      "titleTrack": "Сообщить о проблеме с этим треком"
+    },
+    "server": {
+      "errors": {
+        "adminOnly": "Только для администратора",
+        "badCategory": "Неверная категория",
+        "badEntityType": "entity_type должен быть одним из: {{types}}",
+        "badEntityTypeShort": "Неверный entity_type",
+        "badPriority": "priority должен быть одним из: {{values}}",
+        "badStatus": "status должен быть одним из: {{values}}",
+        "couldNotFile": "Не удалось отправить сообщение",
+        "couldNotUpdate": "Не удалось обновить проблему",
+        "forbidden": "Нет доступа",
+        "idsMustBeNumbers": "ids должны быть числами",
+        "invalidCategory": "Неизвестная категория: {{category}}",
+        "issueNotFound": "Проблема не найдена",
+        "noData": "Данные не переданы",
+        "notFound": "Не найдено",
+        "notFoundShort": "Не найдено",
+        "nothingToChange": "Нечего менять",
+        "nothingToUpdate": "Нечего изменять",
+        "ownerFieldsOnly": "Можно менять только заголовок и описание",
+        "pickIssuesFirst": "Сначала выберите проблемы",
+        "requiredFields": "Нужны поля entity_type, entity_id, category и title",
+        "titleAndEntityRequired": "Нужны title и entity_id",
+        "titleEmpty": "Заголовок не может быть пустым",
+        "titleRequired": "Нужен заголовок",
+        "unknownCategory": "Неизвестная категория",
+        "writeFirst": "Сначала напишите что-нибудь"
+      },
+      "events": {
+        "changedCategory": "сменил категорию",
+        "closedWithoutChange": "закрыл это без изменений",
+        "markedFixed": "отметил это исправленным",
+        "prioritySet": "изменил приоритет на «{{priority}}»",
+        "reopened": "переоткрыл это",
+        "statusSet": "изменил статус на «{{status}}»",
+        "workingOnIt": "взял в работу"
+      },
+      "fix": {
+        "editDetails": "Изменить детали",
+        "findBetterCopy": "Найти копию получше",
+        "findDuplicates": "Найти дубликаты",
+        "fixTheMatch": "Исправить совпадение",
+        "pickNewCover": "Выбрать новую обложку",
+        "pickNewPoster": "Выбрать новый постер",
+        "reidentify": "Переидентифицировать",
+        "reidentifyTrack": "Переидентифицировать трек",
+        "reviewCopies": "Проверить копии",
+        "searchForUpgrade": "Найти вариант получше",
+        "wishlistMissingEpisodes": "Добавить недостающие серии в «Список желаний»",
+        "wishlistMissingTracks": "Добавить недостающие треки в «Список желаний»"
+      }
+    },
+    "stats": {
+      "dismissed": "Отклонённые",
+      "inProgress": "В работе",
+      "open": "Открытые",
+      "resolved": "Исправленные",
+      "total": "Всего"
+    },
+    "statuses": {
+      "dismissed": "Отклонено",
+      "inProgress": "В работе",
+      "open": "Открыто",
+      "resolved": "Исправлено"
+    }
+  }
+}

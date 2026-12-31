@@ -12,10 +12,12 @@ Implementation:
 - ``render_vod_playlist(duration_sec, query_string)`` produces the full VOD
   ``.m3u8`` immediately from probed duration (6-second segments).
 - On the first segment request (or a far seek), one ffmpeg (the segment
-  muxer) starts at ``start_seg * SEGMENT_SECONDS`` and makes the next 100
+  muxer) starts at ``start_seg * SEGMENT_SECONDS`` and makes the next 30
   segments, cut at the same source times whichever session makes them: a
   segment from a session started at 0 and one started by a seek are the
   same frames (checked on real ffmpeg, tests/player/test_hls_real_ffmpeg.py).
+- The next 30 are started a minute before they're asked for, once the ffmpeg
+  before is done, and what it made stays a while for a piece asked for late.
 - A copied picture (h264 that plays) is only copied when its keyframes are
   close enough for 6 second segments; otherwise, or when a long gap shows up
   later, the picture is converted.
@@ -48,7 +50,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core import child_processes
-from core.player import volume
+from core.player import timings, volume
 from utils.logging_config import get_logger
 
 logger = get_logger("player.hls_cast")
@@ -65,6 +67,9 @@ PROGRESS_FILE = "progress.txt"
 # segments one ffmpeg makes before the next session takes over (3 minutes):
 # hard bound under all circumstances (§3a cut from 100 -> 30)
 WINDOW_SEGMENTS = 30
+# this close to a window's end the next one starts. it used to start when it was
+# asked for, and every three minutes a show waited 4 to 13 seconds for a piece
+NEXT_AHEAD_SEGMENTS = 10
 # a song's segments. a player goes on from the start of one, so this is how
 # much of a song someone hears again when they turn the volume in the middle.
 # a book keeps the long ones: its playlist would be tens of thousands of lines
@@ -84,7 +89,9 @@ LIGHT_SESSIONS = 12
 AHEAD_SEGMENTS = 10
 RESUME_AHEAD_SEGMENTS = 5
 # bumped whenever hls_command() output-affecting construction changes (§3c)
-PLAN_VERSION = 1
+# (2: a copied picture stays copied, so what was made under 1 is left behind.
+# 3: the first piece has its sound from the first frame)
+PLAN_VERSION = 3
 
 
 def _throttle_enabled() -> bool:
@@ -261,11 +268,19 @@ def window_times(start_seg: int, end_seg: int, first: float, t0: float = 0.0,
                  seg_sec: int = SEGMENT_SECONDS) -> str:
     """where a session cuts: every segment boundary after its first, through
     one past its window (so the window's last segment is closed by a cut,
-    not by ffmpeg stopping). ffmpeg's segment muxer counts these from the
-    session's first packet (``first``, in the source's time), not from the
-    source's start: checked on ffmpeg 8, a list in source time skipped every
-    cut of a session that didn't start at 0"""
+    not by ffmpeg stopping), counted from ``first``, a time of the source's.
+    ffmpeg's segment muxer counts them from the session's first packet: a list
+    in source time skipped every cut of a session that didn't start at 0. an
+    ffmpeg before 6 does want source time (``_cuts_in_source_time``)"""
     return ",".join(f"{t0 + k * seg_sec - first:.3f}" for k in range(start_seg + 1, end_seg + 2))
+
+
+def _cuts_in_source_time(ffmpeg: str) -> bool:
+    """an ffmpeg before 6.0 (debian 12, ubuntu 22.04). what 6 counts from the first packet
+    it compares with the packet's own time: every keyframe past the start of a film was
+    already late, so each was a cut and every piece after a skip was the wrong one"""
+    found = re.search(r"ffmpeg version n?(\d+)\.", _ffmpeg_build_id(ffmpeg))
+    return bool(found) and int(found.group(1)) < 6
 
 
 _KF_CACHE_MAX = 256
@@ -292,7 +307,9 @@ def keyframes_between(ffprobe: str, source: str, a: float, b: float) -> Optional
                 if lo <= a and hi >= b:
                     return [k for k in cached_keys if a - 0.001 <= k <= b]
     win_lo = max(0.0, a - 1.0)
-    win_hi = max(b, a + 180.0)
+    # as far as copy_ok looks and no further: three minutes were read here, half
+    # a second more on a network drive for every start and every skip
+    win_hi = max(b, a + (COPY_LOOKAHEAD_SEGMENTS + 1) * SEGMENT_SECONDS)
     cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time,flags",
            "-of", "csv=p=0", "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
     try:
@@ -388,7 +405,13 @@ def hls_command(
         ss, first = seek
     else:
         ss, first = start_sec, t0 + start_sec
+    begin = None
     if ss > 0:
+        if plan.copy_video and seek is not None:
+            # ss is a moment past the keyframe the picture starts on, and the sound
+            # started at ss: 0.3 s of picture alone. a roku stayed silent after that
+            cmd += ["-noaccurate_seek"]
+            begin = first - t0 - ss
         cmd += ["-ss", f"{ss:.3f}"]
     # read a segment past the window: its last cut needs the keyframe after it
     cmd += ["-t", f"{(end_seg + 2) * seg_sec - ss:.3f}", "-i", source]
@@ -414,14 +437,15 @@ def hls_command(
     # playlist named is made, the last ones silent, or the player stops there
     # with an error
     end = min(plan.seconds or 0.0, float((end_seg + 2) * seg_sec))
-    cmd += T.sound_args(plan, fill=max(0.0, end - ss))
+    cmd += T.sound_args(plan, fill=max(0.0, end - ss), begin=begin)
     cmd += [
         "-output_ts_offset", f"{ss:.3f}",
         "-muxdelay", "0",
         "-muxpreload", "0",
         "-f", "segment",
         "-segment_format", "mpegts",
-        "-segment_times", times,
+        "-segment_times", (window_times(start_seg, end_seg, t0, t0, seg_sec)
+                           if start_seg and _cuts_in_source_time(ffmpeg) else times),
         "-segment_list", os.path.join(out_dir, "list.csv"),
         "-segment_list_type", "csv",
         "-reset_timestamps", "0",
@@ -467,6 +491,15 @@ class _HlsSession:
     serving: set = field(default_factory=set)
     # shared segment store signature (§3c), None when store disabled/preview
     cache_sig: Optional[str] = None
+    # stopped by us. replaced: whoever waits for a piece of it asks again,
+    # another session makes it
+    closed: bool = False
+    replaced: bool = False
+    # the window after this one, made while this one still plays, and the one
+    # before it, for a piece asked for late. they go when this one goes
+    next_asked: bool = False
+    next: Optional["_HlsSession"] = None
+    before: Optional["_HlsSession"] = None
 
     def paused_seconds(self) -> float:
         """cumulative wall seconds this producer spent SIGSTOP-throttled"""
@@ -569,8 +602,8 @@ class _HlsSession:
         return Path(self.out_dir) / f"seg_{idx - self.start_seg}.ts"
 
     def listed(self) -> Dict[int, float]:
-        """finished segments, from ffmpeg's list: segment -> where it starts
-        (seconds after the session's first frame)"""
+        """finished segments, from ffmpeg's list: segment -> where it starts, in
+        the film. only the first says 0, wherever the session started"""
         out: Dict[int, float] = {}
         try:
             text = (Path(self.out_dir) / "list.csv").read_text(encoding="utf-8", errors="replace")
@@ -587,8 +620,9 @@ class _HlsSession:
         return out
 
     def ready(self, idx: int) -> bool:
-        """the segment is finished: ffmpeg listed it, started the next, or stopped"""
-        if not self.seg_path(idx).exists():
+        """the segment is finished: ffmpeg listed it, started the next, or stopped
+        by itself (one we stopped was in the middle of its last)"""
+        if self.closed or not self.seg_path(idx).exists():
             return False
         return (idx in self.listed() or self.seg_path(idx + 1).exists()
                 or self.proc.poll() is not None)
@@ -599,10 +633,12 @@ class _HlsSession:
         a song has none to miss, it's cut where it's told"""
         if not self.copy or self.sound:
             return True
-        rel = self.listed().get(idx)
-        if rel is None:
+        starts = self.listed().get(idx)
+        if starts is None:
             return True
-        real = self.first + rel
+        # this used to add the session's own start to a time that had it already:
+        # no film stayed copied past its first three minutes, nor after a skip
+        real = self.first if idx == self.start_seg else self.t0 + starts
         lo = self.t0 + idx * seg_sec
         return lo - 0.5 <= real < lo + seg_sec
 
@@ -631,7 +667,18 @@ class _HlsSession:
             pass
         return ""
 
+    def let_go(self, which: str) -> None:
+        """stop the window after (``next``) or before (``before``) this one"""
+        other = getattr(self, which)
+        setattr(self, which, None)
+        if other is not None:
+            other.replaced = self.replaced or not self.closed
+            other.close()
+
     def close(self) -> None:
+        self.closed = True
+        self.let_go("next")
+        self.let_go("before")
         try:
             if self.throttled:
                 self.resume_producer()
@@ -713,7 +760,9 @@ def _make_room_locked(preview: bool = False, light: bool = False) -> None:
         else:
             pool = alike
         oldest_key = min(pool, key=lambda k: _sessions[k].last_access)
-        _sessions.pop(oldest_key).close()
+        oldest = _sessions.pop(oldest_key)
+        oldest.replaced = True
+        oldest.close()
 
 
 def watching_sessions() -> int:
@@ -743,14 +792,17 @@ def release_serving(session_key: str, seg_idx: int) -> None:
     """unmark ``seg_idx`` as actively being read by send_file"""
     with _lock:
         sess = _sessions.get(session_key)
-        if sess is not None and hasattr(sess, "serving"):
-            sess.serving.discard(seg_idx)
+        for s in (sess, getattr(sess, "before", None)):
+            if s is not None and hasattr(s, "serving"):
+                s.serving.discard(seg_idx)
 
 
 def _trim_locked() -> None:
     """a running cast keeps only the segments near where it's playing:
     a whole movie of .ts files would otherwise pile up in the temp folder"""
     for sess in _sessions.values():
+        if sess.before is not None and sess.highest_written >= sess.start_seg + NEXT_AHEAD_SEGMENTS:
+            sess.let_go("before")
         floor = sess.highest_written - KEEP_BEHIND_SEGMENTS
         if floor <= sess.start_seg:
             continue
@@ -768,7 +820,7 @@ def reap_once(now: Optional[float] = None) -> None:
     with _lock:
         _prune_locked(time.monotonic() if now is None else now)
         _trim_locked()
-        active = list(_sessions.values())
+        active = [s for sess in _sessions.values() for s in (sess, sess.next) if s is not None]
     for sess in active:
         sess.sync_throttle()
 
@@ -953,12 +1005,15 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
     preview = preview_end_seg is not None
     with _lock:
         _prune_locked(now)
+        # one that's there already doesn't wait for another being started
+        sess = _at_hand_locked(session_key, seg_idx, now)
+        if sess is not None:
+            return sess
         start_lock = _start_locks.setdefault(session_key, threading.Lock())
     with start_lock:
         with _lock:
-            sess = _sessions.get(session_key)
-            if sess is not None and _reusable(sess, seg_idx):
-                sess.last_access = now
+            sess = _at_hand_locked(session_key, seg_idx, now)
+            if sess is not None:
                 return sess
             if preview and not _room_for_preview_locked(session_key):
                 raise Busy()
@@ -966,6 +1021,7 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
         with _lock:
             old = _sessions.pop(session_key, None)
             if old is not None:
+                old.replaced = True
                 old.close()
             try:
                 _make_room_locked(preview, _is_light(new))
@@ -975,6 +1031,69 @@ def _session_for(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan,
             _sessions[session_key] = new
             _ensure_reaper_locked()
         return new
+
+
+def _at_hand_locked(session_key: str, seg_idx: int, now: float) -> Optional[_HlsSession]:
+    """the session that makes this piece: the one playing, the one before it,
+    or the next one, which takes over with its first piece"""
+    sess = _sessions.get(session_key)
+    if sess is None:
+        return None
+    for s in (sess, sess.before):
+        if s is not None and _reusable(s, seg_idx):
+            sess.last_access = now
+            return s
+    new = sess.next
+    if new is None or not _reusable(new, seg_idx):
+        return None
+    sess.let_go("before")
+    sess.next, new.before = None, sess
+    new.last_access = now
+    _sessions.pop(session_key)
+    _make_room_locked(light=_is_light(new))
+    _sessions[session_key] = new
+    return new
+
+
+def _start_next(sess: _HlsSession, sig: Optional[str], ffmpeg: str, source: str, plan, enc,
+                can_tonemap: bool, t0: float) -> None:
+    """the viewer is near the end of this window: start the one after it. only
+    once this one's ffmpeg is done, so nobody has two running"""
+    after = sess.end_seg
+    total = segment_count(getattr(plan, "seconds", None) or 0.0, segment_seconds(plan))
+    if (sess.next_asked or sess.preview or sess.highest_written < after - NEXT_AHEAD_SEGMENTS
+            or (total and after >= total) or sess.proc.poll() is None or not sess.seg_path(after - 1).exists()):
+        return
+    with _lock:
+        if sess.next_asked or _sessions.get(sess.key) is not sess:
+            return
+        sess.next_asked = True
+        start_lock = _start_locks.setdefault(sess.key, threading.Lock())
+    if _store_get(sig, after) is not None:
+        return  # seen before: it's all there
+
+    def make() -> None:
+        # whoever asks for its first piece meanwhile waits for this one
+        with start_lock:
+            with _lock:
+                if _sessions.get(sess.key) is not sess:
+                    return
+            try:
+                new = _start(sess.key, after, ffmpeg, source, plan, enc, can_tonemap, t0)
+            except Exception as exc:  # noqa: BLE001 - asked for, it's tried again
+                logger.debug("cast-hls next window for %s: %s", sess.key, exc)
+                return
+            new.cache_sig = sig
+            with _lock:
+                # a copied film whose next stretch has to be converted needs a slot
+                full = (_is_light(sess) and not _is_light(new)
+                        and sum(not _is_light(s) for s in _sessions.values()) >= _max_sessions())
+                if _sessions.get(sess.key) is sess and not full:
+                    sess.next = new
+                    return
+            new.close()
+
+    threading.Thread(target=make, name="cast-hls-next", daemon=True).start()
 
 
 def _reusable(sess: _HlsSession, seg_idx: int) -> bool:
@@ -992,6 +1111,7 @@ def _drop(sess: _HlsSession) -> None:
     with _lock:
         if _sessions.get(sess.key) is sess:
             _sessions.pop(sess.key)
+    sess.replaced = True
     sess.close()
 
 
@@ -1008,6 +1128,8 @@ _build_id_lock = threading.Lock()
 _store_lock = threading.Lock()
 _store_total_bytes: Optional[int] = None
 _store_root_tracked: Optional[Path] = None
+# The next oldest files from the last eviction. Protected by _store_lock.
+_store_oldest: List[Tuple[int, int, Path]] = []
 
 
 def segment_cache_dir() -> Path:
@@ -1097,6 +1219,8 @@ def plan_signature(
         # the volume, for one that isn't the file's own: everything stored
         # before there was one keeps its name
         *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
+        *((("eq", plan.eq),) if getattr(plan, "eq", ()) else ()),
+        *((("level", plan.level),) if getattr(plan, "level", 0.0) else ()),
         # a copied HEVC picture that stays HEVC where copying stops
         *((("then", plan.instead.out_codec, plan.instead.keep_hdr, plan.instead.height, plan.instead.cap),)
           if getattr(plan, "instead", None) is not None else ()),
@@ -1134,6 +1258,7 @@ def _store_rebuild_total_locked(root: Path) -> int:
                 total += path.stat().st_size
             except OSError:
                 continue
+    _store_oldest.clear()
     _store_total_bytes = total
     _store_root_tracked = root
     return total
@@ -1143,6 +1268,7 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
     global _store_total_bytes, _store_root_tracked
     root = root or segment_cache_dir()
     if not root.exists():
+        _store_oldest.clear()
         _store_total_bytes = 0
         _store_root_tracked = root
         return
@@ -1150,7 +1276,27 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
         _store_rebuild_total_locked(root)
     if (_store_total_bytes or 0) <= cap:
         return
-    files: List[Tuple[float, int, Path]] = []
+    # A full cache used to walk and sort every .ts for every segment.
+    # Recheck each saved candidate before deleting it. Hits touch mtime,
+    # so a segment replayed since the scan is no longer an eviction target.
+    while _store_oldest and _store_total_bytes > cap:
+        mtime, size, path = _store_oldest.pop()
+        try:
+            stat = path.stat()
+            if stat.st_size != size:
+                _store_rebuild_total_locked(root)
+                break
+            if stat.st_mtime_ns != mtime:
+                continue
+            path.unlink()
+            _store_total_bytes -= size
+        except FileNotFoundError:
+            _store_rebuild_total_locked(root)
+        except OSError:
+            continue
+    if _store_total_bytes <= cap:
+        return
+    files: List[Tuple[int, int, Path]] = []
     total = 0
     for path in root.rglob("*.ts"):
         try:
@@ -1158,13 +1304,14 @@ def _store_evict_locked(cap: int, root: Optional[Path] = None) -> None:
         except OSError:
             continue
         total += st.st_size
-        files.append((st.st_mtime, st.st_size, path))
+        files.append((st.st_mtime_ns, st.st_size, path))
     if total <= cap:
         _store_total_bytes = total
         return
     files.sort(key=lambda x: x[0])
-    for _mtime, sz, path in files:
+    for index, (_mtime, sz, path) in enumerate(files):
         if total <= cap:
+            _store_oldest.extend(reversed(files[index:index + 128]))
             break
         try:
             path.unlink()
@@ -1181,7 +1328,10 @@ def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
         return None
     root = segment_cache_dir()
     dest = root / sig[:2] / sig / f"{seg_idx}.ts"
+    tmp = None
     try:
+        if src.stat().st_size > cap:
+            return None
         dest.parent.mkdir(parents=True, exist_ok=True)
         tmp = dest.with_name(f"{dest.name}.{os.getpid()}.{threading.get_ident()}.tmp")
         shutil.copyfile(src, tmp)
@@ -1194,11 +1344,19 @@ def _store_put(sig: Optional[str], seg_idx: int, src: Path) -> Optional[Path]:
             except OSError:
                 old_sz = 0
             os.replace(tmp, dest)
+            tmp = None
             _store_total_bytes = max(0, (_store_total_bytes or 0) - old_sz + new_sz)
             if _store_total_bytes > cap:
                 _store_evict_locked(cap, root)
+                if not dest.is_file():
+                    return None
         return dest
     except OSError:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return None
 
 
@@ -1233,6 +1391,7 @@ def clear_segment_cache() -> int:
                     gone += 1
                 except OSError:
                     pass
+        _store_oldest.clear()
         _store_total_bytes = 0
         _store_root_tracked = root
     return gone
@@ -1267,18 +1426,30 @@ def get_segment_path(
     the shared segment store first (for non-preview plays), then starting or
     reusing a throttled session. Serves directly from disk via send_file."""
     from core.player import hwaccel
+    started = timings.perf_counter()
     pending_mark = None
-    if session_key in _slow:
-        plan = plan.stepped_down()
-    sig = (None if preview_end_seg is not None or _segment_cache_cap_bytes() <= 0
-           else plan_signature(source_origin, plan, enc, can_tonemap, ffmpeg))
+    asked = plan
+
+    def as_it_is_made():
+        p = asked.stepped_down() if session_key in _slow else asked
+        return p, (None if preview_end_seg is not None or _segment_cache_cap_bytes() <= 0
+                   else plan_signature(source_origin, p, enc, can_tonemap, ffmpeg))
+
+    plan, sig = as_it_is_made()
     hit = _store_get(sig, seg_idx)
     if hit is not None:
+        timings.record("hls_hit", started)
         return hit
+    timings.record("hls_miss", started)
     stuck = False
-    for _attempt in range(4):
+    tries = swaps = 0
+    while tries < 4 and swaps < 8:
+        tries += 1
+        setup = timings.perf_counter()
         sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0,
                             preview_end_seg)
+        timings.record("hls_session", setup)
+        waiting = timings.perf_counter()
         if sig and getattr(sess, "cache_sig", None) is None and hasattr(sess, "cache_sig"):
             sess.cache_sig = sig
         # serve-path throttle check BEFORE waiting: a viewer seeking into a
@@ -1292,6 +1463,12 @@ def get_segment_path(
         outcome = "timeout"
         checked_at = 0.0
         while time.monotonic() < deadline:
+            if getattr(sess, "closed", False):
+                # a player asks for a few pieces at once, in any order, and the one before
+                # this started a session of its own. that was taken for the GPU failing,
+                # and the rest of the film was made on the CPU
+                outcome = "replaced" if sess.replaced else "ended"
+                break
             if sess.ready(seg_idx):
                 if not sess.in_step(seg_idx):
                     outcome = "off_step"
@@ -1309,10 +1486,15 @@ def get_segment_path(
                             sess.serving.add(seg_idx)
                     if hasattr(sess, "sync_throttle"):
                         sess.sync_throttle(requested_seg=seg_idx)
+                    if hasattr(sess, "next_asked"):
+                        _start_next(sess, sig, ffmpeg, source_origin, plan, enc, can_tonemap, t0)
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
+                    timings.record("hls_wait", waiting)
+                    storing = timings.perf_counter()
                     cached = _store_put(getattr(sess, "cache_sig", None), seg_idx, target)
                     if cached is not None:
+                        timings.record("hls_store", storing)
                         release_serving(session_key, seg_idx)
                         return cached
                     return target
@@ -1326,12 +1508,16 @@ def get_segment_path(
                 if sess.too_slow():
                     outcome = "too_slow"
                     break
-            if sess.proc.poll() is not None and not target.exists():
+            if sess.proc.poll() is not None and not target.exists() and not getattr(sess, "closed", False):
                 gpu = sess.enc is not None and getattr(sess.enc, "key", "cpu") != "cpu"
                 outcome = "gpu_failed" if gpu and not any(Path(sess.out_dir).glob("seg_*.ts")) \
                     and sess.proc.returncode not in (0, None) else "ended"
                 break
             time.sleep(0.08)
+        if outcome == "replaced":
+            tries, swaps = tries - 1, swaps + 1
+            plan, sig = as_it_is_made()
+            continue
         if outcome == "off_step":
             logger.info("cast %s: keyframes too far apart at segment %d, converting the picture from here",
                         session_key, seg_idx)
@@ -1342,7 +1528,7 @@ def get_segment_path(
             logger.info("cast %s: 4K couldn't keep up, 1080p from segment %d", session_key, seg_idx)
             _remember(_slow, session_key)
             _drop(sess)
-            plan = plan.stepped_down()
+            plan, sig = as_it_is_made()
             continue
         if outcome == "gpu_failed":
             err = sess.read_stderr_tail(2000)

@@ -7,11 +7,13 @@
 
 import { apiClient } from '@/app/api-client';
 import { onOutput, speakers } from '@/platform/audio-output';
+import { configureIOSAudioSession } from '@/platform/ios-audio';
 import { sharePicture, visiting } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
 import type { FourKQuestion } from '../-ui/playback/fourk-ask';
 import type { TrackAnalysis } from './automix';
+import type { Beside } from './bridge';
 import type { EndlessOut } from './endless';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
 import type { Loudness } from './loudness';
@@ -19,13 +21,16 @@ import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
 
 import { findMissing, forgetMissing } from '../-lib/missing-songs';
+import { placeOnTheWay } from '../-lib/places-saved';
+import { isFollowedSong } from '../-lib/playlist-follows';
 import { progressPayload } from '../-lib/progress';
 import { moreLike } from '../-lib/radio';
 import { moreShuffled } from '../-lib/shuffle';
 import { notify } from '../-ui/notice';
 import { askFourK } from '../-ui/playback/fourk-ask';
 import { deviceCaps, measuredKbps, rememberedFourK } from './auto-caps';
-import { getCachedTrackBlobUrl, getCachedTrackLoudness } from './crossfade';
+import { fetchBlend } from './blend-browser';
+import { getCachedTrack } from './crossfade';
 import { endlessSound, FINDING, whyNot } from './endless-browser';
 import {
   applyEqToChain,
@@ -33,7 +38,10 @@ import {
   getActiveEqProfile,
   subscribeEq,
   type EqAudioChain,
+  eqHeard,
 } from './eq';
+import { comesInPieces, inPieces, wantsPieces } from './pieces';
+import { wantedKbps } from './song-size';
 
 const STORE_PREFIX = 'ss-player:';
 const PLAYABLE_TIMEOUT_MS = 90_000;
@@ -67,8 +75,15 @@ export function screenId(): string {
 }
 
 function tagScreen(url: string): string {
-  if (!url.includes('/api/player/transcode/')) return url;
+  if (!url.includes('/api/player/transcode/') && !comesInPieces(url)) return url;
   return `${url}${url.includes('?') ? '&' : '?'}ps=${SCREEN}`;
+}
+
+/** the address to play: for safari a converted video's list of pieces. those are
+ *  behind the signed address only, which is the one a share link's visitor gets */
+function address(url: string, signed?: string): string {
+  const converted = /\/api\/player\/(token-)?transcode\//.test(url);
+  return tagScreen(appURL(converted && wantsPieces() ? inPieces(signed ?? url) : url));
 }
 
 function prepare(item: PlayItem) {
@@ -77,18 +92,29 @@ function prepare(item: PlayItem) {
 
 function passedOver(item: PlayItem, gone: boolean) {
   if (gone) forgetMissing(item);
-  notify(`Skipped ${item.title}. It isn't in your library`);
+  notify(
+    isFollowedSong(item.id)
+      ? `Skipped ${item.title}. The other server didn't play it`
+      : `Skipped ${item.title}. It isn't in your library`,
+  );
 }
 
 async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Promise<Playable> {
   if (item.missing) return findMissing(item);
   if (item.type === 'track') {
-    const cachedBlob = getCachedTrackBlobUrl(item.id);
-    if (cachedBlob) {
+    const song = getCachedTrack(item.id);
+    if (song) {
       // its loudness came with its bytes; a song that came without asks for it
-      const loudness =
-        getCachedTrackLoudness(item.id) ?? (await trackLoudness(item.id).catch(() => null));
-      return { url: cachedBlob, duration: item.duration ?? null, via: 'cache', loudness };
+      const loudness = song.loudness ?? (await trackLoudness(item.id).catch(() => null));
+      return {
+        url: song.url,
+        duration: item.duration ?? null,
+        via: 'cache',
+        loudness,
+        audio: song.audio,
+        mime: song.blob.type,
+        smaller: song.kbps ? { kbps: song.kbps, ready: true } : null,
+      };
     }
   }
   if (item.type === 'podcast_episode') {
@@ -104,6 +130,8 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   // decisions as auto. speed, stall cap, and 4K consent stay auto-only.
   const video = item.type !== 'track' && item.type !== 'audiobook';
   const auto: Record<string, string | number> = {};
+  const size = item.type === 'track' ? wantedKbps() : 0;
+  if (size) auto.kbps = size;
   if (video) {
     const caps = deviceCaps();
     Object.assign(auto, caps);
@@ -143,6 +171,9 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
         success?: boolean;
         message?: string;
         needs_choice?: FourKQuestion;
+        /** the same addresses, signed: what opens them is in the address */
+        stream_url?: string;
+        stream_fallback_url?: string;
       },
     ] as const;
   };
@@ -166,8 +197,10 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   }
   return {
     ...body,
-    url: tagScreen(appURL(body.url)),
-    fallback_url: body.fallback_url ? tagScreen(appURL(body.fallback_url)) : undefined,
+    url: address(body.url, body.stream_url),
+    fallback_url: body.fallback_url
+      ? address(body.fallback_url, body.stream_fallback_url)
+      : undefined,
     ...(answer ? { fourK: { answer, ...(canConvert !== undefined ? { canConvert } : {}) } } : {}),
   } as Playable;
 }
@@ -207,7 +240,19 @@ async function tracks(item: PlayItem): Promise<Tracks> {
     // the skip markers (intro, credits, recap) the server picked
     markers: body.markers ?? [],
     file_id: body.file_id ?? null,
+    pick: body.pick ?? null,
   };
+}
+
+/** a track picked by hand: every device starts the rest of the show with it */
+async function saveTrackPick(
+  item: PlayItem,
+  pick: { audio?: number; subtitle?: string | null },
+): Promise<void> {
+  await apiClient.put(`player/track-pick/${item.type}/${encodeURIComponent(item.id)}`, {
+    searchParams: item.part ? { part: item.part } : {},
+    json: pick,
+  });
 }
 
 async function subtitle(item: PlayItem, id: string): Promise<string> {
@@ -242,13 +287,15 @@ async function transcodeStart(url: string, t: number): Promise<{ start: number; 
 
 /** into the credits: it counts as watched (fire and forget) */
 function watched(item: PlayItem) {
-  void fetch(appURL('/api/player/watched'), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ item_type: item.type, item_id: item.id }),
-    keepalive: true,
-    credentials: 'same-origin',
-  }).catch(() => undefined);
+  placeOnTheWay(
+    fetch(appURL('/api/player/watched'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ item_type: item.type, item_id: item.id }),
+      keepalive: true,
+      credentials: 'same-origin',
+    }),
+  );
 }
 
 /** fire and forget, and still sent when the page is closing (keepalive) */
@@ -263,27 +310,30 @@ function save(item: PlayItem, position: number, duration: number | null, finishe
     parent_title: item.parentTitle,
   };
   if (finished) {
-    void fetch(appURL('/api/player/progress/finish'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
-      keepalive: true,
-      credentials: 'same-origin',
-    })
-      // saved as finished: now "rate it?" can ask (the server checks it was)
-      .then((res) => res.ok && announceFinished(item, []))
-      .catch(() => undefined);
+    placeOnTheWay(
+      fetch(appURL('/api/player/progress/finish'), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ item_type: item.type, item_id: item.id, meta }),
+        keepalive: true,
+        credentials: 'same-origin',
+      })
+        // saved as finished: now "rate it?" can ask (the server checks it was)
+        .then((res) => res.ok && announceFinished(item, [])),
+    );
     return;
   }
   const payload = progressPayload(item.type, item.id, position, duration, meta);
   if (!payload) return;
-  void fetch(appURL('/api/player/progress'), {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
-    keepalive: true,
-    credentials: 'same-origin',
-  }).catch(() => undefined);
+  placeOnTheWay(
+    fetch(appURL('/api/player/progress'), {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      keepalive: true,
+      credentials: 'same-origin',
+    }),
+  );
 }
 
 const store = {
@@ -317,12 +367,18 @@ interface Graph {
   /** what comes out of it, for endless to join in on the sample */
   tap?: AnalyserNode;
   level: GainNode;
+  /** the element's share of what's heard: off while a bridge plays its song */
+  own: GainNode;
   eq: EqAudioChain;
   gain: GainNode;
   analyser: AnalyserNode;
+  /** left and right on their own, made when a skin with meters asks */
+  sides?: { left: AnalyserNode; right: AnalyserNode };
 }
 const graphs = new WeakMap<HTMLMediaElement, Graph>();
 const activeGraphs = new Set<Graph>();
+/** the elements songs play on, wired or not: the equalizer may come on later */
+const heard = new Set<HTMLMediaElement>();
 let eqSubscribed = false;
 let sharedCtx: AudioContext | null = null;
 
@@ -331,6 +387,7 @@ function ensureEqSubscription() {
   eqSubscribed = true;
   subscribeEq(() => {
     const profile = getActiveEqProfile();
+    if (eqHeard(profile)) for (const el of heard) graph(el);
     for (const g of activeGraphs) {
       try {
         applyEqToChain(g.eq, g.ctx, profile, false);
@@ -378,16 +435,17 @@ function graph(el: HTMLMediaElement): Graph | null {
   try {
     const dry = ctx.createGain();
     const level = ctx.createGain();
+    const own = ctx.createGain();
     const eq = buildEqChain(ctx);
     applyEqToChain(eq, ctx, getActiveEqProfile(), true);
     const gain = ctx.createGain();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 2048;
     analyser.smoothingTimeConstant = 0.6;
-    ctx.createMediaElementSource(el).connect(dry).connect(level).connect(eq.input);
+    ctx.createMediaElementSource(el).connect(dry).connect(level).connect(own).connect(eq.input);
     eq.output.connect(gain).connect(speakers(ctx));
     gain.connect(analyser);
-    const made = { ctx, dry, level, eq, gain, analyser };
+    const made = { ctx, dry, level, own, eq, gain, analyser };
     graphs.set(el, made);
     activeGraphs.add(made);
     ensureEqSubscription();
@@ -435,18 +493,58 @@ function level(el: HTMLMediaElement, linear: number, instant: boolean): boolean 
 }
 
 /**
- * a crossfade's outgoing copy, levelled like the song it continues. wired
- * for the fade only: the returned function lets it go
+ * the equalizer on the element songs play on. it was only there when
+ * something else had wired the element (levelling, a boost, a visual): with
+ * those off, turning it on changed nothing
  */
-function levelDetached(el: HTMLMediaElement, linear: number): (() => void) | null {
-  if (linear <= 1) return null; // turning down: the element's own volume does it
-  const ctx = context();
+function equalize(el: HTMLMediaElement) {
+  heard.add(el);
+  ensureEqSubscription();
+  if (eqHeard()) graph(el);
+}
+
+/** where a sound joins the song on ``main``, so it goes through its equalizer
+ *  and boost, and the visuals see it; null: the song isn't wired */
+function besides(main: HTMLMediaElement): Beside | null {
+  const g = graphs.get(main);
+  if (!g || g.ctx.state !== 'running') return null;
+  latest(g); // it listens from now on
+  return { into: g.eq.input, own: g.own.gain, hear: () => latest(g) };
+}
+
+/** what the element plays right now: its latest samples, before anything shapes them */
+function latest(g: Graph): Float32Array {
+  if (!g.tap) {
+    g.tap = g.ctx.createAnalyser();
+    g.tap.fftSize = 4096;
+    g.dry.connect(g.tap);
+  }
+  const heard = new Float32Array(g.tap.fftSize);
+  g.tap.getFloatTimeDomainData(heard);
+  return heard;
+}
+
+/**
+ * a crossfade's outgoing copy, levelled like the song it continues and
+ * through the same equalizer (without it the tail jumped louder: a boosted
+ * band turns the rest down first). wired for the fade only: the returned
+ * function lets it go
+ */
+function levelDetached(
+  el: HTMLMediaElement,
+  linear: number,
+  main: HTMLMediaElement,
+): (() => void) | null {
+  const into = besides(main)?.into;
+  // turning down needs no web audio: the element's own volume does it
+  if (linear <= 1 && !into) return null;
+  const ctx = into ? (into.context as AudioContext) : context();
   if (!ctx || ctx.state !== 'running') return null;
   try {
     const source = ctx.createMediaElementSource(el);
     const gain = ctx.createGain();
     gain.gain.value = linear;
-    source.connect(gain).connect(speakers(ctx));
+    source.connect(gain).connect(into ?? speakers(ctx));
     return () => {
       try {
         source.disconnect();
@@ -464,26 +562,38 @@ function analyser(el: HTMLMediaElement): AnalyserNode | null {
   return graph(el)?.analyser ?? null;
 }
 
+/** left and right as they leave for the speakers, for meters with a needle a side */
+function sides(el: HTMLMediaElement): { left: AnalyserNode; right: AnalyserNode } | null {
+  const g = graph(el);
+  if (!g) return null;
+  if (g.sides) return g.sides;
+  try {
+    // a mono song has one channel: on two, or the right needle never moves
+    const both = g.ctx.createGain();
+    both.channelCount = 2;
+    both.channelCountMode = 'explicit';
+    both.channelInterpretation = 'speakers';
+    const split = g.ctx.createChannelSplitter(2);
+    const one = (channel: number) => {
+      const node = g.ctx.createAnalyser();
+      node.fftSize = 2048;
+      split.connect(node, channel);
+      return node;
+    };
+    g.gain.connect(both).connect(split);
+    g.sides = { left: one(0), right: one(1) };
+    return g.sides;
+  } catch {
+    return null;
+  }
+}
+
 /** where endless plays: in place of the element's own sound, before levelling and eq */
 function endlessOut(el: HTMLMediaElement): EndlessOut | null {
   const g = graph(el);
   if (!g) return null;
-  if (!g.tap) {
-    g.tap = g.ctx.createAnalyser();
-    g.tap.fftSize = 2048;
-    g.dry.connect(g.tap);
-  }
-  const { tap } = g;
-  return {
-    ctx: g.ctx,
-    into: g.level,
-    dry: g.dry.gain,
-    hear: () => {
-      const latest = new Float32Array(tap.fftSize);
-      tap.getFloatTimeDomainData(latest);
-      return latest;
-    },
-  };
+  latest(g);
+  return { ctx: g.ctx, into: g.level, dry: g.dry.gain, hear: () => latest(g) };
 }
 
 const endless: EngineDeps['endless'] = async ({ el, ...ask }) => {
@@ -542,6 +652,15 @@ function announceFinished(item: PlayItem, queue: readonly PlayItem[]) {
 function ended(item: PlayItem, queue: readonly PlayItem[]) {
   if (item.type === 'track') announceFinished(item, queue);
 }
+
+/** dj mode: the sound between two songs. it plays beside the element, which has
+ *  to be wired for that */
+const blend: EngineDeps['blend'] = async ({ el, ...ask }) => {
+  const g = graph(el);
+  if (!g || !/^\d+$/.test(ask.from) || !/^\d+$/.test(ask.to)) return null;
+  latest(g); // it listens from now on: what it hears says where to slip in
+  return fetchBlend(g.ctx, ask);
+};
 
 /** batch-fetch waveform, BPM, Camelot key, and Smart Fade cues for upcoming tracks */
 async function trackAnalysisBatch(ids: readonly string[]): Promise<Record<string, TrackAnalysis>> {
@@ -604,7 +723,9 @@ function visitorDeps(deps: EngineDeps): EngineDeps {
     listened: undefined,
     counted: undefined,
     saveSubtitleDelay: undefined,
+    saveTrackPick: undefined,
     trackAnalysisBatch: undefined,
+    blend: undefined,
     flowOrder: undefined,
   };
 }
@@ -615,7 +736,9 @@ export function browserDeps(): EngineDeps {
 }
 
 function everyoneDeps(): EngineDeps {
+  const ios = configureIOSAudioSession(navigator);
   return {
+    iosPlays: ios ? () => void configureIOSAudioSession(navigator) : undefined,
     createMedia,
     playable,
     prepare,
@@ -626,8 +749,12 @@ function everyoneDeps(): EngineDeps {
     boost,
     level,
     levelDetached,
+    equalize,
+    besides,
     analyser,
+    sides,
     audioContext,
+    blend,
     trackAnalysisBatch,
     flowOrder,
     moreLike,
@@ -635,6 +762,7 @@ function everyoneDeps(): EngineDeps {
     tracks,
     subtitle,
     saveSubtitleDelay,
+    saveTrackPick,
     save,
     ended,
     watched,

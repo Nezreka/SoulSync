@@ -155,11 +155,11 @@ def test_otf_playlist_search_stream_promote_and_prune(mdb, tmp_path):
     assert row1["play_count"] == 1
     assert row1["promoted"] == 0
 
-    # 4. second stream after the short preload-dedup window reuses cached file and promotes on replay
+    # 4. second stream once the song could have ended reuses cached file and promotes on replay
     with mdb._get_connection() as conn:
         conn.execute(
             "UPDATE subsonic_otf_tracks SET last_played_at = ? WHERE id = ?",
-            (time.time() - 60, num_id),
+            (time.time() - 200, num_id),
         )
         conn.commit()
     st2 = c.get(f"/rest/stream?id={otf_id}&f=json&v=1.16.1&c=test&apiKey={token}")

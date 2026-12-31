@@ -502,11 +502,12 @@ export function ruleChannel(rule: ChannelRule, catalog: VideoCatalog): Channel |
   return out[0] ?? null;
 }
 
-/** a music channel from the server (core/player/music_channels.py) */
+/** a music channel from the server (core/player/music_channels.py), or a
+ *  holiday's songs (core/player/season_music.py), which sit beside its films */
 export interface ServerMusicChannel {
   id: string;
   name: string;
-  kind: 'genre' | 'vibe';
+  kind: 'genre' | 'vibe' | 'season';
   count: number;
   /** [track id, title, artist, seconds, album id] */
   tracks: [number, string, string, number, number][];
@@ -517,7 +518,7 @@ export function serverMusicChannel(c: ServerMusicChannel): Channel | null {
   add(out, {
     id: c.id,
     name: c.name,
-    kind: c.kind === 'vibe' ? 'vibe' : 'music',
+    kind: c.kind === 'genre' ? 'music' : c.kind,
     blurb: `${c.count.toLocaleString()} songs${c.kind === 'vibe' ? ' · by mood' : ''}`,
     music: true,
     pool: c.tracks.map(([id, title, artist, seconds, albumId]) =>

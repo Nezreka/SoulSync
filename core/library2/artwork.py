@@ -30,9 +30,10 @@ from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import urljoin, urlsplit
 
+from core.library2 import field_history
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.artwork")
@@ -991,6 +992,49 @@ def _forget_placeholder_artist_art_once(database, conn) -> None:
         logger.debug("placeholder artist art sweep failed: %s", e)
 
 
+# nobody had a picture of this one: not asked again for an hour. a page or a
+# music app draws an artist without one over and over, and each time every
+# source was searched, seconds long, for the same nothing (#3130). it's asked
+# again at once when its name or ids change, and by a refresh. pictures here
+# (stored, in the folder, in the files) are looked at every time
+NO_PICTURE_FOR_S = 3600.0
+_NO_PICTURE_MAX = 20_000
+_no_picture: Dict[Tuple[str, str, int], Tuple[float, tuple]] = {}
+_no_picture_guard = threading.Lock()
+
+
+def _asked_for(conn, kind: str, entity_id: int) -> tuple:
+    """what a source is asked by"""
+    if kind == "artist":
+        sql = "SELECT name, spotify_id, musicbrainz_id, external_ids FROM lib2_artists WHERE id = ?"
+    else:
+        sql = ("SELECT title, primary_artist_id, spotify_id, musicbrainz_id, musicbrainz_release_group_id, "
+               "external_ids FROM lib2_albums WHERE id = ?")
+    row = conn.execute(sql, (int(entity_id),)).fetchone()
+    return tuple(row) if row else ()
+
+
+def _somebodys_picture(database, conn, kind: str, entity_id: int, *, deadline: float,
+                       force: bool) -> Optional[str]:
+    """``_provider_art_url``, remembering for a while that there is none"""
+    key = (str(getattr(database, "database_path", id(database))), kind, int(entity_id))
+    asked = _asked_for(conn, kind, entity_id)
+    if not force:
+        with _no_picture_guard:
+            until, by = _no_picture.get(key, (0.0, ()))
+        if by == asked and time.monotonic() < until:
+            return None
+    url = _provider_art_url(conn, kind, entity_id, deadline=deadline)
+    with _no_picture_guard:
+        if url:
+            _no_picture.pop(key, None)
+        elif time.monotonic() < deadline:       # out of time isn't "there is none"
+            if len(_no_picture) >= _NO_PICTURE_MAX:
+                _no_picture.clear()
+            _no_picture[key] = (time.monotonic() + NO_PICTURE_FOR_S, asked)
+    return url
+
+
 def build_artwork(database, conn, config_manager, kind: str, entity_id: int,
                   *, force: bool = False) -> Optional[str]:
     """Resolve + cache artwork for an artist/album; return the on-disk jpg path.
@@ -1058,7 +1102,7 @@ def _build_artwork_unlocked(database, conn, config_manager, kind: str, entity_id
         # cover. Prefer the provider's artist image; embedded album art is the
         # resilient fallback for providers/artists without one.
         provider_attempted = True
-        url = _provider_art_url(conn, kind, entity_id, deadline=deadline)
+        url = _somebodys_picture(database, conn, kind, entity_id, deadline=deadline, force=force)
         if url:
             try:
                 data = _download_remote_artwork(url)
@@ -1086,7 +1130,7 @@ def _build_artwork_unlocked(database, conn, config_manager, kind: str, entity_id
                 data = _embedded_art_for_album(conn, config_manager, album["id"])
 
     if not data and not provider_attempted:
-        url = _provider_art_url(conn, kind, entity_id, deadline=deadline)
+        url = _somebodys_picture(database, conn, kind, entity_id, deadline=deadline, force=force)
         if url:
             try:
                 data = _download_remote_artwork(url)
@@ -1329,9 +1373,7 @@ def artwork_build_states(database, kind: str, entity_ids) -> Dict[int, Dict[str,
 
     ``ready`` carries the cache-bust version to request.  ``unavailable`` means
     there is nothing in flight and nothing on disk — deliberately *not* a
-    reason to schedule another walk here: repeated walks for entities with no
-    resolvable image are Finding 10's negative-cache question, which stays
-    deferred.
+    reason to schedule another walk here.
     """
     kind = str(kind or "").strip().lower()
     out: Dict[int, Dict[str, Any]] = {}
@@ -1476,8 +1518,9 @@ def precache_all_artwork(database, config_manager, *, progress=None) -> Dict[str
             with ThreadPoolExecutor(
                 max_workers=max_workers, thread_name_prefix="Lib2Artwork"
             ) as executor:
+                build = field_history.carry(_build_one)
                 futures = {
-                    executor.submit(_build_one, kind, eid): kind for kind, eid in pending
+                    executor.submit(build, kind, eid): kind for kind, eid in pending
                 }
                 for future in as_completed(futures):
                     if future.result():

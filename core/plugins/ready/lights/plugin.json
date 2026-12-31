@@ -1,0 +1,64 @@
+{
+  "id": "lights",
+  "name": "Lights and webhooks",
+  "version": "1.0.0",
+  "author": "SoulSync",
+  "description": "Tells Home Assistant, or anything else that takes a webhook, when something starts, pauses and ends. So the lights go down with the movie, and up again in the break.",
+  "can": [
+    "events"
+  ],
+  "asks": [
+    "playing"
+  ],
+  "events": [
+    "playback_changed",
+    "played"
+  ],
+  "test": true,
+  "settings": [
+    {
+      "key": "address",
+      "label": "Address",
+      "type": "text",
+      "required": true,
+      "help": "In Home Assistant: a new automation with the trigger Webhook. It looks like http://homeassistant.local:8123/api/webhook/some-name"
+    },
+    {
+      "key": "movies",
+      "label": "Movies",
+      "type": "switch",
+      "default": true
+    },
+    {
+      "key": "episodes",
+      "label": "Shows",
+      "type": "switch",
+      "default": true
+    },
+    {
+      "key": "music",
+      "label": "Music",
+      "type": "switch",
+      "default": false
+    },
+    {
+      "key": "others",
+      "label": "Everything else (YouTube, books, podcasts)",
+      "type": "switch",
+      "default": false
+    },
+    {
+      "key": "titles",
+      "label": "Say what is played",
+      "type": "switch",
+      "default": true,
+      "help": "Off: only that something starts, pauses or ends, and on which player."
+    },
+    {
+      "key": "players",
+      "label": "Only these players",
+      "type": "tags",
+      "help": "Like Living Room TV. Empty: all of them."
+    }
+  ]
+}

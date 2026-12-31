@@ -1,6 +1,7 @@
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth, SpotifyClientCredentials
 from typing import Dict, List, Optional, Any
+import json
 import re
 import time
 import threading
@@ -13,6 +14,7 @@ from core.settings import config_manager
 from core.metadata.artist_album_cache import get_cached_artist_album_items, store_artist_album_items
 from core.metadata.cache import get_metadata_cache
 from core.playlists import source_state
+from core.playlists.account_lists import ListUnavailable, account_mark
 
 logger = get_logger("spotify_client")
 
@@ -42,6 +44,25 @@ SPOTIFY_OAUTH_SCOPE = (
 SPOTIFY_EXPORT_SCOPE = (
     SPOTIFY_OAUTH_SCOPE + " playlist-modify-public playlist-modify-private"
 )
+
+
+# spotipy swaps any answer with one of its retry codes (429 and 5xx) for a bare
+# "429 Max Retries", even with retries=0, and Spotify's wait and reason are gone.
+# An empty list means its default, so this names a code nobody sends.
+SPOTIPY_KEEP_ANSWERS = (0,)
+
+
+class SpotifySignIn(SpotifyOAuth):
+    """spotipy writes down the permissions it asked for, not the ones spotify
+    gave. the one to write playlists (#945) was asked for by another page, so
+    it was gone as soon as it was given."""
+
+    def _add_custom_values_to_token_info(self, token_info):
+        given = str(token_info.get("scope") or "").split()
+        token_info = super()._add_custom_values_to_token_info(token_info)
+        asked = str(token_info.get("scope") or "").split()
+        token_info["scope"] = " ".join(dict.fromkeys(asked + given))
+        return token_info
 
 
 def normalize_spotify_oauth_config(config: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -145,6 +166,7 @@ _premium_wall_until = 0
 
 # Threshold: if Retry-After exceeds this, activate global ban instead of sleeping
 _LONG_RATE_LIMIT_THRESHOLD = 60  # seconds
+_PAGE_WAIT_SECONDS = 8  # the longest wait between two tries while somebody looks at the page
 
 # After a ban expires, wait this long before making any auth probe calls.
 # This prevents the "immediate re-probe → re-ban" cycle where Spotify's
@@ -162,6 +184,169 @@ _ESCALATION_WINDOW = 3600   # 1 hour — if re-limited within this, escalate
 _ESCALATION_MAX = 14400     # 4 hours max ban
 _BASE_UNKNOWN_BAN = 1800    # 30 min default when Retry-After header is missing
 _BASE_MAX_RETRIES_BAN = 14400  # 4 hours default when spotipy exhausted all retries (severe rate limit)
+
+# where the ban is kept for the next start
+_BAN_KEY = 'spotify_rate_limit_ban'
+_saved_ban_read = False
+
+
+def _save_ban(ban: Optional[Dict[str, Any]]) -> None:
+    """Keep the ban for the next start, or forget it (None)."""
+    try:
+        from database.music_database import get_database
+
+        if ban:
+            get_database().set_metadata(_BAN_KEY, json.dumps(ban))
+        else:
+            get_database().delete_metadata(_BAN_KEY)
+    except Exception as e:
+        logger.debug("spotify ban not saved: %s", e)
+
+
+def _restore_ban() -> None:
+    """Pick up the ban a restart interrupted, once per process.
+
+    Spotify doesn't forget it when we restart, and calling during a ban can
+    earn a longer one."""
+    global _saved_ban_read, _rate_limit_until, _rate_limit_retry_after, _rate_limit_endpoint
+    global _rate_limit_set_at, _rate_limit_ban_ended_at
+    with _rate_limit_lock:
+        if _saved_ban_read:
+            return
+        _saved_ban_read = True
+    try:
+        from database.music_database import get_database
+
+        ban = json.loads(get_database().get_metadata(_BAN_KEY) or '{}')
+        until = float(ban.get('until') or 0)
+        retry_after = int(ban.get('retry_after') or 0)
+        set_at = float(ban.get('set_at') or 0)
+        endpoint = ban.get('endpoint')
+    except Exception as e:
+        logger.debug("saved spotify ban not readable: %s", e)
+        return
+
+    now = time.time()
+    if until + _POST_BAN_COOLDOWN <= now:
+        return
+    # a clock that was wrong then or is now can't make it longer than it was
+    if retry_after > 0:
+        until = min(until, now + retry_after)
+    with _rate_limit_lock:
+        if until <= _rate_limit_until:
+            return
+        _rate_limit_until = until
+        _rate_limit_retry_after = retry_after
+        _rate_limit_endpoint = endpoint
+        _rate_limit_set_at = set_at
+        if until <= now:
+            # it ran out while we were down: only the cooldown is left
+            _rate_limit_ban_ended_at = until
+    if until > now:
+        logger.warning("Spotify's rate limit ban from before the restart still holds for %ds",
+                       int(until - now))
+
+
+# Spotify gives personal apps a daily quota per group of endpoints, and the one
+# for an artist's albums is by far the smallest (about 100 calls). Running out
+# of it says nothing about the others, so it pauses only the album lists.
+_ALBUM_LISTS_KEY = 'spotify_album_lists_paused_until'
+_ALBUM_LISTS_LONGEST = 86400  # it's a daily quota
+_album_lists_paused_until: Optional[float] = None  # None = not read from the database yet
+
+
+def _album_lists_paused() -> bool:
+    global _album_lists_paused_until
+    if _album_lists_paused_until is None:
+        try:
+            from database.music_database import get_database
+
+            _album_lists_paused_until = float(get_database().get_metadata(_ALBUM_LISTS_KEY) or 0)
+        except Exception as e:
+            logger.debug("saved album list pause not readable: %s", e)
+            _album_lists_paused_until = 0
+    # one further away than a day was saved with a wrong clock
+    return 0 < _album_lists_paused_until - time.time() <= _ALBUM_LISTS_LONGEST
+
+
+# {'used', 'resets'}: today's album list calls, only counted when there's a limit
+_ALBUM_LISTS_USED_KEY = 'spotify_album_lists_used'
+_album_lists_used_lock = threading.Lock()
+
+
+def _background_album_list_limit() -> int:
+    """spotify.background_album_lists: how many album lists a day background
+    work may ask for, so some are left for the pages people open. 0 = no limit."""
+    try:
+        return max(0, int(config_manager.get('spotify.background_album_lists', 0) or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _album_list_calls_today(add: int = 0) -> int:
+    try:
+        from database.music_database import get_database
+
+        db = get_database()
+        with _album_lists_used_lock:
+            today = {}
+            try:
+                today = json.loads(db.get_metadata(_ALBUM_LISTS_USED_KEY) or '{}')
+                expired = time.time() >= float(today.get('resets') or 0)
+            except (AttributeError, TypeError, ValueError):
+                expired = True
+            if expired:
+                today = {'used': 0, 'resets': time.time() + 86400}
+            if add:
+                today['used'] = int(today.get('used') or 0) + add
+                db.set_metadata(_ALBUM_LISTS_USED_KEY, json.dumps(today))
+            return int(today.get('used') or 0)
+    except Exception as e:
+        logger.debug("album list calls not counted: %s", e)
+        return 0
+
+
+def _album_lists_kept_for_pages() -> bool:
+    """Whether background work has had its share of today's album lists."""
+    limit = _background_album_list_limit()
+    if not limit:
+        return False
+    from flask import has_request_context
+
+    return not has_request_context() and _album_list_calls_today() >= limit
+
+
+def _count_album_list_call() -> None:
+    if _background_album_list_limit():
+        _album_list_calls_today(add=1)
+
+
+def _pause_album_lists(until: float) -> None:
+    global _album_lists_paused_until
+    _album_lists_paused_until = until
+    try:
+        from database.music_database import get_database
+
+        get_database().set_metadata(_ALBUM_LISTS_KEY, str(until))
+    except Exception as e:
+        logger.debug("album list pause not saved: %s", e)
+
+
+def _album_list_quota_ran_out(exception) -> bool:
+    """Whether Spotify refused an album list because its daily quota is used
+    up. Pauses the album lists for as long as Spotify says."""
+    if (http_error_status(exception) != 429
+            or getattr(exception, 'reason', None) != 'QUOTA_EXCEEDED'):
+        return False
+    try:
+        wait = int((getattr(exception, 'headers', None) or {}).get('Retry-After'))
+    except (TypeError, ValueError):
+        return False
+    wait = max(0, min(wait, _ALBUM_LISTS_LONGEST))
+    _pause_album_lists(time.time() + wait)
+    logger.warning("Spotify's daily quota for artist album lists is used up, pausing only those for %ds", wait)
+    return True
+
 
 class SpotifyRateLimitError(Exception):
     """Raised when Spotify API calls are blocked due to active global rate limit ban."""
@@ -197,6 +382,7 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
                     f"ban escalated to {retry_after_seconds}s"
                 )
 
+        ban = None
         new_until = now + retry_after_seconds
         # Only update if this extends the existing ban
         if new_until > _rate_limit_until:
@@ -204,6 +390,8 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
             _rate_limit_retry_after = retry_after_seconds
             _rate_limit_endpoint = endpoint_name
             _rate_limit_set_at = now
+            ban = {'until': new_until, 'retry_after': retry_after_seconds,
+                   'endpoint': endpoint_name, 'set_at': now}
             logger.warning(
                 f"GLOBAL RATE LIMIT ACTIVATED: {retry_after_seconds}s ban "
                 f"(expires {time.strftime('%H:%M:%S', time.localtime(new_until))}) "
@@ -222,6 +410,8 @@ def _set_global_rate_limit(retry_after_seconds, endpoint_name, has_real_header=F
                 )
             except Exception as e:
                 logger.debug("api_call_tracker record rate_limit_ban: %s", e)
+    if ban:
+        _save_ban(ban)
     try:
         from core.metadata.status import publish_spotify_status
 
@@ -305,6 +495,8 @@ def _clear_rate_limit():
         _rate_limit_ban_ended_at = 0
         _rate_limit_hit_count = 0
         _rate_limit_first_hit = 0
+    _save_ban(None)
+    _pause_album_lists(0)
     logger.info("Global rate limit ban cleared (including post-ban cooldown)")
     try:
         from core.metadata.status import publish_spotify_status
@@ -316,6 +508,16 @@ def _clear_rate_limit():
         )
     except Exception as e:
         logger.debug("publish_spotify_status clear rate limit: %s", e)
+
+
+def forget_refusals() -> None:
+    """somebody just signed in: a ban, or an app spotify refused for having no
+    premium, belongs to the sign in before. it comes back by itself when it
+    still holds."""
+    global _premium_wall_until
+    _clear_rate_limit()
+    with _rate_limit_lock:
+        _premium_wall_until = 0
 
 
 def _premium_wall_active() -> bool:
@@ -404,8 +606,14 @@ def _is_premium_required_error(exception) -> bool:
     )
 
 
-def rate_limited(func):
-    """Decorator to enforce rate limiting on Spotify API calls with retry and exponential backoff"""
+def rate_limited(func=None, *, for_a_page=False):
+    """Decorator to enforce rate limiting on Spotify API calls with retry and exponential backoff
+
+    for_a_page: somebody is looking at a spinner. two more tries, none of them
+    after a long wait, and giving up that early doesn't stop spotify for everybody."""
+    if func is None:
+        return lambda f: rate_limited(f, for_a_page=for_a_page)
+
     @wraps(func)
     def wrapper(*args, **kwargs):
         global _last_api_call_time
@@ -419,7 +627,7 @@ def rate_limited(func):
         if outage_blocked('spotify'):
             return func(*args, **kwargs)
 
-        max_retries = 5
+        max_retries = 2 if for_a_page else 5
 
         for attempt in range(max_retries + 1):
             # Re-check ban before each retry — a previous attempt may have triggered one
@@ -479,6 +687,8 @@ def rate_limited(func):
                     else:
                         delay = 3.0 * (2 ** attempt)  # 3, 6, 12, 24, 48
 
+                    if for_a_page and (attempt >= max_retries or delay > _PAGE_WAIT_SECONDS):
+                        raise
                     if attempt < max_retries:
                         logger.warning(f"Spotify rate limit hit, retrying in {delay:.0f}s (attempt {attempt + 1}/{max_retries}): {func.__name__}")
                         time.sleep(delay)
@@ -636,8 +846,8 @@ class Playlist:
             name=playlist_data['name'],
             description=playlist_data.get('description'),
             owner=playlist_data['owner']['display_name'],
-            public=playlist_data['public'],
-            collaborative=playlist_data['collaborative'],
+            public=bool(playlist_data.get('public')),
+            collaborative=bool(playlist_data.get('collaborative')),
             tracks=tracks,
             total_tracks=(playlist_data.get('tracks') or playlist_data.get('items') or {}).get('total', 0),
             image_url=next((i.get('url') for i in (playlist_data.get('images') or [])
@@ -670,6 +880,20 @@ def describe_spotify_unavailable(*, configured: bool, rate_limited: bool,
     return "Spotify auth check failed (token refresh may have failed — see debug log)"
 
 
+_NO_ANSWER_SECONDS = 60
+
+
+def _says_nothing_about_the_login(error: Any, status: Any) -> bool:
+    """a timeout, a dropped line, an outage pause or spotify's own trouble"""
+    if status is not None:
+        try:
+            return int(status) >= 500
+        except (TypeError, ValueError):
+            return False
+    # spotify's own no to a token has a name (invalid_grant, invalid_client)
+    return not getattr(error, "error", None)
+
+
 class SpotifyClient:
     def __init__(self):
         self.sp: Optional[spotipy.Spotify] = None
@@ -682,6 +906,8 @@ class SpotifyClient:
         self._auth_cache_time: float = 0
         self._login_refused = False
         self._AUTH_CACHE_TTL = 900  # 15 minutes — auth status doesn't change mid-session
+        self._no_answer = False     # the last check got no answer, which says nothing about the login
+        _restore_ban()
         self._setup_client()
 
     def _is_spotify_id(self, id_str: str) -> bool:
@@ -849,6 +1075,7 @@ class SpotifyClient:
 
     def reload_config(self):
         """Reload configuration and re-initialize client"""
+        self._discogs_client = None  # it read its token when it was made (#3186)
         self._invalidate_auth_cache()
         self._setup_client()
     
@@ -868,7 +1095,7 @@ class SpotifyClient:
             # unauthenticating" daily, wolf39us). The handler imports the
             # legacy file once if the store is empty.
             from core.spotify_token_cache import DatabaseTokenCache
-            auth_manager = SpotifyOAuth(
+            auth_manager = SpotifySignIn(
                 client_id=config['client_id'],
                 client_secret=config['client_secret'],
                 redirect_uri=config.get('redirect_uri', "http://127.0.0.1:8888/callback"),
@@ -876,7 +1103,8 @@ class SpotifyClient:
                 cache_handler=DatabaseTokenCache(config_manager)
             )
             
-            self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15)
+            self.sp = spotipy.Spotify(auth_manager=auth_manager, retries=0, requests_timeout=15,
+                                      status_forcelist=SPOTIPY_KEEP_ANSWERS)
             guard_session(getattr(self.sp, '_session', None), 'spotify')
             # retries=0: prevent spotipy from sleeping for Retry-After duration on 429s
             # (can be hours). Our rate_limited decorator + global ban handle retries instead.
@@ -908,6 +1136,7 @@ class SpotifyClient:
             self._auth_cached_result = None
             self._auth_cache_time = 0
             self._login_refused = False
+            self._no_answer = False
 
     def needs_sign_in(self) -> bool:
         """no account, or spotify refused its login. asks nobody.
@@ -998,7 +1227,7 @@ class SpotifyClient:
 
                     publish_spotify_status(
                         connected=self._auth_cached_result,
-                        authenticated=self._auth_cached_result,
+                        authenticated=self._auth_cached_result or getattr(self, '_no_answer', False),
                         rate_limited=False,
                         rate_limit=None,
                         post_ban_cooldown=None,
@@ -1059,10 +1288,12 @@ class SpotifyClient:
         # immediately and we can detect long Retry-After bans.
         try:
             probe = spotipy.Spotify(
-                auth_manager=self.sp.auth_manager, retries=0, requests_timeout=15)
-            probe.current_user()
+                auth_manager=self.sp.auth_manager, retries=0, requests_timeout=15,
+                status_forcelist=SPOTIPY_KEEP_ANSWERS)
+            self._ask_who(probe)
             result = True
             self._login_refused = False
+            self._no_answer = False
         except Exception as e:
             error_str = str(e)
             # Rate limit means we ARE authenticated — just throttled.
@@ -1097,20 +1328,29 @@ class SpotifyClient:
                 rate_limited_state = True
                 result = True
             else:
-                logger.debug(f"Spotify authentication check failed: {e}")
                 result = False
                 self._login_refused = _status == 401 or getattr(e, "error", None) == "invalid_grant"
+                self._no_answer = _says_nothing_about_the_login(e, _status)
+                if self._no_answer:
+                    logger.warning("Spotify didn't answer the sign-in check (%s). The sign-in is kept, asking again in %ds",
+                                   e, _NO_ANSWER_SECONDS)
+                else:
+                    logger.warning("Spotify turned the sign-in check down: %s", e)
+                if _is_premium_required_error(e):
+                    _set_premium_wall('is_spotify_authenticated')
 
         with self._auth_cache_lock:
             self._auth_cached_result = result
-            self._auth_cache_time = time.time()
+            # no answer isn't a no: a timeout was "signed out" for 15 minutes (#3157)
+            self._auth_cache_time = time.time() - (
+                self._AUTH_CACHE_TTL - _NO_ANSWER_SECONDS if not result and self._no_answer else 0)
 
         try:
             from core.metadata.status import publish_spotify_status
 
             publish_spotify_status(
                 connected=result,
-                authenticated=result,
+                authenticated=result or self._no_answer,
                 rate_limited=rate_limited_state,
                 rate_limit=_get_rate_limit_info() if rate_limited_state else None,
                 post_ban_cooldown=None,
@@ -1119,6 +1359,20 @@ class SpotifyClient:
             logger.debug("publish_spotify_status auth probe: %s", e)
 
         return result
+
+    @staticmethod
+    def _ask_who(probe: Any) -> None:
+        """the sign-in check. a line that drops at once is tried a second time"""
+        began = time.monotonic()
+        try:
+            probe.current_user()
+        except Exception as e:
+            status = getattr(e, "http_status", None)
+            if (status is not None or is_paused_error(e) or time.monotonic() - began > 3
+                    or not _says_nothing_about_the_login(e, status)):
+                raise
+            time.sleep(1)
+            probe.current_user()
 
     def _auth_unavailable_reason(self) -> str:
         """Real reason an API call can't reach Spotify right now, for logging —
@@ -1141,6 +1395,48 @@ class SpotifyClient:
             cooldown_seconds_left=_get_post_ban_cooldown_remaining() or 0,
             has_token=has_token,
         )
+
+    def why_not(self, error: Any = None) -> ListUnavailable:
+        """why spotify can't give a list right now, in words for the page.
+        asks nobody"""
+        def minutes(seconds: Any) -> str:
+            n = max(1, round((seconds or 0) / 60))
+            return f"about {n} minute{'' if n == 1 else 's'}" if n < 120 else f"about {round(n / 60)} hours"
+
+        if self.sp is None:
+            return ListUnavailable("Spotify isn't set up yet. Add its keys in Settings > Connections.", signed_out=True)
+        if _is_globally_rate_limited():
+            left = (_get_rate_limit_info() or {}).get('remaining_seconds')
+            return ListUnavailable(f"Spotify got too many requests and won't answer for {minutes(left)}. "
+                                   "Your sign-in is fine.")
+        if _is_in_post_ban_cooldown():
+            return ListUnavailable("Spotify was asked too much, SoulSync leaves it alone for "
+                                   f"{minutes(_get_post_ban_cooldown_remaining())} more. Your sign-in is fine.")
+        if _premium_wall_active() or _is_premium_required_error(error):
+            return ListUnavailable("Spotify only answers when the owner of your Spotify app has Premium.")
+        status = http_error_status(error) if error is not None else None
+        said = str(error or "").lower()
+        if status == 403 and "scope" in said:
+            return ListUnavailable("Your Spotify sign-in doesn't include reading playlists. Sign in to Spotify again "
+                                   "in Settings > Connections.", signed_out=True)
+        if status == 401 or self.needs_sign_in():
+            return ListUnavailable("Spotify wants you to sign in again, in Settings > Connections.", signed_out=True)
+        if status == 429:
+            return ListUnavailable("Spotify is getting too many requests at the moment. Your sign-in is fine, "
+                                   "try again in a minute.")
+        if status == 403:
+            return ListUnavailable("Spotify refuses this account. While your app on developer.spotify.com is in "
+                                   "development mode, everybody who signs in has to be on its list of users.")
+        return ListUnavailable("Spotify isn't answering at the moment. Your sign-in is kept, try again in a minute.")
+
+    def account_mark(self) -> str:
+        """which account is signed in, without asking spotify. '' for none"""
+        try:
+            token = self.sp.auth_manager.cache_handler.get_cached_token() if self.sp is not None else None
+            return account_mark((token or {}).get("refresh_token"))
+        except Exception as e:
+            logger.debug("spotify account unknown: %s", e)
+            return ""
 
     def disconnect(self):
         """Disconnect Spotify: clear client, delete cache, invalidate auth cache, clear rate limit"""
@@ -1249,78 +1545,61 @@ class SpotifyClient:
             logger.error(f"Error fetching user playlists: {e}")
             return []
     
-    @rate_limited
+    @rate_limited(for_a_page=True)
+    def _my_playlists_page(self, limit: int, offset: int) -> Dict[str, Any]:
+        if _is_globally_rate_limited():     # another thread may just have been told to wait
+            raise SpotifyRateLimitError(0, 'get_user_playlists_metadata_only')
+        return self.sp.current_user_playlists(limit=limit, offset=offset)
+
     def get_user_playlists_metadata_only(self) -> List[Playlist]:
-        """Get playlists without fetching all track details for faster loading"""
+        """your playlists without their songs, as many requests as it has pages.
+
+        raises ListUnavailable unless spotify gave every page. it used to answer
+        with what it had, and none at all looks like an account without
+        playlists (#3157)."""
         if not self.is_spotify_authenticated():
             logger.error("Spotify request skipped — %s", self._auth_unavailable_reason())
-            return []
-        
-        if not self._ensure_user_id():
-            logger.error("Failed to get user ID")
-            return []
-        
-        playlists = []
-        
+            raise self.why_not()
+
+        playlists: List[Playlist] = []
+        limit = 50  # Maximum allowed by Spotify API
+        offset = 0
         try:
-            # Fetch all playlists using pagination
-            limit = 50  # Maximum allowed by Spotify API
-            offset = 0
-            total_fetched = 0
-            
-            logger.info("Beginning fetch of user playlists...")
-            
             while True:
-                results = self.sp.current_user_playlists(limit=limit, offset=offset)
-                
-                if not results or 'items' not in results:
-                    break
-                    
-                # Log expected total on first page
+                results = self._my_playlists_page(limit, offset)
+                if not isinstance(results, dict) or 'items' not in results:
+                    raise ValueError("no list in Spotify's answer")
                 if offset == 0:
-                    expected_total = results.get('total', 'Unknown')
-                    logger.info(f"Spotify reports {expected_total} total playlists to fetch.")
-                
-                batch_count = 0
+                    logger.info(f"Spotify reports {results.get('total', 'Unknown')} total playlists to fetch.")
+
+                # (owned + followed) are both in here. spotify puts an empty
+                # entry where a playlist was taken down
                 for playlist_data in results['items']:
+                    if not playlist_data:
+                        continue
                     try:
-                        # Spotify API already returns all playlists the user has access to
-                        # (owned + followed), so no need to filter
-                        
-                        # Handle potential missing owner data safely
                         if not playlist_data.get('owner'):
                             playlist_data['owner'] = {'display_name': 'Unknown Owner', 'id': 'unknown'}
                         elif not playlist_data['owner'].get('display_name'):
                             playlist_data['owner']['display_name'] = 'Unknown'
-
-                        # Create playlist with empty tracks list for now
-                        playlist = Playlist.from_spotify_playlist(playlist_data, [])
-                        playlists.append(playlist)
-                        batch_count += 1
-                        
+                        playlists.append(Playlist.from_spotify_playlist(playlist_data, []))
                     except Exception as p_error:
-                        p_name = playlist_data.get('name', 'Unknown') if playlist_data else 'None'
-                        logger.warning(f"Skipping malformed playlist '{p_name}': {p_error}")
-                
-                total_fetched += batch_count
-                logger.info(f"Retrieved {batch_count} playlists in batch (offset {offset}), total so far: {total_fetched}")
-                
-                # Check if we've fetched all playlists
-                if len(results['items']) < limit or not results.get('next'):
-                    break
-                    
-                offset += limit
-            
-            logger.info(f"Retrieved {len(playlists)} total playlist metadata")
-            return playlists
+                        logger.warning(f"Skipping malformed playlist '{playlist_data.get('name', 'Unknown')}': {p_error}")
 
+                # a page may be short and still have one after it
+                if not results.get('next'):
+                    break
+                offset += limit
         except Exception as e:
-            logger.error(f"Error fetching user playlists metadata: {e}")
-            # Return partial results if we crashed mid-way but have some data
-            if playlists:
-                 logger.info(f"Returning {len(playlists)} playlists fetched before error.")
-                 return playlists
-            return []
+            logger.error(f"Error fetching user playlists metadata at {offset}: {e}")
+            if _is_premium_required_error(e):
+                _set_premium_wall('get_user_playlists_metadata_only')
+            why = self.why_not(e)
+            why.got = playlists
+            raise why from e
+
+        logger.info(f"Retrieved {len(playlists)} total playlist metadata")
+        return playlists
 
     def has_write_scope(self) -> bool:
         """True when the cached Spotify token carries playlist-modify (the export write scope).
@@ -1433,24 +1712,28 @@ class SpotifyClient:
             _detect_and_set_rate_limit(e, "remove_playlist_tracks")
             return {"success": False, "removed_count": 0, "error": msg}
 
-    @rate_limited
-    def get_saved_tracks_count(self) -> int:
-        """Get the total count of user's saved/liked songs without fetching all tracks"""
+    @rate_limited(for_a_page=True)
+    def _saved_tracks_page(self) -> Dict[str, Any]:
+        if _is_globally_rate_limited():
+            raise SpotifyRateLimitError(0, 'get_saved_tracks_count')
+        return self.sp.current_user_saved_tracks(limit=1)
+
+    def saved_tracks_total(self) -> Optional[int]:
+        """how many liked songs there are, None when spotify didn't say"""
         if not self.is_spotify_authenticated():
             logger.error("Spotify request skipped — %s", self._auth_unavailable_reason())
-            return 0
-
+            return None
         try:
-            # Just fetch first page to get the total count
-            results = self.sp.current_user_saved_tracks(limit=1)
-            if results and 'total' in results:
-                total_count = results['total']
-                logger.info(f"User has {total_count} saved tracks")
-                return total_count
-            return 0
+            total = (self._saved_tracks_page() or {}).get('total')
         except Exception as e:
             logger.error(f"Error fetching saved tracks count: {e}")
-            return 0
+            return None
+        logger.info(f"User has {total} saved tracks")
+        return total
+
+    def get_saved_tracks_count(self) -> int:
+        """Get the total count of user's saved/liked songs without fetching all tracks"""
+        return self.saved_tracks_total() or 0
 
     @rate_limited
     def get_saved_tracks(self) -> List[Track]:
@@ -2299,12 +2582,14 @@ class SpotifyClient:
                 except Exception as e:
                     logger.debug("artist albums cache reuse: %s", e)
 
-        if self.is_spotify_authenticated() and not self._free_active():
+        lists_paused = _album_lists_paused() or _album_lists_kept_for_pages()
+        if self.is_spotify_authenticated() and not self._free_active() and not lists_paused:
             try:
                 albums = []
                 raw_items = []
                 truncated = False  # did we stop while more pages existed?
                 # Spotify caps artist_albums at 10 per page
+                _count_album_list_call()
                 results = self.sp.artist_albums(artist_id, album_type=album_type, limit=min(limit, 10))
                 pages_fetched = 1
 
@@ -2330,6 +2615,7 @@ class SpotifyClient:
                             globals()['_last_api_call_time'] = time.time()
                         from core.api_call_tracker import api_call_tracker
                         api_call_tracker.record_call('spotify', endpoint='get_artist_albums_page')
+                        _count_album_list_call()
                         results = self.sp.next(results)
                         pages_fetched += 1
                     else:
@@ -2366,14 +2652,18 @@ class SpotifyClient:
                 return albums
 
             except Exception as e:
-                _detect_and_set_rate_limit(e, 'get_artist_albums')
-                logger.error(f"Error fetching artist albums via Spotify: {e}")
+                lists_paused = _album_list_quota_ran_out(e)
+                if not lists_paused:
+                    _detect_and_set_rate_limit(e, 'get_artist_albums')
+                    logger.error(f"Error fetching artist albums via Spotify: {e}")
                 # Fall through to iTunes fallback
 
         # No-creds Spotify (SpotipyFree) for a real Spotify artist id when
-        # official Spotify is unavailable (no auth / rate-limited). The free
-        # discography is already album-shaped — project to Album dataclasses.
-        if self._free_active() and not self._is_itunes_id(artist_id):  # not allow_fallback-gated: free IS Spotify (see get_track_details)
+        # official Spotify is unavailable (no auth / rate-limited / out of album
+        # lists for today). The free discography is already album-shaped —
+        # project to Album dataclasses.
+        if (self._free_active() or (lists_paused and self._free_available())) \
+                and not self._is_itunes_id(artist_id):  # not allow_fallback-gated: free IS Spotify (see get_track_details)
             try:
                 free = [Album.from_spotify_album(a)
                         for a in self._free_meta.get_artist_albums_list(artist_id, limit)]

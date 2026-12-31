@@ -22,6 +22,7 @@ import requests
 
 from core.async_utils import run_blocking
 from core.download_plugins.types import AlbumResult, DownloadStatus, TrackResult
+from core.playlists.account_lists import ListUnavailable, account_mark
 from core.quality.source_map import quality_from_deezer, quality_tier_for_source
 from utils.logging_config import get_logger
 
@@ -72,9 +73,10 @@ def _decrypt_chunk(chunk: bytes, key: bytes) -> bytes:
         return cipher.decrypt(chunk)
     except ImportError:
         try:
-            from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+            from cryptography.hazmat.decrepit.ciphers.algorithms import Blowfish
+            from cryptography.hazmat.primitives.ciphers import Cipher, modes
             iv = b'\x00\x01\x02\x03\x04\x05\x06\x07'
-            cipher = Cipher(algorithms.Blowfish(key), modes.CBC(iv))
+            cipher = Cipher(Blowfish(key), modes.CBC(iv))
             decryptor = cipher.decryptor()
             return decryptor.update(chunk) + decryptor.finalize()
         except ImportError as exc:
@@ -96,6 +98,10 @@ def _keep_album_artist(album_artists: dict, album_id: str, album_data) -> None:
 
 class DeezerDownloadClient(DownloadSourcePlugin):
     """Deezer download client using ARL token authentication."""
+
+    # where its token is kept. the login that only plays has its own
+    # (core/player/own_services.py)
+    ARL_KEY = 'deezer_download.arl'
 
     # sign-in event state (see __init__), declared here too so a client built
     # without __init__ still has it: an alert must never be what breaks a login
@@ -162,13 +168,13 @@ class DeezerDownloadClient(DownloadSourcePlugin):
         self._event_emit = None
         self._signin_lock = threading.Lock()
         self._signin_failing = False
-        self._last_good_arl = config_manager.get('deezer_download.arl', '') or None
+        self._last_good_arl = config_manager.get(self.ARL_KEY, '') or None
 
         # Quality preference
         self._quality = quality_tier_for_source('deezer', default='flac')
 
         # Try to authenticate on init if ARL is configured
-        arl = config_manager.get('deezer_download.arl', '')
+        arl = config_manager.get(self.ARL_KEY, '')
         if arl:
             from core.boot_phase import is_boot_phase
             if is_boot_phase():
@@ -425,7 +431,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
         returns {'status': 'ok'|'failed'|'unreachable'|'skipped', ...}. a
         logged-in client is probed from a fresh session, its own left alone; a
         logged-out one gets a full sign-in, the same as its own retry would make."""
-        arl = self._config.get('deezer_download.arl', '')
+        arl = self._config.get(self.ARL_KEY, '')
         if not arl:
             return {'status': 'skipped', 'reason': 'no ARL set'}
         if not self._authenticated:
@@ -555,7 +561,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
     def reconnect(self, arl: str = None) -> bool:
         """Re-authenticate with a new or existing ARL."""
         if arl is None:
-            arl = self._config.get('deezer_download.arl', '')
+            arl = self._config.get(self.ARL_KEY, '')
         if not arl:
             return False
         self._authenticated = False
@@ -589,7 +595,10 @@ class DeezerDownloadClient(DownloadSourcePlugin):
     # ─── User Playlists (ARL-authenticated) ─────────────────────
 
     def get_user_playlists(self) -> list:
-        """Fetch the authenticated user's playlists via Deezer public API with ARL cookies."""
+        """Fetch the authenticated user's playlists via Deezer public API with ARL cookies.
+
+        raises ListUnavailable unless every page of them came (#3157)."""
+        no_answer = "Deezer isn't answering at the moment. Try again in a minute."
         if not self._authenticated or not self._user_data:
             return []
         user_id = self._user_data.get('USER_ID')
@@ -609,7 +618,7 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                 data = resp.json()
                 if 'error' in data:
                     logger.warning(f"Deezer playlists error: {data['error']}")
-                    break
+                    raise ListUnavailable(no_answer, got=playlists)
                 items = data.get('data', [])
                 if not items:
                     break
@@ -627,10 +636,14 @@ class DeezerDownloadClient(DownloadSourcePlugin):
                 index += len(items)
             except Exception as e:
                 logger.error(f"Error fetching user playlists at index {index}: {e}")
-                break
+                raise ListUnavailable(no_answer, got=playlists) from e
 
         logger.info(f"Fetched {len(playlists)} user playlists from Deezer")
         return playlists
+
+    def account_mark(self) -> str:
+        """which account the arl belongs to"""
+        return account_mark((self._user_data or {}).get('USER_ID'))
 
     def get_user_favorite_artists(self, limit: int = 200) -> list:
         """Fetch the authenticated user's favorite artists via public API with ARL cookies."""

@@ -8,26 +8,102 @@
  * keep its own copy.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 export const ACCENT_PRESETS = [
-  { value: '#1db954', label: 'Spotify Green' },
-  { value: '#1d8ab9', label: 'Ocean Blue' },
-  { value: '#a78bfa', label: 'Purple' },
-  { value: '#8b5cf6', label: 'Boulder Purple' },
-  { value: '#f59e0b', label: 'Sunset Orange' },
-  { value: '#f43f5e', label: 'Rose' },
-  { value: '#14b8a6', label: 'Teal' },
-  { value: 'custom', label: 'Custom' },
+  {
+    value: '#1db954',
+    get label() {
+      return i18nT('settings.appearance.model.accentSpotify', { defaultValue: 'Spotify Green' });
+    },
+  },
+  {
+    value: '#1d8ab9',
+    get label() {
+      return i18nT('settings.appearance.model.accentOcean', { defaultValue: 'Ocean Blue' });
+    },
+  },
+  {
+    value: '#a78bfa',
+    get label() {
+      return i18nT('settings.appearance.model.accentPurple', { defaultValue: 'Purple' });
+    },
+  },
+  {
+    value: '#8b5cf6',
+    get label() {
+      return i18nT('settings.appearance.model.accentBoulder', { defaultValue: 'Boulder Purple' });
+    },
+  },
+  {
+    value: '#f59e0b',
+    get label() {
+      return i18nT('settings.appearance.model.accentSunset', { defaultValue: 'Sunset Orange' });
+    },
+  },
+  {
+    value: '#f43f5e',
+    get label() {
+      return i18nT('settings.appearance.model.accentRose', { defaultValue: 'Rose' });
+    },
+  },
+  {
+    value: '#14b8a6',
+    get label() {
+      return i18nT('settings.appearance.model.accentTeal', { defaultValue: 'Teal' });
+    },
+  },
+  {
+    value: 'custom',
+    get label() {
+      return i18nT('settings.appearance.model.accentCustom', { defaultValue: 'Custom' });
+    },
+  },
 ] as const;
 
 export const VISUALIZERS = [
-  { value: 'bars', label: 'Bars' },
-  { value: 'wave', label: 'Wave' },
-  { value: 'spectrum', label: 'Spectrum' },
-  { value: 'mirror', label: 'Mirror' },
-  { value: 'equalizer', label: 'Equalizer' },
-  { value: 'none', label: 'None' },
+  {
+    value: 'bars',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerBars', { defaultValue: 'Bars' });
+    },
+  },
+  {
+    value: 'wave',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerWave', { defaultValue: 'Wave' });
+    },
+  },
+  {
+    value: 'spectrum',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerSpectrum', {
+        defaultValue: 'Spectrum',
+      });
+    },
+  },
+  {
+    value: 'mirror',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerMirror', { defaultValue: 'Mirror' });
+    },
+  },
+  {
+    value: 'equalizer',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerEqualizer', {
+        defaultValue: 'Equalizer',
+      });
+    },
+  },
+  {
+    value: 'none',
+    get label() {
+      return i18nT('settings.appearance.model.visualizerNone', { defaultValue: 'None' });
+    },
+  },
 ] as const;
 
 const DEFAULT_ACCENT = '#1db954';

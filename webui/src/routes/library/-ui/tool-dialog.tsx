@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog/dialog';
+import { useTranslation } from '@/i18n';
 
 import styles from './library-v2-page.module.css';
 
@@ -21,6 +22,7 @@ export function LibraryToolDialog({
   onClose: () => void;
   fitContent?: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <DialogFrame
       open
@@ -29,7 +31,12 @@ export function LibraryToolDialog({
       }}
       className={`${styles.modal} ${styles.modalWorkspace} ${styles.modalFramed} ${styles.toolWorkspace} ${fitContent ? styles.toolFitContent : ''}`}
     >
-      <DialogHeader title={title} closeLabel="Close" compact className={styles.dialogHead}>
+      <DialogHeader
+        title={title}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
+        compact
+        className={styles.dialogHead}
+      >
         <span className={styles.toolDescription}>{description}</span>
       </DialogHeader>
       <div className={styles.toolDialogBody}>{children}</div>

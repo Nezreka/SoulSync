@@ -3,6 +3,7 @@
   gap: 16px;
   width: 100%;
   min-width: 0;
+  scroll-margin-top: 24px;
   overflow-wrap: anywhere;
   color: var(--text-1);
 }
@@ -38,7 +39,7 @@
   display: flex;
   margin-top: 8px;
 }
-.content :is(input:not([hidden]), select, button),
+.content :is(input:not(:where([hidden])), select, button),
 .close {
   padding: 9px 12px;
   background: var(--white-a05);
@@ -98,6 +99,22 @@
   outline: 2px dashed rgb(var(--accent-rgb));
   outline-offset: 8px;
 }
+.busy:empty {
+  display: none;
+}
+.closers {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .closers {
+    width: 100%;
+  }
+  .closers button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+}
 .start {
   display: grid;
   justify-items: center;
@@ -140,33 +157,83 @@
   height: 8px;
   accent-color: rgb(var(--accent-rgb));
 }
-.tabs {
+.steps {
+  composes: hscroll-fade from global;
   display: flex;
-  gap: 4px;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 2px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--line-a10);
+  list-style: none;
 }
-.content .tabs button {
-  padding: 10px 14px;
+.steps li {
+  flex: 1 0 auto;
+}
+.content .steps button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
   background: transparent;
   color: var(--text-2);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
   font-weight: 700;
+  text-align: left;
   white-space: nowrap;
 }
-.content .tabs button[aria-selected='true'] {
+.content .steps button[aria-current] {
+  background: rgba(var(--accent-rgb), 0.16);
   color: var(--text-1);
-  border-bottom-color: rgb(var(--accent-rgb));
+  border-color: rgb(var(--accent-rgb));
 }
-.tabs i {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 7px;
-  background: var(--warning);
+.steps i {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  background: var(--line-a05);
+  border: 1px solid var(--line-a10);
   border-radius: var(--radius-circle);
+  font-size: 12.5px;
+  font-style: normal;
+}
+.steps i[data-done] {
+  background: rgba(var(--accent-rgb), 0.85);
+  color: var(--text-1);
+}
+.steps small {
+  display: block;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.lead b {
+  margin-right: 6px;
+  font-size: 18px;
+}
+.standing {
+  padding: 12px 0;
+  border-top: 1px solid var(--line-a10);
+}
+.standing summary {
+  font-weight: 700;
+}
+.box progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin: 12px 0;
+  accent-color: rgb(var(--accent-rgb));
+}
+@media (max-width: 640px) {
+  .content .steps button {
+    justify-content: center;
+  }
+  .steps span {
+    display: none;
+  }
 }
 .panel:not([hidden]) {
   display: grid;
@@ -213,7 +280,7 @@
 }
 .moves {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 12px;
 }
 .content .moves button {
@@ -247,6 +314,18 @@
 .content .found button[aria-pressed='true'] {
   background: rgba(var(--accent-rgb), 0.16);
   border-color: rgb(var(--accent-rgb));
+}
+.yaml {
+  max-height: 320px;
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--white-a05);
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-control);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: normal;
 }
 .busy {
   margin-right: auto;

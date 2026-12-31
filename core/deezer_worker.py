@@ -1,8 +1,7 @@
 import json
-import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -13,20 +12,15 @@ from core.deezer_client import DeezerClient
 from core import outage
 from core.item_clock import ItemClock
 from core.worker_utils import (
-    artist_name_matches,
+    bare_name,
     idle_backoff_seconds,
     interruptible_sleep,
-    pick_artist_by_catalog,
-    release_titles,
 )
-from core.library2.ours import Ours
+from core.library2.ours import Ours, said
 from core.library2.worker_support import (
     MATCHED,
-    accept_artist_match,
     honor_stored_match,
-    owned_album_titles,
-    parent_artist_id,
-    provider_id_conflict,
+    match_artist,
     song_on_its_album,
 )
 
@@ -34,7 +28,10 @@ logger = get_logger("deezer_worker")
 
 
 class DeezerWorker:
-    """Background worker for enriching library artists, albums, and tracks with Deezer metadata"""
+    """Background worker for enriching library artists, albums, and tracks with Deezer metadata
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -195,9 +192,7 @@ class DeezerWorker:
 
         Priority, retry window and the pinned-group override all live in
         ``core.library2.worker_queue`` — the same rules every enrichment worker uses
-        (docs §32.3.1 stage 2). ``include_parent_id`` puts the parent artist's
-        Deezer id on an album or track item, which ``_verify_artist_id`` compares
-        the result against.
+        (docs §32.3.1 stage 2).
         """
         conn = None
         try:
@@ -209,7 +204,6 @@ class DeezerWorker:
                 conn, 'deezer',
                 retry_after_days=self.retry_days,
                 pinned=read_enrichment_priority('deezer') or None,
-                include_parent_id=True,
             )
 
         except Exception as e:
@@ -220,13 +214,7 @@ class DeezerWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Deezer result name matches our query with fuzzy matching"""
@@ -244,96 +232,9 @@ class DeezerWorker:
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
 
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
-
-    def _verify_artist_id(self, item: Dict[str, Any], result_artist_id,
-                          result_artist_name: Optional[str] = None) -> bool:
-        """Verify that the result's artist ID matches the parent artist's stored Deezer ID.
-
-        If mismatched, the album/track search is more specific (uses artist+title),
-        so we trust it and correct the parent artist's deezer_id — BUT only when
-        the result's artist *name* actually matches our parent artist. Without
-        that guard, a collaboration or compilation track (e.g. a track our
-        library credits to Jorja Smith that lives on Kendrick Lamar's curated
-        "Black Panther" album) would search up to an album whose Deezer primary
-        artist is someone else (Kendrick), and we'd stamp that wrong Deezer ID
-        onto our artist — corrupting it (and causing duplicate ids shared across
-        unrelated artists)."""
-        parent_deezer_id = item.get('artist_deezer_id')
-        if not parent_deezer_id:
-            return True
-
-        if not result_artist_id:
-            return True
-
-        if str(result_artist_id) != str(parent_deezer_id):
-            # Guard: only correct when the album/track's primary artist is the
-            # SAME artist by name — a POSITIVE match. A missing result name
-            # (#988: compilation/collab Deezer payloads often omit it) or a
-            # mismatch means we can't confirm it's the same artist, so we must
-            # NOT rewrite the parent's id — that's how a wrong Deezer id
-            # (The Beatles' id 1) got smeared onto The Outfield.
-            parent_name = item.get('artist') or ''
-            if not (result_artist_name and parent_name
-                    and self._name_matches(parent_name, result_artist_name)):
-                logger.info(
-                    f"Skipping artist-ID correction from {item['type']} "
-                    f"'{item['name']}': cannot verify result artist "
-                    f"'{result_artist_name}' == parent '{parent_name}' "
-                    f"(collab/compilation or missing name, not a correction)"
-                )
-                return True
-
-            logger.info(
-                f"Artist ID correction from {item['type']} '{item['name']}': "
-                f"updating parent artist Deezer ID from {parent_deezer_id} to {result_artist_id}"
-            )
-            self._correct_artist_deezer_id(item, str(result_artist_id))
-
-        return True
-
-    def _correct_artist_deezer_id(self, item: Dict[str, Any], correct_deezer_id: str):
-        """Correct the parent artist's Deezer id from a more specific album/track
-        match. The name guard in ``_verify_artist_id`` has already run."""
-        conn = None
-        try:
-            from core.library2.provider_writes import write_provider_enrichment
-
-            conn = self.db._get_connection()
-            artist_id = parent_artist_id(conn, item['type'], item['id'])
-            if artist_id is None:
-                return
-
-            # #988: never overwrite with an id already owned by a DIFFERENTLY-named
-            # artist — that is the exact smear (Beatles' id 1 onto The Outfield).
-            # Same-named holders legitimately share an id.
-            this_name = conn.execute(
-                "SELECT name FROM lib2_artists WHERE id = ?", (artist_id,)
-            ).fetchone()
-            this_name = (this_name[0] if this_name else '') or (item.get('artist') or '')
-            conflict = provider_id_conflict(
-                conn, 'deezer', correct_deezer_id, artist_id, this_name)
-            if conflict:
-                logger.warning(
-                    f"Refusing Deezer-ID correction: id {correct_deezer_id} is "
-                    f"already held by '{conflict}' (≠ '{this_name}') — avoiding a "
-                    f"shared/duplicate id (artist #{artist_id})")
-                return
-
-            write_provider_enrichment(
-                conn, entity_type='artist', entity_id=artist_id,
-                service='deezer', provider_id=correct_deezer_id)
-            conn.commit()
-
-            logger.info(f"Corrected artist #{artist_id} Deezer ID to {correct_deezer_id}")
-
-        except Exception as e:
-            logger.error(f"Error correcting artist Deezer ID: {e}")
-        finally:
-            if conn:
-                conn.close()
 
     @with_job("deezer", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -375,54 +276,9 @@ class DeezerWorker:
                 conn.close()
 
     def _process_artist(self, artist_id: int, artist_name: str):
-        """Process an artist: search Deezer, verify, store metadata"""
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Deezer ID for artist '{artist_name}': {existing_id}")
-            self._mark_status('artist', artist_id, 'matched')
-            return
-
-        # Multi-candidate search (was single search_artist) so same-name artists
-        # can be disambiguated: gate by name, then pick the one whose catalog
-        # overlaps the albums this library owns.
-        results = self.client.search_artists(artist_name, limit=5)
-        gated = [a for a in (results or []) if artist_name_matches(artist_name, getattr(a, 'name', ''))]
-        conn = self.db._get_connection()
-        try:
-            _owned = owned_album_titles(conn, artist_id)
-        finally:
-            conn.close()
-        chosen, _overlap = pick_artist_by_catalog(
-            gated,
-            _owned,
-            lambda a: release_titles(self.client.get_artist_albums_list(a.id)),
-        )
-
-        # search_artists returns lean Artist objects; fetch the full dict (same
-        # shape the old search_artist returned) for storage.
-        result = self.client.get_artist_info(chosen.id) if chosen else None
-        if result:
-            result_name = result.get('name', '')
-            conn = self.db._get_connection()
-            try:
-                ok, reason = accept_artist_match(
-                    conn, 'deezer', result.get('id'), artist_id,
-                    artist_name, result_name,
-                )
-            finally:
-                conn.close()
-            if ok:
-                self._update_artist(artist_id, result)
-                self.stats['matched'] += 1
-                logger.info(f"Matched artist '{artist_name}' -> Deezer ID: {result.get('id')}")
-            else:
-                self._mark_status('artist', artist_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Artist '{artist_name}' not matched: {reason}")
-        else:
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No match for artist '{artist_name}'")
+        """Process an artist: the page that is theirs, and what is on it"""
+        match_artist(self, 'deezer', artist_id, artist_name, client=self.client, read=self.client.get_artist_info,
+                     search=lambda name: self.client.search_artists(name, limit=5))
 
     def _refresh_album_via_stored_id(self, album_id, stored_id, full_album_dict):
         """Issue #501 callback. Stored ID exists → fetched full Deezer
@@ -466,12 +322,6 @@ class DeezerWorker:
         if result:
             result_name = result.get('title', '')
             if self._name_matches(album_name, result_name):
-                # Verify artist ID
-                result_artist = result.get('artist', {})
-                result_artist_id = result_artist.get('id') if result_artist else None
-                result_artist_name = result_artist.get('name') if result_artist else None
-                self._verify_artist_id(item, result_artist_id, result_artist_name)
-
                 # Fetch full album details for label, genres, explicit
                 deezer_album_id = result.get('id')
                 full_album = None
@@ -530,18 +380,15 @@ class DeezerWorker:
         # search fails when the library credits the album to "Various Artists"
         # or a label, and Deezer's search index leaves some songs out entirely.
         result = song_on_its_album(self.db, ours, track_name, fits)
+        if result is None:  # the isrc its file carries (one request), a search last
+            result = ours.pick(track_name, [hit for code in sorted(ours.codes)
+                                            for hit in self.client.tracks_by_isrc(code)], fits)
         if result is None:
             result = self.client.search_track(
                 artist_name, track_name, pick=lambda found: ours.pick(track_name, found, fits))
         if result:
             result_name = result.get('title', '')
             if self._name_matches(track_name, result_name):
-                # Verify artist ID
-                result_artist = result.get('artist', {})
-                result_artist_id = result_artist.get('id') if result_artist else None
-                result_artist_name = result_artist.get('name') if result_artist else None
-                self._verify_artist_id(item, result_artist_id, result_artist_name)
-
                 # Fetch full track details for BPM
                 deezer_track_id = result.get('id')
                 full_track = None
@@ -638,6 +485,7 @@ class DeezerWorker:
         if isrc:
             backfill['isrc'] = isrc
         self._write('track', track_id, search_data.get('id'), backfill=backfill,
+                    payload=said(data, search_data.get('id')),
                     # every artist on the track; only the full record has them
                     credits=(full_data or {}).get('contributors'))
 

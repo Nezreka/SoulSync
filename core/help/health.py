@@ -193,8 +193,38 @@ def check_media_server() -> List[dict]:
                     fixes, "gs-connecting")]
 
 
+def check_saved_logins() -> List[dict]:
+    """logins locked with a key file that isn't here any more: they look saved
+    and every one of them is refused by its service"""
+    fn = _p("unreadable_logins")
+    if fn is None:
+        from core.settings import config_manager
+        fn = config_manager.unreadable_secrets
+    paths = list(fn() or [])
+    if not paths:
+        return []
+    names = []
+    for path in paths:
+        first = path.split(".")[0].replace("_download", "").replace("_client", "").replace("_tokens", "")
+        name = {"lastfm": "Last.fm", "listenbrainz": "ListenBrainz", "acoustid": "AcoustID", "metasync": "MetaSync",
+                "soundcloud": "SoundCloud", "musicbrainz": "MusicBrainz", "fanart": "fanart.tv",
+                "soulseek": "Soulseek (slskd)"}.get(first, first.replace("_", " ").title())
+        if name not in names:
+            names.append(name)
+    return [finding("services.logins_unreadable", "error", "services", "Saved logins can't be read",
+                    "They were locked with another .encryption_key file than the one next to the database. Put the old "
+                    f"file back and restart, or enter these again: {', '.join(names)}.",
+                    [fix_settings("Open Connections", "connections")], "ts-common")]
+
+
 def check_metadata() -> List[dict]:
     out = []
+    from core.metadata.spotify_signin import id_problem
+    spotify = {"client_id": str(_config_get("spotify.client_id", "") or "").strip().strip("\"'")}
+    if spotify["client_id"] and not spotify["client_id"].startswith("gAAAAA") and id_problem(spotify):
+        out.append(finding("services.spotify_client_id", "warning", "services", "The Spotify client ID looks wrong",
+                           id_problem(spotify) + " Signing in to Spotify can't work with it.",
+                           [fix_settings("Open Connections", "connections")], "ts-common"))
     source = None
     try:
         from core.metadata.registry import get_primary_source
@@ -392,6 +422,17 @@ def check_paths() -> List[dict]:
                                f"{shown} is made the first time SoulSync uses it.", fix, "gs-folders"))
         elif res.get("state") == "ok":
             out.append(finding(fid, "ok", "paths", f"{label} writable"))
+            stuck = res.get("stuck")
+            if stuck and key == "download":
+                # new ones keep coming in as that user, so changing the owner
+                # of what's there fixes nothing (#3058)
+                out.append(finding(
+                    fid + ".locked", "warning", "paths", "Downloads come in as another user",
+                    f"{stuck.get('count')} files or folders in {shown} belong to {stuck.get('owner')} and SoulSync "
+                    "can't change them, so finished downloads are copied and the originals stay behind. "
+                    + ("Give your download client and SoulSync the same PUID and PGID."
+                       if docker else "Run your download client and SoulSync as the same user."),
+                    fix, docs))
     return out
 
 
@@ -716,6 +757,9 @@ def check_games() -> List[dict]:
 
 # ---------------------------------------------------------------- workers
 def check_workers() -> List[dict]:
+    off = _side_off("music")   # they're its workers (#3051)
+    if off:
+        return off
     services_fn = _p("enrichment_services")
     if services_fn is None:
         from core.enrichment.services import all_services
@@ -765,7 +809,9 @@ def check_review_queue() -> List[dict]:
     return [finding("downloads.review", "warning", "downloads",
                     f"{total} {'download is' if total == 1 else 'downloads are'} waiting for you",
                     f"They arrived but didn't match well enough to file on their own ({', '.join(bits)}).",
-                    [fix_page("Open review", "/active-downloads")], "wf-download")]
+                    # the list it counted, like the dashboard's "to review" row
+                    [fix_page("Open review", f"/active-downloads?open={'review' if u else 'quarantine'}")],
+                    "wf-download")]
 
 
 def check_automations() -> List[dict]:
@@ -839,7 +885,11 @@ def check_updates() -> List[dict]:
         latest = info.get("latest_version")
         sev = "warning" if str(info.get("severity") or "") in ("critical", "major") else "info"
         title = f"SoulSync {latest} is out" if latest else "A SoulSync update is out"
-        how = "Pull the new image and recreate the container." if info.get("is_docker") else "Update when it suits you."
+        how = "Update when it suits you."
+        if info.get("is_docker"):
+            how = "Pull the new image and recreate the container."
+        elif info.get("is_desktop"):
+            how = "The desktop app it runs in brings it: the player's Settings, This computer."
         crit = " It fixes something serious." if info.get("severity") == "critical" else ""
         fix = [fix_external("Release notes", info["release_url"])] if info.get("release_url") else None
         return [finding("updates.version", sev, "updates", title, f"You're on {current}.{crit} {how}", fix)]
@@ -847,10 +897,14 @@ def check_updates() -> List[dict]:
 
 
 # ---------------------------------------------------------------- runner
+_MUSIC_CHECKS = ("metadata", "path_mapping", "library_coverage", "secondary_library", "review")
+
+
 # (id, label for "couldn't check", fn, timeout seconds)
 def _plan() -> List[tuple]:
     plan = [
         ("media_server", "the media server", check_media_server, 5.0),
+        ("saved_logins", "saved logins", check_saved_logins, 2.0),
         ("metadata", "metadata sources", check_metadata, 3.0),
         ("download_clients", "download clients", check_download_clients, 2.0),
         ("paths", "folders", check_paths, 4.0),
@@ -869,7 +923,10 @@ def _plan() -> List[tuple]:
         ("setup", "setup", check_setup, 5.0),
         ("updates", "for updates", check_updates, 5.0),
     ]
-    if _p("download_probe") is not None:
+    from core import sides
+    if sides.is_off("music"):   # what only music needs; "workers" says it's off (#3051)
+        plan = [c for c in plan if c[0] not in _MUSIC_CHECKS]
+    elif _p("download_probe") is not None:
         try:
             sources = [s for s in download_sources() if s]
         except Exception:  # noqa: BLE001

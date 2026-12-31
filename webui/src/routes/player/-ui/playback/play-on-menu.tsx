@@ -15,7 +15,7 @@ import type { PlayerState } from '../../-engine/engine';
 import { hasOthers } from '../../-engine/driven';
 import { otherBrowsersQuery } from '../../-lib/other-browsers';
 import { notify } from '../notice';
-import { PopMenu } from './menu';
+import { type MenuOption, PopMenu } from './menu';
 import { openOtherBrowser } from './other-browser';
 import { getEngine } from './use-player';
 
@@ -55,16 +55,18 @@ function DevicesIcon() {
   );
 }
 
-export function PlayOnMenu({ state }: { state: PlayerState }) {
+/** every screen it could go on on. a skin with menus of its own shows the same ones */
+export function usePlayOn(state: PlayerState, enabled = true) {
   const [handedTo, setHandedTo] = useState<string | null>(null);
   const targets = useQuery({
     queryKey: ['player', 'remote-targets'],
     queryFn: fetchTargets,
     staleTime: 15_000,
     refetchInterval: 30_000,
+    enabled,
   });
 
-  const browsers = useQuery({ ...otherBrowsersQuery(), enabled: hasOthers() });
+  const browsers = useQuery({ ...otherBrowsersQuery(), enabled: enabled && hasOthers() });
   const item = state.item;
   const list = targets.data ?? [];
 
@@ -95,35 +97,41 @@ export function PlayOnMenu({ state }: { state: PlayerState }) {
     }
   };
 
+  const options: MenuOption[] = [
+    {
+      key: 'local',
+      label: 'This browser',
+      detail: 'Playing here now',
+      selected: !handedTo,
+      onSelect: () => setHandedTo(null),
+    },
+    ...list.map((t) => ({
+      key: t.device_id,
+      label: t.name || 'Paired device',
+      detail: t.now?.title ? `Playing ${t.now.title}` : t.platform || 'Online',
+      selected: handedTo === t.name,
+      onSelect: () => void handoff(t),
+    })),
+    ...(browsers.data ?? []).map((b) => ({
+      key: b.session,
+      label: b.same_browser ? `${b.name}, another tab` : b.name,
+      detail: `${b.now.playing ? 'Playing' : 'Paused on'} ${b.now.title ?? ''}`,
+      selected: false,
+      onSelect: () => openOtherBrowser(b.session),
+    })),
+  ];
+  return { handedTo, options };
+}
+
+export function PlayOnMenu({ state }: { state: PlayerState }) {
+  const { handedTo, options } = usePlayOn(state);
   return (
     <PopMenu
       label={handedTo ? `Sent to ${handedTo}` : 'Devices'}
       title="Play on another device"
       icon={<DevicesIcon />}
       below
-      options={[
-        {
-          key: 'local',
-          label: 'This browser',
-          detail: 'Playing here now',
-          selected: !handedTo,
-          onSelect: () => setHandedTo(null),
-        },
-        ...list.map((t) => ({
-          key: t.device_id,
-          label: t.name || 'Paired device',
-          detail: t.now?.title ? `Playing ${t.now.title}` : t.platform || 'Online',
-          selected: handedTo === t.name,
-          onSelect: () => void handoff(t),
-        })),
-        ...(browsers.data ?? []).map((b) => ({
-          key: b.session,
-          label: b.same_browser ? `${b.name}, another tab` : b.name,
-          detail: `${b.now.playing ? 'Playing' : 'Paused on'} ${b.now.title ?? ''}`,
-          selected: false,
-          onSelect: () => openOtherBrowser(b.session),
-        })),
-      ]}
+      options={options}
     />
   );
 }

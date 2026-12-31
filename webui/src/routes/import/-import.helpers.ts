@@ -1,31 +1,52 @@
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 import type { ImportAlbumMatch, ImportQueueEntry, ImportStagingFile } from './-import.types';
 
 export const IMPORT_PLACEHOLDER_IMAGE = '/static/placeholder.png';
 
-const IMPORT_SOURCE_LABELS: Record<string, string> = {
-  amazon: 'Amazon Music',
-  bandcamp: 'Bandcamp',
-  deezer: 'Deezer',
-  discogs: 'Discogs',
-  hydrabase: 'Hydrabase',
-  itunes: 'Apple Music',
-  jiosaavn: 'JioSaavn',
-  musicbrainz: 'MusicBrainz',
-  playlist: 'Playlist',
-  soulseek: 'Basic Search',
-  spotify: 'Spotify',
-  youtube_videos: 'Music Videos',
+/** Providers whose display name is a brand stay latin; the words below are the page's own. */
+const IMPORT_SOURCE_LABELS: Record<string, { label: string; key?: string }> = {
+  amazon: { label: 'Amazon Music' },
+  bandcamp: { label: 'Bandcamp' },
+  deezer: { label: 'Deezer' },
+  discogs: { label: 'Discogs' },
+  hydrabase: { label: 'Hydrabase' },
+  itunes: { label: 'Apple Music' },
+  jiosaavn: { label: 'JioSaavn' },
+  musicbrainz: { label: 'MusicBrainz' },
+  playlist: { label: 'Playlist', key: 'import.helpers.sourcePlaylist' },
+  soulseek: { label: 'Basic Search', key: 'import.helpers.sourceBasicSearch' },
+  spotify: { label: 'Spotify' },
+  youtube_videos: { label: 'Music Videos', key: 'import.helpers.sourceMusicVideos' },
 };
 
-export function formatImportBytes(bytes: number): string {
-  if (bytes > 1_073_741_824) return `${(bytes / 1_073_741_824).toFixed(1)} GB`;
-  if (bytes > 1_048_576) return `${(bytes / 1_048_576).toFixed(0)} MB`;
-  return `${(bytes / 1024).toFixed(0)} KB`;
+export function formatImportBytes(bytes: number, t: TFunction = i18nT): string {
+  if (bytes > 1_073_741_824)
+    return t('import.helpers.bytesGb', {
+      size: (bytes / 1_073_741_824).toFixed(1),
+      defaultValue: '{{size}} GB',
+    });
+  if (bytes > 1_048_576)
+    return t('import.helpers.bytesMb', {
+      size: (bytes / 1_048_576).toFixed(0),
+      defaultValue: '{{size}} MB',
+    });
+  return t('import.helpers.bytesKb', {
+    size: (bytes / 1024).toFixed(0),
+    defaultValue: '{{size}} KB',
+  });
 }
 
-export function getImportSourceLabel(source: string | null | undefined): string {
+export function getImportSourceLabel(
+  source: string | null | undefined,
+  t: TFunction = i18nT,
+): string {
   if (!source) return '';
-  return IMPORT_SOURCE_LABELS[source.toLowerCase()] || source;
+  const entry = IMPORT_SOURCE_LABELS[source.toLowerCase()];
+  if (!entry) return source;
+  return entry.key ? t(entry.key, { defaultValue: entry.label }) : entry.label;
 }
 
 /**
@@ -34,13 +55,17 @@ export function getImportSourceLabel(source: string | null | undefined): string 
 export function getImportSourceBadgeText(
   resultSource: string | null | undefined,
   lookupSource: string | null | undefined,
+  t: TFunction = i18nT,
 ): string {
   if (!resultSource || !lookupSource) return '';
   if (resultSource.toLowerCase() === lookupSource.toLowerCase()) return '';
-  return `via ${getImportSourceLabel(resultSource)}`;
+  return t('import.helpers.viaSource', {
+    source: getImportSourceLabel(resultSource, t),
+    defaultValue: 'via {{source}}',
+  });
 }
 
-export function getTrackDisplayInfo(match: ImportAlbumMatch, index: number) {
+export function getTrackDisplayInfo(match: ImportAlbumMatch, index: number, t: TFunction = i18nT) {
   const track = match.track || match.spotify_track || {};
   const rawTrackNumber = track.track_number ?? track.trackNumber ?? null;
   const trackNumber =
@@ -50,7 +75,10 @@ export function getTrackDisplayInfo(match: ImportAlbumMatch, index: number) {
 
   return {
     track,
-    name: track.name || track.title || `Track ${index + 1}`,
+    name:
+      track.name ||
+      track.title ||
+      t('import.helpers.trackFallback', { number: index + 1, defaultValue: 'Track {{number}}' }),
     trackNumber,
     displayTrackNumber: trackNumber || String(index + 1),
   };
@@ -145,14 +173,19 @@ export function getQueueProgressPercent(entry: ImportQueueEntry): number {
   return Math.round((entry.processed / entry.total) * 100);
 }
 
-export function getQueueStatusText(entry: ImportQueueEntry): string {
+export function getQueueStatusText(entry: ImportQueueEntry, t: TFunction = i18nT): string {
   if (entry.status === 'running') return `${entry.processed}/${entry.total}`;
   if (entry.status === 'done') {
     return entry.errors.length > 0
-      ? `${entry.processed}/${entry.total} (${entry.errors.length} err)`
-      : 'Done';
+      ? t('import.helpers.queueErrors', {
+          processed: entry.processed,
+          total: entry.total,
+          errors: entry.errors.length,
+          defaultValue: '{{processed}}/{{total}} ({{errors}} err)',
+        })
+      : t('import.helpers.queueDone', { defaultValue: 'Done' });
   }
-  return 'Failed';
+  return t('import.helpers.queueFailed', { defaultValue: 'Failed' });
 }
 
 export function formatDuration(durationMs: number | null | undefined): string {

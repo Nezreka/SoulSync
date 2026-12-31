@@ -301,6 +301,20 @@ def test_a_heal_that_cannot_read_never_breaks_the_scan():
     assert heal_version_title(sqlite3.connect(':memory:'), 1, 'Track 7 (Instrumental)') is False
 
 
+def test_a_title_taken_back_is_not_healed_again(library):
+    """whoever took it back, and wherever: the file still has the wrong name"""
+    from core.library2 import field_history
+    db, path, _cfg = library
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    observe(library)
+    assert _track_title(db) == 'Track 7 (Instrumental)'
+    with closing(db._get_connection()) as conn, conn:
+        field_history.revert(conn, entity=('track', 7), fields=['title'])
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+
+
 def test_an_old_strip_finding_settles(library):
     db, path, cfg = library
     _set_file_title(path, 'Track 7 (Instrumental)')

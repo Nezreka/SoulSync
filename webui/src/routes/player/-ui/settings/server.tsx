@@ -281,7 +281,7 @@ function SeasonsRow({ isAdmin }: { isAdmin: boolean }) {
       stacked
       label="Seasonal channels"
       help={[
-        'Every Christmas movie, every Christmas episode, Hallmark Christmas and so on, made from your library for each holiday.',
+        'Every Christmas movie, every Christmas episode, Hallmark Christmas, Christmas music and so on, made from your library for each holiday. The movie channels have versions for kids, PG and under.',
         ...when,
         isAdmin ? '' : 'Managed by server admin.',
       ]

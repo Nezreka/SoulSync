@@ -10,6 +10,7 @@
  * failed one should say why. Everything needed to do that lives here so it
  * can be pinned by tests.
  */
+import { dateLocale, t as i18nT } from '@/i18n';
 
 import type { RepairJobRun } from './-tools.types';
 
@@ -46,10 +47,24 @@ export const RUN_OUTCOME_ICONS: Record<RunOutcome, string> = {
 export function formatDuration(seconds: number | null | undefined): string {
   const value = seconds || 0;
   if (value <= 0) return '—';
-  if (value < 60) return `${value.toFixed(1)}s`;
+  if (value < 60)
+    return i18nT('tools.runs.duration.seconds', {
+      count: value,
+      formatted: value.toFixed(1),
+      defaultValue: '{{formatted}}s',
+    });
   const minutes = Math.floor(value / 60);
-  if (minutes < 60) return `${minutes}m ${Math.round(value % 60)}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 60)
+    return i18nT('tools.runs.duration.minuteSeconds', {
+      count: minutes,
+      seconds: Math.round(value % 60),
+      defaultValue: '{{count}}m {{seconds}}s',
+    });
+  return i18nT('tools.runs.duration.hourMinutes', {
+    count: Math.floor(minutes / 60),
+    minutes: minutes % 60,
+    defaultValue: '{{count}}h {{minutes}}m',
+  });
 }
 
 /**
@@ -63,27 +78,86 @@ export function runSummary(run: RepairJobRun): string {
   const fixed = run.auto_fixed || 0;
 
   if (outcome === 'running') {
-    return scanned > 0 ? `running · ${scanned.toLocaleString()} scanned so far` : 'running';
+    return scanned > 0
+      ? i18nT('tools.runs.summary.runningScanned', {
+          count: scanned,
+          scanned: scanned.toLocaleString(),
+          defaultValue: 'running · {{scanned}} scanned so far',
+        })
+      : i18nT('tools.runs.summary.running', { defaultValue: 'running' });
   }
   if (outcome === 'failed') {
     const errors = run.errors || 0;
-    const suffix = errors > 1 ? ` · ${errors} errors` : '';
-    return `failed after ${formatDuration(run.duration_seconds)}${suffix}`;
+    return errors > 1
+      ? i18nT('tools.runs.summary.failedWithErrors', {
+          count: errors,
+          errors,
+          duration: formatDuration(run.duration_seconds),
+          defaultValue: 'failed after {{duration}} · {{errors}} errors',
+        })
+      : i18nT('tools.runs.summary.failed', {
+          defaultValue: 'failed after {{duration}}',
+          duration: formatDuration(run.duration_seconds),
+        });
   }
   if (outcome === 'stopped') {
-    const foundPart = found > 0 ? ` · ${found.toLocaleString()} found` : '';
-    return `stopped early · ${scanned.toLocaleString()} checked${foundPart} · ${formatDuration(run.duration_seconds)}`;
+    return found > 0
+      ? i18nT('tools.runs.summary.stoppedWithFound', {
+          count: scanned,
+          scanned: scanned.toLocaleString(),
+          found: found.toLocaleString(),
+          duration: formatDuration(run.duration_seconds),
+          defaultValue: 'stopped early · {{scanned}} checked · {{found}} found · {{duration}}',
+        })
+      : i18nT('tools.runs.summary.stopped', {
+          count: scanned,
+          scanned: scanned.toLocaleString(),
+          duration: formatDuration(run.duration_seconds),
+          defaultValue: 'stopped early · {{scanned}} checked · {{duration}}',
+        });
   }
   if (outcome === 'quiet') {
     return scanned > 0
-      ? `nothing to fix · ${scanned.toLocaleString()} checked · ${formatDuration(run.duration_seconds)}`
-      : `nothing to do · ${formatDuration(run.duration_seconds)}`;
+      ? i18nT('tools.runs.summary.quietChecked', {
+          count: scanned,
+          scanned: scanned.toLocaleString(),
+          duration: formatDuration(run.duration_seconds),
+          defaultValue: 'nothing to fix · {{scanned}} checked · {{duration}}',
+        })
+      : i18nT('tools.runs.summary.quiet', {
+          defaultValue: 'nothing to do · {{duration}}',
+          duration: formatDuration(run.duration_seconds),
+        });
   }
 
   const parts: string[] = [];
-  if (scanned > 0) parts.push(`${scanned.toLocaleString()} checked`);
-  if (found > 0) parts.push(`${found.toLocaleString()} found`);
-  if (fixed > 0) parts.push(`${fixed.toLocaleString()} fixed automatically`);
+  if (scanned > 0) {
+    parts.push(
+      i18nT('tools.runs.summary.partChecked', {
+        count: scanned,
+        scanned: scanned.toLocaleString(),
+        defaultValue: '{{scanned}} checked',
+      }),
+    );
+  }
+  if (found > 0) {
+    parts.push(
+      i18nT('tools.runs.summary.partFound', {
+        count: found,
+        found: found.toLocaleString(),
+        defaultValue: '{{found}} found',
+      }),
+    );
+  }
+  if (fixed > 0) {
+    parts.push(
+      i18nT('tools.runs.summary.partFixed', {
+        count: fixed,
+        fixed: fixed.toLocaleString(),
+        defaultValue: '{{fixed}} fixed automatically',
+      }),
+    );
+  }
   parts.push(formatDuration(run.duration_seconds));
   return parts.join(' · ');
 }
@@ -94,14 +168,14 @@ export function runClock(startedAt: string | null | undefined): string {
   if (!startedAt) return '';
   const stamp = parseDbTimestamp(startedAt);
   if (Number.isNaN(stamp)) return '';
-  return new Date(stamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return new Date(stamp).toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 export function runFullStamp(value: string | null | undefined): string {
   if (!value) return '';
   const stamp = parseDbTimestamp(value);
   if (Number.isNaN(stamp)) return '';
-  return new Date(stamp).toLocaleString();
+  return new Date(stamp).toLocaleString(dateLocale());
 }
 
 // ── Grouping ─────────────────────────────────────────────────────────────────
@@ -157,10 +231,10 @@ export function groupRunsByDay(runs: readonly RepairJobRun[], now: number = Date
 }
 
 function dayLabel(key: string, stamp: number, today: string, yesterday: string): string {
-  if (key === 'unknown') return 'Undated';
-  if (key === today) return 'Today';
-  if (key === yesterday) return 'Yesterday';
-  return new Date(stamp).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  if (key === 'unknown') return i18nT('tools.runs.day.undated', { defaultValue: 'Undated' });
+  if (key === today) return i18nT('tools.runs.day.today', { defaultValue: 'Today' });
+  if (key === yesterday) return i18nT('tools.runs.day.yesterday', { defaultValue: 'Yesterday' });
+  return new Date(stamp).toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' });
 }
 
 // ── Filters ──────────────────────────────────────────────────────────────────
@@ -209,14 +283,33 @@ export function filterRuns(
  *  look at, which is a different story from finding nothing wrong). */
 export function runCounters(run: RepairJobRun): Array<{ label: string; value: string }> {
   const rows: Array<{ label: string; value: string }> = [
-    { label: 'Checked', value: (run.items_scanned || 0).toLocaleString() },
+    {
+      label: i18nT('tools.runs.counters.checked', { defaultValue: 'Checked' }),
+      value: (run.items_scanned || 0).toLocaleString(),
+    },
   ];
   if (run.findings_created) {
-    rows.push({ label: 'Findings raised', value: run.findings_created.toLocaleString() });
+    rows.push({
+      label: i18nT('tools.runs.counters.findings', { defaultValue: 'Findings raised' }),
+      value: run.findings_created.toLocaleString(),
+    });
   }
-  if (run.auto_fixed) rows.push({ label: 'Auto-fixed', value: run.auto_fixed.toLocaleString() });
-  if (run.errors) rows.push({ label: 'Errors', value: run.errors.toLocaleString() });
-  rows.push({ label: 'Took', value: formatDuration(run.duration_seconds) });
+  if (run.auto_fixed) {
+    rows.push({
+      label: i18nT('tools.runs.counters.autoFixed', { defaultValue: 'Auto-fixed' }),
+      value: run.auto_fixed.toLocaleString(),
+    });
+  }
+  if (run.errors) {
+    rows.push({
+      label: i18nT('tools.runs.counters.errors', { defaultValue: 'Errors' }),
+      value: run.errors.toLocaleString(),
+    });
+  }
+  rows.push({
+    label: i18nT('tools.runs.counters.took', { defaultValue: 'Took' }),
+    value: formatDuration(run.duration_seconds),
+  });
   return rows;
 }
 
@@ -288,7 +381,7 @@ export function runDayBars(
     const key = dayKey(stamp);
     const bar = {
       key,
-      label: new Date(stamp).toLocaleDateString([], { month: 'short', day: 'numeric' }),
+      label: new Date(stamp).toLocaleDateString(dateLocale(), { month: 'short', day: 'numeric' }),
       ok: 0,
       failed: 0,
     };
@@ -377,17 +470,47 @@ export function runReason(run: RepairJobRun): string {
     .find(Boolean);
   if (first) return first;
   const errors = run.errors || 0;
-  if (errors > 0) return `${errors.toLocaleString()} error${errors === 1 ? '' : 's'} along the way`;
-  return outcome === 'stopped' ? 'Stopped before the end' : 'No reason was recorded';
+  if (errors > 0) {
+    return i18nT('tools.runs.reason.errors', {
+      count: errors,
+      formatted: errors.toLocaleString(),
+      defaultValue_one: '{{formatted}} error along the way',
+      defaultValue_other: '{{formatted}} errors along the way',
+    });
+  }
+  return outcome === 'stopped'
+    ? i18nT('tools.runs.reason.stopped', { defaultValue: 'Stopped before the end' })
+    : i18nT('tools.runs.reason.none', { defaultValue: 'No reason was recorded' });
 }
 
 /** A long stretch of time in the two biggest units: "3h 12m", "45s". */
 export function formatSpan(seconds: number): string {
   const total = Math.max(0, Math.round(seconds || 0));
-  if (total < 60) return `${total}s`;
+  if (total < 60) {
+    return i18nT('tools.runs.span.seconds', {
+      count: total,
+      defaultValue: '{{count}}s',
+    });
+  }
   const minutes = Math.floor(total / 60);
-  if (minutes < 60) return `${minutes}m ${total % 60}s`;
+  if (minutes < 60) {
+    return i18nT('tools.runs.span.minutesSeconds', {
+      count: minutes,
+      seconds: total % 60,
+      defaultValue: '{{count}}m {{seconds}}s',
+    });
+  }
   const hours = Math.floor(minutes / 60);
-  if (hours < 48) return `${hours}h ${minutes % 60}m`;
-  return `${Math.floor(hours / 24)}d ${hours % 24}h`;
+  if (hours < 48) {
+    return i18nT('tools.runs.span.hoursMinutes', {
+      count: hours,
+      minutes: minutes % 60,
+      defaultValue: '{{count}}h {{minutes}}m',
+    });
+  }
+  return i18nT('tools.runs.span.daysHours', {
+    count: Math.floor(hours / 24),
+    hours: hours % 24,
+    defaultValue: '{{count}}d {{hours}}h',
+  });
 }

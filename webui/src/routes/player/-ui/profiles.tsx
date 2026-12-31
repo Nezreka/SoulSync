@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 
+import { forgetKept } from '@/app/kept-answers';
 import { CardSizeSlider, type CardSizeRange } from '@/components/card-size';
 import { appURL } from '@/platform/url-base';
 
@@ -17,6 +18,7 @@ import type { PlayerProfile } from '../-player.types';
 
 import { currentProfileQuery, profilesQuery, selectProfile } from '../-player.api';
 import { ExitIcon, GearIcon, LockIcon } from './icons';
+import { ManagerLink } from './manager-link';
 import { getEngine } from './playback/use-player';
 import s from './player.module.css';
 import { inPlayer } from './trailer';
@@ -325,6 +327,7 @@ export function ProfileChip({
     let next: string | null = null;
     try {
       await window.finishRemovals?.();
+      await forgetKept();
       const res = await fetch(appURL('/api/auth/logout'), { method: 'POST' });
       const body = (await res.json().catch(() => ({}))) as { logout_url?: unknown };
       // sign out at the auth proxy or the oidc provider too
@@ -428,9 +431,9 @@ export function ProfileChip({
             >
               <GearIcon /> Player settings
             </Link>
-            <a role="menuitem" className={s.menuItem} href={appURL('/')} data-nav>
+            <ManagerLink role="menuitem" className={s.menuItem} data-nav>
               <ExitIcon /> Back to SoulSync
-            </a>
+            </ManagerLink>
             {loginMode ? (
               <button
                 type="button"

@@ -12,7 +12,7 @@ from core.permissions import requires_any
 from core.player import hls_vod
 
 bp = Blueprint("hls_vod_api", __name__)
-VIEWER_SECTIONS = ("movies.access", "tv.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access")
 
 
 def _video_file_path(kind: str, item_id: int) -> Optional[str]:

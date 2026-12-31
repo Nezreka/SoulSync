@@ -9,6 +9,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 
+import { withVideoScripts } from '@/platform/shell/video-scripts';
+
 import type { ScanStatus, VideoDashboardStats } from './-vdash.model';
 
 import { MORE_ICON, useDismiss } from '../-ui/library-card';
@@ -182,7 +184,7 @@ function AdminVideoLibraryStrip({
               <button
                 role="menuitem"
                 className="library-status-menu-item"
-                onClick={pick(() => window.VideoPoster?.openSearch?.())}
+                onClick={pick(() => withVideoScripts(() => window.VideoPoster?.openSearch?.()))}
               >
                 Poster manager
               </button>
@@ -207,7 +209,7 @@ function AdminVideoLibraryStrip({
               <div className="library-status-bar-fill" style={{ width: `${pct ?? 100}%` }}></div>
             </div>
             <div className="library-status-progress-detail">
-              {`${current?.movies ?? 0} movies, ${current?.shows ?? 0} shows${pct != null ? ` · ${pct}%` : ''}`}
+              {`${current?.movies ?? 0} movies, ${current?.shows ?? 0} shows${current?.anime != null ? `, ${current.anime} anime` : ''}${pct != null ? ` · ${pct}%` : ''}`}
             </div>
           </div>
         ) : null}

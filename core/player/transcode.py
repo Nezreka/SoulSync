@@ -112,6 +112,9 @@ class Plan:
     delay_ms: int = 0
     # the volume it's made at, percent of the file's own (core/player/volume)
     gain: int = volume.FULL
+    # a song's equalizer (dB for each of volume.EQ_BANDS) and even loudness (dB)
+    eq: tuple = ()
+    level: float = 0.0
     # False: a song or a book. there's only sound to make, whatever cover
     # picture the file carries. seconds: how long the player was told it is
     picture: bool = True
@@ -410,11 +413,17 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
                 out_channels=out_channels)
 
 
-def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None) -> Plan:
-    """a song or a book at a volume: stereo AAC, and no picture"""
+def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None, *,
+               eq: tuple = (), level: float = 0.0) -> Plan:
+    """a song or a book at a volume, a song with its equalizer and at an even
+    loudness: stereo AAC, and no picture"""
     gain = volume.clamp(gain)
-    return Plan(True, False, [f"sound at {gain}% volume"] if gain != volume.FULL else [],
-                gain=gain, picture=False, seconds=seconds)
+    reasons = [f"sound at {gain}% volume"] if gain != volume.FULL else []
+    if eq:
+        reasons.append("equalizer")
+    if level:
+        reasons.append(f"loudness {level:+g} dB")
+    return Plan(True, False, reasons, gain=gain, eq=tuple(eq), level=level, picture=False, seconds=seconds)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -606,20 +615,26 @@ def _own_level(p: Plan) -> bool:
     return (p.gain != volume.FULL or not p.picture) and p.out_channels <= 2
 
 
-def sound_args(p: Plan, fill: float = 0.0) -> List[str]:
+def sound_args(p: Plan, fill: float = 0.0, begin: Optional[float] = None) -> List[str]:
     """the sound's share of a command: copied as it is, or moved (audio
     sync), turned up or down (core/player/volume) and made AAC. fill: a
-    song that ends sooner goes on in silence to this many seconds"""
+    song that ends sooner goes on in silence to this many seconds. begin:
+    where a copied picture's first frame is, for sound that comes with
+    some from before it"""
     if p.copy_audio and not p.delay_ms and p.gain == volume.FULL:
         return ["-c:a", "copy"]
     chain = []
+    if begin is not None:
+        chain.append(f"atrim=start={begin + max(0, -p.delay_ms) / 1000:.3f}")
     if p.delay_ms > 0:
         # audio sync, later: silence in front (a muxer would undo a timestamp shift)
         chain.append(f"adelay={p.delay_ms}:all=1")
+    elif p.delay_ms < 0 and begin is not None:
+        chain.append(f"asetpts=PTS-{-p.delay_ms / 1000:.3f}/TB")
     elif p.delay_ms < 0:
         # earlier: the first part of the sound cut off
         chain.append(f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS")
-    chain += volume.filters(p.gain)
+    chain += volume.filters(p.gain, p.eq, p.level)
     if _own_level(p):
         # a song at 96 or 192 kHz too: aac decoders in tv boxes stop at 48
         chain.append("aformat=channel_layouts=mono|stereo" + ("" if p.picture else ":sample_rates=44100|48000"))
@@ -1174,8 +1189,14 @@ def parse_keyframes(text: str) -> List[float]:
 # (b-frames), and asking for the display time exactly lands on the one before
 SEEK_PAST = 0.3
 
-# per-file keyframe window cache (§8): scrubbing across a cached 4-minute
-# window costs zero ffprobe subprocesses, bounded by LRU eviction
+# what's read around a seek (seconds before and after): ffprobe starts at the
+# keyframe before it by itself. four minutes used to be read each time, 2 to 8
+# seconds for a film on a network drive before anything played. the wide one is
+# for a file it can't seek in properly
+_KF_NEAR = (5.0, 15.0)
+_KF_WIDE = (60.0, 180.0)
+# per-file keyframe window cache (§8): going back to a place that was looked at
+# costs no ffprobe, bounded by LRU eviction
 _KF_CACHE_MAX = 256
 _kf_cache: OrderedDict[Any, List[Tuple[float, float, List[float]]]] = OrderedDict()
 _kf_lock = threading.Lock()
@@ -1215,10 +1236,19 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
         if windows is not None:
             _kf_cache.move_to_end(fkey)
             for lo, hi, cached_keys in windows:
-                if (lo <= t or lo == 0.0) and t <= hi - 1.0:
+                if (lo <= t or lo == 0.0) and t <= hi - 1.0 and cached_keys[0] <= t + 0.001:
                     return _seek_from_keys(cached_keys, t)
-    win_lo = max(0.0, t - 60.0)
-    win_hi = t + 180.0
+    for before, after in (_KF_NEAR, _KF_WIDE):
+        keys = _probe_keyframes(ffprobe, source, fkey, max(0.0, t - before), t + after)
+        if keys is None:
+            break
+        if keys and keys[0] <= t + 0.001:
+            return _seek_from_keys(keys, t)
+    return t, t
+
+
+def _probe_keyframes(ffprobe: str, source: str, fkey: Any, win_lo: float, win_hi: float) -> Optional[List[float]]:
+    """the keyframes in these seconds, and they're kept. None: no answer"""
     cmd = [ffprobe, "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey",
            "-show_entries", "frame=pts_time", "-of", "csv=p=0",
            "-read_intervals", f"{win_lo:.3f}%{win_hi:.3f}", source]
@@ -1226,7 +1256,7 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
         out = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30).stdout  # noqa: S603 - our own argv
     except Exception:  # noqa: BLE001 - no answer: start where asked
         logger.debug("keyframe probe failed for %s", source, exc_info=True)
-        return t, t
+        return None
     keys = sorted(parse_keyframes(out))
     if keys:
         from core.player.tracks import _lru_put
@@ -1236,7 +1266,7 @@ def seek_point(ffprobe: str, source: str, t: float) -> tuple:
             if len(existing) > 32:
                 existing = existing[-32:]
             _lru_put(_kf_cache, fkey, existing, _KF_CACHE_MAX)
-    return _seek_from_keys(keys, t)
+    return keys
 
 
 def ffmpeg_path() -> Optional[str]:

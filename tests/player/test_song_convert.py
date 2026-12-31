@@ -263,6 +263,40 @@ def test_two_plays_at_once_convert_once(songs, cache, monkeypatch):
 
 
 @real
+def test_a_song_is_read_ahead_in_big_pieces(songs, cache, tmp_path, monkeypatch):
+    """a busy drive makes every small read wait in line"""
+    read, real = [], SC._read_ahead
+
+    def noted(path, stop):
+        read.append((path, stop.is_set()))
+        real(path, stop)
+    monkeypatch.setattr(SC, "_read_ahead", noted)
+    src = _copy(songs, "alac", tmp_path)
+    SC.ready_path(SC.look(str(src)))
+    assert read == [(str(src), False)]
+
+    # it goes through the whole file, and stops when ffmpeg is done with it
+    big = tmp_path / "big.flac"
+    big.write_bytes(b"x" * 1000)
+    monkeypatch.setattr(SC, "PIECE", 100)
+
+    class Counted(threading.Event):
+        asked = 0
+
+        def is_set(self):
+            self.asked += 1
+            return super().is_set()
+    stop = Counted()
+    real(str(big), stop)
+    assert stop.asked == 11
+    stop, stop.asked = Counted(), 0
+    stop.set()
+    real(str(big), stop)
+    assert stop.asked == 1
+    # a file that's gone is ffmpeg's to report
+    real(str(tmp_path / "gone.flac"), threading.Event())
+
+
 def test_a_failed_conversion_says_so_and_isnt_hammered(songs, cache, tmp_path):
     bad = tmp_path / "broken.aiff"
     bad.write_bytes(b"FORM" + os.urandom(2000))
@@ -467,6 +501,117 @@ def test_a_song_that_cant_be_converted_answers_503(client, songs, tmp_path, monk
     assert res.status_code == 503 and res.get_json()["error"] == "convert_failed"
 
 
+# ── a smaller copy, for a slow or metered connection ──────────────────────
+
+def _big(codec, kbps, rate=44100, channels=2):
+    return SC.Facts(codec=codec, bits=16, rate=rate, channels=channels, duration=200.0), kbps * 1000 // 8 * 200
+
+
+@pytest.mark.parametrize("song,kbps,made,rate,channels", [
+    (_big("flac", 950), 320, True, 0, 0),
+    (_big("flac", 950), 128, True, 0, 0),
+    # 96 kHz isn't worth its bits here, and six channels are mixed down
+    (_big("flac", 4600, 96000), 256, True, 48000, 0),
+    (_big("alac", 5000, 176400), 256, True, 44100, 0),
+    (_big("dsd_lsbf_planar", 5600, 2822400), 320, True, 44100, 0),
+    (_big("flac", 3000, 48000, 6), 256, True, 0, 2),
+    # a quiet mono recording that's smaller already
+    (_big("flac", 240), 256, False, 0, 0),
+    # lossy: only when it saves something
+    (_big("mp3", 320), 128, True, 0, 0),
+    (_big("mp3", 320), 256, False, 0, 0),
+    (_big("aac", 256), 256, False, 0, 0),
+    # nobody asked, or not for one there is
+    (_big("flac", 950), 0, False, 0, 0),
+    (_big("flac", 950), 90, False, 0, 0),
+    # unreadable
+    ((SC.Facts(codec=""), 40_000_000), 128, False, 0, 0),
+    ((None, 40_000_000), 128, False, 0, 0),
+])
+def test_what_gets_a_smaller_copy(song, kbps, made, rate, channels):
+    plan = SC.smaller(*song, kbps)
+    assert plan.needed is made
+    if made:
+        assert (plan.target, plan.kbps, plan.rate, plan.channels) == ("m4a", kbps, rate, channels)
+        cmd = SC.command("ffmpeg", "in", "out", plan)
+        assert cmd[cmd.index("-b:a") + 1] == f"{kbps}k"
+        assert ("-ar" in cmd, "-ac" in cmd) == (bool(rate), bool(channels))
+
+
+@pytest.fixture
+def loud(tmp_path, client, monkeypatch):
+    """noise, so a flac of it is really big"""
+    path = tmp_path / "noise.flac"
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    f"anoisesrc=d={SECONDS}:c=pink:r=96000:a=0.4", "-ac", "2", "-c:a", "flac", str(path)],
+                   check=True, timeout=60)
+    before = P.resolve
+    monkeypatch.setattr(P, "resolve", lambda t, i, part=None: Source(
+        "file", "audio/flac", path=str(path), duration=SECONDS) if i == "loud" else before(t, i, part))
+    return str(path)
+
+
+@real
+def test_a_smaller_copy_is_made_once_and_served_with_ranges(client, loud, cache):
+    whole = client.get("/api/player/stream/track/loud?kbps=128")
+    assert whole.status_code == 200 and whole.headers["Content-Type"].startswith("audio/mp4")
+    assert len(whole.data) < os.path.getsize(loud) / 4
+    copy = SC.look_smaller(loud, 128)
+    facts = _probe(copy.out)
+    assert copy.ready and facts["codec"] == "aac" and facts["rate"] == 48000
+    assert abs(facts["duration"] - SECONDS) < 0.1
+    part = client.get("/api/player/stream/track/loud?kbps=128", headers={"Range": "bytes=100-199"})
+    assert part.status_code == 206 and part.data == whole.data[100:200] and len(cache) == 1
+    # another size is another file, and the song itself is still there
+    other = client.get("/api/player/stream/track/loud?kbps=256")
+    assert len(whole.data) < len(other.data) and len(cache) == 2
+    with open(loud, "rb") as fh:
+        assert client.get("/api/player/stream/track/loud").data == fh.read()
+
+
+@real
+def test_a_small_song_comes_as_it_is(client, songs, cache):
+    with open(songs["mp3"], "rb") as fh:
+        assert client.get("/api/player/stream/track/mp3?kbps=256").data == fh.read()
+    # and one only a browser needs converted still is
+    assert client.get("/api/player/stream/track/wma?kbps=256&convert=1").headers["Content-Type"].startswith("audio/mp4")
+    assert client.get("/api/player/stream/track/mp3?kbps=lots").status_code == 200
+
+
+@real
+def test_when_it_cant_be_made_it_sends_to_the_song_itself(client, loud, cache, monkeypatch):
+    monkeypatch.setattr(SC, "ready_path", lambda *a, **k: (_ for _ in ()).throw(SC.Failed("no")))
+    res = client.get("/api/player/stream/track/loud?kbps=128&art=1", headers={"Range": "bytes=0-9"})
+    # a redirect: what was kept under this address never goes on in another file
+    assert res.status_code == 302 and res.headers["Location"] == "?kbps=0&art=1"
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    assert client.get("/api/player/stream/track/loud?kbps=128").headers["Location"] == "?kbps=0"
+    assert client.get("/api/player/stream/track/loud?kbps=0").status_code == 200
+
+
+@real
+def test_playable_offers_the_smaller_copy(client, loud, songs):
+    body = client.get("/api/player/playable/track/loud?kbps=128").get_json()
+    assert body["url"] == "/api/player/stream/track/loud?kbps=128" and body["mime"] == "audio/mp4"
+    assert body["smaller"]["kbps"] == 128
+    # and on the bytes, for a player that loads them ahead
+    assert client.get("/api/player/stream/track/loud?kbps=128").headers["X-Song-Kbps"] == "128"
+    assert "X-Song-Kbps" not in client.get("/api/player/stream/track/mp3?kbps=128").headers
+    small = client.get("/api/player/playable/track/mp3?kbps=128").get_json()
+    assert small["url"] == "/api/player/stream/track/mp3" and "smaller" not in small
+
+
+@real
+def test_an_edited_file_drops_its_smaller_copies(client, loud, cache):
+    old = SC.ready_path(SC.look_smaller(loud, 128), wait=60)
+    subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "anoisesrc=d=2:c=pink:r=44100:a=0.4", "-c:a", "flac", loud], check=True, timeout=60)
+    st = os.stat(loud)
+    os.utime(loud, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+    assert not SC.look_smaller(loud, 128).ready and not old.exists()
+
+
 # ── flac for apple's browsers: the same sound in an mp4 ───────────────────
 
 @pytest.fixture
@@ -629,3 +774,31 @@ def test_a_wav_plays_as_it_is_only_when_every_browser_can_2417():
                   Facts("pcm_s16le", bits=16, channels=6), Facts("adpcm_ima_wav", channels=2)):
         plan = plan_from(".wav", facts)
         assert plan is not NATIVE and plan.target in ("flac", "m4a"), facts
+
+def test_one_new_probe_does_not_flush_every_playing_song(monkeypatch):
+    facts = SC.Facts(codec="mp3")
+    monkeypatch.setattr(SC, "_memo", {})
+    monkeypatch.setattr(SC, "MEMO_SIZE", 2)
+    monkeypatch.setattr(SC, "_remembered", lambda *_: (facts, None))
+    for path in ("old", "playing", "new"):
+        assert SC._facts(path, 1, 1, path) is facts
+    assert set(SC._memo) == {"playing", "new"}
+
+
+def test_a_stalled_share_can_only_tie_up_the_read_ahead_budget(monkeypatch):
+    readers = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(SC, "_readers", readers)
+    monkeypatch.setattr(SC, "PIECE", 8)
+    opened = []
+
+    def broken(*args, **kwargs):
+        opened.append(1)
+        raise OSError("unavailable")
+
+    monkeypatch.setattr(SC, "open", broken, raising=False)
+    with readers:
+        SC._read_ahead("busy", threading.Event())
+        assert not opened
+    SC._read_ahead("missing", threading.Event())
+    assert opened == [1]
+    assert readers.acquire(blocking=False)

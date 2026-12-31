@@ -145,6 +145,12 @@ export const LB_GROUP_MATCHERS: { needle: string; group: string }[] = [
       return i18nT('discover.listenbrainz.groupDailyJams', { defaultValue: 'Daily Jams' });
     },
   },
+  {
+    needle: 'from listeners like you',
+    get group() {
+      return i18nT('discover.listenbrainz.groupNeighbours', { defaultValue: 'Music Neighbours' });
+    },
+  },
 ];
 
 export const LB_OTHER_GROUP = 'Other';

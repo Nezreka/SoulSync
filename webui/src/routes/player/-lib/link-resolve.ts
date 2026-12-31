@@ -1,7 +1,8 @@
 /**
  * Wave 3: Paste any music link anywhere in the web player search box.
  * Detects Spotify, Apple Music, Tidal, Qobuz, Deezer, YouTube, SoundCloud,
- * Bandcamp, MusicBrainz, Discogs, song.link URLs, spotify: URIs, and MBIDs.
+ * Bandcamp, MusicBrainz, Discogs, song.link URLs, spotify: URIs, and MBIDs, and
+ * the links that make a playlist (setlist.fm, google maps directions).
  */
 
 import { appURL } from '@/platform/url-base';
@@ -60,6 +61,8 @@ export interface ResolvedMusicLink {
   }[];
   library?: ResolvedLinkLibrary;
   actions?: ResolvedLinkActions;
+  /** holds no songs itself, but makes a playlist (a setlist, a drive) */
+  from_link?: boolean;
   error?: string;
 }
 
@@ -67,7 +70,7 @@ const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const SPOTIFY_URI_RE = /^spotify:(track|album|artist|playlist):[A-Za-z0-9]+$/i;
 const HTTP_LINK_RE = /^https?:\/\/\S+$/i;
 const BARE_MUSIC_HOST_RE =
-  /^(?:open\.spotify\.com|music\.apple\.com|itunes\.apple\.com|tidal\.com|listen\.tidal\.com|qobuz\.com|open\.qobuz\.com|play\.qobuz\.com|(?:www\.)?deezer\.com|(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:www\.|m\.|on\.)?soundcloud\.com|[a-z0-9-]+\.bandcamp\.com|musicbrainz\.org|(?:www\.)?discogs\.com|song\.link|album\.link|artist\.link|odesli\.co)\/\S+$/i;
+  /^(?:open\.spotify\.com|music\.apple\.com|itunes\.apple\.com|tidal\.com|listen\.tidal\.com|qobuz\.com|open\.qobuz\.com|play\.qobuz\.com|(?:www\.)?deezer\.com|(?:www\.|m\.|music\.)?youtube\.com|youtu\.be|(?:www\.|m\.|on\.)?soundcloud\.com|[a-z0-9-]+\.bandcamp\.com|musicbrainz\.org|(?:www\.)?discogs\.com|song\.link|album\.link|artist\.link|odesli\.co|(?:www\.)?setlist\.fm|maps\.app\.goo\.gl)\/\S+$/i;
 
 export function isMusicLinkInput(raw: string): boolean {
   const s = raw.trim();
@@ -89,6 +92,9 @@ const SERVICE_NAMES: Record<string, string> = {
   musicbrainz: 'MusicBrainz',
   discogs: 'Discogs',
   songlink: 'song.link',
+  setlistfm: 'setlist.fm',
+  road_trip: 'Google Maps',
+  plugin: 'Plugin',
 };
 
 export function formatServiceName(service?: string): string {

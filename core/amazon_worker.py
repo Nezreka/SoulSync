@@ -1,7 +1,6 @@
-import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -9,7 +8,7 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.amazon_client import AmazonClient, amazon_host_configured
-from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.worker_utils import bare_name, idle_backoff_seconds, interruptible_sleep
 from core.library2.ours import Ours
 from core.library2.worker_support import MATCHED, honor_stored_match
 from core import outage
@@ -23,7 +22,10 @@ logger = get_logger("amazon_worker")
 
 
 class AmazonWorker:
-    """Background worker for enriching library artists, albums, and tracks with Amazon Music metadata."""
+    """Background worker for enriching library artists, albums, and tracks with Amazon Music metadata.
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -200,12 +202,7 @@ class AmazonWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         # names that differ by a number are other releases: 'Group Therapy 702'
@@ -221,7 +218,7 @@ class AmazonWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
 

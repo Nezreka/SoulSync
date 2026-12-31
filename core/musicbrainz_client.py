@@ -746,7 +746,8 @@ class MusicBrainzClient:
     def browse_artist_release_groups(self, artist_mbid: str,
                                      release_types: Optional[List[str]] = None,
                                      limit: int = 100,
-                                     offset: int = 0) -> List[Dict[str, Any]]:
+                                     offset: int = 0,
+                                     raise_on_error: bool = False) -> List[Dict[str, Any]]:
         """Browse release-groups linked to an artist MBID.
 
         This is the correct MusicBrainz pattern for "give me this artist's
@@ -781,6 +782,8 @@ class MusicBrainzClient:
             logger.debug(f"Browsed {len(rgs)} release-groups for artist {artist_mbid}")
             return rgs
         except Exception as e:
+            if raise_on_error:
+                raise
             logger.error(f"Error browsing release-groups for artist {artist_mbid}: {e}")
             return []
 
@@ -875,6 +878,17 @@ class MusicBrainzClient:
         data = response.json() or {}
         return {"count": int(data.get("count") or 0), "release-groups": data.get("release-groups") or []}
 
+    def release_groups_titled(self, artist_mbid: str, titles) -> List[str]:
+        """Which of ``titles`` an artist has a release group of, for an artist
+        with too many to list. Raises on a failed request."""
+        asked = [f'releasegroup:"{_escape_lucene(title)}"' for title in sorted(titles) if title][:40]
+        if not asked:
+            return []
+        response = self._get("/release-group", params={
+            "query": f"arid:{artist_mbid} AND ({' OR '.join(asked)})", "fmt": "json", "limit": 100})
+        response.raise_for_status()
+        return [g["title"] for g in (response.json() or {}).get("release-groups") or [] if g.get("title")]
+
     def search_labels(self, label_name: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Search record labels by name (labels feature). Each hit has `id`
         (MBID), `name`, `disambiguation`, `type` (imprint/production/etc.),
@@ -897,17 +911,22 @@ class MusicBrainzClient:
         carries `artist-credit` (the REAL artist — never the label) and a
         `release-group` (the logical album, for collapsing editions). The
         caller collapses by release-group id to get distinct albums."""
+        try:
+            return self.browse_label_releases_strict(label_mbid, limit, offset)
+        except Exception as e:
+            logger.error(f"Error browsing releases for label {label_mbid}: {e}")
+            return []
+
+    def browse_label_releases_strict(self, label_mbid: str, limit: int = 100,
+                                     offset: int = 0) -> List[Dict[str, Any]]:
+        """the same, and a failure raises: an empty page then means the end"""
         mbid = str(label_mbid or '').strip()
         if not mbid:
             return []
-        try:
-            response = self._get("/release", params={'label': mbid, 'fmt': 'json', 'limit': min(limit, 100),
-                        'offset': offset, 'inc': 'artist-credits+release-groups'})
-            response.raise_for_status()
-            return response.json().get('releases', [])
-        except Exception as e:
-            logger.error(f"Error browsing releases for label {mbid}: {e}")
-            return []
+        response = self._get("/release", params={'label': mbid, 'fmt': 'json', 'limit': min(limit, 100),
+                    'offset': offset, 'inc': 'artist-credits+release-groups'})
+        response.raise_for_status()
+        return response.json().get('releases', [])
 
     def search_recordings_by_artist_mbid(self, artist_mbid: str,
                                          limit: int = 100) -> List[Dict[str, Any]]:

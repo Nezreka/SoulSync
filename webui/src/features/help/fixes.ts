@@ -124,11 +124,13 @@ export function openPage(path: string, media?: 'video'): void {
       .replace(/^\/+/, '')
       .split(/[/?#]/)[0]
       ?.replace(/[^\w-]/g, '') || 'dashboard';
+  // "/active-downloads?open=review" is that list, not only the page
+  const asked = [...new URLSearchParams(path.split('#')[0]?.split('?')[1] ?? '')];
   if (media === 'video') {
     toSide('video');
     goToPage(VIDEO_PAGE[id] ?? (id.startsWith('video-') ? id : `video-${id}`));
     return;
   }
   toSide('music');
-  goToPage(id);
+  goToPage(id, asked.length ? { query: Object.fromEntries(asked) } : undefined);
 }

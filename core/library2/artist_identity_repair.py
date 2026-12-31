@@ -18,8 +18,10 @@ artist changed wait for a findings-only Re-tag and Reorganize.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
+import sqlite3
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from core.library2 import musicbrainz_identity as identity
@@ -238,6 +240,134 @@ def take_strangers_off(conn: Any, *, should_stop: Optional[Callable[[], bool]] =
     if healed:
         from core.imports.library_names import clear_cache
         clear_cache()
+    return stats
+
+
+def take_joined_ids_off(conn: Any, *, should_stop: Optional[Callable[[], bool]] = None,
+                        commit: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+    """Take "id, id" off an artist: the ids of everybody on one song, stored
+    as if they were theirs (129 artists on one library). MusicBrainz knows
+    nobody by that, and MetaSync turned a whole profile down over it. Which of
+    them is theirs isn't written anywhere, so they go back to the queue and
+    are asked for by name."""
+    from core.library2.match_status import set_library_v2_match
+    from core.library2.provider_ids import one_mbid
+
+    stopped = should_stop or (lambda: False)
+    stats: Dict[str, Any] = {"ids": 0, "stopped": False, "albums": []}
+    rows = [row for row in conn.execute(
+        "SELECT id, musicbrainz_id FROM lib2_artists WHERE musicbrainz_id LIKE '%,%' "
+        "OR musicbrainz_id LIKE '%;%' OR musicbrainz_id LIKE '%/%'").fetchall()
+        if not one_mbid(row[1])]
+    for done, (artist_id, _joined) in enumerate(rows):
+        if stopped():
+            stats["stopped"] = True
+            break
+        cleared = _each(conn, f"artist #{artist_id}", lambda a=artist_id: set_library_v2_match(
+            conn, "artist", a, "musicbrainz", None, actor="artist identity repair", ask_again=True) or True)
+        stats["ids"] += bool(cleared)
+        if commit is not None and done % BATCH == BATCH - 1:
+            commit()
+    if not stats["stopped"]:
+        # the watchlist keeps a copy, the next sync fills it in again
+        with contextlib.suppress(sqlite3.OperationalError):     # a library without one
+            conn.execute("UPDATE watchlist_artists SET musicbrainz_artist_id = NULL "
+                         "WHERE musicbrainz_artist_id LIKE '%,%'")
+    if commit is not None:
+        commit()
+    if stats["ids"]:
+        logger.info("[Artist Id] took several musicbrainz ids in one off %d artists", stats["ids"])
+    return stats
+
+
+# --- an album's id on its artist ---------------------------------------------
+
+#: services where an artist and an album of theirs never have the same id. at
+#: Amazon and Last.fm an id is a name, and a debut is often called like the band
+_NUMBERED = ("spotify", "musicbrainz", "deezer", "itunes", "tidal", "qobuz", "discogs", "jiosaavn")
+
+
+def _ids_of(raw: Any, **columns: Any) -> Dict[str, str]:
+    ids = {str(key).lower(): str(value).strip().lower() for key, value in _json(raw, dict).items() if value}
+    ids.update({key: str(value).strip().lower() for key, value in columns.items() if value})
+    return ids
+
+
+def _album_ids_on_artists(conn: Any) -> Dict[int, Tuple[str, Dict[str, str]]]:
+    """``{artist id: (name, {service: the id that is an album's})}``"""
+    from core.library2.identity_history import is_a_releases_id
+    found: Dict[int, Tuple[str, Dict[str, str]]] = {}
+    mine: Tuple[Optional[int], Dict[str, str]] = (None, {})
+    for artist_id, name, spotify, mbid, raw, *theirs in conn.execute(
+            "SELECT a.id, a.name, a.spotify_id, a.musicbrainz_id, a.external_ids, al.spotify_id, "
+            "al.musicbrainz_id, al.musicbrainz_release_group_id, al.external_ids "
+            "FROM lib2_artists a JOIN lib2_albums al ON al.primary_artist_id = a.id ORDER BY a.id"):
+        if mine[0] != artist_id:
+            mine = (artist_id, _ids_of(raw, spotify=spotify, musicbrainz=mbid))
+        album = _ids_of(theirs[3], spotify=theirs[0], musicbrainz=theirs[1])
+        for service in _NUMBERED:
+            held = mine[1].get(service)
+            if held and (held == album.get(service)
+                         or (service == "musicbrainz" and held == str(theirs[2] or "").strip().lower())):
+                found.setdefault(int(artist_id), (str(name or ""), {}))[1][service] = held
+    # the album can be gone since, or stand under somebody else: MusicBrainz'
+    # ids are nobody else's either way
+    for artist_id, name, mbid in conn.execute(
+            "SELECT a.id, a.name, a.musicbrainz_id FROM lib2_artists a WHERE COALESCE(a.musicbrainz_id, '') <> '' "
+            "AND EXISTS(SELECT 1 FROM lib2_external_id_history h WHERE h.namespace = 'musicbrainz' "
+            "AND h.new_value = a.musicbrainz_id AND h.entity_type IN ('release_group', 'release_edition'))").fetchall():
+        found.setdefault(int(artist_id), (str(name or ""), {}))[1]["musicbrainz"] = str(mbid)
+    for artist_id in list(found):
+        held = found[artist_id][1]
+        if "musicbrainz" in held and not is_a_releases_id(conn, held["musicbrainz"]):
+            held.pop("musicbrainz")     # the album has the artist's, not the other way round
+        if not held:
+            found.pop(artist_id)
+    return found
+
+
+def take_album_ids_off(conn: Any, *, should_stop: Optional[Callable[[], bool]] = None,
+                       commit: Optional[Callable[[], Any]] = None) -> Dict[str, Any]:
+    """Take an album's id off its artist (#3172). A MusicBrainz search names
+    the artist of a release without an id, and the search page put the
+    release's in its place: a media server found nobody by it and showed
+    somebody else of that name. They go back to the queue. The files that got
+    it are put right by the next "Make it perfect"."""
+    from core.library2 import locks
+    from core.library2.match_status import SERVICES, set_library_v2_match
+    from core.library2.monitor_sync import _WATCHLIST_ID_COLUMNS
+
+    known = {service for service, _label, entities in SERVICES if "artist" in entities}
+    copies = {service: column for column, service in _WATCHLIST_ID_COLUMNS.items()}
+    stopped = should_stop or (lambda: False)
+    stats: Dict[str, Any] = {"ids": 0, "stopped": False, "albums": []}
+
+    def clear(artist_id: int, service: str, value: str) -> bool:
+        set_library_v2_match(conn, "artist", artist_id, service, None,
+                             actor="artist identity repair", ask_again=True)
+        if service in copies:
+            # the watchlist keeps a copy, the next sync fills it in again
+            with contextlib.suppress(sqlite3.OperationalError):     # a library without one
+                conn.execute(f"UPDATE watchlist_artists SET {copies[service]} = NULL "
+                             f"WHERE LOWER({copies[service]}) = ?", (value.lower(),))
+        return True
+
+    for done, (artist_id, (name, held)) in enumerate(_album_ids_on_artists(conn).items()):
+        if stopped():
+            stats["stopped"] = True
+            break
+        if locks.blocks_entity("artist", artist_id, "metadata", "Album id on an artist", conn=conn):
+            continue
+        for service, value in held.items():
+            if service not in known or not _each(conn, f"artist #{artist_id}",
+                                                 lambda a=(artist_id, service, value): clear(*a)):
+                continue
+            stats["ids"] += 1
+            logger.info("[Artist Id] took %s id %s off %r (#%s): it is an album's", service, value, name, artist_id)
+        if commit is not None and done % BATCH == BATCH - 1:
+            commit()
+    if commit is not None:
+        commit()
     return stats
 
 
@@ -469,4 +599,4 @@ def put_acts_together(conn: Any, *, should_stop: Optional[Callable[[], bool]] = 
     return stats
 
 
-__all__ = ["put_acts_together", "take_strangers_off"]
+__all__ = ["put_acts_together", "take_album_ids_off", "take_strangers_off"]

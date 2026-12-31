@@ -1342,6 +1342,7 @@
 }
 
 .seasonTabs {
+  composes: hscroll-fade from global;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2722,6 +2723,13 @@
     min-height: 150px;
     margin: 0 auto;
     border-radius: var(--radius-xl);
+  }
+
+  /* the card is a column here: no row basis, and no wider than the card */
+  .billboardContent {
+    flex: none;
+    width: 100%;
+    min-width: 0;
   }
 
   .billboardTitle {

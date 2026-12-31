@@ -82,3 +82,19 @@ def test_both_video_art_routes_go_through_the_cache(route_src):
     # _stream_art serves posters/backdrops; video_img_proxy serves /img.
     assert src.count("_cached_file(") >= 2, \
         "one of the two video art routes still bypasses the shared cache"
+
+
+def test_a_picture_server_thats_gone_isnt_asked_a_second_way(monkeypatch):
+    """thetvdb was down for two minutes (Dec 29 2026): the cache waited 10
+    seconds, and the live try after it another 15, for every picture"""
+    from werkzeug.exceptions import NotFound
+
+    from core.image_cache import ImageHostUnreachable
+
+    class _Cache:
+        def get_url(self, url):
+            raise ImageHostUnreachable("artworks.example didn't answer")
+
+    monkeypatch.setattr("core.image_cache.get_image_cache", lambda: _Cache())
+    with pytest.raises(NotFound):
+        poster_mod._cached_file("https://artworks.example/x.jpg")

@@ -99,7 +99,7 @@
 }
 
 .seg .segOn {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--text-1);
 }
 
@@ -659,7 +659,7 @@
   margin-top: 8px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a05);
+  background: var(--line-a05);
 }
 
 .bar i {
@@ -668,11 +668,11 @@
 }
 
 .bar i[data-state='unaired'] {
-  background: var(--elev-a18);
+  background: var(--line-a18);
 }
 
 .bar i[data-state='ignored'] {
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 /* ── week ───────────────────────────────────────────────────────────────── */
@@ -798,7 +798,7 @@
 }
 
 .tile[data-state='unaired']::before {
-  background: var(--elev-a14);
+  background: var(--line-a14);
 }
 
 .tile[data-state='ignored']::before {
@@ -1027,7 +1027,7 @@
   height: 4px;
   overflow: hidden;
   border-radius: var(--radius-xs);
-  background: var(--elev-a08);
+  background: var(--line-a08);
 }
 
 .progress i {

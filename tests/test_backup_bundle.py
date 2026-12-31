@@ -860,6 +860,32 @@ def test_saves_without_room_on_their_drive_change_nothing(env, monkeypatch):
     assert _get(env.music, "metadata", "marker") == "changed" and files_in(env.saves) == {ZELDA: b"game over"}
 
 
+@pytest.mark.parametrize("held", [1, 5])
+def test_locked_database_is_never_copied_before_a_failed_rename(tmp_path, monkeypatch, held):
+    src = tmp_path / "video.db"
+    dst = tmp_path / "video.db.pre-restore"
+    src.write_bytes(b"intact")
+    real = os.replace
+    attempts = []
+
+    def busy(source, target):
+        attempts.append(1)
+        if len(attempts) <= held:
+            raise PermissionError("database in use")
+        real(source, target)
+
+    monkeypatch.setattr(boot.time, "sleep", lambda _: None)
+    monkeypatch.setattr(boot.os, "replace", busy)
+    monkeypatch.setattr(boot.shutil, "move", lambda *_: pytest.fail("copied an open database"))
+    if held == 1:
+        boot._move(str(src), str(dst))
+        assert not src.exists() and dst.read_bytes() == b"intact"
+    else:
+        with pytest.raises(PermissionError):
+            boot._move(str(src), str(dst))
+        assert src.read_bytes() == b"intact" and not dst.exists()
+
+
 def test_a_folder_in_use_is_never_taken_apart(tmp_path, monkeypatch):
     """windows won't rename a folder with an open file in it. moved the slow
     way it was copied, then deleted up to that file"""

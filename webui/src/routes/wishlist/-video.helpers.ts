@@ -1,3 +1,5 @@
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type {
   VideoDiagnostics,
   VideoEpisode,
@@ -18,14 +20,30 @@ import { shortStamp } from './-wishlist.helpers';
 
 /** the pill label per status (the vanilla STATUS map's labels). */
 export const VIDEO_STATUS: Record<string, string> = {
-  wanted: 'Wanted',
-  searching: 'Searching',
-  downloading: 'Downloading',
-  downloaded: 'Done',
-  failed: 'Failed',
-  monitored: 'Not out yet',
-  upgrade: '⇪ Upgrading',
-  muted: 'Muted',
+  get wanted() {
+    return i18nT('wishlist.common.wanted', { defaultValue: 'Wanted' });
+  },
+  get searching() {
+    return i18nT('wishlist.videoHelpers.statusSearching', { defaultValue: 'Searching' });
+  },
+  get downloading() {
+    return i18nT('wishlist.common.downloading', { defaultValue: 'Downloading' });
+  },
+  get downloaded() {
+    return i18nT('wishlist.videoHelpers.statusDone', { defaultValue: 'Done' });
+  },
+  get failed() {
+    return i18nT('wishlist.common.failed', { defaultValue: 'Failed' });
+  },
+  get monitored() {
+    return i18nT('wishlist.videoHelpers.statusNotOutYet', { defaultValue: 'Not out yet' });
+  },
+  get upgrade() {
+    return i18nT('wishlist.videoHelpers.statusUpgrading', { defaultValue: '⇪ Upgrading' });
+  },
+  get muted() {
+    return i18nT('wishlist.videoHelpers.statusMuted', { defaultValue: 'Muted' });
+  },
 };
 
 /**
@@ -39,41 +57,109 @@ export function liveStatus(it: VideoWishRowBase, showMuted?: boolean): string {
   return it.status && VIDEO_STATUS[it.status] ? it.status : 'wanted';
 }
 
-/** what each source did on the last search, one line each, in chain order. */
-export function sourceLines(row: VideoWishRowBase | null | undefined): string[] {
+type SourceOutcomeKind = 'unran' | 'nothing' | 'accepted' | 'rejected';
+
+interface SourceOutcome {
+  kind: SourceOutcomeKind;
+  name: string;
+  results?: number;
+  accepted?: number;
+  reason?: string | null;
+}
+
+/** what each source did on the last search, in chain order, as data. */
+function sourceOutcomes(row: VideoWishRowBase | null | undefined): SourceOutcome[] {
   const snap = row && row.search_snapshot;
   if (!snap || !snap.sources) return [];
   const order = snap.chain && snap.chain.length ? snap.chain : Object.keys(snap.sources);
-  const out: string[] = [];
+  const out: SourceOutcome[] = [];
   for (const name of order) {
     const s = snap.sources[name];
     if (!s) continue;
-    if (!s.ran) {
-      out.push(`• ${name}: could not search — ${s.reason || 'unknown'}`);
-      continue;
-    }
-    if (!s.results) {
-      out.push(`• ${name}: found nothing`);
-      continue;
-    }
-    if (s.accepted) {
-      out.push(`• ${name}: ${s.accepted} usable of ${s.results}`);
-      continue;
-    }
-    out.push(`• ${name}: ${s.results} found, none accepted${s.reason ? ` — ${s.reason}` : ''}`);
+    if (!s.ran) out.push({ kind: 'unran', name, reason: s.reason });
+    else if (!s.results) out.push({ kind: 'nothing', name });
+    else if (s.accepted)
+      out.push({ kind: 'accepted', name, results: s.results, accepted: s.accepted });
+    else out.push({ kind: 'rejected', name, results: s.results, reason: s.reason });
   }
   return out;
 }
 
+/** one source's last-search story, without its bullet. */
+function sourceOutcomeText(o: SourceOutcome): string {
+  if (o.kind === 'unran') {
+    return i18nT('wishlist.videoHelpers.source.couldNotSearch', {
+      defaultValue: '{{name}}: could not search — {{reason}}',
+      name: o.name,
+      reason:
+        o.reason || i18nT('wishlist.videoHelpers.source.unknown', { defaultValue: 'unknown' }),
+    });
+  }
+  if (o.kind === 'nothing') {
+    return i18nT('wishlist.videoHelpers.source.foundNothing', {
+      defaultValue: '{{name}}: found nothing',
+      name: o.name,
+    });
+  }
+  if (o.kind === 'accepted') {
+    return i18nT('wishlist.videoHelpers.source.usableOf', {
+      defaultValue: '{{name}}: {{accepted}} usable of {{results}}',
+      name: o.name,
+      accepted: o.accepted,
+      results: o.results,
+    });
+  }
+  return o.reason
+    ? i18nT('wishlist.videoHelpers.source.foundNoneAcceptedReason', {
+        defaultValue: '{{name}}: {{results}} found, none accepted — {{reason}}',
+        name: o.name,
+        results: o.results,
+        reason: o.reason,
+      })
+    : i18nT('wishlist.videoHelpers.source.foundNoneAccepted', {
+        defaultValue: '{{name}}: {{results}} found, none accepted',
+        name: o.name,
+        results: o.results,
+      });
+}
+
+/** what each source did on the last search, one line each, in chain order. */
+export function sourceLines(row: VideoWishRowBase | null | undefined): string[] {
+  return sourceOutcomes(row).map((o) => `• ${sourceOutcomeText(o)}`);
+}
+
 /** why a row keeps coming back empty: the count, then the per-source story. */
 export function failWhy(row: VideoWishRowBase | null | undefined, fails: number): string {
-  let out = `${fails} searches without a grab`;
-  if (row && row.last_search_at) out += ` · last tried ${row.last_search_at}`;
+  let out = i18nT('wishlist.videoHelpers.failWhy.searchesWithoutGrab', {
+    count: fails,
+    defaultValue: '{{count}} searches without a grab',
+  });
+  if (row && row.last_search_at) {
+    out = i18nT('wishlist.videoHelpers.failWhy.lastTried', {
+      defaultValue: '{{base}} · last tried {{when}}',
+      base: out,
+      when: row.last_search_at,
+    });
+  }
   const per = sourceLines(row);
-  if (per.length) out += `\n\n${per.join('\n')}`;
-  else if (row && row.last_refusal) return `${out}\n${row.last_refusal}`;
-  else return `${out} — try Search now, or a different quality profile`;
-  return out;
+  if (per.length) {
+    return i18nT('wishlist.videoHelpers.failWhy.withSources', {
+      defaultValue: '{{base}}\n\n{{sources}}',
+      base: out,
+      sources: per.join('\n'),
+    });
+  }
+  if (row && row.last_refusal) {
+    return i18nT('wishlist.videoHelpers.failWhy.withRefusal', {
+      defaultValue: '{{base}}\n{{reason}}',
+      base: out,
+      reason: row.last_refusal,
+    });
+  }
+  return i18nT('wishlist.videoHelpers.failWhy.hint', {
+    defaultValue: '{{base}} — try Search now, or a different quality profile',
+    base: out,
+  });
 }
 
 /** repeated searches without a grab, and only while it's still being hunted. */
@@ -108,13 +194,20 @@ export function ytImg<T extends string | null | undefined>(url: T): T {
   return u as T;
 }
 
-const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** "Mar 4" from an iso date, no timezone games (air dates are calendar dates). */
 export function fmtDate(iso: string | null | undefined): string {
   const p = String(iso || '').split('-');
   if (p.length < 3) return '';
-  return `${MO[(+p[1] || 1) - 1]} ${+p[2] || 1}`;
+  const month = +p[1] || 1;
+  const day = +p[2] || 1;
+  // a month outside the calendar has no name: the old month table printed
+  // "undefined" there and the differential test pins that byte for byte.
+  if (month < 1 || month > 12) return `undefined ${day}`;
+  return new Intl.DateTimeFormat(dateLocale(), {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(2000, month - 1, day)));
 }
 
 export function initials(s: string | null | undefined): string {
@@ -145,9 +238,21 @@ export function fmtDuration(secIn: unknown): string {
 export function compactCount(nIn: unknown): string {
   const n = parseInt(String(nIn), 10);
   if (!n && n !== 0) return '';
-  if (n >= 1e9) return `${(n / 1e9).toFixed(1).replace(/\.0$/, '')}B`;
-  if (n >= 1e6) return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
-  if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')}K`;
+  if (n >= 1e9)
+    return i18nT('wishlist.videoHelpers.compactCount.billion', {
+      defaultValue: '{{value}}B',
+      value: (n / 1e9).toFixed(1).replace(/\.0$/, ''),
+    });
+  if (n >= 1e6)
+    return i18nT('wishlist.videoHelpers.compactCount.million', {
+      defaultValue: '{{value}}M',
+      value: (n / 1e6).toFixed(1).replace(/\.0$/, ''),
+    });
+  if (n >= 1e3)
+    return i18nT('wishlist.videoHelpers.compactCount.thousand', {
+      defaultValue: '{{value}}K',
+      value: (n / 1e3).toFixed(1).replace(/\.0$/, ''),
+    });
   return `${n}`;
 }
 
@@ -171,17 +276,38 @@ export function diagModel(d: VideoDiagnostics): { lines: DiagLine[]; sources: Di
   const ids = d.ids || {};
   const dash = (v: string | number | null | undefined) => (v == null || v === '' ? '—' : String(v));
   const lines: DiagLine[] = [
-    { k: 'Attempts', v: dash(`${row.search_attempts || 0} searches`), tone: '' },
-    { k: 'Last tried', v: dash(row.last_search_at), tone: '' },
-    { k: 'Latest reason', v: dash(row.last_refusal), tone: '' },
+    {
+      k: i18nT('wishlist.videoHelpers.diag.attempts', { defaultValue: 'Attempts' }),
+      v: dash(
+        i18nT('wishlist.videoHelpers.diag.searches', {
+          count: Number(row.search_attempts) || 0,
+          defaultValue: '{{count}} searches',
+        }),
+      ),
+      tone: '',
+    },
+    {
+      k: i18nT('wishlist.videoHelpers.diag.lastTried', { defaultValue: 'Last tried' }),
+      v: dash(row.last_search_at),
+      tone: '',
+    },
+    {
+      k: i18nT('wishlist.videoHelpers.diag.latestReason', { defaultValue: 'Latest reason' }),
+      v: dash(row.last_refusal),
+      tone: '',
+    },
     { k: 'TMDB', v: dash(ids.tmdb_id), tone: '' },
     { k: 'TVDB', v: dash(ids.tvdb_id), tone: ids.tvdb_id ? '' : 'gap' },
     { k: 'IMDb', v: dash(ids.imdb_id), tone: ids.imdb_id ? '' : 'gap' },
-    { k: 'Would land in', v: dash(d.target_dir), tone: '' },
+    {
+      k: i18nT('wishlist.videoHelpers.diag.wouldLandIn', { defaultValue: 'Would land in' }),
+      v: dash(d.target_dir),
+      tone: '',
+    },
   ];
   for (const dl of d.downloads || []) {
     lines.push({
-      k: 'In flight',
+      k: i18nT('wishlist.videoHelpers.diag.inFlight', { defaultValue: 'In flight' }),
       v: dash(
         (dl.status || '?') +
           (dl.progress ? ` · ${Math.round(dl.progress)}%` : '') +
@@ -198,14 +324,25 @@ export function diagModel(d: VideoDiagnostics): { lines: DiagLine[]; sources: Di
     const s = srcs[name];
     if (!s) continue;
     sources.push({
-      head: `${name} — ${
-        !s.ran
-          ? `could not search: ${s.reason || 'unknown'}`
-          : `${s.results || 0} found, ${s.accepted || 0} usable`
-      }`,
+      head: !s.ran
+        ? i18nT('wishlist.videoHelpers.diag.sourceHeadFailed', {
+            defaultValue: '{{name}} — could not search: {{reason}}',
+            name,
+            reason:
+              s.reason ||
+              i18nT('wishlist.videoHelpers.source.unknown', { defaultValue: 'unknown' }),
+          })
+        : i18nT('wishlist.videoHelpers.diag.sourceHeadCounts', {
+            defaultValue: '{{name}} — {{found}} found, {{usable}} usable',
+            name,
+            found: s.results || 0,
+            usable: s.accepted || 0,
+          }),
       releases: (s.samples || []).map((x) => ({
         title: x.title || '?',
-        verdict: x.accepted ? 'usable' : x.rejected || '—',
+        verdict: x.accepted
+          ? i18nT('wishlist.videoHelpers.diag.verdictUsable', { defaultValue: 'usable' })
+          : x.rejected || '—',
         ok: !!x.accepted,
       })),
     });
@@ -256,24 +393,102 @@ export const VIDEO_STUCK_ZONES: ReadonlySet<VideoZoneKind> = new Set([
   'failed',
 ]);
 
-const ZONE_COPY: Record<VideoZoneKind, { title: string; sub: string }> = {
-  unavailable: { title: 'Unavailable', sub: 'deleted, private or members-only' },
-  refused: { title: 'Found, but turned down', sub: 'a rule of yours refused every release' },
-  notfound: { title: 'Nothing found', sub: 'no source had a release yet' },
-  unsearchable: { title: "Couldn't search", sub: "a source isn't set up or is down" },
-  failed: { title: 'Keeps coming back empty', sub: 'searched three times or more' },
-  downloading: { title: 'Downloading now', sub: 'on the way' },
-  held: { title: 'Waiting for a pick', sub: 'approved, a release gets picked by hand' },
-  awaiting: { title: 'Not posted yet', sub: "the title is out there, this one isn't yet" },
-  hunting: { title: 'Still hunting', sub: 'in line for the next pass' },
-  upgrade: { title: 'Upgrading', sub: 'owned, watching for a better copy' },
-  notyet: { title: 'Not out yet', sub: "grabs automatically once it's released" },
-  muted: { title: 'Not followed', sub: "the show is muted, so it isn't searched" },
-  done: { title: 'Done', sub: 'downloaded' },
-};
+/** the heading of a zone. */
+function zoneTitle(kind: VideoZoneKind): string {
+  switch (kind) {
+    case 'unavailable':
+      return i18nT('wishlist.common.unavailable', { defaultValue: 'Unavailable' });
+    case 'refused':
+      return i18nT('wishlist.videoHelpers.zone.refusedTitle', {
+        defaultValue: 'Found, but turned down',
+      });
+    case 'notfound':
+      return i18nT('wishlist.videoHelpers.zone.notfoundTitle', { defaultValue: 'Nothing found' });
+    case 'unsearchable':
+      return i18nT('wishlist.videoHelpers.zone.unsearchableTitle', {
+        defaultValue: "Couldn't search",
+      });
+    case 'failed':
+      return i18nT('wishlist.videoHelpers.zone.failedTitle', {
+        defaultValue: 'Keeps coming back empty',
+      });
+    case 'downloading':
+      return i18nT('wishlist.common.downloadingNow', { defaultValue: 'Downloading now' });
+    case 'held':
+      return i18nT('wishlist.videoHelpers.zone.heldTitle', {
+        defaultValue: 'Waiting for a pick',
+      });
+    case 'awaiting':
+      return i18nT('wishlist.videoHelpers.zone.awaitingTitle', { defaultValue: 'Not posted yet' });
+    case 'hunting':
+      return i18nT('wishlist.common.stillHunting', { defaultValue: 'Still hunting' });
+    case 'upgrade':
+      return i18nT('wishlist.videoHelpers.zone.upgradeTitle', { defaultValue: 'Upgrading' });
+    case 'notyet':
+      return i18nT('wishlist.videoHelpers.zone.notyetTitle', { defaultValue: 'Not out yet' });
+    case 'muted':
+      return i18nT('wishlist.videoHelpers.zone.mutedTitle', { defaultValue: 'Not followed' });
+    case 'done':
+      return i18nT('wishlist.videoHelpers.zone.doneTitle', { defaultValue: 'Done' });
+  }
+}
+
+/** the one line under a zone's heading. */
+function zoneSub(kind: VideoZoneKind): string {
+  switch (kind) {
+    case 'unavailable':
+      return i18nT('wishlist.videoHelpers.zone.unavailableSub', {
+        defaultValue: 'deleted, private or members-only',
+      });
+    case 'refused':
+      return i18nT('wishlist.videoHelpers.zone.refusedSub', {
+        defaultValue: 'a rule of yours refused every release',
+      });
+    case 'notfound':
+      return i18nT('wishlist.videoHelpers.zone.notfoundSub', {
+        defaultValue: 'no source had a release yet',
+      });
+    case 'unsearchable':
+      return i18nT('wishlist.videoHelpers.zone.unsearchableSub', {
+        defaultValue: "a source isn't set up or is down",
+      });
+    case 'failed':
+      return i18nT('wishlist.videoHelpers.zone.failedSub', {
+        defaultValue: 'searched three times or more',
+      });
+    case 'downloading':
+      return i18nT('wishlist.videoHelpers.zone.downloadingSub', { defaultValue: 'on the way' });
+    case 'held':
+      return i18nT('wishlist.videoHelpers.zone.heldSub', {
+        defaultValue: 'approved, a release gets picked by hand',
+      });
+    case 'awaiting':
+      return i18nT('wishlist.videoHelpers.zone.awaitingSub', {
+        defaultValue: "the title is out there, this one isn't yet",
+      });
+    case 'hunting':
+      return i18nT('wishlist.videoHelpers.zone.huntingSub', {
+        defaultValue: 'in line for the next pass',
+      });
+    case 'upgrade':
+      return i18nT('wishlist.videoHelpers.zone.upgradeSub', {
+        defaultValue: 'owned, watching for a better copy',
+      });
+    case 'notyet':
+      return i18nT('wishlist.videoHelpers.zone.notyetSub', {
+        defaultValue: "grabs automatically once it's released",
+      });
+    case 'muted':
+      return i18nT('wishlist.videoHelpers.zone.mutedSub', {
+        defaultValue: "the show is muted, so it isn't searched",
+      });
+    case 'done':
+      return i18nT('wishlist.videoHelpers.zone.doneSub', { defaultValue: 'downloaded' });
+  }
+}
 
 export function videoZoneCopy(kind: VideoZoneKind): { title: string; sub: string } {
-  return ZONE_COPY[kind];
+  return { title: zoneTitle(kind), sub: zoneSub(kind) };
 }
 
 const TROUBLE_ZONE: Record<string, VideoZoneKind> = {
@@ -329,11 +544,39 @@ export interface VideoZone<T> {
   items: T[];
 }
 
-const NOUN: Record<VideoMedia, [string, string]> = {
-  movies: ['movie', 'movies'],
-  tv: ['show', 'shows'],
-  youtube: ['channel', 'channels'],
-};
+/** the count line above a zone's items: "3 movies · …" ("1 movie · …"). */
+function zoneCountLine(media: VideoMedia, count: number, sub: string): string {
+  switch (media) {
+    case 'movies':
+      return i18nT('wishlist.videoHelpers.zone.subMovies', {
+        count,
+        sub,
+        defaultValue_one: '{{count}} movie · {{sub}}',
+        defaultValue_other: '{{count}} movies · {{sub}}',
+      });
+    case 'tv':
+      return i18nT('wishlist.videoHelpers.zone.subShows', {
+        count,
+        sub,
+        defaultValue_one: '{{count}} show · {{sub}}',
+        defaultValue_other: '{{count}} shows · {{sub}}',
+      });
+    case 'anime':
+      return i18nT('wishlist.videoHelpers.zone.subAnimeShows', {
+        count,
+        sub,
+        defaultValue_one: '{{count}} anime show · {{sub}}',
+        defaultValue_other: '{{count}} anime shows · {{sub}}',
+      });
+    case 'youtube':
+      return i18nT('wishlist.videoHelpers.zone.subChannels', {
+        count,
+        sub,
+        defaultValue_one: '{{count}} channel · {{sub}}',
+        defaultValue_other: '{{count}} channels · {{sub}}',
+      });
+  }
+}
 
 /** split items into zones, worst first, keeping the server's order inside each. */
 export function videoZones<T>(
@@ -350,11 +593,10 @@ export function videoZones<T>(
   }
   return VIDEO_ZONE_ORDER.filter((kind) => buckets.has(kind)).map((kind) => {
     const zoneItems = buckets.get(kind)!;
-    const [one, many] = NOUN[media];
     return {
       kind,
-      title: ZONE_COPY[kind].title,
-      sub: `${zoneItems.length} ${zoneItems.length === 1 ? one : many} · ${ZONE_COPY[kind].sub}`,
+      title: zoneTitle(kind),
+      sub: zoneCountLine(media, zoneItems.length, zoneSub(kind)),
       items: zoneItems,
     };
   });
@@ -362,20 +604,21 @@ export function videoZones<T>(
 
 /* ── words for one row ───────────────────────────────────────────────────── */
 
-const HEADLINE: Partial<Record<VideoZoneKind, string>> = {
-  unavailable: 'Unavailable on YouTube',
-  refused: 'Found, but turned down',
-  notfound: 'Nothing found',
-  unsearchable: "Couldn't search",
-  failed: 'Keeps coming back empty',
-  awaiting: 'Not posted yet',
-  downloading: 'Downloading now',
-  held: 'Waiting for a pick',
-  upgrade: 'Upgrading',
-  notyet: 'Not out yet',
-  muted: 'Not followed',
-  done: 'Downloaded',
-};
+/** the panel headline for a zone; most zones reuse their heading. */
+function zoneHeadline(zone: VideoZoneKind): string {
+  switch (zone) {
+    case 'unavailable':
+      return i18nT('wishlist.videoHelpers.headline.unavailableYoutube', {
+        defaultValue: 'Unavailable on YouTube',
+      });
+    case 'done':
+      return i18nT('wishlist.videoHelpers.headline.downloaded', { defaultValue: 'Downloaded' });
+    case 'hunting':
+      return i18nT('wishlist.common.wanted', { defaultValue: 'Wanted' });
+    default:
+      return zoneTitle(zone);
+  }
+}
 
 /**
  * the panel's sentence for one row: a headline from its zone, then the
@@ -389,36 +632,68 @@ export function describeVideoRow(
   const fails = Number(row.search_attempts) || 0;
   const last = shortStamp(row.last_search_at || '');
   const tries = fails
-    ? `${fails} ${fails === 1 ? 'search' : 'searches'}${last ? `, last ${last}` : ''}.`
+    ? last
+      ? i18nT('wishlist.videoHelpers.describeRow.triesLast', {
+          count: fails,
+          last,
+          defaultValue_one: '{{count}} search, last {{last}}.',
+          defaultValue_other: '{{count}} searches, last {{last}}.',
+        })
+      : i18nT('wishlist.videoHelpers.describeRow.tries', {
+          count: fails,
+          defaultValue_one: '{{count}} search.',
+          defaultValue_other: '{{count}} searches.',
+        })
     : '';
   let detail = '';
   if (zone === 'unavailable') {
-    detail = row.last_refusal || 'Deleted, private or members-only.';
+    detail =
+      row.last_refusal ||
+      i18nT('wishlist.videoHelpers.describeRow.unavailableDetail', {
+        defaultValue: 'Deleted, private or members-only.',
+      });
   } else if (zone === 'unsearchable') {
-    const lines = sourceLines(row).filter((l) => l.includes('could not search'));
-    detail = lines.length
-      ? lines.map((l) => l.replace(/^• /, '')).join('. ')
-      : row.last_refusal || '';
+    const lines = sourceOutcomes(row)
+      .filter((o) => o.kind === 'unran')
+      .map(sourceOutcomeText);
+    detail = lines.length ? lines.join('. ') : row.last_refusal || '';
   } else if (VIDEO_STUCK_ZONES.has(zone) || zone === 'awaiting') {
     detail =
       row.last_refusal ||
       (zone === 'notfound'
-        ? 'None of your sources had a release yet.'
-        : 'Try Search now, or a different quality profile.');
+        ? i18nT('wishlist.videoHelpers.describeRow.notfoundDetail', {
+            defaultValue: 'None of your sources had a release yet.',
+          })
+        : i18nT('wishlist.videoHelpers.describeRow.stuckHint', {
+            defaultValue: 'Try Search now, or a different quality profile.',
+          }));
   } else if (zone === 'upgrade') {
-    detail = `Own it in ${row.upgrade_from}, watching for a better copy.`;
+    detail = i18nT('wishlist.videoHelpers.describeRow.upgradeDetail', {
+      defaultValue: 'Own it in {{from}}, watching for a better copy.',
+      from: row.upgrade_from,
+    });
   } else if (zone === 'notyet') {
-    detail = "Not released yet, grabs automatically once it's out.";
+    detail = i18nT('wishlist.videoHelpers.describeRow.notyetDetail', {
+      defaultValue: "Not released yet, grabs automatically once it's out.",
+    });
   } else if (zone === 'held') {
-    detail = 'Approved to be picked by hand: open Requests to pick a release.';
+    detail = i18nT('wishlist.videoHelpers.describeRow.heldDetail', {
+      defaultValue: 'Approved to be picked by hand: open Requests to pick a release.',
+    });
   } else if (zone === 'muted') {
-    detail = "The show isn't followed, so its episodes aren't searched.";
+    detail = i18nT('wishlist.videoHelpers.describeRow.mutedDetail', {
+      defaultValue: "The show isn't followed, so its episodes aren't searched.",
+    });
   } else if (zone === 'hunting') {
-    detail = fails ? '' : 'Not searched yet.';
+    detail = fails
+      ? ''
+      : i18nT('wishlist.videoHelpers.describeRow.notSearchedYet', {
+          defaultValue: 'Not searched yet.',
+        });
   }
   return {
     zone,
-    headline: HEADLINE[zone] ?? 'Wanted',
+    headline: zoneHeadline(zone),
     detail: [
       detail,
       VIDEO_STUCK_ZONES.has(zone) || zone === 'awaiting' || zone === 'hunting' ? tries : '',
@@ -438,20 +713,34 @@ export function searchNowToast(res: {
 }): { message: string; type: 'success' | 'info' | 'error' } {
   if (res.missing_target) {
     return {
-      message: `Set the ${res.missing_target === 'movie' ? 'Movies' : 'TV'} library folder in Video Settings first`,
+      message: i18nT('wishlist.videoHelpers.toasts.setLibraryFolder', {
+        defaultValue: 'Set the {{library}} library folder in Video Settings first',
+        library:
+          res.missing_target === 'movie'
+            ? i18nT('wishlist.common.movies', { defaultValue: 'Movies' })
+            : i18nT('wishlist.videoHelpers.toasts.libraryTv', { defaultValue: 'TV' }),
+      }),
       type: 'error',
     };
   }
   if (res.queued) {
     return {
-      message: `Searching for ${res.queued} item${res.queued === 1 ? '' : 's'}… grabs land in Downloads`,
+      message: i18nT('wishlist.videoHelpers.toasts.searchingCount', {
+        count: res.queued,
+        defaultValue_one: 'Searching for {{count}} item… grabs land in Downloads',
+        defaultValue_other: 'Searching for {{count}} items… grabs land in Downloads',
+      }),
       type: 'success',
     };
   }
   return {
     message: res.total
-      ? 'Already downloading or being searched'
-      : 'Nothing on the wishlist for that',
+      ? i18nT('wishlist.videoHelpers.toasts.alreadySearching', {
+          defaultValue: 'Already downloading or being searched',
+        })
+      : i18nT('wishlist.videoHelpers.toasts.nothingForThat', {
+          defaultValue: 'Nothing on the wishlist for that',
+        }),
     type: 'info',
   };
 }
@@ -461,8 +750,18 @@ export function retryToast(res: { queued?: number }): {
   type: 'success' | 'info';
 } {
   return res.queued
-    ? { message: 'Retrying with all sources — grabs land in Downloads', type: 'success' }
-    : { message: 'Nothing queued for retry', type: 'info' };
+    ? {
+        message: i18nT('wishlist.videoHelpers.toasts.retryingAllSources', {
+          defaultValue: 'Retrying with all sources — grabs land in Downloads',
+        }),
+        type: 'success',
+      }
+    : {
+        message: i18nT('wishlist.videoHelpers.toasts.nothingQueuedRetry', {
+          defaultValue: 'Nothing queued for retry',
+        }),
+        type: 'info',
+      };
 }
 
 export function searchAllToast(kinds: { movie?: string; episode?: string } = {}): {
@@ -471,27 +770,52 @@ export function searchAllToast(kinds: { movie?: string; episode?: string } = {})
 } {
   const going: string[] = [];
   const missing: string[] = [];
-  if (kinds.movie === 'started') going.push('movies');
-  if (kinds.episode === 'started') going.push('episodes');
-  if (kinds.movie === 'unconfigured') missing.push('Movies');
-  if (kinds.episode === 'unconfigured') missing.push('TV');
+  if (kinds.movie === 'started')
+    going.push(i18nT('wishlist.videoHelpers.toasts.kindMovies', { defaultValue: 'movies' }));
+  if (kinds.episode === 'started')
+    going.push(i18nT('wishlist.videoHelpers.toasts.kindEpisodes', { defaultValue: 'episodes' }));
+  if (kinds.movie === 'unconfigured')
+    missing.push(i18nT('wishlist.common.movies', { defaultValue: 'Movies' }));
+  if (kinds.episode === 'unconfigured')
+    missing.push(i18nT('wishlist.videoHelpers.toasts.libraryTv', { defaultValue: 'TV' }));
   if (going.length) {
     return {
-      message: `Searching wishlist ${going.join(' + ')} now — up to your Max downloads per run land in Downloads`,
+      message: i18nT('wishlist.videoHelpers.toasts.searchAllStarted', {
+        defaultValue:
+          'Searching wishlist {{kinds}} now — up to your Max downloads per run land in Downloads',
+        kinds: going.join(' + '),
+      }),
       type: 'success',
     };
   }
-  if (missing.length) {
+  if (missing.length === 1) {
     return {
-      message: `Set the ${missing.join(' and ')} library folder${missing.length === 1 ? '' : 's'} in Video Settings first`,
+      message: i18nT('wishlist.videoHelpers.toasts.setLibraryFolder', {
+        defaultValue: 'Set the {{library}} library folder in Video Settings first',
+        library: missing[0],
+      }),
+      type: 'error',
+    };
+  }
+  if (missing.length > 1) {
+    return {
+      message: i18nT('wishlist.videoHelpers.toasts.setLibraryFoldersTwo', {
+        defaultValue: 'Set the {{a}} and {{b}} library folders in Video Settings first',
+        a: missing[0],
+        b: missing[1],
+      }),
       type: 'error',
     };
   }
   return {
     message:
       kinds.movie === 'busy' || kinds.episode === 'busy'
-        ? 'A wishlist search is already running'
-        : 'Nothing eligible to search right now',
+        ? i18nT('wishlist.videoHelpers.toasts.searchAlreadyRunning', {
+            defaultValue: 'A wishlist search is already running',
+          })
+        : i18nT('wishlist.videoHelpers.toasts.nothingEligible', {
+            defaultValue: 'Nothing eligible to search right now',
+          }),
     type: 'info',
   };
 }
@@ -505,30 +829,72 @@ export function downloadAllToast(res: {
 }): { message: string; type: 'success' | 'info' } {
   let message: string;
   if (res.queued) {
-    message = `Queued ${res.queued} video${res.queued === 1 ? '' : 's'} — ${res.started} downloading now, the rest drain automatically`;
+    message = i18nT('wishlist.videoHelpers.toasts.queuedVideos', {
+      count: res.queued,
+      started: res.started,
+      defaultValue_one:
+        'Queued {{count}} video — {{started}} downloading now, the rest drain automatically',
+      defaultValue_other:
+        'Queued {{count}} videos — {{started}} downloading now, the rest drain automatically',
+    });
   } else if (res.refused) {
-    message = `Nothing queued — the disk-space guard held ${res.refused} back`;
+    message = i18nT('wishlist.videoHelpers.toasts.heldByDiskGuard', {
+      defaultValue: 'Nothing queued — the disk-space guard held {{count}} back',
+      count: res.refused,
+    });
   } else if (res.already) {
-    message = `${res.already} already downloading`;
+    message = i18nT('wishlist.videoHelpers.toasts.alreadyDownloadingCount', {
+      defaultValue: '{{count}} already downloading',
+      count: res.already,
+    });
   } else if (res.unavailable) {
-    message = `Nothing to queue — ${res.unavailable} video(s) are unavailable (deleted, private or members-only)`;
+    message = i18nT('wishlist.videoHelpers.toasts.unavailableVideos', {
+      defaultValue:
+        'Nothing to queue — {{count}} video(s) are unavailable (deleted, private or members-only)',
+      count: res.unavailable,
+    });
   } else {
-    message = 'Nothing waiting to download';
+    message = i18nT('wishlist.videoHelpers.toasts.nothingWaiting', {
+      defaultValue: 'Nothing waiting to download',
+    });
   }
   return { message, type: res.queued ? 'success' : 'info' };
 }
 
-/** "Movies" / "TV episodes" / "YouTube videos" for the clear-all confirm. */
+/** "Movies" / "TV episodes" / "anime episodes" / "YouTube videos" for the clear-all confirm. */
 export function clearLabel(media: VideoMedia): string {
-  return media === 'movies' ? 'movies' : media === 'tv' ? 'TV episodes' : 'YouTube videos';
+  if (media === 'movies')
+    return i18nT('wishlist.videoHelpers.clearLabel.movies', { defaultValue: 'movies' });
+  if (media === 'tv')
+    return i18nT('wishlist.videoHelpers.clearLabel.tvEpisodes', { defaultValue: 'TV episodes' });
+  if (media === 'anime')
+    return i18nT('wishlist.videoHelpers.clearLabel.animeEpisodes', {
+      defaultValue: 'anime episodes',
+    });
+  return i18nT('wishlist.videoHelpers.clearLabel.youtubeVideos', {
+    defaultValue: 'YouTube videos',
+  });
 }
 
 /** the empty-state title per tab (the vanilla page's wording). */
 export function emptyTitle(media: VideoMedia, searching: boolean): string {
-  if (searching) return 'No matches';
-  if (media === 'movies') return 'No movies on your wishlist yet';
-  if (media === 'tv') return 'No TV episodes on your wishlist yet';
-  return 'No channels followed yet — paste a channel link on the Search page';
+  if (searching)
+    return i18nT('wishlist.videoHelpers.empty.noMatches', { defaultValue: 'No matches' });
+  if (media === 'movies')
+    return i18nT('wishlist.videoHelpers.empty.noMovies', {
+      defaultValue: 'No movies on your wishlist yet',
+    });
+  if (media === 'tv')
+    return i18nT('wishlist.videoHelpers.empty.noTvEpisodes', {
+      defaultValue: 'No TV episodes on your wishlist yet',
+    });
+  if (media === 'anime')
+    return i18nT('wishlist.videoHelpers.empty.noAnimeEpisodes', {
+      defaultValue: 'No anime episodes on your wishlist yet',
+    });
+  return i18nT('wishlist.videoHelpers.empty.noChannels', {
+    defaultValue: 'No channels followed yet — paste a channel link on the Search page',
+  });
 }
 
 /** whether a show still needs its art backfilled (the vanilla rule). */
@@ -573,23 +939,60 @@ export function showMeta(show: VideoShowItem): string {
     const head =
       eps.length === 1
         ? stuck[0].unavailable && youtube
-          ? 'unavailable'
-          : `${Number(stuck[0].search_attempts) || 0} tries`
-        : `${stuck.length} of ${eps.length} stuck`;
+          ? i18nT('wishlist.videoHelpers.showMeta.unavailable', { defaultValue: 'unavailable' })
+          : i18nT('wishlist.videoHelpers.showMeta.tries', {
+              count: Number(stuck[0].search_attempts) || 0,
+              defaultValue: '{{count}} tries',
+            })
+        : i18nT('wishlist.videoHelpers.showMeta.stuckOf', {
+            defaultValue: '{{stuck}} of {{total}} stuck',
+            stuck: stuck.length,
+            total: eps.length,
+          });
     const when = latestStamp(stuck);
-    return when ? `${head} · ${when}` : head;
+    return when
+      ? i18nT('wishlist.videoHelpers.line.withWhen', {
+          defaultValue: '{{head}} · {{when}}',
+          head,
+          when,
+        })
+      : head;
   }
   const zone = showZone(show);
   const noun = youtube ? 'video' : 'episode';
   if (zone === 'downloading') {
     const n = eps.filter((e) => liveStatus(e, show.muted) === 'downloading').length;
-    return `${n} downloading`;
+    return i18nT('wishlist.videoHelpers.showMeta.downloading', {
+      count: n,
+      defaultValue: '{{count}} downloading',
+    });
   }
-  if (zone === 'notyet') return 'not out yet';
-  if (zone === 'muted') return 'not followed';
-  if (zone === 'done') return 'all done';
+  if (zone === 'notyet')
+    return i18nT('wishlist.videoHelpers.showMeta.notOutYet', { defaultValue: 'not out yet' });
+  if (zone === 'muted')
+    return i18nT('wishlist.videoHelpers.showMeta.notFollowed', { defaultValue: 'not followed' });
+  if (zone === 'done')
+    return i18nT('wishlist.videoHelpers.showMeta.allDone', { defaultValue: 'all done' });
   const wanted = show.wanted || eps.length;
-  return `${wanted} ${wanted === 1 ? noun : `${noun}s`}${show.done ? ` · ${show.done} done` : ''}`;
+  const counted =
+    noun === 'video'
+      ? i18nT('wishlist.videoHelpers.showMeta.wantedVideos', {
+          count: wanted,
+          defaultValue_one: '{{count}} video',
+          defaultValue_other: '{{count}} videos',
+        })
+      : i18nT('wishlist.videoHelpers.showMeta.wantedEpisodes', {
+          count: wanted,
+          defaultValue_one: '{{count}} episode',
+          defaultValue_other: '{{count}} episodes',
+        });
+  return show.done
+    ? i18nT('wishlist.videoHelpers.line.withDone', {
+        defaultValue: '{{head}} · {{done}} done',
+        head: counted,
+        done: show.done,
+      })
+    : counted;
 }
 
 /** the line under a movie poster. */
@@ -621,15 +1024,40 @@ export function whoLine(item: VideoWishWho): string {
   if (reqs.length) {
     const people = [...new Set(reqs.map((r) => r.requester).filter(Boolean))] as string[];
     const sources = [...new Set(reqs.map((r) => r.source || 'soulsync'))];
-    const via =
+    const viaSource =
       sources.length === 1 && sources[0] !== 'soulsync'
-        ? ` via ${SOURCE_WORDS[sources[0]] ?? sources[0]}`
+        ? (SOURCE_WORDS[sources[0]] ?? sources[0])
         : '';
-    return people.length ? `asked by ${people.join(', ')}${via}` : `requested${via}`;
+    if (people.length) {
+      return viaSource
+        ? i18nT('wishlist.videoHelpers.who.askedByVia', {
+            defaultValue: 'asked by {{people}} via {{source}}',
+            people: people.join(', '),
+            source: viaSource,
+          })
+        : i18nT('wishlist.videoHelpers.who.askedBy', {
+            defaultValue: 'asked by {{people}}',
+            people: people.join(', '),
+          });
+    }
+    return viaSource
+      ? i18nT('wishlist.videoHelpers.who.requestedVia', {
+          defaultValue: 'requested via {{source}}',
+          source: viaSource,
+        })
+      : i18nT('wishlist.videoHelpers.who.requested', { defaultValue: 'requested' });
   }
   const names = item.wanted_by_names ?? [];
-  if (names.length > 1) return `wanted by ${names.join(', ')}`;
-  if (names.length === 1) return `${names[0]}'s`;
+  if (names.length > 1)
+    return i18nT('wishlist.videoHelpers.who.wantedBy', {
+      defaultValue: 'wanted by {{names}}',
+      names: names.join(', '),
+    });
+  if (names.length === 1)
+    return i18nT('wishlist.videoHelpers.who.oneOwner', {
+      defaultValue: "{{name}}'s",
+      name: names[0],
+    });
   return '';
 }
 
@@ -653,13 +1081,37 @@ export function movieMeta(movie: VideoMovieItem): string {
   let tail: string;
   if (VIDEO_STUCK_ZONES.has(zone)) {
     const when = shortStamp(movie.last_search_at || '');
-    tail = `${Number(movie.search_attempts) || 0} tries${when ? ` · ${when}` : ''}`;
-  } else if (zone === 'downloading') tail = 'downloading';
-  else if (zone === 'upgrade') tail = `⇪ from ${movie.upgrade_from}`;
-  else if (zone === 'notyet') tail = 'not out yet';
-  else if (zone === 'held') tail = 'waiting for a pick';
-  else if (zone === 'done') tail = 'done';
-  else tail = movie.library_id != null ? 'in library' : 'wanted';
+    const tries = i18nT('wishlist.videoHelpers.movieMeta.tries', {
+      count: Number(movie.search_attempts) || 0,
+      defaultValue: '{{count}} tries',
+    });
+    tail = when
+      ? i18nT('wishlist.videoHelpers.line.withWhen', {
+          defaultValue: '{{head}} · {{when}}',
+          head: tries,
+          when,
+        })
+      : tries;
+  } else if (zone === 'downloading')
+    tail = i18nT('wishlist.videoHelpers.movieMeta.downloading', { defaultValue: 'downloading' });
+  else if (zone === 'upgrade')
+    tail = i18nT('wishlist.videoHelpers.movieMeta.upgradeFrom', {
+      defaultValue: '⇪ from {{from}}',
+      from: movie.upgrade_from,
+    });
+  else if (zone === 'notyet')
+    tail = i18nT('wishlist.videoHelpers.movieMeta.notOutYet', { defaultValue: 'not out yet' });
+  else if (zone === 'held')
+    tail = i18nT('wishlist.videoHelpers.movieMeta.waitingForPick', {
+      defaultValue: 'waiting for a pick',
+    });
+  else if (zone === 'done')
+    tail = i18nT('wishlist.videoHelpers.movieMeta.done', { defaultValue: 'done' });
+  else
+    tail =
+      movie.library_id != null
+        ? i18nT('wishlist.videoHelpers.movieMeta.inLibrary', { defaultValue: 'in library' })
+        : i18nT('wishlist.videoHelpers.movieMeta.wanted', { defaultValue: 'wanted' });
   return movie.year ? `${movie.year} · ${tail}` : tail;
 }
 

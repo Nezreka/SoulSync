@@ -5,6 +5,8 @@
  * tell it (the /status frame and whether Hydrabase is connected).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { SettingsPayload } from '../settings-store';
 
 type Section_ = Record<string, unknown>;
@@ -80,7 +82,14 @@ export const hydrabaseLink = {
 
 export const METADATA_SOURCES = [
   { value: 'spotify', label: 'Spotify' },
-  { value: 'spotify_free', label: 'Spotify (no auth)' },
+  {
+    value: 'spotify_free',
+    get label() {
+      return i18nT('settings.connections.model.sourceSpotifyFree', {
+        defaultValue: 'Spotify (no auth)',
+      });
+    },
+  },
   { value: 'itunes', label: 'iTunes / Apple Music' },
   { value: 'deezer', label: 'Deezer' },
   { value: 'discogs', label: 'Discogs' },
@@ -124,7 +133,10 @@ export function sourceOptions(
         label: ok ? 'Spotify' : '🔒 Spotify',
         title: ok
           ? 'Spotify'
-          : 'Spotify authentication is required before this source can be selected.',
+          : i18nT('settings.connections.model.spotifyAuthRequired', {
+              defaultValue:
+                'Spotify authentication is required before this source can be selected.',
+            }),
         unavailable: ok ? 'false' : 'true',
       };
     }
@@ -135,7 +147,10 @@ export function sourceOptions(
         label: ok ? 'Discogs' : '🔒 Discogs',
         title: ok
           ? 'Discogs'
-          : 'Discogs personal access token is required before this source can be selected.',
+          : i18nT('settings.connections.model.discogsTokenRequired', {
+              defaultValue:
+                'Discogs personal access token is required before this source can be selected.',
+            }),
         unavailable: ok ? 'false' : 'true',
       };
     }
@@ -179,8 +194,14 @@ export function sourceKeys(source: string) {
 /** the warning settings.js gave when a source could not be picked */
 export function lockedMessage(source: string) {
   return source === 'discogs'
-    ? 'Discogs requires a personal access token before it can be selected as the primary metadata source.'
-    : 'Spotify must be authenticated before it can be selected as the primary metadata source.';
+    ? i18nT('settings.connections.model.discogsLocked', {
+        defaultValue:
+          'Discogs requires a personal access token before it can be selected as the primary metadata source.',
+      })
+    : i18nT('settings.connections.model.spotifyLocked', {
+        defaultValue:
+          'Spotify must be authenticated before it can be selected as the primary metadata source.',
+      });
 }
 
 // ── MusicBrainz ──
@@ -213,7 +234,11 @@ export function musicbrainzKeys(
     try {
       url = new URL(base_url);
     } catch {
-      return { error: 'MusicBrainz server URL must start with http:// or https://.' };
+      return {
+        error: i18nT('settings.connections.model.mbUrlScheme', {
+          defaultValue: 'MusicBrainz server URL must start with http:// or https://.',
+        }),
+      };
     }
     if (
       !['http:', 'https:'].includes(url.protocol) ||
@@ -223,15 +248,26 @@ export function musicbrainzKeys(
       url.hash
     ) {
       return {
-        error: 'Use a MusicBrainz HTTP(S) URL without credentials, query strings or fragments.',
+        error: i18nT('settings.connections.model.mbUrlParts', {
+          defaultValue:
+            'Use a MusicBrainz HTTP(S) URL without credentials, query strings or fragments.',
+        }),
       };
     }
     host = url.hostname.toLowerCase().replace(/\.$/, '');
   }
   if (adaptive && (host === 'musicbrainz.org' || host.endsWith('.musicbrainz.org')))
-    return { error: 'No limit (adaptive) is only for a self-hosted MusicBrainz server.' };
+    return {
+      error: i18nT('settings.connections.model.mbAdaptiveSelfHosted', {
+        defaultValue: 'No limit (adaptive) is only for a self-hosted MusicBrainz server.',
+      }),
+    };
   if (!adaptive && (!raw || !Number.isFinite(rate) || rate <= 0))
-    return { error: 'MusicBrainz requests/second must be a positive number.' };
+    return {
+      error: i18nT('settings.connections.model.mbRatePositive', {
+        defaultValue: 'MusicBrainz requests/second must be a positive number.',
+      }),
+    };
   return { base_url, request_interval: adaptive ? 0 : 1 / rate };
 }
 

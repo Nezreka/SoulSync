@@ -45,6 +45,8 @@ logs/*
 database/*.db
 database/*.db-shm
 database/*.db-wal
+database/plugins/
+database/_flows/
 config/config.json
 !config/config.example.json
 downloads/*
@@ -109,3 +111,13 @@ tests/
 assets/
 docs/
 Support/
+# what an ai reads to write a plugin (core/mcp/plugin_dev.py)
+!Support/PLUGINS.md
+
+# Local native builds and benchmark fixtures
+native/target/
+native/wheels/
+scrap/
+
+# the desktop app starts a server, it isn't part of one
+desktop/

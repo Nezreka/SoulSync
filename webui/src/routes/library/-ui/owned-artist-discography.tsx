@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import type { ProviderRelease } from '../-library-v2.api';
@@ -31,13 +31,18 @@ export function OwnedArtistDiscographyButton({
   artistName,
   imageUrl,
   providerIds,
+  open,
+  onOpenChange: setOpen,
 }: {
   artistId: number;
   artistName: string;
   imageUrl: string;
   providerIds: Partial<Record<string, string>> | undefined;
+  /** the page holds it: the watch window's "existing releases" tick opens it too */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { t } = useTranslation();
   // ask first says Request; can't request (#2166) has no button at all
   const { asksFirst, cantRequest, verb } = useMusicGet();
   const identity = preferredProviderIdentity(providerIds);
@@ -65,11 +70,26 @@ export function OwnedArtistDiscographyButton({
           <LineIcon name="download" />
         </span>
         <span className="discog-btn-text">
-          {open && detail.isFetching ? 'Loading discography…' : `${verb} Discography`}
+          {open && detail.isFetching
+            ? t('library.artistDiscography.loadingDiscography', {
+                defaultValue: 'Loading discography…',
+              })
+            : verb === 'Download'
+              ? t('library.artistDiscography.downloadDiscography', {
+                  defaultValue: 'Download Discography',
+                })
+              : t('library.artistDiscography.requestDiscography', {
+                  defaultValue: 'Request Discography',
+                })}
         </span>
       </button>
       {open && failure !== null ? (
-        <span role="alert">{failure || 'Could not load the discography'}</span>
+        <span role="alert">
+          {failure ||
+            t('library.artistDiscography.discographyLoadFailed', {
+              defaultValue: 'Could not load the discography',
+            })}
+        </span>
       ) : null}
       {open && payload?.discography ? (
         <DiscographyModal

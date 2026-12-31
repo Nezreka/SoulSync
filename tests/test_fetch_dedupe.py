@@ -38,7 +38,7 @@ def test_behavioral_harness_passes():
 def test_loaded_before_every_other_script():
     # must wrap fetch before the React bundle and all split modules run
     dedupe_at = _HTML.index("fetch-dedupe.js")
-    assert dedupe_at < _HTML.index("vite_assets('body')")
+    assert dedupe_at < _HTML.index("vite_assets('head'")
     assert dedupe_at < _HTML.index("filename='core.js'")
 
 

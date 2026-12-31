@@ -174,6 +174,7 @@ def test_get_recent_tracks_returns_full_shape(db):
         # No db_track_id on the row -> the album-art join misses -> None.
         'image_url': None,
         'artist_db_id': None,
+        'album_id': None,
     }]
 
 
@@ -190,6 +191,32 @@ def test_get_recent_tracks_joins_album_art_through_db_track_id(db, fix_url):
     rows = queries.get_recent_tracks(db, limit=1, image_url_fixer=fix_url)
     assert rows[0]['image_url'] == "FIXED::local://thumb.jpg"
     assert rows[0]['artist_db_id'] == aid
+
+
+def test_recent_tracks_ask_the_library_for_a_known_albums_cover(db, fix_url):
+    # plex gave the album a new cover id, and its old link was a grey tile
+    aid = _seed_artist(db, "Genesi")
+    alb = _seed_album(db, aid, "As Good as Bad", thumb="/library/metadata/511000/thumb/1743808340")
+    tid = _seed_track(db, alb, aid, "Home Sweet Hope", file_path="/music/h.flac", bitrate=1000, duration=278000)
+    _seed_history(db, "Home Sweet Hope", "Genesi", "", "2026-04-02 00:00:00", lib2_track_id=tid)
+    _seed_history(db, "Not Mine", "Somebody", "", "2026-04-01 00:00:00")
+    asked = []
+    known, unknown = queries.get_recent_tracks(
+        db, limit=2, image_url_fixer=fix_url, album_cover=lambda a, url: asked.append((a, url)) or f"/cover/{a}")
+    assert (known['image_url'], known['album_id']) == (f"/cover/{alb}", alb)
+    assert (unknown['image_url'], unknown['album_id']) == (None, None)
+    assert asked == [(alb, "/library/metadata/511000/thumb/1743808340")]
+
+
+def test_a_cover_link_only_where_there_can_be_one(db, monkeypatch):
+    from api import stats
+    from core.library2 import artwork
+    monkeypatch.setattr(stats, "get_database", lambda: db)
+    have = {7: 1700000000}
+    monkeypatch.setattr(artwork, "artwork_version", lambda _db, kind, eid: have.get(eid, 0))
+    assert stats._album_cover(7, None) == "/api/library/v2/artwork/album/7?v=1700000000"
+    assert stats._album_cover(8, "/library/metadata/1/thumb/2") == "/api/library/v2/artwork/album/8"
+    assert stats._album_cover(8, None) is None
 
 
 
@@ -487,6 +514,35 @@ def test_get_top_tracks_enriches_with_album_thumb(db, fix_url, monkeypatch):
     assert result[0]['image_url'] == 'FIXED::local://thumb.jpg'
     assert result[0]['id'] == tid
     assert result[0]['artist_id'] == aid
+    assert result[0]['album_id'] == alb
+
+
+@pytest.mark.parametrize("played_as, wanted", [
+    ("Ada, Bo, Cy", "own"),      # the song's artist line, as a play is written down
+    ("Bo", "own"),               # somebody on it
+    ("Ada", "album"),            # the album's own artist wins over a credit
+])
+def test_a_song_by_several_people_is_found(db, fix_url, monkeypatch, played_as, wanted):
+    """its card had no cover in your top songs and did nothing"""
+    from core.stats.enrich import enrich_stats_items
+    monkeypatch.setattr("core.metadata.normalize_image_url", fix_url)
+    ada, bo = _seed_artist(db, "Ada"), _seed_artist(db, "Bo")
+    label = _seed_artist(db, "A label")
+    song = _seed_track(db, _seed_album(db, label, "Remixes", thumb="own"), label, "Away", file_path="/m/1.flac")
+    _seed_track(db, _seed_album(db, ada, "Solo", thumb="album"), ada, "Away", file_path="/m/2.flac")
+    _seed_track(db, _seed_album(db, ada, "Else", thumb="else"), ada, "Away (Live)", file_path="/m/3.flac")
+    _lib2(db, "UPDATE lib2_tracks SET track_artist = 'Ada, Bo, Cy' WHERE id = ?", (song,))
+    for who in (ada, bo):
+        _lib2(db, "INSERT INTO lib2_track_artists (track_id, artist_id) VALUES (?, ?)", (song, who))
+
+    monkeypatch.setattr(db, "get_top_tracks", lambda *a, **kw: [{'name': 'Away', 'artist': played_as}])
+    live = queries.get_top_tracks(db, fix_url, time_range='all', limit=10)[0]
+    kept = {'top_tracks': [{'name': 'Away', 'artist': played_as}, {'name': 'Away', 'artist': 'Dee'}]}
+    enrich_stats_items(db, kept)
+    for found in (live, kept['top_tracks'][0], queries.resolve_track(db, fix_url, "Away", played_as)):
+        assert found['image_url'] == f"FIXED::{wanted}"
+        assert (found['id'] == song) == (wanted == "own")
+    assert 'id' not in kept['top_tracks'][1]
 
 
 def test_get_top_tracks_unmatched_record_passed_through(db, fix_url, monkeypatch):

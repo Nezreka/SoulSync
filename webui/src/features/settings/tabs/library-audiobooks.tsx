@@ -17,6 +17,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { SettingsStore } from '../settings-store';
 
 import {
@@ -101,6 +103,7 @@ export function resetRoutes() {
 
 /** the spoken-word artists list (loadAudiobookRoutes, audiobookRouteAction) */
 function RoutesList({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const loads = useLoads(store);
   const routes = useRoutes();
   useEffect(() => {
@@ -118,7 +121,10 @@ function RoutesList({ store }: { store: SettingsStore }) {
           moved?: number;
           failed?: number;
         };
-        if (!data.success) throw new Error(data.error || 'failed');
+        if (!data.success)
+          throw new Error(
+            data.error || t('settings.common.libraryAudiobooks.failed', { defaultValue: 'failed' }),
+          );
         return data;
       });
     const post = (apply: boolean) =>
@@ -133,11 +139,20 @@ function RoutesList({ store }: { store: SettingsStore }) {
         const confirm = shell().showConfirmDialog;
         if (confirm) {
           const ok = await confirm({
-            title: `Stop filing ${label} as audiobooks?`,
-            message:
-              'New downloads by this artist go to the music library again. Albums already moved stay where they are.',
-            confirmText: 'Stop',
-            cancelText: 'Keep it',
+            title: t('settings.common.libraryAudiobooks.stopFilingTitle', {
+              defaultValue: 'Stop filing {{label}} as audiobooks?',
+              label,
+            }),
+            message: t('settings.common.libraryAudiobooks.stopFilingMessage', {
+              defaultValue:
+                'New downloads by this artist go to the music library again. Albums already moved stay where they are.',
+            }),
+            confirmText: t('settings.common.libraryAudiobooks.stopFilingConfirm', {
+              defaultValue: 'Stop',
+            }),
+            cancelText: t('settings.common.libraryAudiobooks.stopFilingCancel', {
+              defaultValue: 'Keep it',
+            }),
             destructive: true,
           });
           if (!ok) return;
@@ -152,24 +167,51 @@ function RoutesList({ store }: { store: SettingsStore }) {
       if (!todo) {
         toast(
           clash
-            ? `Nothing to move: ${clash} album(s) already exist in the audiobook folder.`
-            : 'No albums of this artist in the music library.',
+            ? t('settings.common.libraryAudiobooks.nothingToMoveClash', {
+                defaultValue:
+                  'Nothing to move: {{count}} album(s) already exist in the audiobook folder.',
+                count: clash,
+              })
+            : t('settings.common.libraryAudiobooks.noAlbums', {
+                defaultValue: 'No albums of this artist in the music library.',
+              }),
           'info',
         );
         return;
       }
       const confirmed = await shell().showConfirmDialog?.({
-        title: 'Move albums',
-        message:
-          `Move ${todo} album folder(s) from the music library to the audiobook folder? ` +
-          `${clash ? `${clash} album(s) already exist there and stay as they are. ` : ''}` +
-          'Your media server needs a library scan afterwards.',
-        confirmText: 'Move',
+        title: t('settings.common.libraryAudiobooks.moveAlbumsTitle', {
+          defaultValue: 'Move albums',
+        }),
+        message: clash
+          ? t('settings.common.libraryAudiobooks.moveAlbumsMessageClash', {
+              defaultValue:
+                'Move {{count}} album folder(s) from the music library to the audiobook folder? {{clash}} album(s) already exist there and stay as they are. Your media server needs a library scan afterwards.',
+              count: todo,
+              clash,
+            })
+          : t('settings.common.libraryAudiobooks.moveAlbumsMessage', {
+              defaultValue:
+                'Move {{count}} album folder(s) from the music library to the audiobook folder? Your media server needs a library scan afterwards.',
+              count: todo,
+            }),
+        confirmText: t('settings.common.libraryAudiobooks.moveAlbumsConfirm', {
+          defaultValue: 'Move',
+        }),
       });
       if (!confirmed) return;
       const done = await post(true);
       toast(
-        `Moved ${done.moved} album(s)` + (done.failed ? `, ${done.failed} failed` : ''),
+        done.failed
+          ? t('settings.common.libraryAudiobooks.movedWithFailed', {
+              defaultValue: 'Moved {{count}} album(s), {{failed}} failed',
+              count: done.moved,
+              failed: done.failed,
+            })
+          : t('settings.common.libraryAudiobooks.moved', {
+              defaultValue: 'Moved {{count}} album(s)',
+              count: done.moved,
+            }),
         done.failed ? 'error' : 'success',
       );
     } catch (error) {
@@ -180,7 +222,11 @@ function RoutesList({ store }: { store: SettingsStore }) {
   return (
     <div id="audiobook-routes-list">
       {routes === 'error' ? (
-        <p className={s.listEmpty}>Could not load the list.</p>
+        <p className={s.listEmpty}>
+          {t('settings.common.libraryAudiobooks.listLoadFailed', {
+            defaultValue: 'Could not load the list.',
+          })}
+        </p>
       ) : routes === null ? null : routes.length ? (
         <Items>
           {routes.map((a) => {
@@ -194,7 +240,9 @@ function RoutesList({ store }: { store: SettingsStore }) {
                   data-action="move"
                   onClick={() => void act('move', a.route_key, label)}
                 >
-                  Move existing…
+                  {t('settings.common.libraryAudiobooks.moveExisting', {
+                    defaultValue: 'Move existing…',
+                  })}
                 </Btn>
                 <Btn
                   kind="ghost"
@@ -203,7 +251,10 @@ function RoutesList({ store }: { store: SettingsStore }) {
                   icon="x"
                   data-route={a.route_key}
                   data-action="remove"
-                  aria-label={`Stop filing ${label} as audiobooks`}
+                  aria-label={t('settings.common.libraryAudiobooks.stopFilingAria', {
+                    defaultValue: 'Stop filing {{label}} as audiobooks',
+                    label,
+                  })}
                   onClick={() => void act('remove', a.route_key, label)}
                 />
               </div>
@@ -212,7 +263,9 @@ function RoutesList({ store }: { store: SettingsStore }) {
         </Items>
       ) : (
         <p className={s.listEmpty}>
-          No artists routed. Use &ldquo;Treat as audiobook&rdquo; on an artist&apos;s page.
+          {t('settings.common.libraryAudiobooks.noRoutes', {
+            defaultValue: "No artists routed. Use “Treat as audiobook” on an artist's page.",
+          })}
         </p>
       )}
     </div>
@@ -220,6 +273,7 @@ function RoutesList({ store }: { store: SettingsStore }) {
 }
 
 export function AudiobookFolders({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const [rows, setRows] = useState<string[]>([]);
@@ -243,15 +297,27 @@ export function AudiobookFolders({ store }: { store: SettingsStore }) {
       <Card>
         <Row
           wide
-          label="Audiobooks folder"
+          label={t('settings.common.libraryAudiobooks.foldersLabel', {
+            defaultValue: 'Audiobooks folder',
+          })}
           htmlFor="audiobooks-path"
-          help="Where downloaded audiobooks are saved and organized."
-          more="Keep it apart from your music library so a media server does not index chapter files as albums."
+          help={t('settings.common.libraryAudiobooks.foldersHelp', {
+            defaultValue: 'Where downloaded audiobooks are saved and organized.',
+          })}
+          more={t('settings.common.libraryAudiobooks.foldersMore', {
+            defaultValue:
+              'Keep it apart from your music library so a media server does not index chapter files as albums.',
+          })}
         >
           <LibPath
             store={store}
             id="audiobooks-path"
-            check={checkAttrs('audiobooks', 'Audiobooks folder')}
+            check={checkAttrs(
+              'audiobooks',
+              t('settings.common.libraryAudiobooks.foldersLabel', {
+                defaultValue: 'Audiobooks folder',
+              }),
+            )}
             placeholder={loads && isDocker(settings) ? '/app/audiobooks' : './audiobooks'}
             value={loads ? audiobooksPath(settings) : ''}
             onChange={(v) => {
@@ -263,36 +329,71 @@ export function AudiobookFolders({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           stack
-          label="More audiobook folders"
-          help="An existing collection on another drive. SoulSync scans and manages it; new books always land in the folder above."
-          more="In Docker, mount it at its own container path, like /app/audiobooks2. If a drive is unplugged, its books stay in your library until it's back."
+          label={t('settings.common.libraryAudiobooks.moreFoldersLabel', {
+            defaultValue: 'More audiobook folders',
+          })}
+          help={t('settings.common.libraryAudiobooks.moreFoldersHelp', {
+            defaultValue:
+              'An existing collection on another drive. SoulSync scans and manages it; new books always land in the folder above.',
+          })}
+          more={t('settings.common.libraryAudiobooks.moreFoldersMore', {
+            defaultValue:
+              "In Docker, mount it at its own container path, like /app/audiobooks2. If a drive is unplugged, its books stay in your library until it's back.",
+          })}
         >
           <FolderRows
             id="audiobooks-extra-paths"
             rows={rows}
             onRows={save}
             placeholder="/app/audiobooks2"
-            itemLabel="Extra audiobook folder"
-            check={checkAttrs('audiobooks', 'Extra audiobook folder', 'existing')}
+            itemLabel={t('settings.common.libraryAudiobooks.extraFolderItem', {
+              defaultValue: 'Extra audiobook folder',
+            })}
+            check={checkAttrs(
+              'audiobooks',
+              t('settings.common.libraryAudiobooks.extraFolderItem', {
+                defaultValue: 'Extra audiobook folder',
+              }),
+              'existing',
+            )}
           />
         </Row>
       </Card>
 
       <SectionLabel
-        title="Spoken-word artists"
-        hint="Music downloads by these artists are filed as audiobooks"
+        title={t('settings.common.libraryAudiobooks.artistsTitle', {
+          defaultValue: 'Spoken-word artists',
+        })}
+        hint={t('settings.common.libraryAudiobooks.artistsHint', {
+          defaultValue: 'Music downloads by these artists are filed as audiobooks',
+        })}
       />
       <Card>
         <div className={s.cardPad}>
           <RoutesList store={store} />
         </div>
         <p className={s.cardFoot}>
-          Children&apos;s audio plays and similar releases are found by the music search, not the
-          audiobook search. Downloads by the artists here go to the audiobooks folder instead of the
-          music library, and count as owned so playlist syncs don&apos;t fetch them again. Add one
-          with <strong>Treat as audiobook</strong> on the artist&apos;s page or in the watchlist
-          settings. Only new downloads follow; <em>Move existing…</em> moves albums already in the
-          music library.
+          {t('settings.common.libraryAudiobooks.footLead', {
+            defaultValue:
+              "Children's audio plays and similar releases are found by the music search, not the audiobook search. Downloads by the artists here go to the audiobooks folder instead of the music library, and count as owned so playlist syncs don't fetch them again. Add one with ",
+          })}
+          <strong>
+            {t('settings.common.libraryAudiobooks.footTreatAsAudiobook', {
+              defaultValue: 'Treat as audiobook',
+            })}
+          </strong>
+          {t('settings.common.libraryAudiobooks.footMiddle', {
+            defaultValue:
+              " on the artist's page or in the watchlist settings. Only new downloads follow; ",
+          })}
+          <em>
+            {t('settings.common.libraryAudiobooks.moveExisting', {
+              defaultValue: 'Move existing…',
+            })}
+          </em>
+          {t('settings.common.libraryAudiobooks.footTail', {
+            defaultValue: ' moves albums already in the music library.',
+          })}
         </p>
       </Card>
     </>
@@ -300,21 +401,35 @@ export function AudiobookFolders({ store }: { store: SettingsStore }) {
 }
 
 export function AudiobookNaming({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const field = useTemplateField(store, 'audiobook_path');
   return (
     <Card>
       <Row
         stack
-        label="Audiobook path template"
+        label={t('settings.common.libraryAudiobooks.pathTemplateLabel', {
+          defaultValue: 'Audiobook path template',
+        })}
         htmlFor="template-audiobook-path"
-        help="A book with no series drops the series folder and its number cleanly."
+        help={t('settings.common.libraryAudiobooks.pathTemplateHelp', {
+          defaultValue: 'A book with no series drops the series folder and its number cleanly.',
+        })}
         more={
           <>
-            Variables: <code>$author</code>, <code>$authorletter</code>, <code>$narrator</code>,{' '}
+            {t('settings.common.libraryAudiobooks.varsPrefix', { defaultValue: 'Variables: ' })}
+            <code>$author</code>, <code>$authorletter</code>, <code>$narrator</code>,{' '}
             <code>$title</code>, <code>$series</code>, <code>$seriespos</code> (01),{' '}
-            <code>$year</code>, <code>$asin</code>. Default:{' '}
-            <code>$author/$series/$seriespos - $title</code>. Use <code>{'${var}'}</code> to put
-            text right after a variable.
+            <code>$year</code>, <code>$lang</code> (sv), <code>$LANG</code> (SV),{' '}
+            <code>$language</code> (
+            {t('settings.common.libraryAudiobooks.varsLangExample', { defaultValue: 'Swedish' })}
+            ), <code>$asin</code>.{' '}
+            {t('settings.common.libraryAudiobooks.varsDefault', { defaultValue: 'Default: ' })}
+            <code>$author/$series/$seriespos - $title</code>.{' '}
+            {t('settings.common.libraryAudiobooks.varsUseLead', { defaultValue: 'Use ' })}
+            <code>{'${var}'}</code>
+            {t('settings.common.libraryAudiobooks.varsUseTail', {
+              defaultValue: ' to put text right after a variable.',
+            })}
           </>
         }
       >
@@ -341,6 +456,7 @@ function useAudiobookImport(store: SettingsStore) {
 }
 
 export function AudiobookImport({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const { ab, percent } = useAudiobookImport(store);
   const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
   const tolerance = useLoadedDraft(store, text(percent), (raw) =>
@@ -353,19 +469,39 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
     set('recycle_keep_days', Math.min(365, Math.max(0, int(raw, 0)))),
   );
   const recycle = on(ab.recycle_deletes);
+  const days = t('settings.common.libraryAudiobooks.unitDays', { defaultValue: 'days' });
   return (
     <>
-      <Card title="When a book arrives">
+      <Card
+        title={t('settings.common.libraryAudiobooks.arrivalTitle', {
+          defaultValue: 'When a book arrives',
+        })}
+      >
         <Row
           field
-          label="Import when the runtime reaches"
+          label={t('settings.common.libraryAudiobooks.toleranceLabel', {
+            defaultValue: 'Import when the runtime reaches',
+          })}
           htmlFor="audiobook-completeness-tolerance"
-          help="How much of Audible's runtime has to be on disk before a book is filed into your library. Short books wait in staging, never failed outright."
+          help={t('settings.common.libraryAudiobooks.toleranceHelp', {
+            defaultValue:
+              "How much of Audible's runtime has to be on disk before a book is filed into your library. Short books wait in staging, never failed outright.",
+          })}
           more={
             <>
-              A download client says &ldquo;complete&rdquo; when the files it was <em>asked</em> for
-              finished, which is not the same as the book being whole, and a book missing its last
-              chapters plays perfectly until you run out of it. Default: <code>92</code>
+              {t('settings.common.libraryAudiobooks.toleranceMoreLead', {
+                defaultValue: 'A download client says “complete” when the files it was ',
+              })}
+              <em>
+                {t('settings.common.libraryAudiobooks.toleranceMoreAsked', {
+                  defaultValue: 'asked',
+                })}
+              </em>
+              {t('settings.common.libraryAudiobooks.toleranceMoreTail', {
+                defaultValue:
+                  ' for finished, which is not the same as the book being whole, and a book missing its last chapters plays perfectly until you run out of it. Default: ',
+              })}
+              <code>92</code>
             </>
           }
         >
@@ -382,13 +518,21 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
         </Row>
         <Row
           field
-          label="Give up on a short book after"
+          label={t('settings.common.libraryAudiobooks.stagingLabel', {
+            defaultValue: 'Give up on a short book after',
+          })}
           htmlFor="audiobook-staging-days"
-          help="How long an incomplete book waits in staging before it fails and goes back to the wishlist."
+          help={t('settings.common.libraryAudiobooks.stagingHelp', {
+            defaultValue:
+              'How long an incomplete book waits in staging before it fails and goes back to the wishlist.',
+          })}
           more={
             <>
-              Torrents finish late and uploaders repair releases, so patience is right here; forever
-              would mean one broken release holds a wishlist row for good. Default: <code>7</code>
+              {t('settings.common.libraryAudiobooks.stagingMoreLead', {
+                defaultValue:
+                  'Torrents finish late and uploaders repair releases, so patience is right here; forever would mean one broken release holds a wishlist row for good. Default: ',
+              })}
+              <code>7</code>
             </>
           }
         >
@@ -398,16 +542,24 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
             max="90"
             step="1"
             placeholder="7"
-            unit="days"
+            unit={days}
             value={staging.value}
             onChange={(event) => staging.onChange(event.target.value)}
           />
         </Row>
         <Row
-          label="Renumber chapter files on import"
+          label={t('settings.common.libraryAudiobooks.renumberLabel', {
+            defaultValue: 'Renumber chapter files on import',
+          })}
           htmlFor="audiobook-renumber-chapters"
-          help="Chapter files arrive named however the uploader left them; a book whose files sort wrong plays wrong."
-          more="On by default. Turn it off only if you trust your releases' own numbering."
+          help={t('settings.common.libraryAudiobooks.renumberHelp', {
+            defaultValue:
+              'Chapter files arrive named however the uploader left them; a book whose files sort wrong plays wrong.',
+          })}
+          more={t('settings.common.libraryAudiobooks.renumberMore', {
+            defaultValue:
+              "On by default. Turn it off only if you trust your releases' own numbering.",
+          })}
         >
           <Switch
             id="audiobook-renumber-chapters"
@@ -416,10 +568,18 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Merge multi-file books into one M4B on import"
+          label={t('settings.common.libraryAudiobooks.mergeLabel', {
+            defaultValue: 'Merge multi-file books into one M4B on import',
+          })}
           htmlFor="audiobook-merge-m4b"
-          help="A book in many files becomes one .m4b with a chapter marker per file. Needs ffmpeg on the server."
-          more="Off by default. The Docker image ships ffmpeg. The originals are only removed after the merged file checks out, so a failed merge never loses the book."
+          help={t('settings.common.libraryAudiobooks.mergeHelp', {
+            defaultValue:
+              'A book in many files becomes one .m4b with a chapter marker per file. Needs ffmpeg on the server.',
+          })}
+          more={t('settings.common.libraryAudiobooks.mergeMore', {
+            defaultValue:
+              'Off by default. The Docker image ships ffmpeg. The originals are only removed after the merged file checks out, so a failed merge never loses the book.',
+          })}
         >
           <Switch
             id="audiobook-merge-m4b"
@@ -428,11 +588,14 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
           />
         </Row>
         <Row
-          label="Remove books from the wishlist once they're in the library"
+          label={t('settings.common.libraryAudiobooks.removeOwnedLabel', {
+            defaultValue: "Remove books from the wishlist once they're in the library",
+          })}
           htmlFor="audiobook-remove-owned-from-wishlist"
-          help={
-            'Off by default: a book you have stays on the wishlist, marked "In library". On drops it, the way the music wishlist does.'
-          }
+          help={t('settings.common.libraryAudiobooks.removeOwnedHelp', {
+            defaultValue:
+              'Off by default: a book you have stays on the wishlist, marked "In library". On drops it, the way the music wishlist does.',
+          })}
         >
           <Switch
             id="audiobook-remove-owned-from-wishlist"
@@ -442,12 +605,24 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
         </Row>
       </Card>
 
-      <Card title="Deleting">
+      <Card
+        title={t('settings.common.libraryAudiobooks.deletingTitle', {
+          defaultValue: 'Deleting',
+        })}
+      >
         <Row
-          label="Recycle deleted audiobooks"
+          label={t('settings.common.libraryAudiobooks.recycleLabel', {
+            defaultValue: 'Recycle deleted audiobooks',
+          })}
           htmlFor="audiobook-recycle-deletes"
-          help="A deleted book moves to a hidden .deleted folder in your audiobook library, so a mis-click can be undone."
-          more="The folder is hidden so Audiobookshelf, Plex and Jellyfin don't keep showing books you removed. The space is freed when the bin is emptied. Off, deletes are permanent at once."
+          help={t('settings.common.libraryAudiobooks.recycleHelp', {
+            defaultValue:
+              'A deleted book moves to a hidden .deleted folder in your audiobook library, so a mis-click can be undone.',
+          })}
+          more={t('settings.common.libraryAudiobooks.recycleMore', {
+            defaultValue:
+              "The folder is hidden so Audiobookshelf, Plex and Jellyfin don't keep showing books you removed. The space is freed when the bin is emptied. Off, deletes are permanent at once.",
+          })}
         >
           <Switch
             id="audiobook-recycle-deletes"
@@ -459,13 +634,21 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
           sub
           field
           off={!recycle}
-          label="Empty the recycle bin after"
+          label={t('settings.common.libraryAudiobooks.recycleKeepLabel', {
+            defaultValue: 'Empty the recycle bin after',
+          })}
           htmlFor="audiobook-recycle-keep-days"
-          help="How long a deleted book can be brought back before the daily cleanup erases it. 0 turns the bin off."
+          help={t('settings.common.libraryAudiobooks.recycleKeepHelp', {
+            defaultValue:
+              'How long a deleted book can be brought back before the daily cleanup erases it. 0 turns the bin off.',
+          })}
           more={
             <>
-              0 does not mean &ldquo;erase everything now&rdquo;: that would destroy what was
-              recycled while the bin was still on. Default: <code>7</code>
+              {t('settings.common.libraryAudiobooks.recycleKeepMoreLead', {
+                defaultValue:
+                  '0 does not mean “erase everything now”: that would destroy what was recycled while the bin was still on. Default: ',
+              })}
+              <code>7</code>
             </>
           }
         >
@@ -475,7 +658,7 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
             max="365"
             step="1"
             placeholder="7"
-            unit="days"
+            unit={days}
             value={keepDays.value}
             onChange={(event) => keepDays.onChange(event.target.value)}
           />
@@ -486,18 +669,25 @@ export function AudiobookImport({ store }: { store: SettingsStore }) {
 }
 
 export function AudiobookTags({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const ab = (settings.audiobooks || {}) as Section;
   const set = (key: string, value: unknown) => store.set('audiobooks', key, value);
   return (
     <Card>
       <Row
-        label="Write tags into audiobook files"
+        label={t('settings.common.libraryAudiobooks.tagsLabel', {
+          defaultValue: 'Write tags into audiobook files',
+        })}
         htmlFor="audiobook-embed-metadata"
-        help="Title, author, series and narrator go into each file on import. The narrator goes in COMPOSER, as every audiobook server expects."
-        more={
-          'Without this a book keeps whatever the uploader\'s ripper wrote, which is usually chapter 4 of a 27-hour book tagged as a track on an album called "audiobook".'
-        }
+        help={t('settings.common.libraryAudiobooks.tagsHelp', {
+          defaultValue:
+            'Title, author, series and narrator go into each file on import. The narrator goes in COMPOSER, as every audiobook server expects.',
+        })}
+        more={t('settings.common.libraryAudiobooks.tagsMore', {
+          defaultValue:
+            'Without this a book keeps whatever the uploader\'s ripper wrote, which is usually chapter 4 of a 27-hour book tagged as a track on an album called "audiobook".',
+        })}
       >
         <Switch
           id="audiobook-embed-metadata"
@@ -506,9 +696,14 @@ export function AudiobookTags({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Row
-        label="Embed cover art in audiobook files"
+        label={t('settings.common.libraryAudiobooks.artLabel', {
+          defaultValue: 'Embed cover art in audiobook files',
+        })}
         htmlFor="audiobook-embed-artwork"
-        help="The cover goes into every chapter file. A cover the release shipped is used first, so this works offline."
+        help={t('settings.common.libraryAudiobooks.artHelp', {
+          defaultValue:
+            'The cover goes into every chapter file. A cover the release shipped is used first, so this works offline.',
+        })}
       >
         <Switch
           id="audiobook-embed-artwork"
@@ -517,9 +712,14 @@ export function AudiobookTags({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Row
-        label="Save cover.jpg beside audiobooks"
+        label={t('settings.common.libraryAudiobooks.saveArtLabel', {
+          defaultValue: 'Save cover.jpg beside audiobooks',
+        })}
         htmlFor="audiobook-save-artwork"
-        help="Plex, Jellyfin, Audiobookshelf and Booksonic all read it from the book folder."
+        help={t('settings.common.libraryAudiobooks.saveArtHelp', {
+          defaultValue:
+            'Plex, Jellyfin, Audiobookshelf and Booksonic all read it from the book folder.',
+        })}
       >
         <Switch
           id="audiobook-save-artwork"
@@ -528,10 +728,18 @@ export function AudiobookTags({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Row
-        label="Write audiobook metadata sidecars"
+        label={t('settings.common.libraryAudiobooks.sidecarLabel', {
+          defaultValue: 'Write audiobook metadata sidecars',
+        })}
         htmlFor="audiobook-write-nfo"
-        help="metadata.opf (Audiobookshelf, Plex, Calibre) and book.nfo (Kodi, Jellyfin, Emby)."
-        more="Both, because the servers disagree about which to look for, and they are a few hundred bytes each. They also carry the ASIN, which lets the daily library scan recognise a book you imported months ago."
+        help={t('settings.common.libraryAudiobooks.sidecarHelp', {
+          defaultValue:
+            'metadata.opf (Audiobookshelf, Plex, Calibre) and book.nfo (Kodi, Jellyfin, Emby).',
+        })}
+        more={t('settings.common.libraryAudiobooks.sidecarMore', {
+          defaultValue:
+            'Both, because the servers disagree about which to look for, and they are a few hundred bytes each. They also carry the ASIN, which lets the daily library scan recognise a book you imported months ago.',
+        })}
       >
         <Switch
           id="audiobook-write-nfo"
@@ -558,28 +766,96 @@ const MARKETS: Array<[string, string]> = [
   ['jp', 'Japan (audible.co.jp)'],
 ];
 
+/** the marketplaces as the current language names them */
+const MARKET_LABELS: Record<string, string> = {
+  get us() {
+    return i18nT('settings.common.libraryAudiobooks.marketUS', {
+      defaultValue: 'United States (audible.com)',
+    });
+  },
+  get uk() {
+    return i18nT('settings.common.libraryAudiobooks.marketUK', {
+      defaultValue: 'United Kingdom (audible.co.uk)',
+    });
+  },
+  get de() {
+    return i18nT('settings.common.libraryAudiobooks.marketDE', {
+      defaultValue: 'Germany (audible.de)',
+    });
+  },
+  get fr() {
+    return i18nT('settings.common.libraryAudiobooks.marketFR', {
+      defaultValue: 'France (audible.fr)',
+    });
+  },
+  get ca() {
+    return i18nT('settings.common.libraryAudiobooks.marketCA', {
+      defaultValue: 'Canada (audible.ca)',
+    });
+  },
+  get au() {
+    return i18nT('settings.common.libraryAudiobooks.marketAU', {
+      defaultValue: 'Australia (audible.com.au)',
+    });
+  },
+  get it() {
+    return i18nT('settings.common.libraryAudiobooks.marketIT', {
+      defaultValue: 'Italy (audible.it)',
+    });
+  },
+  get es() {
+    return i18nT('settings.common.libraryAudiobooks.marketES', {
+      defaultValue: 'Spain (audible.es)',
+    });
+  },
+  get in() {
+    return i18nT('settings.common.libraryAudiobooks.marketIN', {
+      defaultValue: 'India (audible.in)',
+    });
+  },
+  get jp() {
+    return i18nT('settings.common.libraryAudiobooks.marketJP', {
+      defaultValue: 'Japan (audible.co.jp)',
+    });
+  },
+};
+const marketLabel = (code: string, fallback: string) => MARKET_LABELS[code] ?? fallback;
+
 /** Audible marketplace storefront: shown on Downloads > Sources (Audiobooks) */
 export function AudiobookMarketplaceCard({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const ab = (settings.audiobooks || {}) as Section;
   return (
     <Card
-      title="Audible marketplace"
-      hint="Storefront queried for audiobook catalogues, author scans and follows"
+      title={t('settings.common.libraryAudiobooks.marketplaceLabel', {
+        defaultValue: 'Audible marketplace',
+      })}
+      hint={t('settings.common.libraryAudiobooks.marketplaceHint', {
+        defaultValue: 'Storefront queried for audiobook catalogues, author scans and follows',
+      })}
       id="audiobook-marketplace-card"
     >
       <Row
         field
-        label="Audible marketplace"
+        label={t('settings.common.libraryAudiobooks.marketplaceLabel', {
+          defaultValue: 'Audible marketplace',
+        })}
         htmlFor="audiobook-marketplace"
-        help="The Audible store the catalogue pages, author scans and follow checks ask."
-        more="Some titles are only in one country's store, so the store you buy from finds books the US store never lists. Default: us"
+        help={t('settings.common.libraryAudiobooks.marketplaceHelp', {
+          defaultValue:
+            'The Audible store the catalogue pages, author scans and follow checks ask.',
+        })}
+        more={t('settings.common.libraryAudiobooks.marketplaceMore', {
+          defaultValue:
+            "Some titles are only in one country's store, so the store you buy from finds books the US store never lists. Default: us",
+        })}
       >
         <Select
           id="audiobook-marketplace"
           value={text(ab.marketplace) || 'us'}
           onChange={(event) => store.set('audiobooks', 'marketplace', event.target.value)}
-          options={MARKETS.map(([value, label]) => ({ value, label }))}
+          options={MARKETS.map(([value, label]) => ({ value, label: marketLabel(value, label) }))}
         />
       </Row>
     </Card>
@@ -589,6 +865,7 @@ export function AudiobookMarketplaceCard({ store }: { store: SettingsStore }) {
 /** Audiobook downloader category & Prowlarr Newznab search categories: shown on
  *  Downloads > Library Downloads so every library's categories live in one place (#2415) */
 export function AudiobookCategoryFields({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const loads = useLoads(store);
   const ab = (settings.audiobooks || {}) as Section;
@@ -618,10 +895,18 @@ export function AudiobookCategoryFields({ store }: { store: SettingsStore }) {
     <>
       <Row
         field
-        label="Audiobook downloader category"
+        label={t('settings.common.libraryAudiobooks.categoryLabel', {
+          defaultValue: 'Audiobook downloader category',
+        })}
         htmlFor="audiobook-torrent-category"
-        help="The default category audiobook torrents and NZBs get in your download client."
-        more="Keep it different from your music category so a finished book is never picked up by anything watching for music. Default: audiobooks"
+        help={t('settings.common.libraryAudiobooks.categoryHelp', {
+          defaultValue:
+            'The default category audiobook torrents and NZBs get in your download client.',
+        })}
+        more={t('settings.common.libraryAudiobooks.categoryMore', {
+          defaultValue:
+            'Keep it different from your music category so a finished book is never picked up by anything watching for music. Default: audiobooks',
+        })}
       >
         <TextField
           id="audiobook-torrent-category"
@@ -632,10 +917,17 @@ export function AudiobookCategoryFields({ store }: { store: SettingsStore }) {
       </Row>
       <Row
         field
-        label="Audiobook Prowlarr categories"
+        label={t('settings.common.libraryAudiobooks.prowlarrLabel', {
+          defaultValue: 'Audiobook Prowlarr categories',
+        })}
         htmlFor="audiobook-prowlarr-categories"
-        help="Newznab search category IDs queried for audiobooks, separated by commas."
-        more="3030 is the standard audiobook category and is kept out of music searches on purpose, so asking for it here costs music nothing. Change it only if your indexer uses another ID."
+        help={t('settings.common.libraryAudiobooks.prowlarrHelp', {
+          defaultValue: 'Newznab search category IDs queried for audiobooks, separated by commas.',
+        })}
+        more={t('settings.common.libraryAudiobooks.prowlarrMore', {
+          defaultValue:
+            '3030 is the standard audiobook category and is kept out of music searches on purpose, so asking for it here costs music nothing. Change it only if your indexer uses another ID.',
+        })}
       >
         <TextField
           id="audiobook-prowlarr-categories"
@@ -649,26 +941,40 @@ export function AudiobookCategoryFields({ store }: { store: SettingsStore }) {
 }
 
 export function AudiobookDownloadOptions({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
   const settings = useSettings(store);
   const ab = (settings.audiobooks || {}) as Section;
   return (
     <Card
-      title="Audiobook download options"
-      hint="Books use the same torrent, usenet and Soulseek clients as music; only these differ"
+      title={t('settings.common.libraryAudiobooks.downloadOptionsTitle', {
+        defaultValue: 'Audiobook download options',
+      })}
+      hint={t('settings.common.libraryAudiobooks.downloadOptionsHint', {
+        defaultValue:
+          'Books use the same torrent, usenet and Soulseek clients as music; only these differ',
+      })}
       id="audiobook-download-options"
     >
       <Row
         field
-        label="Audible marketplace"
+        label={t('settings.common.libraryAudiobooks.marketplaceLabel', {
+          defaultValue: 'Audible marketplace',
+        })}
         htmlFor="audiobook-marketplace"
-        help="The Audible store the catalogue pages, author scans and follow checks ask."
-        more="Some titles are only in one country's store, so the store you buy from finds books the US store never lists. Default: us"
+        help={t('settings.common.libraryAudiobooks.marketplaceHelp', {
+          defaultValue:
+            'The Audible store the catalogue pages, author scans and follow checks ask.',
+        })}
+        more={t('settings.common.libraryAudiobooks.marketplaceMore', {
+          defaultValue:
+            "Some titles are only in one country's store, so the store you buy from finds books the US store never lists. Default: us",
+        })}
       >
         <Select
           id="audiobook-marketplace"
           value={text(ab.marketplace) || 'us'}
           onChange={(event) => store.set('audiobooks', 'marketplace', event.target.value)}
-          options={MARKETS.map(([value, label]) => ({ value, label }))}
+          options={MARKETS.map(([value, label]) => ({ value, label: marketLabel(value, label) }))}
         />
       </Row>
       <AudiobookCategoryFields store={store} />

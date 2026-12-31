@@ -1,6 +1,7 @@
+import hashlib
 import re
 import requests
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 from utils.logging_config import get_logger
 from core.outage import call as outage_call, guard_session
 from core.settings import config_manager
@@ -8,6 +9,13 @@ import time
 from urllib.parse import quote
 
 logger = get_logger("listenbrainz_client")
+
+# whose token it is, asked once in a while: a client is made for nearly every
+# request, and each one asked again (12 times to open discover). it's also the
+# answer when listenbrainz has none: now and then it checks for a browser instead,
+# and that is no reason to look signed out
+_KNOWN_TOKENS: Dict[Tuple[str, str], Tuple[str, float]] = {}
+TOKEN_CHECK_SECONDS = 600
 
 # server root -> True when it is a Koito server (see _koito_root)
 _KOITO_SERVERS: Dict[str, bool] = {}
@@ -92,6 +100,11 @@ class ListenBrainzClient:
 
     def _validate_and_get_username(self):
         """Validate token and retrieve username"""
+        key = (self.base_url, hashlib.sha256(str(self.token).encode()).hexdigest())
+        known, asked_at = _KNOWN_TOKENS.get(key, (None, 0.0))
+        if known and time.monotonic() - asked_at < TOKEN_CHECK_SECONDS:
+            self.username = known
+            return True
         try:
             url = f"{self.base_url}/validate-token"
             headers = {'Authorization': f'Token {self.token}'}
@@ -101,12 +114,22 @@ class ListenBrainzClient:
                 data = response.json()
                 if data.get('valid'):
                     self.username = data.get('user_name')
+                    if self.username:
+                        _KNOWN_TOKENS[key] = (self.username, time.monotonic())
                     logger.info(f"ListenBrainz authenticated as: {self.username}")
                     return True
 
+            # a Response is false for every error status, so not `not response`
+            if response is not None and (response.status_code == 429 or response.status_code >= 500):
+                raise requests.exceptions.HTTPError(f"HTTP {response.status_code}")
+            _KNOWN_TOKENS.pop(key, None)
             logger.warning("Invalid ListenBrainz token")
             return False
         except Exception as e:
+            if known:
+                logger.info("ListenBrainz didn't check the token (%s), it was good before", e)
+                self.username = known
+                return True
             logger.error(f"Error validating ListenBrainz token: {e}")
             return False
 

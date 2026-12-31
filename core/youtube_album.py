@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from utils.logging_config import get_logger
@@ -52,7 +52,7 @@ def title_matches(wanted: Any, candidate: Any) -> bool:
     left, right = _norm(wanted), _norm(candidate)
     if not left or not right:
         return False
-    return left == right or SequenceMatcher(None, left, right).ratio() >= _TITLE_MATCH_FLOOR
+    return left == right or sequence_ratio(left, right) >= _TITLE_MATCH_FLOOR
 
 
 def artist_matches(wanted: Any, credited: Sequence[Any]) -> bool:

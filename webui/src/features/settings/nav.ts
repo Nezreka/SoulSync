@@ -14,6 +14,9 @@ import { useSyncExternalStore } from 'react';
 
 import type { SideId } from '@/platform/features';
 
+import { t as i18nT } from '@/i18n';
+import { sidesOffNow } from '@/platform/sides-off';
+
 import type { IconName } from './ui/icons';
 
 export type TabKey =
@@ -24,6 +27,7 @@ export type TabKey =
   | 'discovery'
   | 'people'
   | 'devices'
+  | 'plugins'
   | 'appearance'
   | 'advanced';
 
@@ -55,135 +59,438 @@ export interface TabDef {
   gamesDefault?: string;
 }
 
-const ONE: ViewDef[] = [{ key: 'all', label: 'All' }];
+const ONE: ViewDef[] = [
+  {
+    key: 'all',
+    get label() {
+      return i18nT('settings.page.nav.viewAll', { defaultValue: 'All' });
+    },
+  },
+];
 
 /** the eight tabs, in setup order: connect, choose sources, choose quality,
  *  point at folders */
 export const TABS: TabDef[] = [
   {
     key: 'connections',
-    label: 'Connections',
+    get label() {
+      return i18nT('settings.page.nav.tabConnections', { defaultValue: 'Connections' });
+    },
     icon: 'plug',
-    title: 'Connections',
-    sub: 'Your media server, and the accounts and API keys SoulSync connects to',
+    get title() {
+      return i18nT('settings.page.nav.tabConnectionsTitle', { defaultValue: 'Connections' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabConnectionsSub', {
+        defaultValue: 'Your media server, and the accounts and API keys SoulSync connects to',
+      });
+    },
     views: [
       // every pill on all sides: which side you're standing on is no reason
       // to lose a setting (#2403, #2406)
-      { key: 'services', label: 'Servers and services' },
+      {
+        key: 'services',
+        get label() {
+          return i18nT('settings.page.nav.connViewServices', {
+            defaultValue: 'Servers and services',
+          });
+        },
+      },
       { key: 'metasync', label: 'MetaSync' },
-      { key: 'giveback', label: 'Give back' },
+      {
+        key: 'giveback',
+        get label() {
+          return i18nT('settings.page.nav.connViewGiveBack', { defaultValue: 'Give back' });
+        },
+      },
       // the movies & tv side's own (music tells through its automations)
-      { key: 'notifications', label: 'Notifications', of: 'video' },
-      { key: 'games', label: 'Games', of: 'games' },
+      {
+        key: 'notifications',
+        get label() {
+          return i18nT('settings.page.nav.connViewNotifications', {
+            defaultValue: 'Notifications',
+          });
+        },
+        of: 'video',
+      },
+      {
+        key: 'games',
+        get label() {
+          return i18nT('settings.page.nav.connViewGames', { defaultValue: 'Games' });
+        },
+        of: 'games',
+      },
     ],
     gamesDefault: 'games',
   },
   {
     key: 'downloads',
-    label: 'Downloads',
+    get label() {
+      return i18nT('settings.page.nav.tabDownloads', { defaultValue: 'Downloads' });
+    },
     icon: 'dl',
-    title: 'Downloads',
-    sub: 'Where downloads come from, in what order, and what gets skipped',
+    get title() {
+      return i18nT('settings.page.nav.tabDownloadsTitle', { defaultValue: 'Downloads' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabDownloadsSub', {
+        defaultValue: 'Where downloads come from, in what order, and what gets skipped',
+      });
+    },
     views: [
-      { key: 'sources', label: 'Sources' },
-      { key: 'clients', label: 'Clients' },
-      { key: 'indexers', label: 'Indexers' },
-      { key: 'libraries', label: 'Library Downloads' },
-      { key: 'policies', label: 'Policies' },
-      { key: 'filtering', label: 'Filtering', side: 'music' },
+      {
+        key: 'sources',
+        get label() {
+          return i18nT('settings.page.nav.dlViewSources', { defaultValue: 'Sources' });
+        },
+      },
+      {
+        key: 'clients',
+        get label() {
+          return i18nT('settings.page.nav.dlViewClients', { defaultValue: 'Clients' });
+        },
+      },
+      {
+        key: 'indexers',
+        get label() {
+          return i18nT('settings.page.nav.dlViewIndexers', { defaultValue: 'Indexers' });
+        },
+      },
+      {
+        key: 'libraries',
+        get label() {
+          return i18nT('settings.page.nav.dlViewLibraries', { defaultValue: 'Library Downloads' });
+        },
+      },
+      {
+        key: 'policies',
+        get label() {
+          return i18nT('settings.page.nav.dlViewPolicies', { defaultValue: 'Policies' });
+        },
+      },
+      {
+        key: 'filtering',
+        get label() {
+          return i18nT('settings.page.nav.dlViewFiltering', { defaultValue: 'Filtering' });
+        },
+        side: 'music',
+        of: 'music',
+      },
     ],
   },
   {
     key: 'quality',
-    label: 'Quality',
+    get label() {
+      return i18nT('settings.page.nav.tabQuality', { defaultValue: 'Quality' });
+    },
     icon: 'sliders',
-    title: 'Quality',
-    sub: 'What SoulSync is allowed to download, what it prefers, and what it keeps',
+    get title() {
+      return i18nT('settings.page.nav.tabQualityTitle', { defaultValue: 'Quality' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabQualitySub', {
+        defaultValue: 'What SoulSync is allowed to download, what it prefers, and what it keeps',
+      });
+    },
     views: [
-      { key: 'music', label: 'Music' },
-      { key: 'audiobooks', label: 'Audiobooks', of: 'audiobooks' },
-      { key: 'video', label: 'Movies and TV', of: 'video' },
+      {
+        key: 'music',
+        get label() {
+          return i18nT('settings.page.nav.qualityViewMusic', { defaultValue: 'Music' });
+        },
+        of: 'music',
+      },
+      {
+        key: 'audiobooks',
+        get label() {
+          return i18nT('settings.page.nav.qualityViewAudiobooks', { defaultValue: 'Audiobooks' });
+        },
+        of: 'audiobooks',
+      },
+      {
+        key: 'video',
+        get label() {
+          return i18nT('settings.page.nav.qualityViewVideo', { defaultValue: 'Movies and TV' });
+        },
+        of: 'video',
+      },
       { key: 'youtube', label: 'YouTube', of: 'video' },
-      { key: 'games', label: 'Games', of: 'games' },
+      {
+        key: 'games',
+        get label() {
+          return i18nT('settings.page.nav.qualityViewGames', { defaultValue: 'Games' });
+        },
+        of: 'games',
+      },
     ],
     videoFirst: ['video', 'youtube'],
     gamesDefault: 'games',
   },
   {
     key: 'library',
-    label: 'Library',
+    get label() {
+      return i18nT('settings.page.nav.tabLibrary', { defaultValue: 'Library' });
+    },
     icon: 'lib',
-    title: 'Library',
-    sub: 'Where your files live, how they are named and tagged, and what happens on import',
+    get title() {
+      return i18nT('settings.page.nav.tabLibraryTitle', { defaultValue: 'Library' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabLibrarySub', {
+        defaultValue:
+          'Where your files live, how they are named and tagged, and what happens on import',
+      });
+    },
     views: [
-      { key: 'folders', label: 'Folders' },
-      { key: 'naming', label: 'Naming' },
-      { key: 'tags', label: 'Tags and artwork' },
-      { key: 'import', label: 'Import and files' },
+      {
+        key: 'folders',
+        get label() {
+          return i18nT('settings.page.nav.libViewFolders', { defaultValue: 'Folders' });
+        },
+      },
+      {
+        key: 'naming',
+        get label() {
+          return i18nT('settings.page.nav.libViewNaming', { defaultValue: 'Naming' });
+        },
+      },
+      {
+        key: 'tags',
+        get label() {
+          return i18nT('settings.page.nav.libViewTags', { defaultValue: 'Tags and artwork' });
+        },
+      },
+      {
+        key: 'import',
+        get label() {
+          return i18nT('settings.page.nav.libViewImport', { defaultValue: 'Import and files' });
+        },
+      },
       // both sides: the music side's Whisper lyrics use the models managed
       // here (#2442)
-      { key: 'subtitles', label: 'Subtitles' },
-      { key: 'emulation', label: 'Emulation & BIOS', of: 'games' },
+      {
+        key: 'subtitles',
+        get label() {
+          return i18nT('settings.page.nav.libViewSubtitles', { defaultValue: 'Subtitles' });
+        },
+      },
+      {
+        key: 'emulation',
+        get label() {
+          return i18nT('settings.page.nav.libViewEmulation', { defaultValue: 'Emulation & BIOS' });
+        },
+        of: 'games',
+      },
     ],
   },
   {
     key: 'discovery',
-    label: 'Discovery',
+    get label() {
+      return i18nT('settings.page.nav.tabDiscovery', { defaultValue: 'Discovery' });
+    },
     icon: 'compass',
-    title: 'Discovery',
-    sub: 'Playlists, listening stats, recommendations and import lists',
+    get title() {
+      return i18nT('settings.page.nav.tabDiscoveryTitle', { defaultValue: 'Discovery' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabDiscoverySub', {
+        defaultValue: 'Playlists, listening stats, recommendations and import lists',
+      });
+    },
     views: [
-      { key: 'recommendations', label: 'Recommendations' },
-      { key: 'playlists', label: 'Playlists' },
-      { key: 'import-lists', label: 'Import lists', side: 'video', of: 'video' },
+      {
+        key: 'recommendations',
+        get label() {
+          return i18nT('settings.page.nav.discoveryViewRecommendations', {
+            defaultValue: 'Recommendations',
+          });
+        },
+        of: 'music',
+      },
+      {
+        key: 'playlists',
+        get label() {
+          return i18nT('settings.page.nav.discoveryViewPlaylists', { defaultValue: 'Playlists' });
+        },
+        of: 'music',
+      },
+      {
+        key: 'import-lists',
+        get label() {
+          return i18nT('settings.page.nav.discoveryViewImportLists', {
+            defaultValue: 'Import lists',
+          });
+        },
+        side: 'video',
+        of: 'video',
+      },
     ],
   },
   {
     key: 'people',
-    label: 'People',
+    get label() {
+      return i18nT('settings.page.nav.tabPeople', { defaultValue: 'People' });
+    },
     icon: 'people',
-    title: 'People',
-    sub: 'Who uses SoulSync here, templates, the global policy and invites',
+    get title() {
+      return i18nT('settings.page.nav.tabPeopleTitle', { defaultValue: 'People' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabPeopleSub', {
+        defaultValue: 'Who uses SoulSync here, templates, the global policy and invites',
+      });
+    },
     views: ONE,
   },
   {
     key: 'devices',
-    label: 'Devices',
+    get label() {
+      return i18nT('settings.page.nav.tabDevices', { defaultValue: 'Devices' });
+    },
     icon: 'phone',
-    title: 'Devices',
-    sub: 'Phones, TVs and music apps paired with this server, and how they reach it',
+    get title() {
+      return i18nT('settings.page.nav.tabDevicesTitle', { defaultValue: 'Devices' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabDevicesSub', {
+        defaultValue: 'Phones, TVs and music apps paired with this server, and how they reach it',
+      });
+    },
     views: [
-      { key: 'paired', label: 'Paired devices' },
-      { key: 'outside', label: 'Reach from outside' },
-      { key: 'apps', label: 'Music apps' },
-      { key: 'friends', label: 'Friend servers' },
+      {
+        key: 'paired',
+        get label() {
+          return i18nT('settings.page.nav.devicesViewPaired', { defaultValue: 'Paired devices' });
+        },
+      },
+      {
+        key: 'outside',
+        get label() {
+          return i18nT('settings.page.nav.devicesViewOutside', {
+            defaultValue: 'Reach from outside',
+          });
+        },
+      },
+      {
+        key: 'apps',
+        get label() {
+          return i18nT('settings.page.nav.devicesViewApps', { defaultValue: 'Music apps' });
+        },
+      },
+      {
+        key: 'friends',
+        get label() {
+          return i18nT('settings.page.nav.devicesViewFriends', { defaultValue: 'Friend servers' });
+        },
+      },
+      {
+        key: 'workers',
+        get label() {
+          return i18nT('settings.page.nav.devicesViewWorkers', { defaultValue: 'Workers' });
+        },
+      },
     ],
   },
   {
+    key: 'plugins',
+    get label() {
+      return i18nT('settings.page.nav.tabPlugins', { defaultValue: 'Plugins' });
+    },
+    icon: 'puzzle',
+    get title() {
+      return i18nT('settings.page.nav.tabPluginsTitle', { defaultValue: 'Plugins' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabPluginsSub', {
+        defaultValue: 'Small programs people make that add to SoulSync',
+      });
+    },
+    views: ONE,
+  },
+  {
     key: 'appearance',
-    label: 'Appearance',
+    get label() {
+      return i18nT('settings.page.nav.tabAppearance', { defaultValue: 'Appearance' });
+    },
     icon: 'palette',
-    title: 'Appearance',
-    sub: 'Accent color, effects and the sidebar weather',
+    get title() {
+      return i18nT('settings.page.nav.tabAppearanceTitle', { defaultValue: 'Appearance' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabAppearanceSub', {
+        defaultValue: 'Accent color, effects and the sidebar weather',
+      });
+    },
     views: ONE,
   },
   {
     key: 'advanced',
     slug: 'system',
-    label: 'System',
+    get label() {
+      return i18nT('settings.page.nav.tabSystem', { defaultValue: 'System' });
+    },
     icon: 'gear',
-    title: 'System',
-    sub: 'Security, the database, backups, caches, background tasks, the API, developer tools and logs',
+    get title() {
+      return i18nT('settings.page.nav.tabSystemTitle', { defaultValue: 'System' });
+    },
+    get sub() {
+      return i18nT('settings.page.nav.tabSystemSub', {
+        defaultValue:
+          'Security, the database, backups, caches, background tasks, the API, developer tools and logs',
+      });
+    },
     views: [
-      { key: 'general', label: 'General' },
-      { key: 'security', label: 'Security' },
+      {
+        key: 'general',
+        get label() {
+          return i18nT('settings.page.nav.systemViewGeneral', { defaultValue: 'General' });
+        },
+      },
+      {
+        key: 'security',
+        get label() {
+          return i18nT('settings.page.nav.systemViewSecurity', { defaultValue: 'Security' });
+        },
+      },
       { key: 'api', label: 'API' },
-      { key: 'maintenance', label: 'Maintenance' },
-      { key: 'backups', label: 'Backups' },
-      { key: 'tasks', label: 'Tasks' },
-      { key: 'activity', label: 'Server Activity' },
-      { key: 'developer', label: 'Developer' },
-      { key: 'logs', label: 'Logs' },
+      {
+        key: 'maintenance',
+        get label() {
+          return i18nT('settings.page.nav.systemViewMaintenance', { defaultValue: 'Maintenance' });
+        },
+      },
+      {
+        key: 'backups',
+        get label() {
+          return i18nT('settings.page.nav.systemViewBackups', { defaultValue: 'Backups' });
+        },
+      },
+      {
+        key: 'tasks',
+        get label() {
+          return i18nT('settings.page.nav.systemViewTasks', { defaultValue: 'Tasks' });
+        },
+      },
+      {
+        key: 'activity',
+        get label() {
+          return i18nT('settings.page.nav.systemViewActivity', {
+            defaultValue: 'Server Activity',
+          });
+        },
+      },
+      {
+        key: 'developer',
+        get label() {
+          return i18nT('settings.page.nav.systemViewDeveloper', { defaultValue: 'Developer' });
+        },
+      },
+      {
+        key: 'logs',
+        get label() {
+          return i18nT('settings.page.nav.systemViewLogs', { defaultValue: 'Logs' });
+        },
+      },
     ],
   },
 ];
@@ -204,6 +511,14 @@ export function viewsFor(def: TabDef, side: SettingsSide): ViewDef[] {
     .map((key) => def.views.find((v) => v.key === key))
     .filter((v): v is ViewDef => !!v);
   return [...first, ...def.views.filter((v) => !order.includes(v.key))];
+}
+
+/** those of them this side shows, without the ones of a side that's off for
+ *  the whole server */
+export function shownViews(def: TabDef, side: SettingsSide, off: string[]): ViewDef[] {
+  return viewsFor(def, side).filter(
+    (view) => (!view.side || view.side === side) && !(view.of && off.includes(view.of)),
+  );
 }
 
 export interface NavState {
@@ -246,10 +561,11 @@ export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: s
   const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
   const side = currentSide();
+  const shown = shownViews(def, side, sidesOffNow());
   const defaultView =
     side === 'games' && def.gamesDefault && def.views.some((v) => v.key === def.gamesDefault)
       ? def.gamesDefault
-      : viewsFor(def, side)[0].key;
+      : (shown[0] ?? viewsFor(def, side)[0]).key;
   return {
     tab: def.key,
     view: def.views.some((v) => v.key === want) ? want : defaultView,

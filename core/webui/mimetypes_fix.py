@@ -21,6 +21,9 @@ _WEB_TYPES = {
     ".css": "text/css",
     ".json": "application/json",
     ".svg": "image/svg+xml",
+    # windows knows neither, and sent them as a download
+    ".webp": "image/webp",
+    ".avif": "image/avif",
     ".webmanifest": "application/manifest+json",
 }
 

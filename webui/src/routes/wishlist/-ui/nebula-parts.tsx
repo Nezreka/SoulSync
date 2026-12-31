@@ -1,5 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { orbAnimationDelay } from '../-wishlist.helpers';
 import { WishlistCover } from './wishlist-cover';
 
@@ -105,14 +107,11 @@ export interface NebulaOrbProps {
   data?: Record<string, string>;
   tooltipSub: string;
   onToggle: () => void;
-  /** the name under the orb: a link to the artist / show / channel. */
-  onOpen?: () => void;
-  openTitle?: string;
   /** an image that fails to load falls back to the initials. */
   onImageError?: () => void;
 }
 
-/** one orb: a bubble that opens the panel, and a name that opens the page. */
+/** one orb: the picture and the name under it both open the panel. */
 export function NebulaOrb({
   name,
   image,
@@ -131,8 +130,6 @@ export function NebulaOrb({
   data = {},
   tooltipSub,
   onToggle,
-  onOpen,
-  openTitle = 'Open',
 }: NebulaOrbProps) {
   // the entrance plays once. a poll refetch can reorder orbs, and moving a node
   // restarts its css animations, so without this every moved orb blinked out
@@ -191,16 +188,15 @@ export function NebulaOrb({
         ) : null}
       </button>
 
-      {/* a sibling of .wl-orb, not a child, so its click can't reach the
-          toggle. stopPropagation stays as a guard against future nesting. */}
+      {/* the same button once more: picture and name read as one thing, so they
+          do one thing (#3188). the orb already says the name to a screen reader
+          and takes the tab stop. */}
       <button
         type="button"
         className="wl-orb-label"
-        title={openTitle}
-        onClick={(event) => {
-          event.stopPropagation();
-          onOpen?.();
-        }}
+        tabIndex={-1}
+        aria-hidden="true"
+        onClick={onToggle}
       >
         {name}
       </button>
@@ -335,8 +331,9 @@ export function NebulaSheet({
   actions,
   children,
   onClose,
-  closeLabel = 'Close artist panel',
+  closeLabel,
 }: NebulaSheetProps) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -361,8 +358,11 @@ export function NebulaSheet({
         <button
           type="button"
           className="wlp-sheet-close"
-          aria-label={closeLabel}
-          title="Close"
+          aria-label={
+            closeLabel ??
+            t('wishlist.nebula.closeArtistPanel', { defaultValue: 'Close artist panel' })
+          }
+          title={t('common.action.close', { defaultValue: 'Close' })}
           onClick={onClose}
         >
           ✕

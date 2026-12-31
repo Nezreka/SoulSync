@@ -2,7 +2,7 @@ import json
 import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -11,7 +11,7 @@ from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.lastfm_client import LastFMClient
 from core.settings import config_manager
-from core.worker_utils import interruptible_sleep
+from core.worker_utils import bare_name, interruptible_sleep
 from core import outage
 from core.item_clock import ItemClock
 
@@ -25,6 +25,8 @@ class LastFMWorker:
       - Artists: listeners, playcount, bio/summary, tags, similar artists, images
       - Albums: listeners, playcount, tags, wiki/summary, images
       - Tracks: listeners, playcount, tags, duration
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
     """
 
     # timed, for the tasks view (core/item_clock.py)
@@ -283,13 +285,7 @@ class LastFMWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if result name matches our query with fuzzy matching"""
@@ -306,7 +302,7 @@ class LastFMWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
 

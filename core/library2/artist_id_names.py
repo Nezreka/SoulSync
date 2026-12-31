@@ -31,7 +31,8 @@ from __future__ import annotations
 import json
 import re
 import time
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set
+from functools import lru_cache
+from typing import Any, Callable, Dict, FrozenSet, Iterable, List, Optional, Set
 
 from core.library2.sql_util import is_lock_error, one_change
 from utils.logging_config import get_logger
@@ -81,7 +82,12 @@ _DISCOGS_NUMBER = re.compile(r"\s\(\d+\)$")
 _AND = re.compile(r"\s*(?:&|\+|\band\b|\bet\b|\bund\b)\s*")
 
 
-def _keys(name: Any) -> Set[str]:
+def _keys(name: Any) -> FrozenSet[str]:
+    return _spellings(str(name or ""))
+
+
+@lru_cache(maxsize=4096)
+def _spellings(name: str) -> FrozenSet[str]:
     """every comparison spelling of a name: folded, accents and a leading
     "The" off, discogs' namesake number off, quotes and punctuation out,
     "&"/"and" one, spacing aside, "!" and "$" as themselves and as "i"/"s"
@@ -90,7 +96,8 @@ def _keys(name: Any) -> Set[str]:
 
     from core.matching.script_compat import has_strong_nonlatin
     from core.text.normalize import artist_name_key, normalize_for_comparison
-    text = _DISCOGS_NUMBER.sub("", str(name or "").strip())
+    text = _DISCOGS_NUMBER.sub("", name.strip())
+    text = re.sub(r"^(.+), (the)$", r"\2 \1", text, flags=re.I)  # "Beatles, The"
     decomposed = unicodedata.normalize("NFKD", artist_name_key(text))
     base = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
     variants = [base]
@@ -118,7 +125,7 @@ def _keys(name: Any) -> Set[str]:
         if v:
             out.add(v)
             out.add(v.replace(" ", ""))
-    return out
+    return frozenset(out)
 
 
 # words that make a name another artist's, however close the rest:
@@ -366,6 +373,11 @@ def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
     (``belongs_elsewhere``): a different spelling is no reason."""
     if not provider_id or not _fold(name):
         return True
+    if str(provider or "").strip().lower() == "musicbrainz" and conn is not None:
+        from core.library2.identity_history import is_a_releases_id
+        if is_a_releases_id(conn, provider_id):
+            logger.info("[Artist Id] musicbrainz id %s is a release, not %r: not kept", provider_id, str(name))
+            return False
     whose = belongs_elsewhere(conn, name, provider, provider_id,
                               stored_id_names(conn, provider, provider_id),
                               download_names=id_names)

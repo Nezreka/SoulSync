@@ -422,7 +422,10 @@ def test_mbid_mismatch_detector_uses_client_pacing(tmp_path, monkeypatch, url, i
 
 
 @pytest.mark.parametrize('lookup_outcome', ['outage', 'mirror_404'])
-def test_mbid_scan_stops_retryably_without_false_missing_finding(tmp_path, monkeypatch, lookup_outcome):
+def test_mbid_scan_passes_over_an_id_without_an_answer_and_reports_no_missing_one(tmp_path, monkeypatch, lookup_outcome):
+    """no answer is not "it doesn't exist": no finding, and the run says some
+    are left. it isn't "stopped early" for one id, or the worker starts it
+    again every half hour for as long as there is no answer (#3011)"""
     from types import SimpleNamespace
     from unittest.mock import Mock
     from core.repair_jobs import mbid_mismatch_detector as detector
@@ -456,5 +459,5 @@ def test_mbid_scan_stops_retryably_without_false_missing_finding(tmp_path, monke
 
     assert result.findings_created == 0
     assert result.errors == 1
-    assert 'retry' in result.stopped_early.lower()
+    assert not result.stopped_early
     assert any('retry' in str(call).lower() for call in context.report_progress.call_args_list)

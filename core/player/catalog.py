@@ -177,7 +177,8 @@ def owned_shows(conn, sample: int = EPISODE_SAMPLE, library_of: LibraryOf = None
         out.append([s[0], shown.get(s[10], s[1]) if shown else s[1], s[2], s[3], s[4],
                     trusted_rating(s[5], s[11], s[12], s[13]),
                     genres.get(show_id, []), s[6], 1 if s[8] else 0, 1 if s[9] else 0,
-                    len(eps), picked, s[10],
+                    # a card's "24 ep" is the show, not its specials (#3031)
+                    sum(1 for e in eps if e[2] != 0) or len(eps), picked, s[10],
                     library_of("show", paths.get(show_id)) if library_of else None])
     return out
 

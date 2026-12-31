@@ -10,6 +10,8 @@
 
 import { type ReactNode, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { Note, Row, SheetField, Switch as SwitchCtl, TextField } from '../ui';
 import { useCommit } from './commit';
 import { ServiceFrame, ServiceHome } from './connections-services';
@@ -74,7 +76,7 @@ function Card({
 /** a key: kept as typed, saved when the field is left */
 function Key({
   field,
-  label = 'API key',
+  label = i18nT('settings.connections.videoApi.apiKey', { defaultValue: 'API key' }),
   placeholder,
   help,
   more,
@@ -125,6 +127,7 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 }
 
 function Cards() {
+  const { t } = useTranslation();
   return (
     <>
       <Card
@@ -136,16 +139,28 @@ function Cards() {
         test="tmdb"
       >
         <Note>
-          <strong>Required.</strong> The main movie and TV metadata source: nothing on the video
-          side works without it.
+          <strong>
+            {t('settings.connections.videoApi.required', { defaultValue: 'Required.' })}
+          </strong>{' '}
+          {t('settings.connections.videoApi.tmdbNote', {
+            defaultValue:
+              'The main movie and TV metadata source: nothing on the video side works without it.',
+          })}
         </Note>
         <Key
           field="tmdb"
-          placeholder="The Movie Database API Key"
+          placeholder={t('settings.connections.videoApi.tmdbPlaceholder', {
+            defaultValue: 'The Movie Database API Key',
+          })}
           help={
             <>
-              A free key from{' '}
-              <Link href="https://www.themoviedb.org/settings/api">TMDB API Settings</Link>.
+              {t('settings.connections.videoApi.freeKeyFrom', { defaultValue: 'A free key from' })}{' '}
+              <Link href="https://www.themoviedb.org/settings/api">
+                {t('settings.connections.videoApi.tmdbLink', {
+                  defaultValue: 'TMDB API Settings',
+                })}
+              </Link>
+              .
             </>
           }
         />
@@ -159,40 +174,74 @@ function Cards() {
         test="tvdb"
       >
         <Note>
-          <strong>Required.</strong> TV series metadata: the episodes and air dates the airing
-          automations rely on.
+          <strong>
+            {t('settings.connections.videoApi.required', { defaultValue: 'Required.' })}
+          </strong>{' '}
+          {t('settings.connections.videoApi.tvdbNote', {
+            defaultValue:
+              'TV series metadata: the episodes and air dates the airing automations rely on.',
+          })}
         </Note>
         <Key
           field="tvdb"
-          placeholder="TheTVDB API Key"
+          placeholder={t('settings.connections.videoApi.tvdbPlaceholder', {
+            defaultValue: 'TheTVDB API Key',
+          })}
           help={
             <>
-              Get a key from{' '}
-              <Link href="https://thetvdb.com/dashboard/account/apikey">TheTVDB API</Link>.
+              {t('settings.connections.videoApi.getKeyFrom', { defaultValue: 'Get a key from' })}{' '}
+              <Link href="https://thetvdb.com/dashboard/account/apikey">
+                {t('settings.connections.videoApi.tvdbLink', { defaultValue: 'TheTVDB API' })}
+              </Link>
+              .
             </>
           }
         />
       </Card>
-      <Card service="omdb" colour="#f5c518" title="OMDb (Ratings)" test="omdb">
+      <Card
+        service="omdb"
+        colour="#f5c518"
+        title={t('settings.page.headings.omdb', { defaultValue: 'OMDb (Ratings)' })}
+        test="omdb"
+      >
         <Key
           field="omdb"
-          placeholder="OMDb API Key"
+          placeholder={t('settings.connections.videoApi.omdbPlaceholder', {
+            defaultValue: 'OMDb API Key',
+          })}
           help={
             <>
-              IMDb, Rotten Tomatoes and Metacritic ratings. A free key from{' '}
-              <Link href="https://www.omdbapi.com/apikey.aspx">OMDb API</Link>.
+              {t('settings.connections.videoApi.omdbHelpLead', {
+                defaultValue: 'IMDb, Rotten Tomatoes and Metacritic ratings. A free key from',
+              })}{' '}
+              <Link href="https://www.omdbapi.com/apikey.aspx">
+                {t('settings.connections.videoApi.omdbLink', { defaultValue: 'OMDb API' })}
+              </Link>
+              .
             </>
           }
         />
       </Card>
-      <Card service="fanart" colour="#e4509a" title="fanart.tv (Artwork)" test="fanart">
+      <Card
+        service="fanart"
+        colour="#e4509a"
+        title={t('settings.connections.videoApi.fanartTitle', {
+          defaultValue: 'fanart.tv (Artwork)',
+        })}
+        test="fanart"
+      >
         <Key
           field="fanart"
-          placeholder="fanart.tv API Key"
+          placeholder={t('settings.connections.videoApi.fanartPlaceholder', {
+            defaultValue: 'fanart.tv API Key',
+          })}
           help={
             <>
-              Clear logos, clearart, banners, posters and backgrounds where art is missing. A free
-              key from <Link href="https://fanart.tv/get-an-api-key/">fanart.tv</Link>.
+              {t('settings.connections.videoApi.fanartHelpLead', {
+                defaultValue:
+                  'Clear logos, clearart, banners, posters and backgrounds where art is missing. A free key from',
+              })}{' '}
+              <Link href="https://fanart.tv/get-an-api-key/">fanart.tv</Link>.
             </>
           }
         />
@@ -200,103 +249,207 @@ function Cards() {
       <Card
         service="opensubtitles"
         colour="#22a079"
-        title="OpenSubtitles (Subtitles)"
+        title={t('settings.page.headings.openSubtitles', {
+          defaultValue: 'OpenSubtitles (Subtitles)',
+        })}
         test="opensubtitles"
       >
         <Key
           field="opensubtitles"
-          placeholder="OpenSubtitles API Key"
+          placeholder={t('settings.connections.videoApi.opensubtitlesPlaceholder', {
+            defaultValue: 'OpenSubtitles API Key',
+          })}
           help={
             <>
-              Subtitle downloads, and which subtitle languages exist for each title. A free key from{' '}
-              <Link href="https://www.opensubtitles.com/en/consumers">OpenSubtitles</Link> (register
-              a consumer).
+              {t('settings.connections.videoApi.opensubtitlesHelpLead', {
+                defaultValue:
+                  'Subtitle downloads, and which subtitle languages exist for each title. A free key from',
+              })}{' '}
+              <Link href="https://www.opensubtitles.com/en/consumers">OpenSubtitles</Link>{' '}
+              {t('settings.connections.videoApi.opensubtitlesHelpTail', {
+                defaultValue: '(register a consumer).',
+              })}
             </>
           }
         />
       </Card>
-      <Card service="subdl" colour="#7c6cf0" title="SubDL (Subtitles)" test="subdl">
+      <Card
+        service="subdl"
+        colour="#7c6cf0"
+        title={t('settings.connections.videoApi.subdlTitle', { defaultValue: 'SubDL (Subtitles)' })}
+        test="subdl"
+      >
         <Key
           field="subdl"
-          placeholder="SubDL API Key"
+          placeholder={t('settings.connections.videoApi.subdlPlaceholder', {
+            defaultValue: 'SubDL API Key',
+          })}
           help={
             <>
-              A free key from <Link href="https://subdl.com/api-doc">SubDL</Link> (account panel).
+              {t('settings.connections.videoApi.freeKeyFrom', { defaultValue: 'A free key from' })}{' '}
+              <Link href="https://subdl.com/api-doc">SubDL</Link>{' '}
+              {t('settings.connections.videoApi.subdlHelpTail', {
+                defaultValue: '(account panel).',
+              })}
             </>
           }
         />
       </Card>
-      <Card service="subsource" colour="#4da3ff" title="SubSource (Subtitles)" test="subsource">
+      <Card
+        service="subsource"
+        colour="#4da3ff"
+        title={t('settings.connections.videoApi.subsourceTitle', {
+          defaultValue: 'SubSource (Subtitles)',
+        })}
+        test="subsource"
+      >
         <Key
           field="subsource"
-          placeholder="SubSource API Key"
+          placeholder={t('settings.connections.videoApi.subsourcePlaceholder', {
+            defaultValue: 'SubSource API Key',
+          })}
           help={
             <>
-              A free key from <Link href="https://subsource.net/profile">SubSource</Link> (profile
-              page).
+              {t('settings.connections.videoApi.freeKeyFrom', { defaultValue: 'A free key from' })}{' '}
+              <Link href="https://subsource.net/profile">SubSource</Link>{' '}
+              {t('settings.connections.videoApi.subsourceHelpTail', {
+                defaultValue: '(profile page).',
+              })}
             </>
           }
         />
       </Card>
-      <Card service="trakt" colour="#ed1c24" title="Trakt (Audience Rating)" test="trakt">
+      <Card
+        service="trakt"
+        colour="#ed1c24"
+        title={t('settings.page.headings.trakt', { defaultValue: 'Trakt (Audience Rating)' })}
+        test="trakt"
+      >
         <Key
           field="trakt"
-          label="API key (Client ID)"
-          placeholder="Trakt Client ID"
+          label={t('settings.connections.videoApi.traktKeyLabel', {
+            defaultValue: 'API key (Client ID)',
+          })}
+          placeholder={t('settings.connections.videoApi.traktPlaceholder', {
+            defaultValue: 'Trakt Client ID',
+          })}
           help={
             <>
-              Create a free API app at{' '}
-              <Link href="https://trakt.tv/oauth/applications">trakt.tv</Link> and paste its Client
-              ID.
+              {t('settings.connections.videoApi.traktHelpLead', {
+                defaultValue: 'Create a free API app at',
+              })}{' '}
+              <Link href="https://trakt.tv/oauth/applications">trakt.tv</Link>{' '}
+              {t('settings.connections.videoApi.traktHelpTail', {
+                defaultValue: 'and paste its Client ID.',
+              })}
             </>
           }
-          more="Adds Trakt's community audience score (and vote count) to movies and shows, and lets the Collection Studio build collections from public Trakt lists."
+          more={t('settings.connections.videoApi.traktMore', {
+            defaultValue:
+              "Adds Trakt's community audience score (and vote count) to movies and shows, and lets the Collection Studio build collections from public Trakt lists.",
+          })}
         />
       </Card>
-      <Card service="mdblist" colour="#f5c518" title="MDBList (List Collections)" test="mdblist">
+      <Card
+        service="mdblist"
+        colour="#f5c518"
+        title={t('settings.connections.videoApi.mdblistTitle', {
+          defaultValue: 'MDBList (List Collections)',
+        })}
+        test="mdblist"
+      >
         <Key
           field="mdblist"
-          placeholder="MDBList API key"
+          placeholder={t('settings.connections.videoApi.mdblistPlaceholder', {
+            defaultValue: 'MDBList API key',
+          })}
           help={
             <>
-              A free key from <Link href="https://mdblist.com/preferences/">mdblist.com</Link>{' '}
-              (Preferences, API Access).
+              {t('settings.connections.videoApi.freeKeyFrom', { defaultValue: 'A free key from' })}{' '}
+              <Link href="https://mdblist.com/preferences/">mdblist.com</Link>{' '}
+              {t('settings.connections.videoApi.mdblistHelpTail', {
+                defaultValue: '(Preferences, API Access).',
+              })}
             </>
           }
-          more="Lets the Collection Studio build collections from MDBList lists: the real IMDb Top 250, award lists (Oscar winners), and thousands of community lists."
+          more={t('settings.connections.videoApi.mdblistMore', {
+            defaultValue:
+              'Collection Studio builds collections from any public MDBList list without a key: the real IMDb Top 250, award lists (Oscar winners), and thousands of community lists. A key is only for your own private lists.',
+          })}
         />
       </Card>
       <Card
         service="nokey"
         colour="#3dd6c0"
-        title="Community Data (No Key)"
+        title={t('settings.connections.videoApi.communityDataTitle', {
+          defaultValue: 'Community Data (No Key)',
+        })}
         test="tvmaze,anilist,wikidata"
       >
         <Note info>
-          Free community services, no key needed. They fill in extra data on your library in the
-          background.
+          {t('settings.connections.videoApi.communityDataNote', {
+            defaultValue:
+              'Free community services, no key needed. They fill in extra data on your library in the background.',
+          })}
         </Note>
-        <Toggle k="tvmaze" label="TVmaze" help="The TV community rating." />
+        <Toggle
+          k="tvmaze"
+          label="TVmaze"
+          help={t('settings.connections.videoApi.tvmazeHelp', {
+            defaultValue: 'The TV community rating.',
+          })}
+        />
         <Toggle
           k="anilist"
           label="AniList"
-          help="Anime only: links your anime to AniList, adds their romaji and English names to release searches, plus score, studio and the next episode."
+          help={t('settings.connections.videoApi.anilistHelp', {
+            defaultValue:
+              'Anime only: links your anime to AniList, adds their romaji and English names to release searches, plus score, studio and the next episode.',
+          })}
         />
-        <Toggle k="wikidata" label="Wikidata" help="The official website link." />
+        <Toggle
+          k="wikidata"
+          label="Wikidata"
+          help={t('settings.connections.videoApi.wikidataHelp', {
+            defaultValue: 'The official website link.',
+          })}
+        />
       </Card>
       <Card
         service="ytextras"
         colour="#ef4444"
-        title="YouTube Extras (No Key)"
+        title={t('settings.connections.videoApi.youtubeExtrasTitle', {
+          defaultValue: 'YouTube Extras (No Key)',
+        })}
         test="ryd,sponsorblock,dearrow"
       >
         <Note info>
-          Free community services, no key needed. They enrich cached YouTube videos in the
-          background.
+          {t('settings.connections.videoApi.youtubeExtrasNote', {
+            defaultValue:
+              'Free community services, no key needed. They enrich cached YouTube videos in the background.',
+          })}
         </Note>
-        <Toggle k="ryd" label="Return YouTube Dislike" help="Like and dislike estimates." />
-        <Toggle k="sponsorblock" label="SponsorBlock" help="Crowd-sourced segments." />
-        <Toggle k="dearrow" label="DeArrow" help="Crowd-sourced better titles." />
+        <Toggle
+          k="ryd"
+          label="Return YouTube Dislike"
+          help={t('settings.connections.videoApi.rydHelp', {
+            defaultValue: 'Like and dislike estimates.',
+          })}
+        />
+        <Toggle
+          k="sponsorblock"
+          label="SponsorBlock"
+          help={t('settings.connections.videoApi.sponsorblockHelp', {
+            defaultValue: 'Crowd-sourced segments.',
+          })}
+        />
+        <Toggle
+          k="dearrow"
+          label="DeArrow"
+          help={t('settings.connections.videoApi.dearrowHelp', {
+            defaultValue: 'Crowd-sourced better titles.',
+          })}
+        />
       </Card>
     </>
   );

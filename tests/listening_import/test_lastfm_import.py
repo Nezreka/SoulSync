@@ -60,6 +60,9 @@ def test_normalizes_lastfm_recent_track_payload():
         # INT-01: this importer resolves against `lib2_tracks`, so the id it
         # carries is a CATALOGUE id and belongs in the catalogue column.
         "lib2_track_id": None,
+        # the track's mbid kept as a recording id in its own right, so the
+        # play can key the listen_track signal without owning the song.
+        "musicbrainz_recording_id": "mbid-1",
         "scrobble_eligible": 1,
     }
 

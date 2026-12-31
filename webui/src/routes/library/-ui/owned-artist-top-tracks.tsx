@@ -1,4 +1,5 @@
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
@@ -32,6 +33,7 @@ export function OwnedTopTrackActions({
   artistId: unknown;
   downloadable: boolean;
 }) {
+  const { t } = useTranslation();
   // ask first says Request; can't request (#2166) has no button
   const { asksFirst, cantRequest } = useMusicGet();
   const wishlist = async () => {
@@ -45,24 +47,44 @@ export function OwnedTopTrackActions({
       const data = await response.json();
       if (data?.success) {
         if (!window.announceWishlistRequest?.())
-          window.showToast?.(`Added "${track.name}" to wishlist`, 'success');
+          window.showToast?.(
+            t('library.artistTopTracks.addedToWishlist', {
+              defaultValue: 'Added "{{name}}" to wishlist',
+              name: track.name ?? '',
+            }),
+            'success',
+          );
       } else {
         window.showToast?.(
-          `Failed to wishlist "${track.name}": ${data?.error || 'unknown'}`,
+          t('library.artistTopTracks.wishlistFailed', {
+            defaultValue: 'Failed to wishlist "{{name}}": {{error}}',
+            name: track.name ?? '',
+            error:
+              data?.error || t('library.artistTopTracks.unknownError', { defaultValue: 'unknown' }),
+          }),
           'error',
         );
       }
     } catch {
-      window.showToast?.('Failed to add track to wishlist', 'error');
+      window.showToast?.(
+        t('library.artistTopTracks.wishlistAddFailed', {
+          defaultValue: 'Failed to add track to wishlist',
+        }),
+        'error',
+      );
     }
   };
+  const playLabel = t('library.artistTopTracks.play', { defaultValue: 'Play' });
+  const wishLabel = asksFirst
+    ? t('library.artistTopTracks.request', { defaultValue: 'Request' })
+    : t('library.artistTopTracks.addToWishlist', { defaultValue: 'Add to wishlist' });
   return (
     <>
       <button
         type="button"
         className="hero-top-track-play"
-        title="Play"
-        aria-label={`Play ${track.name ?? ''}`}
+        title={playLabel}
+        aria-label={`${playLabel} ${track.name ?? ''}`}
         onClick={(e) => {
           e.stopPropagation();
           void playTrackByMetadata(
@@ -87,8 +109,8 @@ export function OwnedTopTrackActions({
         <button
           type="button"
           className="hero-top-track-download"
-          title={asksFirst ? 'Request' : 'Add to wishlist'}
-          aria-label={`${asksFirst ? 'Request' : 'Add to wishlist'} ${track.name ?? ''}`}
+          title={wishLabel}
+          aria-label={`${wishLabel} ${track.name ?? ''}`}
           onClick={(e) => {
             e.stopPropagation();
             void wishlist();
@@ -112,6 +134,7 @@ export function OwnedTopTracksDownloadAll({
   artistName: string;
   artistId: unknown;
 }) {
+  const { t } = useTranslation();
   const { asksFirst, cantRequest } = useMusicGet();
   if (!tracks.length || cantRequest) return null;
   return (
@@ -136,7 +159,9 @@ export function OwnedTopTracksDownloadAll({
         );
       }}
     >
-      {asksFirst ? 'Request All' : 'Download All'}
+      {asksFirst
+        ? t('library.artistTopTracks.requestAll', { defaultValue: 'Request All' })
+        : t('library.artistTopTracks.downloadAll', { defaultValue: 'Download All' })}
     </button>
   );
 }

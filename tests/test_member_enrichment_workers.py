@@ -195,10 +195,11 @@ def test_worker_pushes_go_to_the_admins_room():
 def test_the_loops_send_to_the_rooms():
     """the loops have no unit seam: hold the source to the room it sends to"""
     music = inspect.getsource(web_server._emit_enrichment_status_loop)
-    assert "socketio.emit(f'enrichment:{name}', status, to=_enrichment_status_room(name))" in music
+    assert "_tell_manager(f'enrichment:{name}', status, to=_enrichment_status_room(name))" in music
     video = inspect.getsource(web_server._emit_video_enrichment_status_loop)
-    assert "socketio.emit(f'enrichment:{svc}', stats_cache.get(svc, w), to=ADMIN_SOCKET_ROOM)" in video
-    assert "socketio.emit('enrichment:youtube', get_youtube_date_enricher().stats(), to=ADMIN_SOCKET_ROOM)" in video
+    assert "_tell_manager(f'enrichment:{svc}', stats_cache.get(svc, w), to=ADMIN_SOCKET_ROOM)" in video
+    assert "_tell_manager('enrichment:youtube', get_youtube_date_enricher().stats(), to=ADMIN_SOCKET_ROOM)" in video
     # no other emit of a worker frame in either loop
-    assert music.count('socketio.emit(') == 1
-    assert video.count('socketio.emit(') == 2
+    assert music.count('_tell_manager(') == 1
+    assert video.count('_tell_manager(') == 2
+    assert 'socketio.emit(' not in music + video

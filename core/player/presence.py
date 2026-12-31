@@ -46,15 +46,22 @@ _TRANSCODE_VIDEO = ("copy", "h264")
 _TRANSCODE_AUDIO = ("copy", "aac")
 _QUALITIES = ("original", "1080p", "720p", "480p")
 
+ADVERT = "commercial"
 KIND_PERMISSIONS: Dict[str, Tuple[str, ...]] = {
     "track": ("music.access",),
     "movie": ("movies.access",),
-    "episode": ("tv.access",),
-    "youtube": ("movies.access", "tv.access"),
-    "home": ("movies.access", "tv.access"),
+    # an anime episode is anime.access's, any other tv.access's: the viewer's
+    # check places its show (api/player.py)
+    "episode": ("tv.access", "anime.access"),
+    "youtube": ("movies.access", "tv.access", "anime.access"),
+    "home": ("movies.access", "tv.access", "anime.access"),
     "audiobook": ("books.access",),
     "podcast_episode": ("podcasts.access",),
 }
+# a real tv channel (a tuner or a playlist). the admin sees it in Server
+# Activity and background work steps aside for it. members' lists leave it
+# out: they offer to join a title at its place, and this has neither
+LIVE_TV = "live_tv"
 
 
 @dataclass
@@ -176,7 +183,10 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
     session = str(body.get("session") or "")[:64]
     item_type = str(body.get("item_type") or "")
     item_id = str(body.get("item_id") or "")[:200]
-    if not session or not item_id or item_type not in KIND_PERMISSIONS:
+    if item_type == ADVERT and session and item_id:
+        return _through_the_break((int(profile_id), session), playing=bool(body.get("playing")),
+                                  now=time.time() if now is None else now)
+    if not session or not item_id or not (item_type in KIND_PERMISSIONS or item_type == LIVE_TV):
         raise PresenceError("a heartbeat needs a session, an item_type and an item_id")
     t = time.time() if now is None else now
     key = (int(profile_id), session)
@@ -194,7 +204,7 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         s = Session(
             profile_id=int(profile_id), session=session, item_type=item_type, item_id=item_id,
             position=position, duration=duration,
-            playing=bool(body.get("playing")), live=bool(body.get("live")),
+            playing=bool(body.get("playing")), live=bool(body.get("live")) or item_type == LIVE_TV,
             channel=_channel(body.get("channel")),
             meta=meta,
             started=old.started if same and old else t, seen=t,
@@ -221,6 +231,19 @@ def beat(profile_id: int, body: Any, *, now: Optional[float] = None, shared: boo
         except Exception:  # noqa: BLE001 - the beat matters more
             logger.debug("couldn't report a stall", exc_info=True)
     return s
+
+
+def _through_the_break(key: Tuple[int, str], *, playing: bool, now: float) -> Optional[Session]:
+    """an advert on a guide channel is no title of its own: the programme
+    before it stays what this screen watches. every beat was refused, and in a
+    long break the viewer went missing and an admin's order never came"""
+    with _lock:
+        held = _stops.get(key)
+        s = _sessions.get(key)
+        if s is None or (held is not None and held["until"] > now):
+            return None
+        s.seen, s.playing = now, playing
+        return s
 
 
 def newly_heard(s: Optional[Session]) -> bool:
@@ -344,6 +367,8 @@ def visible_to(viewer_id: int, sessions: List[Session], *,
     admin's to see (Server Activity), never a member's."""
     out = []
     for s in sessions:
+        if s.item_type == LIVE_TV:
+            continue
         you = s.profile_id == int(viewer_id)
         if not you and (not s.shared or not shares(s.profile_id) or not may_see(s)):
             continue

@@ -6,7 +6,7 @@ import logging
 
 from flask import request, current_app
 from .auth import require_api_key
-from .helpers import api_success, api_error
+from .helpers import api_success, api_error, member_key_request
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def register_routes(bp):
                     if _is_hydrabase_active():
                         hydra_results = hydrabase.search_tracks(query, limit=limit)
                         if hydra_results:
-                            tracks = [_serialize_track(t) for t in hydra_results]
+                            tracks = [_serialize_track(t) for t in _shown(hydra_results)]
                             return api_success({"tracks": tracks, "source": "hydrabase"})
                 except Exception as e:
                     logger.debug("hydrabase search failed: %s", e)
@@ -51,7 +51,7 @@ def register_routes(bp):
             if source in ("spotify", "auto") and primary == 'spotify' and spotify and spotify.is_spotify_authenticated():
                 results = spotify.search_tracks(query, limit=limit)
                 if results:
-                    tracks = [_serialize_track(t) for t in results]
+                    tracks = [_serialize_track(t) for t in _shown(results)]
                     return api_success({"tracks": tracks, "source": "spotify"})
 
             if source in ("itunes", "deezer", "auto"):
@@ -60,7 +60,7 @@ def register_routes(bp):
                 from core.metadata.song_search import search_typed_query
                 results = search_typed_query(fallback, query, limit=limit)
                 if results:
-                    tracks = [_serialize_track(t) for t in results]
+                    tracks = [_serialize_track(t) for t in _shown(results)]
                     return api_success({"tracks": tracks, "source": fallback_source})
 
             return api_success({"tracks": [], "source": source})
@@ -90,7 +90,7 @@ def register_routes(bp):
                 results = spotify.search_albums(query, limit=limit)
                 if results:
                     return api_success({
-                        "albums": [_serialize_album(a) for a in results],
+                        "albums": [_serialize_album(a) for a in _shown(results)],
                         "source": "spotify",
                     })
 
@@ -98,7 +98,7 @@ def register_routes(bp):
             fallback_source = get_primary_source()
             results = fallback.search_albums(query, limit=limit)
             return api_success({
-                "albums": [_serialize_album(a) for a in results] if results else [],
+                "albums": [_serialize_album(a) for a in _shown(results)] if results else [],
                 "source": fallback_source,
             })
         except Exception as e:
@@ -140,6 +140,18 @@ def register_routes(bp):
             })
         except Exception as e:
             return api_error("SEARCH_ERROR", str(e), 500)
+
+
+def _shown(results):
+    """without the explicit ones, for the key of a member they're hidden from.
+    an admin key sees everything, as before"""
+    if not member_key_request():
+        return results
+    from api.content_guard import hide_explicit_profile
+    from core.content_filter import is_explicit
+    if not hide_explicit_profile():
+        return results
+    return [r for r in results if not is_explicit(getattr(r, "explicit", None))]
 
 
 # ---- serialization (from core dataclasses) ----

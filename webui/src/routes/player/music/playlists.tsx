@@ -4,26 +4,39 @@
  * you (daily mixes, moods, fresh tape, hidden gems…), the ones mirrored from
  * spotify, deezer and the rest, and listenbrainz. filter by kind, find one by
  * name, sort yours and the mirrored ones or drag them into your own order,
- * pin the ones you want on top. make a new one right here.
+ * pin the ones you want on top, put them in folders. make a new one right here.
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
+import {
+  folderEdits,
+  folderOf,
+  pathTo,
+  withInner,
+  type PlaylistFolder,
+} from '@/features/playlists/folders';
 import { inOwnOrder, isArranged, pinsFirst, stepped } from '@/features/playlists/own-order';
-import { useShelfDrag } from '@/features/playlists/shelf-drag';
+import { carried, useShelfDrag } from '@/features/playlists/shelf-drag';
+import { currentPlace } from '@/platform/place';
 
 import type { DiscoverCard as Card, DiscoverSection, PlaylistSummary } from '../-player.api';
 
 import { songCount, sourceName } from '../-lib/playlists';
 import { discoverPlaylistsQuery, playlistEdits, playlistsQuery } from '../-player.api';
-import { PlusIcon, SearchIcon } from '../-ui/icons';
+import { MoreButton } from '../-ui/context-menu';
+import { FolderIcon, LinkIcon, PlusIcon, SearchIcon } from '../-ui/icons';
 import { CardPlay, Empty, PageTitle, PlayerLink, Rail, styles as s } from '../-ui/kit';
+import { CatalogSearch } from '../-ui/music/catalog-search';
 import { DiscoverCard, discoverHref } from '../-ui/music/discover-card';
+import { AddByLink, FollowedPlaylists } from '../-ui/music/followed-playlists';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
+import { FolderCard, folderActions, newFolder, useFolderDrop } from '../-ui/music/playlist-folders';
+import f from '../-ui/music/playlist-folders.module.css';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
@@ -36,8 +49,10 @@ type Sort = 'own' | 'recent' | 'name' | 'size';
 
 export const Route = createFileRoute('/player/music/playlists')({
   component: PlaylistsPage,
-  validateSearch: (search: Record<string, unknown>): { kind?: Kind } => {
-    const kind = search.kind;
+  validateSearch: (search: Record<string, unknown>): { kind?: Kind; folder?: number } => {
+    const { kind } = search;
+    const folder = Number(search.folder);
+    if (Number.isInteger(folder) && folder > 0) return { folder };
     return typeof kind === 'string' && /^[a-z-]{1,30}$/.test(kind) && kind !== 'all'
       ? { kind }
       : {};
@@ -101,7 +116,14 @@ function FlowBanner({ card }: { card: Card }) {
 }
 
 /** the new-playlist dialog: a name (and a description if you like) */
-export function NewPlaylist({ onClose }: { onClose: () => void }) {
+function NewPlaylist({
+  onClose,
+  folder = null,
+}: {
+  onClose: () => void;
+  /** made while a folder is open: it goes in there */
+  folder?: PlaylistFolder | null;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [name, setName] = useState('');
@@ -113,6 +135,8 @@ export function NewPlaylist({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       const { id } = await playlistEdits.create(name.trim());
+      // it's made either way: one that didn't get in is on the shelf
+      if (folder) await folderEdits.put(id, folder.id).catch(() => {});
       await queryClient.invalidateQueries({ queryKey: ['player', 'playlists'] });
       onClose();
       void navigate({
@@ -168,13 +192,30 @@ export function NewPlaylist({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** the way back from a folder. a playlist dropped on a step goes there */
+function Crumb({ folder }: { folder: PlaylistFolder | null }) {
+  const drop = useFolderDrop(folder);
+  return (
+    <span {...drop} className={f.step}>
+      <PlayerLink
+        href={`/player/music/playlists${folder ? `?folder=${folder.id}` : ''}`}
+        className={f.crumb}
+        data-nav
+      >
+        {folder?.name ?? 'Playlists'}
+      </PlayerLink>
+    </span>
+  );
+}
+
 function PlaylistsPage() {
   const sections = useSections();
   const navigate = useNavigate();
-  const { kind = 'all' } = Route.useSearch();
+  const { kind: asked = 'all', folder: inside } = Route.useSearch();
   const lists = useQuery({ ...playlistsQuery(), enabled: sections.music });
   const discover = useQuery({ ...discoverPlaylistsQuery(), enabled: sections.music });
   const [making, setMaking] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [find, setFind] = useState('');
   // until one is picked, a list opens in your order if you made one
   const [picked, setSort] = useState<Sort | null>(null);
@@ -186,6 +227,10 @@ function PlaylistsPage() {
       replace: true,
     });
 
+  const folders = lists.data?.folders ?? [];
+  // one that was deleted (another tab, an old link) opens the shelf
+  const open = folders.find((x) => x.id === inside) ?? null;
+  const kind = open ? 'folder' : asked;
   const needle = find.trim().toLowerCase();
   const hit = (name: string, also = '') =>
     !needle || name.toLowerCase().includes(needle) || also.toLowerCase().includes(needle);
@@ -207,7 +252,22 @@ function PlaylistsPage() {
       sorted([...(lists.data?.yours ?? []), ...(lists.data?.mirrored ?? [])], 'recent').slice(0, 6),
     [lists.data],
   );
-  const listed = kind === 'yours' ? yours : kind === 'mirrored' ? mirrored : null;
+  // what stands here: a folder's own, or what's in none. a search looks everywhere
+  const here = (list: PlaylistSummary[]) =>
+    needle ? list : list.filter((p) => (folderOf(p, folders)?.id ?? null) === (open?.id ?? null));
+  const both = open
+    ? sorted(
+        [...yours, ...mirrored],
+        picked ?? (isArranged(here([...yours, ...mirrored])) ? 'own' : 'recent'),
+      )
+    : [];
+  const listed = open
+    ? here(both)
+    : kind === 'yours'
+      ? here(yours)
+      : kind === 'mirrored'
+        ? here(mirrored)
+        : null;
   const arranged = !!listed && isArranged(listed);
   const sort = picked ?? (arranged ? 'own' : 'recent');
   // a place in a list that's searched or sorted some other way would be a guess
@@ -216,8 +276,17 @@ function PlaylistsPage() {
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
 
-  const yoursShown = yours.filter((p) => hit(p.name, p.description ?? ''));
-  const mirroredShown = mirrored.filter((p) => hit(p.name, sourceName(p.source) ?? ''));
+  const yoursShown = here(yours).filter((p) => hit(p.name, p.description ?? ''));
+  const mirroredShown = here(mirrored).filter((p) => hit(p.name, sourceName(p.source) ?? ''));
+  const every = [...yours, ...mirrored];
+  const mine = !currentPlace();
+  /** the folders that stand here: under mirrored, only ones with something mirrored in them */
+  const foldersHere = folders.filter((x) => {
+    if (needle ? !hit(x.name) : x.parent_id !== (open?.id ?? null)) return false;
+    if (kind !== 'mirrored') return true;
+    const ids = withInner(folders, x.id);
+    return mirrored.some((p) => p.folder_id != null && ids.has(p.folder_id));
+  });
   // flow has the banner up top on the overview; everywhere else it's a card
   const discoverShown = (id: DiscoverSection) =>
     (groups.find((g) => g.id === id)?.playlists ?? []).filter(
@@ -234,6 +303,8 @@ function PlaylistsPage() {
     { id: 'yours', label: 'Yours' },
     ...firstShelves,
     ...(mirrored.length ? [{ id: 'mirrored', label: 'Mirrored' }] : []),
+    { id: 'shared', label: 'Shared' },
+    { id: 'catalog', label: 'Catalog' },
     ...lastShelf,
   ];
   const discoverRails = (list: typeof shelves) =>
@@ -262,8 +333,13 @@ function PlaylistsPage() {
       </Empty>
     );
   };
-  const grid = (list: PlaylistSummary[]) => (
+  const grid = (list: PlaylistSummary[], withFolders = true) => (
     <div className={s.grid} data-shape="square">
+      {withFolders
+        ? foldersHere.map((x) => (
+            <FolderCard key={`f${x.id}`} folder={x} folders={folders} playlists={every} />
+          ))
+        : null}
       {list.map((p) => {
         const step = (by: -1 | 1) => {
           const ids = ordering && !p.liked ? stepped(ordering, p.id, by) : null;
@@ -273,7 +349,7 @@ function PlaylistsPage() {
           <PlaylistCard
             key={p.id}
             playlist={p}
-            drag={dragOf(p)}
+            drag={ordering ? dragOf(p) : folders.length && mine ? carried(p) : undefined}
             onEarlier={step(-1)}
             onLater={step(1)}
           />
@@ -282,7 +358,7 @@ function PlaylistsPage() {
     </div>
   );
   const yoursGrid = (list: PlaylistSummary[]) =>
-    list.length ? (
+    list.length || foldersHere.length ? (
       grid(list)
     ) : needle ? (
       <Empty title="Nothing by that name">Try part of its name.</Empty>
@@ -295,8 +371,22 @@ function PlaylistsPage() {
   return (
     <>
       <div className={s.toolbar}>
-        <PageTitle>Playlists</PageTitle>
-        <div className={m.plTools}>
+        {open ? (
+          <div>
+            <nav className={f.crumbs} aria-label="Folders">
+              <Crumb folder={null} />
+              {pathTo(folders, open.id)
+                .slice(0, -1)
+                .map((x) => (
+                  <Crumb key={x.id} folder={x} />
+                ))}
+            </nav>
+            <PageTitle>{open.name}</PageTitle>
+          </div>
+        ) : (
+          <PageTitle>Playlists</PageTitle>
+        )}
+        <div className={`${m.plTools} ${f.tools}`}>
           <label className={m.plFind}>
             <SearchIcon />
             <input
@@ -310,10 +400,54 @@ function PlaylistsPage() {
               }}
             />
           </label>
-          <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
-            <PlusIcon />
-            New playlist
-          </button>
+          {open && mine ? (
+            <MoreButton
+              className={s.btn}
+              label={open.name}
+              target={() => ({
+                kind: 'other',
+                kindLabel: 'Folder',
+                title: open.name,
+                page: true,
+                extraActions: folderActions(open),
+              })}
+            />
+          ) : null}
+          {mine && (open || ['all', 'yours', 'mirrored'].includes(kind)) ? (
+            <button
+              type="button"
+              className={`${s.btn} ${f.newFolder}`}
+              aria-label="New folder"
+              onClick={() => newFolder(open?.id ?? null)}
+              data-nav
+            >
+              <FolderIcon />
+              <span>New folder</span>
+            </button>
+          ) : null}
+          {mine && !open && kind !== 'shared' ? (
+            <button
+              type="button"
+              className={`${s.btn} ${f.newFolder}`}
+              aria-label="Add by link"
+              onClick={() => setAdding(true)}
+              data-nav
+            >
+              <LinkIcon />
+              <span>Add by link</span>
+            </button>
+          ) : null}
+          {kind === 'shared' ? (
+            <button type="button" className={s.btnPrimary} onClick={() => setAdding(true)} data-nav>
+              <LinkIcon />
+              Add by link
+            </button>
+          ) : (
+            <button type="button" className={s.btnPrimary} onClick={() => setMaking(true)} data-nav>
+              <PlusIcon />
+              New playlist
+            </button>
+          )}
         </div>
       </div>
 
@@ -336,8 +470,12 @@ function PlaylistsPage() {
             </div>
           ) : null}
 
-          <div className={s.chips} role="tablist" aria-label="Kinds of playlist">
-            {kinds.map((x) => (
+          <div
+            className={kind === 'all' ? s.chips : `${s.chips} ${m.plKinds}`}
+            role="tablist"
+            aria-label="Kinds of playlist"
+          >
+            {(open ? [] : kinds).map((x) => (
               <button
                 key={x.id}
                 type="button"
@@ -379,7 +517,15 @@ function PlaylistsPage() {
             </p>
           ) : null}
 
-          {kind === 'all' ? (
+          {open ? (
+            listed?.length || foldersHere.length ? (
+              grid((listed ?? []).filter((p) => hit(p.name, p.description ?? '')))
+            ) : (
+              <Empty title="This folder is empty">
+                Drag a playlist onto it, or use ⋯ on any playlist and pick this folder.
+              </Empty>
+            )
+          ) : kind === 'all' ? (
             <>
               <section className={s.rail} aria-label="Your playlists">
                 <div className={s.railHead}>
@@ -410,17 +556,22 @@ function PlaylistsPage() {
           ) : kind === 'yours' ? (
             yoursGrid(yoursShown)
           ) : kind === 'mirrored' ? (
-            mirroredShown.length ? (
+            mirroredShown.length || foldersHere.length ? (
               grid(mirroredShown)
             ) : (
               <Empty title="Nothing by that name">Try part of its name.</Empty>
             )
+          ) : kind === 'shared' ? (
+            <FollowedPlaylists needle={needle} onAdd={() => setAdding(true)} />
+          ) : kind === 'catalog' ? (
+            <CatalogSearch />
           ) : (
             discoverGrid(kind)
           )}
         </>
       )}
-      {making ? <NewPlaylist onClose={() => setMaking(false)} /> : null}
+      {making ? <NewPlaylist folder={open} onClose={() => setMaking(false)} /> : null}
+      {adding ? <AddByLink onClose={() => setAdding(false)} /> : null}
     </>
   );
 }

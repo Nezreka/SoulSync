@@ -59,7 +59,8 @@ function woke(state: PlayerState): string | undefined {
 
 export function describe(state: PlayerState, now: number): Description | null {
   const elapsed = Math.max(0, now - state.phaseSince);
-  const via = state.source?.via;
+  // 'online' says less than the service a song came from
+  const via = state.source?.service ?? state.source?.via;
   const fromServer = !!via && via !== 'disk';
   switch (state.phase) {
     case 'locating':
@@ -74,6 +75,11 @@ export function describe(state: PlayerState, now: number): Description | null {
       if (state.transcode) return { title: 'Starting the converter', detail: converting(state) };
       if (state.source?.converted && !state.source.converted.ready)
         return { title: 'Getting the song ready', detail: convertingSong(state) };
+      if (state.source?.smaller && !state.source.smaller.ready)
+        return {
+          title: 'Getting the song ready',
+          detail: `Your server is making the ${state.source.smaller.kbps} kbps copy. Only the first time: after this it starts at once.`,
+        };
       return {
         title: fromServer ? `Connecting to ${viaName(via)}` : 'Opening the file',
         detail: woke(state),

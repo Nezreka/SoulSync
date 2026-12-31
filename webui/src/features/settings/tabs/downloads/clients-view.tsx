@@ -12,6 +12,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import { nav } from '../../nav';
@@ -69,6 +70,7 @@ export function ClientsView({
   routingStore?: DownloadRoutingStore;
   active?: boolean;
 }) {
+  const { t } = useTranslation();
   const state = useDownloadRouting(routingStore);
   const off = useSidesOff();
   const { clients, libraries, error } = state;
@@ -83,31 +85,69 @@ export function ClientsView({
 
   const test = async (kind: ClientKind, id: string) => {
     const key = `${kind}:${id}`;
-    setTests((t) => ({ ...t, [key]: { tone: 'busy', text: 'Testing…' } }));
+    setTests((prev) => ({
+      ...prev,
+      [key]: {
+        tone: 'busy',
+        text: t('settings.downloads.clientsView.testing', { defaultValue: 'Testing…' }),
+      },
+    }));
     try {
       const data = await fetchJson(
         `/api/download-clients/instances/${kind}/${encodeURIComponent(id)}/test`,
         { method: 'POST' },
       );
-      setTests((t) => ({
-        ...t,
+      setTests((prev) => ({
+        ...prev,
         [key]: data.connected
-          ? { tone: 'ok', text: 'Connected' }
-          : { tone: 'bad', text: text(data.error) || 'Not connected' },
+          ? {
+              tone: 'ok',
+              text: t('settings.downloads.clientsView.connected', { defaultValue: 'Connected' }),
+            }
+          : {
+              tone: 'bad',
+              text:
+                text(data.error) ||
+                t('settings.downloads.clientsView.notConnected', {
+                  defaultValue: 'Not connected',
+                }),
+            },
       }));
     } catch {
-      setTests((t) => ({ ...t, [key]: { tone: 'bad', text: 'Couldn’t test it' } }));
+      setTests((prev) => ({
+        ...prev,
+        [key]: {
+          tone: 'bad',
+          text: t('settings.downloads.clientsView.errorTest', { defaultValue: 'Couldn’t test it' }),
+        },
+      }));
     }
   };
 
   const remove = async (kind: ClientKind, c: Client) => {
     const used = librariesUsingClient(kind, c.id, libraries);
+    const kindWord =
+      kind === 'torrent'
+        ? t('settings.downloads.clientsView.kindTorrent', { defaultValue: 'torrent' })
+        : t('settings.downloads.clientsView.kindUsenet', { defaultValue: 'usenet' });
     const ok = await window.showConfirmDialog?.({
-      title: `Remove ${c.name}?`,
+      title: t('settings.downloads.clientsView.removeTitle', {
+        name: c.name,
+        defaultValue: 'Remove {{name}}?',
+      }),
       message: used.length
-        ? `${used.map((l) => l.name).join(', ')} will fall back to the default ${kind} client. Nothing in ${c.name} itself is touched.`
-        : `SoulSync stops using ${c.name}. Nothing in ${c.name} itself is touched.`,
-      confirmText: 'Remove',
+        ? t('settings.downloads.clientsView.removeAskUsed', {
+            names: used.map((l) => l.name).join(', '),
+            kind: kindWord,
+            name: c.name,
+            defaultValue:
+              '{{names}} will fall back to the default {{kind}} client. Nothing in {{name}} itself is touched.',
+          })
+        : t('settings.downloads.clientsView.removeAskUnused', {
+            name: c.name,
+            defaultValue: 'SoulSync stops using {{name}}. Nothing in {{name}} itself is touched.',
+          }),
+      confirmText: t('settings.downloads.clientsView.confirmRemove', { defaultValue: 'Remove' }),
       destructive: true,
     });
     if (!ok) return;
@@ -152,7 +192,12 @@ export function ClientsView({
   const saveClient = async () => {
     if (!draft) return;
     if (!draft.name.trim() || !draft.url?.trim()) {
-      setSay({ tone: 'bad', text: 'A client needs a name and an address.' });
+      setSay({
+        tone: 'bad',
+        text: t('settings.downloads.clientsView.errorNeedNameAddress', {
+          defaultValue: 'A client needs a name and an address.',
+        }),
+      });
       return;
     }
     setBusy(true);
@@ -182,14 +227,26 @@ export function ClientsView({
         body: JSON.stringify(body),
       });
       if (!data.success) {
-        setSay({ tone: 'bad', text: text(data.error) || 'Couldn’t save it.' });
+        setSay({
+          tone: 'bad',
+          text:
+            text(data.error) ||
+            t('settings.downloads.clientsView.errorSaveFailed', {
+              defaultValue: 'Couldn’t save it.',
+            }),
+        });
         return;
       }
       setDraft(null);
       await routingStore.loadRouting();
       void test(draft.kind, id);
     } catch {
-      setSay({ tone: 'bad', text: 'Couldn’t reach SoulSync.' });
+      setSay({
+        tone: 'bad',
+        text: t('settings.downloads.clientsView.errorReachSoulsync', {
+          defaultValue: 'Couldn’t reach SoulSync.',
+        }),
+      });
     } finally {
       setBusy(false);
     }
@@ -197,16 +254,25 @@ export function ClientsView({
 
   const renderClientGroup = (kind: ClientKind, label: string, hint: string) => {
     const list = clients[kind];
+    const kindWord =
+      kind === 'torrent'
+        ? t('settings.downloads.clientsView.kindTorrent', { defaultValue: 'torrent' })
+        : t('settings.downloads.clientsView.kindUsenet', { defaultValue: 'usenet' });
     return (
       <Card title={label} hint={hint}>
         <div className={s.cardPad}>
           {list.length ? (
             <Items id={`download-${kind}-client-list`}>
               {list.map((c) => {
-                const t = tests[`${kind}:${c.id}`];
+                const testResult = tests[`${kind}:${c.id}`];
                 const usedBy = librariesUsingClient(kind, c.id, librariesOn(libraries, off));
                 const displayName = c.is_default
-                  ? c.custom_name || c.name || `Default (${typeLabel(c.type)})`
+                  ? c.custom_name ||
+                    c.name ||
+                    t('settings.downloads.clientsView.clientDefaultType', {
+                      type: typeLabel(c.type),
+                      defaultValue: 'Default ({{type}})',
+                    })
                   : c.name;
                 return (
                   <Item key={`${kind}:${c.id}`} data-client={`${kind}:${c.id}`}>
@@ -214,42 +280,72 @@ export function ClientsView({
                     <div className={s.dlClientMeta}>
                       <div className={s.dlClientTop}>
                         <span className={itemClass.main}>{displayName}</span>
-                        {c.is_default ? <Tag>Default</Tag> : null}
+                        {c.is_default ? (
+                          <Tag>
+                            {t('settings.downloads.clientsView.badgeDefault', {
+                              defaultValue: 'Default',
+                            })}
+                          </Tag>
+                        ) : null}
                         <span className={itemClass.dim}>{typeLabel(c.type)}</span>
-                        <span className={itemClass.dim}>{c.url || 'Not configured yet'}</span>
+                        <span className={itemClass.dim}>
+                          {c.url ||
+                            t('settings.downloads.clientsView.notConfiguredYet', {
+                              defaultValue: 'Not configured yet',
+                            })}
+                        </span>
                       </div>
                       <div className={s.dlClientUsage}>
                         <span className={itemClass.dim}>
                           {usedBy.length
-                            ? `Used by: ${usedBy.map((l) => l.name).join(', ')}`
-                            : 'Not assigned to any library'}
+                            ? t('settings.downloads.clientsView.usedBy', {
+                                names: usedBy.map((l) => l.name).join(', '),
+                                defaultValue: 'Used by: {{names}}',
+                              })
+                            : t('settings.downloads.clientsView.notAssigned', {
+                                defaultValue: 'Not assigned to any library',
+                              })}
                         </span>
                         {c.category ? (
-                          <span className={itemClass.dim}>· Default category: {c.category}</span>
+                          <span className={itemClass.dim}>
+                            {t('settings.downloads.clientsView.defaultCategory', {
+                              category: c.category,
+                              defaultValue: '· Default category: {{category}}',
+                            })}
+                          </span>
                         ) : null}
                       </div>
                     </div>
                     <span className={itemClass.cells}>
-                      {t ? <StatusWords tone={t.tone}>{t.text}</StatusWords> : null}
+                      {testResult ? (
+                        <StatusWords tone={testResult.tone}>{testResult.text}</StatusWords>
+                      ) : null}
                       <Btn small kind="ghost" icon="refresh" onClick={() => void test(kind, c.id)}>
-                        Test
+                        {t('settings.downloads.clientsView.btnTest', { defaultValue: 'Test' })}
                       </Btn>
                       {c.is_default ? (
                         <Btn small kind="ghost" icon="gear" onClick={() => onOpenDefault?.(kind)}>
-                          Edit
+                          {t('settings.downloads.clientsView.btnEdit', { defaultValue: 'Edit' })}
                         </Btn>
                       ) : (
                         <>
                           <Btn small kind="ghost" icon="gear" onClick={() => openClient(kind, c)}>
-                            Edit
+                            {t('settings.downloads.clientsView.btnEdit', {
+                              defaultValue: 'Edit',
+                            })}
                           </Btn>
                           <Btn
                             small
                             kind="ghost"
-                            aria-label={`Remove ${c.name}`}
+                            aria-label={t('settings.downloads.clientsView.removeAria', {
+                              name: c.name,
+                              defaultValue: 'Remove {{name}}',
+                            })}
                             onClick={() => void remove(kind, c)}
                           >
-                            Remove
+                            {t('settings.downloads.clientsView.btnRemove', {
+                              defaultValue: 'Remove',
+                            })}
                           </Btn>
                         </>
                       )}
@@ -260,32 +356,60 @@ export function ClientsView({
             </Items>
           ) : (
             <div className={s.dlEmptyClient}>
-              <span className={itemClass.dim}>No {kind} client configured yet.</span>
+              <span className={itemClass.dim}>
+                {t('settings.downloads.clientsView.emptyForKind', {
+                  kind: kindWord,
+                  defaultValue: 'No {{kind}} client configured yet.',
+                })}
+              </span>
               <Btn small kind="primary" icon="gear" onClick={() => onOpenDefault?.(kind)}>
-                Set up default {kind} client
+                {t('settings.downloads.clientsView.setUpDefault', {
+                  kind: kindWord,
+                  defaultValue: 'Set up default {{kind}} client',
+                })}
               </Btn>
             </div>
           )}
         </div>
         <Row
-          label={`Add another ${kind} client`}
-          help={`Optional: add a second ${kind} client to route specific libraries (like 4K Movies or Audiobooks) separately.`}
+          label={t('settings.downloads.clientsView.addAnotherLabel', {
+            kind: kindWord,
+            defaultValue: 'Add another {{kind}} client',
+          })}
+          help={t('settings.downloads.clientsView.addAnotherHelp', {
+            kind: kindWord,
+            defaultValue:
+              'Optional: add a second {{kind}} client to route specific libraries (like 4K Movies or Audiobooks) separately.',
+          })}
         >
           <Btn small icon="plus" onClick={() => openClient(kind)}>
-            Add {kind} client
+            {t('settings.downloads.clientsView.addClientBtn', {
+              kind: kindWord,
+              defaultValue: 'Add {{kind}} client',
+            })}
           </Btn>
         </Row>
       </Card>
     );
   };
 
+  const draftKindWord =
+    draft?.kind === 'torrent'
+      ? t('settings.downloads.clientsView.kindTorrent', { defaultValue: 'torrent' })
+      : t('settings.downloads.clientsView.kindUsenet', { defaultValue: 'usenet' });
+
   return (
     <div id="download-clients" data-download-clients="">
       {error ? (
         <Card>
-          <Row label="Download clients" help={error}>
+          <Row
+            label={t('settings.downloads.clientsView.sectionTitle', {
+              defaultValue: 'Download clients',
+            })}
+            help={error}
+          >
             <Btn small onClick={() => void routingStore.loadRouting()}>
-              Try again
+              {t('settings.downloads.clientsView.tryAgain', { defaultValue: 'Try again' })}
             </Btn>
           </Row>
         </Card>
@@ -293,61 +417,132 @@ export function ClientsView({
         <div className={s.cards}>
           {renderClientGroup(
             'torrent',
-            'Torrent clients',
-            'qBittorrent, Transmission, Deluge, or aria2 connections shared across libraries',
+            t('settings.downloads.clientsView.torrentClientsTitle', {
+              defaultValue: 'Torrent clients',
+            }),
+            t('settings.downloads.clientsView.torrentClientsHint', {
+              defaultValue:
+                'qBittorrent, Transmission, Deluge, or aria2 connections shared across libraries',
+            }),
           )}
           {renderClientGroup(
             'usenet',
-            'Usenet clients',
-            'SABnzbd or NZBGet connections shared across libraries',
+            t('settings.downloads.clientsView.usenetClientsTitle', {
+              defaultValue: 'Usenet clients',
+            }),
+            t('settings.downloads.clientsView.usenetClientsHint', {
+              defaultValue: 'SABnzbd or NZBGet connections shared across libraries',
+            }),
           )}
 
           <Card>
             <Row
-              label="Assign clients to libraries"
-              help="Reuse any client above across multiple libraries with independent categories, save paths, and indexers."
+              label={t('settings.downloads.clientsView.assignLabel', {
+                defaultValue: 'Assign clients to libraries',
+              })}
+              help={t('settings.downloads.clientsView.assignHelp', {
+                defaultValue:
+                  'Reuse any client above across multiple libraries with independent categories, save paths, and indexers.',
+              })}
             >
               <Btn small kind="ghost" onClick={() => nav.go('downloads', 'libraries')}>
-                Open Library Downloads
+                {t('settings.downloads.clientsView.btnOpenLibraryDownloads', {
+                  defaultValue: 'Open Library Downloads',
+                })}
               </Btn>
             </Row>
             <Row
-              label="Seeding, stall timeouts and cleanup"
-              help="Rules governing release selection, stalled torrents, seeding goals, and post-import cleanup live in Policies, separate from client credentials."
+              label={t('settings.downloads.clientsView.seedingLabel', {
+                defaultValue: 'Seeding, stall timeouts and cleanup',
+              })}
+              help={t('settings.downloads.clientsView.seedingHelp', {
+                defaultValue:
+                  'Rules governing release selection, stalled torrents, seeding goals, and post-import cleanup live in Policies, separate from client credentials.',
+              })}
             >
               <Btn small kind="ghost" onClick={() => nav.go('downloads', 'policies')}>
-                Open Policies
+                {t('settings.downloads.clientsView.btnOpenPolicies', {
+                  defaultValue: 'Open Policies',
+                })}
               </Btn>
             </Row>
-            <More label="Filesystem access: the easiest setup" names="read once when you install">
+            <More
+              label={t('settings.downloads.clientsView.moreFsLabel', {
+                defaultValue: 'Filesystem access: the easiest setup',
+              })}
+              names={t('settings.downloads.clientsView.moreFsNames', {
+                defaultValue: 'read once when you install',
+              })}
+            >
               <Row
                 stack
-                label="Point every downloader at the same folder"
+                label={t('settings.downloads.clientsView.sameFolderLabel', {
+                  defaultValue: 'Point every downloader at the same folder',
+                })}
                 help={
                   <>
-                    Torrent and usenet clients write files to{' '}
-                    <strong>their own download folders</strong>, not Soulseek&apos;s. SoulSync needs
-                    read access to those folders to import the files. The simplest fix: point all
-                    your downloaders (Soulseek, qBittorrent, SABnzbd or NZBGet) at the <em>same</em>{' '}
-                    download folder. One folder, one path to get right.
+                    {t('settings.downloads.clientsView.fsIntro', {
+                      defaultValue: 'Torrent and usenet clients write files to ',
+                    })}
+                    <strong>
+                      {t('settings.downloads.clientsView.fsOwnFolders', {
+                        defaultValue: 'their own download folders',
+                      })}
+                    </strong>
+                    {t('settings.downloads.clientsView.fsNotSoulseek', {
+                      defaultValue:
+                        ", not Soulseek's. SoulSync needs read access to those folders to import the files. The simplest fix: point all your downloaders (Soulseek, qBittorrent, SABnzbd or NZBGet) at the ",
+                    })}
+                    <em>{t('settings.downloads.clientsView.fsSame', { defaultValue: 'same' })}</em>
+                    {t('settings.downloads.clientsView.fsDownloadFolder', {
+                      defaultValue: ' download folder. One folder, one path to get right.',
+                    })}
                   </>
                 }
               >
                 <Note info>
                   <ul>
                     <li>
-                      <strong>Bare-metal:</strong> set every client&apos;s download path to the same
-                      folder (your existing slskd folder works).
+                      <strong>
+                        {t('settings.downloads.clientsView.fsBareMetalTitle', {
+                          defaultValue: 'Bare-metal:',
+                        })}
+                      </strong>
+                      {t('settings.downloads.clientsView.fsBareMetalText', {
+                        defaultValue:
+                          " set every client's download path to the same folder (your existing slskd folder works).",
+                      })}
                     </li>
                     <li>
-                      <strong>Docker:</strong> reuse the <code>./downloads</code> mount you already
-                      have for slskd, and point qBit and SAB at <code>/downloads</code> inside their
-                      containers too. Or use the commented placeholders in{' '}
-                      <code>docker-compose.yml</code> if you want separate folders.
+                      <strong>Docker:</strong>
+                      {t('settings.downloads.clientsView.fsDockerReuse', {
+                        defaultValue: ' reuse the ',
+                      })}
+                      <code>./downloads</code>
+                      {t('settings.downloads.clientsView.fsDockerMount', {
+                        defaultValue:
+                          ' mount you already have for slskd, and point qBit and SAB at ',
+                      })}
+                      <code>/downloads</code>
+                      {t('settings.downloads.clientsView.fsDockerInside', {
+                        defaultValue:
+                          ' inside their containers too. Or use the commented placeholders in ',
+                      })}
+                      <code>docker-compose.yml</code>
+                      {t('settings.downloads.clientsView.fsDockerSeparate', {
+                        defaultValue: ' if you want separate folders.',
+                      })}
                     </li>
                     <li>
-                      <strong>Remote client (NAS or another host):</strong> mount the remote folder
-                      locally (SMB, NFS or rclone) before SoulSync can see it.
+                      <strong>
+                        {t('settings.downloads.clientsView.fsRemoteTitle', {
+                          defaultValue: 'Remote client (NAS or another host):',
+                        })}
+                      </strong>
+                      {t('settings.downloads.clientsView.fsRemoteText', {
+                        defaultValue:
+                          ' mount the remote folder locally (SMB, NFS or rclone) before SoulSync can see it.',
+                      })}
                     </li>
                   </ul>
                 </Note>
@@ -361,33 +556,68 @@ export function ClientsView({
         open={!!draft}
         onClose={() => setDraft(null)}
         id="download-client-sheet"
-        title={draft?.isNew ? `Add a ${draft.kind} client` : draft?.name || 'Client'}
+        title={
+          draft?.isNew
+            ? t('settings.downloads.clientsView.addClientTitle', {
+                kind: draftKindWord,
+                defaultValue: 'Add a {{kind}} client',
+              })
+            : draft?.name ||
+              t('settings.downloads.clientsView.sheetTitleClient', { defaultValue: 'Client' })
+        }
         titleId="download-client-sheet-title"
         foot={
           <>
             <SheetFootSay>
               {say && draft ? <StatusWords tone={say.tone}>{say.text}</StatusWords> : null}
             </SheetFootSay>
-            <Btn onClick={() => setDraft(null)}>Cancel</Btn>
+            <Btn onClick={() => setDraft(null)}>
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
+            </Btn>
             <Btn kind="primary" busy={busy} onClick={() => void saveClient()}>
-              {draft?.isNew ? 'Add client' : 'Save'}
+              {draft?.isNew
+                ? t('settings.downloads.clientsView.addClientSubmit', {
+                    defaultValue: 'Add client',
+                  })
+                : t('common.action.save', { defaultValue: 'Save' })}
             </Btn>
           </>
         }
       >
         {draft ? (
           <>
-            <SheetGroup title="Connection" />
-            <SheetField label="Name" htmlFor="dlc-name" help="What it's called in SoulSync.">
+            <SheetGroup
+              title={t('settings.downloads.clientsView.groupConnection', {
+                defaultValue: 'Connection',
+              })}
+            />
+            <SheetField
+              label={t('settings.downloads.clientsView.labelName', { defaultValue: 'Name' })}
+              htmlFor="dlc-name"
+              help={t('settings.downloads.clientsView.nameHelp', {
+                defaultValue: "What it's called in SoulSync.",
+              })}
+            >
               <TextField
                 id="dlc-name"
                 full
                 value={draft.name}
-                placeholder={draft.kind === 'torrent' ? '4K Deluge' : 'Second SABnzbd'}
+                placeholder={
+                  draft.kind === 'torrent'
+                    ? t('settings.downloads.clientsView.placeholderTorrentName', {
+                        defaultValue: '4K Deluge',
+                      })
+                    : t('settings.downloads.clientsView.placeholderUsenetName', {
+                        defaultValue: 'Second SABnzbd',
+                      })
+                }
                 onChange={(e) => setField({ name: e.target.value })}
               />
             </SheetField>
-            <SheetField label="Client" htmlFor="dlc-type">
+            <SheetField
+              label={t('settings.downloads.clientsView.fieldClient', { defaultValue: 'Client' })}
+              htmlFor="dlc-type"
+            >
               <Select
                 id="dlc-type"
                 value={draft.type}
@@ -395,7 +625,12 @@ export function ClientsView({
                 onChange={(e) => setField({ type: e.target.value })}
               />
             </SheetField>
-            <SheetField label="WebUI URL" htmlFor="dlc-url">
+            <SheetField
+              label={t('settings.downloads.clientsView.fieldWebuiUrl', {
+                defaultValue: 'WebUI URL',
+              })}
+              htmlFor="dlc-url"
+            >
               <TextField
                 id="dlc-url"
                 full
@@ -409,9 +644,17 @@ export function ClientsView({
             </SheetField>
             {draft.kind === 'usenet' ? (
               <SheetField
-                label="API key"
+                label={t('settings.downloads.clientsView.labelApiKey', {
+                  defaultValue: 'API key',
+                })}
                 htmlFor="dlc-api-key"
-                help={draft.has_api_key ? 'Saved. Type a new one to change it.' : undefined}
+                help={
+                  draft.has_api_key
+                    ? t('settings.downloads.clientsView.savedSecretHint', {
+                        defaultValue: 'Saved. Type a new one to change it.',
+                      })
+                    : undefined
+                }
               >
                 <TextField
                   id="dlc-api-key"
@@ -423,7 +666,12 @@ export function ClientsView({
                 />
               </SheetField>
             ) : null}
-            <SheetField label="Username" htmlFor="dlc-user">
+            <SheetField
+              label={t('settings.downloads.clientsView.labelUsername', {
+                defaultValue: 'Username',
+              })}
+              htmlFor="dlc-user"
+            >
               <TextField
                 id="dlc-user"
                 full
@@ -433,9 +681,17 @@ export function ClientsView({
               />
             </SheetField>
             <SheetField
-              label="Password"
+              label={t('settings.downloads.clientsView.labelPassword', {
+                defaultValue: 'Password',
+              })}
               htmlFor="dlc-pass"
-              help={draft.has_password ? 'Saved. Type a new one to change it.' : undefined}
+              help={
+                draft.has_password
+                  ? t('settings.downloads.clientsView.savedSecretHint', {
+                      defaultValue: 'Saved. Type a new one to change it.',
+                    })
+                  : undefined
+              }
             >
               <TextField
                 id="dlc-pass"
@@ -446,11 +702,26 @@ export function ClientsView({
                 onChange={(e) => setField({ password: e.target.value })}
               />
             </SheetField>
-            <SheetGroup title="Where it puts things" />
+            <SheetGroup
+              title={t('settings.downloads.clientsView.groupWhereItPuts', {
+                defaultValue: 'Where it puts things',
+              })}
+            />
             <SheetField
-              label={draft.kind === 'torrent' ? 'Category or label' : 'Category'}
+              label={
+                draft.kind === 'torrent'
+                  ? t('settings.downloads.clientsView.fieldCategoryOrLabel', {
+                      defaultValue: 'Category or label',
+                    })
+                  : t('settings.downloads.clientsView.fieldCategory', {
+                      defaultValue: 'Category',
+                    })
+              }
               htmlFor="dlc-category"
-              help="Empty uses soulsync. Libraries can override this in Library Downloads."
+              help={t('settings.downloads.clientsView.categoryHelp', {
+                defaultValue:
+                  'Empty uses soulsync. Libraries can override this in Library Downloads.',
+              })}
             >
               <TextField
                 id="dlc-category"
@@ -461,9 +732,14 @@ export function ClientsView({
             </SheetField>
             {draft.kind === 'torrent' ? (
               <SheetField
-                label="Save path (optional)"
+                label={t('settings.downloads.clientsView.labelSavePathOptional', {
+                  defaultValue: 'Save path (optional)',
+                })}
                 htmlFor="dlc-save"
-                help="Where the client saves downloads, as the client sees it. Empty uses the client's own."
+                help={t('settings.downloads.clientsView.savePathHelp', {
+                  defaultValue:
+                    "Where the client saves downloads, as the client sees it. Empty uses the client's own.",
+                })}
               >
                 <TextField
                   id="dlc-save"
@@ -475,9 +751,14 @@ export function ClientsView({
               </SheetField>
             ) : null}
             <SheetField
-              label="Completed path (optional)"
+              label={t('settings.downloads.clientsView.labelCompletedPathOptional', {
+                defaultValue: 'Completed path (optional)',
+              })}
               htmlFor="dlc-completed"
-              help="Where SoulSync finds this client's finished downloads when that differs from what the client reports."
+              help={t('settings.downloads.clientsView.completedPathHelp', {
+                defaultValue:
+                  "Where SoulSync finds this client's finished downloads when that differs from what the client reports.",
+              })}
             >
               <TextField
                 id="dlc-completed"
@@ -489,9 +770,13 @@ export function ClientsView({
             </SheetField>
             {draft.kind === 'torrent' && draft.type === 'qbittorrent' ? (
               <Row
-                label="Start the torrents SoulSync adds"
+                label={t('settings.downloads.clientsView.labelStartTorrents', {
+                  defaultValue: 'Start the torrents SoulSync adds',
+                })}
                 htmlFor="dlc-start"
-                help="For a qBittorrent set to add torrents stopped."
+                help={t('settings.downloads.clientsView.startTorrentsHelp', {
+                  defaultValue: 'For a qBittorrent set to add torrents stopped.',
+                })}
               >
                 <Switch
                   id="dlc-start"

@@ -80,6 +80,7 @@ from core.connect.device_access import device_playback
 
 from utils.logging_config import get_logger
 from core.permissions import signed_in
+from core.security_i18n import weather_text as _wt
 
 logger = get_logger("api.sidebar_weather")
 
@@ -105,34 +106,34 @@ _SNOW_CODES = frozenset({71, 73, 75, 77, 85, 86})
 # 0/1/2/3 + fog (45/48) -> "clear" scene (client renders cloud wisps).
 
 _CONDITION_TEXT = {
-    0: "Clear sky",
-    1: "Mainly clear",
-    2: "Partly cloudy",
-    3: "Overcast",
-    45: "Fog",
-    48: "Depositing rime fog",
-    51: "Light drizzle",
-    53: "Drizzle",
-    55: "Dense drizzle",
-    56: "Light freezing drizzle",
-    57: "Dense freezing drizzle",
-    61: "Slight rain",
-    63: "Rain",
-    65: "Heavy rain",
-    66: "Light freezing rain",
-    67: "Heavy freezing rain",
-    71: "Slight snow",
-    73: "Snow",
-    75: "Heavy snow",
-    77: "Snow grains",
-    80: "Slight rain showers",
-    81: "Rain showers",
-    82: "Violent rain showers",
-    85: "Slight snow showers",
-    86: "Heavy snow showers",
-    95: "Thunderstorm",
-    96: "Thunderstorm with slight hail",
-    99: "Thunderstorm with heavy hail",
+    0: ("conditions.clearSky", "Clear sky"),
+    1: ("conditions.mainlyClear", "Mainly clear"),
+    2: ("conditions.partlyCloudy", "Partly cloudy"),
+    3: ("conditions.overcast", "Overcast"),
+    45: ("conditions.fog", "Fog"),
+    48: ("conditions.depositingRimeFog", "Depositing rime fog"),
+    51: ("conditions.lightDrizzle", "Light drizzle"),
+    53: ("conditions.drizzle", "Drizzle"),
+    55: ("conditions.denseDrizzle", "Dense drizzle"),
+    56: ("conditions.lightFreezingDrizzle", "Light freezing drizzle"),
+    57: ("conditions.denseFreezingDrizzle", "Dense freezing drizzle"),
+    61: ("conditions.slightRain", "Slight rain"),
+    63: ("conditions.rain", "Rain"),
+    65: ("conditions.heavyRain", "Heavy rain"),
+    66: ("conditions.lightFreezingRain", "Light freezing rain"),
+    67: ("conditions.heavyFreezingRain", "Heavy freezing rain"),
+    71: ("conditions.slightSnow", "Slight snow"),
+    73: ("conditions.snow", "Snow"),
+    75: ("conditions.heavySnow", "Heavy snow"),
+    77: ("conditions.snowGrains", "Snow grains"),
+    80: ("conditions.slightRainShowers", "Slight rain showers"),
+    81: ("conditions.rainShowers", "Rain showers"),
+    82: ("conditions.violentRainShowers", "Violent rain showers"),
+    85: ("conditions.slightSnowShowers", "Slight snow showers"),
+    86: ("conditions.heavySnowShowers", "Heavy snow showers"),
+    95: ("conditions.thunderstorm", "Thunderstorm"),
+    96: ("conditions.thunderstormSlightHail", "Thunderstorm with slight hail"),
+    99: ("conditions.thunderstormHeavyHail", "Thunderstorm with heavy hail"),
 }
 
 # In-memory cache: {"snapshot": dict|None, "units": str|None,
@@ -267,8 +268,9 @@ def condition_text(weather_code):
     try:
         code = int(weather_code)
     except (TypeError, ValueError):
-        return "Unknown"
-    return _CONDITION_TEXT.get(code, "Unknown")
+        return _wt('conditions.unknown', 'Unknown')
+    leaf, fallback = _CONDITION_TEXT.get(code, ('conditions.unknown', 'Unknown'))
+    return _wt(leaf, fallback)
 
 
 def _utcnow():
@@ -770,9 +772,9 @@ def get_weather_here():
         lat = round(float(request.args.get("lat", "")), 1)
         lon = round(float(request.args.get("lon", "")), 1)
     except (TypeError, ValueError):
-        return jsonify({"success": False, "error": "lat and lon are required"}), 400
+        return jsonify({"success": False, "error": _wt('errors.latLonRequired', "lat and lon are required")}), 400
     if not (-90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
-        return jsonify({"success": False, "error": "lat or lon is out of range"}), 400
+        return jsonify({"success": False, "error": _wt('errors.latLonOutOfRange', "lat or lon is out of range")}), 400
     home = _location_payload(cfg) or (_location_payload(config_manager) if _uses_household(cfg) else None)
     units = "celsius" if _use_celsius(cfg) else "fahrenheit"
     enabled = bool(cfg.get("weather.enabled", True))
@@ -803,17 +805,17 @@ def put_weather_household():
     """the admin's switch: members without a town of their own see the household weather"""
     from core import profile_context
     if not profile_context.is_admin_request():
-        return jsonify({"success": False, "error": "Only an admin can share the household weather"}), 403
+        return jsonify({"success": False, "error": _wt('errors.adminHouseholdOnly', "Only an admin can share the household weather")}), 403
     data = request.get_json(silent=True) or {}
     if "enabled" not in data:
-        return jsonify({"success": False, "error": "enabled is required"}), 400
+        return jsonify({"success": False, "error": _wt('errors.enabledRequired', "enabled is required")}), 400
     enabled = bool(data["enabled"])
     config_manager.set(SHARE_KEY, enabled)
     return jsonify({"success": True, "share_household": enabled})
 
 
 def _no_profile():
-    return jsonify({"success": False, "error": "Pick a profile first"}), 403
+    return jsonify({"success": False, "error": _wt('errors.pickProfileFirst', "Pick a profile first")}), 403
 
 
 @bp.route("/api/weather/location", methods=["PUT"])
@@ -824,10 +826,10 @@ def put_weather_location():
         return _no_profile()
     data = request.get_json(silent=True) or {}
     if "location" not in data:
-        return jsonify({"success": False, "error": "location is required"}), 400
+        return jsonify({"success": False, "error": _wt('errors.locationRequired', "location is required")}), 400
     raw = data["location"]
     if not isinstance(raw, str):
-        return jsonify({"success": False, "error": "location must be a string"}), 400
+        return jsonify({"success": False, "error": _wt('errors.locationString', "location must be a string")}), 400
     query = raw.strip()
     if not query:
         # empty string clears the location -> feature off
@@ -842,14 +844,14 @@ def put_weather_location():
     except requests.RequestException as exc:
         logger.warning("sidebar weather: geocode request failed for %r: %s", query, exc)
         return jsonify({"success": False,
-                        "error": "could not reach the geocoding service"}), 502
+                        "error": _wt('errors.geocodeUnreachable', "could not reach the geocoding service")}), 502
     except Exception as exc:  # noqa: BLE001 — never 500 on a lookup problem
         logger.warning("sidebar weather: geocode failed for %r: %s", query, exc)
         return jsonify({"success": False,
-                        "error": "could not resolve that location"}), 400
+                        "error": _wt('errors.locationUnresolved', "could not resolve that location")}), 400
     if not geo:
         return jsonify({"success": False,
-                        "error": "could not resolve that location"}), 400
+                        "error": _wt('errors.locationUnresolved', "could not resolve that location")}), 400
 
     # Capture the previous coords BEFORE overwriting the config: a failed
     # refresh must not wipe a good stale snapshot when the location is
@@ -907,7 +909,7 @@ def _put_flag(key, field):
         return _no_profile()
     data = request.get_json(silent=True) or {}
     if "enabled" not in data:
-        return jsonify({"success": False, "error": "enabled is required"}), 400
+        return jsonify({"success": False, "error": _wt('errors.enabledRequired', "enabled is required")}), 400
     enabled = bool(data["enabled"])
     cfg.set(key, enabled)
     return jsonify({"success": True, field: enabled})
@@ -933,7 +935,7 @@ def put_weather_units():
         return _no_profile()
     data = request.get_json(silent=True) or {}
     if "use_celsius" not in data:
-        return jsonify({"success": False, "error": "use_celsius is required"}), 400
+        return jsonify({"success": False, "error": _wt('errors.useCelsiusRequired', "use_celsius is required")}), 400
     use_celsius = bool(data["use_celsius"])
     cfg.set("weather.use_celsius", use_celsius)
     # the cached snapshot is in the old units -> next payload refreshes

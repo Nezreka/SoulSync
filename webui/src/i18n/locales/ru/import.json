@@ -1,0 +1,530 @@
+{
+  "import": {
+    "api": {
+      "approveFailed": "Не удалось одобрить импорт",
+      "dismissFailed": "Не удалось отклонить импорт",
+      "noResult": "Задание импорта не вернуло результат",
+      "processingFailed": "Обработка импорта не удалась",
+      "recordFailed": "Не удалось записать импорт",
+      "retryFailed": "Не удалось повторить",
+      "uploadFailed": "Не удалось загрузить",
+      "uploadFailedWithStatus": "Не удалось загрузить ({{status}})"
+    },
+    "cleanup": {
+      "again": "Проверить снова",
+      "back": "Оставить",
+      "cleared_few": "Удалено {{count}} песни, освобождено {{size}}.",
+      "cleared_many": "Удалено {{count}} песен, освобождено {{size}}.",
+      "cleared_one": "Удалена {{count}} песня, освобождено {{size}}.",
+      "cleared_other": "Удалено {{count}} песни, освобождено {{size}}.",
+      "clearing": "Проверяем ещё раз и удаляем…",
+      "close": "Закрыть",
+      "deleteNow": "Удалить навсегда",
+      "delete_few": "Удалить {{count}} песни ({{size}})",
+      "delete_many": "Удалить {{count}} песен ({{size}})",
+      "delete_one": "Удалить {{count}} песню ({{size}})",
+      "delete_other": "Удалить {{count}} песни ({{size}})",
+      "folderCount": "Можно удалить {{can}} из {{total}} · {{size}}",
+      "folderStays": "Остаётся",
+      "inLibrary": "В вашей библиотеке: {{path}}",
+      "lede": "Песни из завершённых импортов, которые всё ещё лежат в папке импорта. Песню можно удалить, если она есть в вашей библиотеке на том же релизе, а её файл исправен и не хуже по качеству.",
+      "looking": "Сравниваем завершённые папки с вашей библиотекой…",
+      "nothing": "Ничего не осталось. Все завершённые импорты убраны.",
+      "open": "Очистить завершённые папки…",
+      "pickAll": "Выбрать все",
+      "pickFolder": "Выбрать {{name}}",
+      "pickNone": "Снять выбор",
+      "summary_few": "Можно удалить {{count}} песни ({{size}}), останется: {{stay}}",
+      "summary_many": "Можно удалить {{count}} песен ({{size}}), останется: {{stay}}",
+      "summary_one": "Можно удалить {{count}} песню ({{size}}), останется: {{stay}}",
+      "summary_other": "Можно удалить {{count}} песни ({{size}}), останется: {{stay}}",
+      "sure_few": "Удалить {{count}} файла из папки импорта навсегда? В библиотеке останутся свои. Вернуть их нельзя.",
+      "sure_many": "Удалить {{count}} файлов из папки импорта навсегда? В библиотеке останутся свои. Вернуть их нельзя.",
+      "sure_one": "Удалить {{count}} файл из папки импорта навсегда? В библиотеке останется свой. Вернуть его нельзя.",
+      "sure_other": "Удалить {{count}} файла из папки импорта навсегда? В библиотеке останутся свои. Вернуть их нельзя.",
+      "title": "Очистка завершённых папок",
+      "why": {
+        "better": "Качество лучше, чем у файла в библиотеке",
+        "broken": "Файл в библиотеке повреждён",
+        "failed": "Не удалось удалить",
+        "gone": "В библиотеке она числится, но её файла нет",
+        "inUse": "Библиотека играет именно этот файл",
+        "length": "Длительность не совпадает с файлом в библиотеке",
+        "otherRelease": "В библиотеке она есть только на другом релизе",
+        "unclear": "Подходит несколько песен из вашей библиотеки",
+        "unknown": "Не найдена в вашей библиотеке",
+        "unreadable": "Этот файл не читается"
+      }
+    },
+    "helpers": {
+      "bytesGb": "{{size}} ГБ",
+      "bytesKb": "{{size}} КБ",
+      "bytesMb": "{{size}} МБ",
+      "queueDone": "Готово",
+      "queueErrors": "{{processed}}/{{total}} ({{errors}} ошиб.)",
+      "queueFailed": "Ошибка",
+      "trackFallback": "Трек {{number}}",
+      "viaSource": "через {{source}}",
+      "sourcePlaylist": "Плейлист",
+      "sourceBasicSearch": "Базовый поиск",
+      "sourceMusicVideos": "Клипы"
+    },
+    "inbox": {
+      "action": {
+        "approve": "Одобрить",
+        "dismiss": "Отклонить",
+        "fixMatch": "Исправить совпадение",
+        "identify": "Опознать",
+        "retry": "Повторить",
+        "remove": "Убрать",
+        "removeNamed": "Убрать {{name}} из папки импорта"
+      },
+      "bulk": {
+        "approve": "Одобрить {{n}}",
+        "dismiss": "Отклонить {{n}}",
+        "importSingles": "Импортировать {{n}} из тегов",
+        "importSinglesHint": "Импортировать эти файлы как есть, с тегами из них самих",
+        "remove": "Убрать {{n}}"
+      },
+      "clearHistory": "Очистить историю",
+      "confirm": {
+        "clear": "Очистить",
+        "clearHistoryMessage": "Забыть все записи об импорте, ошибках и отклонениях? Элементы, которые ещё лежат в папке импорта, останутся.",
+        "dismissOne": "Отклонить «{{name}}»? Файлы останутся в папке импорта.",
+        "dismissMany_one": "Отклонить {{count}} элемент? Его файлы останутся в папке импорта.",
+        "dismissMany_few": "Отклонить {{count}} элемента? Их файлы останутся в папке импорта.",
+        "dismissMany_many": "Отклонить {{count}} элементов? Их файлы останутся в папке импорта.",
+        "dismissMany_other": "Отклонить {{count}} элемента? Их файлы останутся в папке импорта.",
+        "removeTitle": "Убрать из папки импорта",
+        "removeOne": "Убрать «{{name}}»? Администратор сможет вернуть файл из удалённых на странице загрузок.",
+        "removeMany_one": "Убрать {{count}} файл{{name}}? Администратор сможет вернуть его из удалённых на странице загрузок.",
+        "removeMany_few": "Убрать {{count}} файла{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок.",
+        "removeMany_many": "Убрать {{count}} файлов{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок.",
+        "removeMany_other": "Убрать {{count}} файла{{name}}? Администратор сможет вернуть их из удалённых на странице загрузок."
+      },
+      "describe": {
+        "liveTrack": "Трек {{index}}/{{total}}: {{name}}",
+        "liveTrackBare": "Трек {{index}}/{{total}}",
+        "singleFile": "1 файл",
+        "tracks_one": "{{count}} трек",
+        "tracks_few": "{{count}} трека",
+        "tracks_many": "{{count}} треков",
+        "tracks_other": "{{count}} трека",
+        "tracksMatched_one": "{{matched}}/{{count}} трек сопоставлен",
+        "tracksMatched_few": "{{matched}}/{{count}} трека сопоставлено",
+        "tracksMatched_many": "{{matched}}/{{count}} треков сопоставлено",
+        "tracksMatched_other": "{{matched}}/{{count}} трека сопоставлено"
+      },
+      "empty": {
+        "handled": "Всем в папке импорта уже занимаются. Откройте «Все», чтобы следить.",
+        "noHistory": "Истории пока нет",
+        "nothingHere": "Здесь пусто",
+        "nothingHint": "Перетащите в папку импорта папки с альбомами или отдельные треки — они появятся здесь.",
+        "nothingNeedsYou": "Ничего не ждёт вас",
+        "nothingToImport": "Нечего импортировать"
+      },
+      "kbd": {
+        "approve": "одобрить",
+        "dismiss": "отклонить",
+        "move": "перемещение",
+        "open": "открыть",
+        "tick": "отметить",
+        "remove": "убрать",
+        "ticked": "для отмеченных строк"
+      },
+      "outcome": {
+        "alreadyInLibrary": "{{n}} уже в библиотеке",
+        "failed": "{{n}} с ошибкой",
+        "imported": "{{n}} импортировано",
+        "notMatched": "не сопоставлено с треком этого релиза",
+        "upgraded": "{{n}} улучшено"
+      },
+      "problems": {
+        "bindMount": "Если это bind mount, проверьте владельца папки против PUID/PGID контейнера.",
+        "unreadable_one": "Одну папку импорта прочитать не удалось — файлы из неё не появятся: {{list}}.",
+        "unreadable_few": "{{count}} папки импорта прочитать не удалось — файлы из них не появятся: {{list}}.",
+        "unreadable_many": "{{count}} папок импорта прочитать не удалось — файлы из них не появятся: {{list}}.",
+        "unreadable_other": "{{count}} папки импорта прочитать не удалось — файлы из них не появятся: {{list}}."
+      },
+      "row": {
+        "alreadyInLibrary": "Уже в библиотеке",
+        "alreadyInLibraryHint": "Нового импортировать нечего",
+        "confidenceHint": "Насколько уверено совпадение",
+        "hideFiles": "Скрыть файлы",
+        "hideOutcome": "Скрыть, что было",
+        "identified": "определено {{method}}",
+        "openInMatcher": "Открыть в сопоставлении →",
+        "select": "Выбрать {{name}}",
+        "tagsSay": "теги: «{{name}}»",
+        "whatHappened": "Что было",
+        "showFiles_one": "Показать {{count}} файл",
+        "showFiles_few": "Показать {{count}} файла",
+        "showFiles_many": "Показать {{count}} файлов",
+        "showFiles_other": "Показать {{count}} файла",
+        "fromAlbum": "из «{{name}}»"
+      },
+      "scan": {
+        "progress": "{{scanned}} из {{total}} файлов",
+        "reading": "Читаем папку импорта…"
+      },
+      "selectAll": "Выбрать все",
+      "selectNone": "Снять выбор",
+      "selected": "Выбрано: {{n}}",
+      "status": {
+        "dismissed": {
+          "hint": "Оставлено в папке импорта",
+          "label": "Отклонено"
+        },
+        "failed": {
+          "hint": "Импорт не завершился",
+          "label": "Ошибка"
+        },
+        "identifying": {
+          "hint": "Ищем, что это",
+          "label": "Определяем"
+        },
+        "imported": {
+          "hint": "В библиотеке",
+          "label": "Импортировано"
+        },
+        "importing": {
+          "hint": "Прописываем теги и переносим файлы",
+          "label": "Импортируется"
+        },
+        "needsIdentify": {
+          "hint": "Не удалось понять, что это",
+          "label": "Нужно опознание"
+        },
+        "needsReview": {
+          "hint": "Вероятное совпадение, стоит взглянуть",
+          "label": "Нужна проверка"
+        },
+        "partial": {
+          "hint": "Часть треков импортирована — остальные не дошли",
+          "label": "Импортировано частично"
+        },
+        "queued": {
+          "hint": "Одобрено, импорт при следующем проходе",
+          "label": "В очереди"
+        },
+        "waiting": {
+          "hint": "Ещё не смотрели",
+          "label": "Ожидает"
+        }
+      },
+      "tabs": {
+        "all": "Все",
+        "aria": "Показать",
+        "attention": "Требуют внимания",
+        "history": "История"
+      },
+      "time": {
+        "daysAgo": "{{days}} дн. назад",
+        "hoursAgo": "{{hours}} ч назад",
+        "justNow": "только что",
+        "minutesAgo": "{{minutes}} мин назад"
+      },
+      "toast": {
+        "complete": "Импорт завершён — импортировать больше нечего",
+        "retryQueued": "Повторим проверку при следующем сканировании",
+        "approved_one": "Одобрено, импортируем",
+        "approved_few": "Одобрено {{count}} трека, импортируем",
+        "approved_many": "Одобрено {{count}} треков, импортируем",
+        "approved_other": "Одобрено {{count}} трека, импортируем",
+        "cleared_one": "Удалена {{count}} запись",
+        "cleared_few": "Удалено {{count}} записи",
+        "cleared_many": "Удалено {{count}} записей",
+        "cleared_other": "Удалено {{count}} записи",
+        "dismissed_one": "Отклонено",
+        "dismissed_few": "Отклонено {{count}}",
+        "dismissed_many": "Отклонено {{count}}",
+        "dismissed_other": "Отклонено {{count}}",
+        "removed_one": "Убран {{count}} файл",
+        "removed_few": "Убрано {{count}} файла",
+        "removed_many": "Убрано {{count}} файлов",
+        "removed_other": "Убрано {{count}} файла",
+        "removeImporting": "«{{name}}» сейчас импортируется, поэтому файл остался на месте",
+        "removeFailed": "Не удалось убрать «{{name}}»"
+      },
+      "trackOutcome": {
+        "completed": "Импортировано",
+        "failed": "Ошибка",
+        "leftBehind": "Оставлено в импорте",
+        "skippedOwned": "Уже в библиотеке",
+        "upgraded": "Улучшено"
+      },
+      "worker": {
+        "autoImport": "Автоимпорт",
+        "autoOff": "Автоимпорт выключен",
+        "autoOn": "Автоимпорт включён",
+        "folderError": "Папка импорта: {{error}}",
+        "nextScanIn": "следующая проверка через {{seconds}} с",
+        "notConfigured": "Папка импорта не задана",
+        "off": "выкл",
+        "readingFolder": "Читаем папку импорта…",
+        "scanNow": "Проверить сейчас",
+        "scanning": "Сканируем",
+        "scanningSoon": "скоро проверка",
+        "statusImporting": "импортируем",
+        "statusScanning": "сканируем",
+        "waitingFirstScan": "ждём первую проверку",
+        "files_one": "файл",
+        "files_few": "файла",
+        "files_many": "файлов",
+        "files_other": "файла",
+        "items_one": "элемент",
+        "items_few": "элемента",
+        "items_many": "элементов",
+        "items_other": "элемента"
+      },
+      "method": {
+        "tags": "из тегов",
+        "folderName": "из имени папки",
+        "acoustid": "по отпечатку",
+        "filename": "из имён файлов",
+        "exactId": "из встроенных идентификаторов",
+        "manual": "вручную",
+        "rematchHint": "повторным опознанием",
+        "siblingRelease": "по остальной папке"
+      },
+      "singlesFromTags_one": "{{count}} файл из тегов",
+      "singlesFromTags_few": "{{count}} файла из тегов",
+      "singlesFromTags_many": "{{count}} файлов из тегов",
+      "singlesFromTags_other": "{{count}} файла из тегов"
+    },
+    "jobs": {
+      "aria": "Импорт в работе",
+      "clearFinished": "Очистить завершённые",
+      "disposition": {
+        "alreadyOwned": "Уже есть",
+        "failed": "Ошибка",
+        "imported": "Импортировано",
+        "upgraded": "Улучшено"
+      },
+      "filterAll": "Все",
+      "filterAria": "Фильтр треков по исходу",
+      "goToSettings": "Перейти в настройки",
+      "hideDetails": "Скрыть подробности по трекам",
+      "showDetails": "Показать подробности по трекам ({{n}})",
+      "title": "Импортируем"
+    },
+    "matcher": {
+      "anySource": "Любой источник",
+      "back": "← К импорту",
+      "badge": {
+        "skip": "пропустим · уже есть",
+        "skipTitle": "{{reason}} — этот трек будет пропущен",
+        "upgrade": "есть улучшение",
+        "upgradeTitle": "{{reason}} — лучший файл заменит копию в библиотеке"
+      },
+      "byFingerprint": "Опознать по отпечатку",
+      "candidates": "Кандидаты",
+      "col": {
+        "file": "Файл",
+        "len": "Длит.",
+        "match": "Совпадение",
+        "track": "Трек"
+      },
+      "couldNotSaveDefault": "Не удалось сохранить источник по умолчанию",
+      "defaultSaved": "Поиск импорта теперь начинается с этого источника",
+      "fingerprint": {
+        "noArtist": "Треки распознаны, а исполнитель — нет",
+        "notRecognised": "AcoustID не распознал эти файлы",
+        "notRecognisedOne": "AcoustID не распознал этот файл",
+        "soundsLike": "Похоже на {{artist}}",
+        "soundsLikeGuess": "Похоже на {{guess}}",
+        "soundsLikeTitles": "Похоже на {{artist}} ({{titles}})"
+      },
+      "footer": {
+        "ownedCount": "{{n}} уже в вашей библиотеке (оставлено или заменено по качеству)",
+        "willSkip": "{{n}} будут пропущены (уже есть)",
+        "leftOver_one": "{{count}} файл останется в папке импорта",
+        "leftOver_few": "{{count}} файла останутся в папке импорта",
+        "leftOver_many": "{{count}} файлов останутся в папке импорта",
+        "leftOver_other": "{{count}} файла останутся в папке импорта",
+        "matchedTail_one": "из {{count}} трека сопоставлено",
+        "matchedTail_few": "из {{count}} треков сопоставлено",
+        "matchedTail_many": "из {{count}} треков сопоставлено",
+        "matchedTail_other": "из {{count}} трека сопоставлено",
+        "upgrades_one": "{{count}} улучшение",
+        "upgrades_few": "{{count}} улучшения",
+        "upgrades_many": "{{count}} улучшений",
+        "upgrades_other": "{{count}} улучшения"
+      },
+      "fpTitleAlbum": "Распознать первые файлы через AcoustID и искать по тому, что это",
+      "fpTitleSingle": "Распознать файл через AcoustID и искать по тому, что это",
+      "fromLink": "По ссылке",
+      "gone": {
+        "back": "← Назад к импорту",
+        "hint": "Его импортировали, переместили или папку перечитали.",
+        "title": "Этого элемента больше нет в папке импорта"
+      },
+      "header": {
+        "lede": "Сопоставляет каждый файл из папки импорта с релизом из каталога — импорт переносит их в вашу библиотеку.",
+        "savedAs": "Сохранение: новые треки библиотеки (файлы переносятся на место). Влияет на следующую синхронизацию: да."
+      },
+      "listening": "Слушаем…",
+      "loading": "Загрузка…",
+      "makeDefault": "Сделать основным",
+      "makeDefaultHint": "С этого источника начинается каждый поиск импорта",
+      "matching": "Сопоставляем файлы со списком треков…",
+      "noReleases": "Релизы не найдены. Попробуйте другой запрос.",
+      "otherCandidates": "Другие кандидаты",
+      "pickRelease": "Выберите релиз или поищите его.",
+      "pickReleaseHint": "Выберите релиз слева, чтобы сопоставить файлы с его списком треков.",
+      "pool": {
+        "allMatched": "У каждого файла есть трек",
+        "hint": "перетащите на трек или нажмите файл, затем трек",
+        "unmatched_one": "{{count}} файл без трека",
+        "unmatched_few": "{{count}} файла без трека",
+        "unmatched_many": "{{count}} файлов без трека",
+        "unmatched_other": "{{count}} файла без трека"
+      },
+      "preview": {
+        "destUnknown": "Путь назначения неизвестен",
+        "fieldAlbum": "альбом",
+        "fieldAlbumArtist": "исполнитель альбома",
+        "fieldArtist": "исполнитель",
+        "fieldDisc": "диск",
+        "fieldTitle": "название",
+        "fieldTrack": "трек",
+        "fieldYear": "год",
+        "hideDetails": "Скрыть подробности",
+        "landsIn": "Попадёт в",
+        "noDestination": "нет назначения",
+        "showDetails": "Показать подробности",
+        "tagsMatch": "теги уже совпадают",
+        "tagsChange_one": "теги изменятся у {{count}} файла",
+        "tagsChange_few": "теги изменятся у {{count}} файлов",
+        "tagsChange_many": "теги изменятся у {{count}} файлов",
+        "tagsChange_other": "теги изменятся у {{count}} файла"
+      },
+      "releaseAria": "Релиз",
+      "search": "Поиск",
+      "searchPlaceholder": "Исполнитель и альбом или ссылка на релиз",
+      "searching": "Идёт поиск…",
+      "single": {
+        "albumTag": "тег альбома: {{album}}",
+        "byArtist": "— исполнитель",
+        "fileAria": "Файл",
+        "fileTitle": "Файл",
+        "import": "Импортировать",
+        "lengthDiffers": "длительность отличается от файла",
+        "noTrackPicked": "Трек не выбран: импорт по собственным тегам",
+        "noTracks": "Треки не найдены. Попробуйте другой запрос.",
+        "placeholder": "Исполнитель - название",
+        "taggedAs": "Помечено как",
+        "trackAria": "Трек",
+        "which": "Что это за трек?"
+      },
+      "sourceAria": "Источник поиска",
+      "track": {
+        "inLibrary": "В вашей библиотеке",
+        "inLibraryPath": "В вашей библиотеке: {{path}}",
+        "inLibraryShort": "в библиотеке",
+        "lengthDiffers": " (длительность отличается)",
+        "noFile": "нет файла",
+        "tapToPlace": "нажмите, чтобы положить сюда",
+        "unassignAria": "Убрать {{name}}",
+        "unassignTitle": "Убрать этот файл с трека"
+      },
+      "tracksAria": "Треки",
+      "albumTracks_one": "{{count}} трек",
+      "albumTracks_few": "{{count}} трека",
+      "albumTracks_many": "{{count}} треков",
+      "albumTracks_other": "{{count}} трека",
+      "importTracks_one": "Импортировать {{count}} трек",
+      "importTracks_few": "Импортировать {{count}} трека",
+      "importTracks_many": "Импортировать {{count}} треков",
+      "importTracks_other": "Импортировать {{count}} трека",
+      "queueLabel_one": "{{artist}} · {{count}} трек",
+      "queueLabel_few": "{{artist}} · {{count}} трека",
+      "queueLabel_many": "{{artist}} · {{count}} треков",
+      "queueLabel_other": "{{artist}} · {{count}} трека",
+      "asSong": "Искать песню",
+      "asRelease": "Искать релиз",
+      "ownTags": {
+        "instead": "Взять из их тегов",
+        "note_one": "Релиз не выбран: импорт по тегам самого файла",
+        "note_few": "Релиз не выбран: импорт по тегам самих файлов",
+        "note_many": "Релиз не выбран: импорт по тегам самих файлов",
+        "note_other": "Релиз не выбран: импорт по тегам самих файлов",
+        "untitled_one": "{{count}} без названия получит имя файла",
+        "untitled_few": "{{count}} без названия получат имена файлов",
+        "untitled_many": "{{count}} без названия получат имена файлов",
+        "untitled_other": "{{count}} без названия получат имена файлов",
+        "import_one": "Импортировать {{count}} файл",
+        "import_few": "Импортировать {{count}} файла",
+        "import_many": "Импортировать {{count}} файлов",
+        "import_other": "Импортировать {{count}} файла"
+      }
+    },
+    "page": {
+      "refresh": "Обновить",
+      "refreshTitle": "Перечитать папку импорта",
+      "refreshing": "Обновляем…",
+      "settings": "Настройки автоимпорта",
+      "subtitle": "Что лежит в папке импорта и что с этим делать",
+      "title": "Импорт"
+    },
+    "settings": {
+      "appDefault": "Общий по умолчанию",
+      "autoProcessHelp": "Совпадения выше порога уверенности идут прямо в библиотеку. Если выключено, всё ждёт вас в «Требуют внимания».",
+      "autoProcessLabel": "Импортировать не спрашивая",
+      "clearFinishedHelp": "Когда все треки в папке импортированы или уже есть в вашей библиотеке, папка убирается из папки импорта. Если в ней есть что-то кроме музыки и дополнений релиза (обложка, cue, log), она остаётся.",
+      "clearFinishedLabel": "Убирать завершённые папки",
+      "confidenceHelp": "Выше этого альбом импортируется сам. Между 70% и этим порогом ждёт проверки. Ниже 70% требует опознания.",
+      "confidenceLabel": "Порог уверенности",
+      "confidenceRange": "Уверенность",
+      "currentDefault": " (текущий по умолчанию)",
+      "interval120": "2 минуты",
+      "interval30": "30 секунд",
+      "interval300": "5 минут",
+      "interval60": "минута",
+      "interval900": "15 минут",
+      "intervalHelp": "Папка берётся в работу, только когда её файлы перестали меняться.",
+      "intervalLabel": "Проверять папку каждые",
+      "lede": "Как наблюдатель решает, что импортировать самостоятельно.",
+      "profileHelp": "По каким правилам проверяются импортируемые файлы. Оставьте общий по умолчанию, если автоимпорт не должен быть строже или мягче загрузок.",
+      "profileLabel": "Профиль качества",
+      "saved": "Настройки сохранены",
+      "title": "Настройки автоимпорта"
+    },
+    "shared": {
+      "alreadyOwned": "{{n}} уже есть",
+      "failed": "{{n}} с ошибкой",
+      "fileFallback": "Файл {{number}}",
+      "imported": "{{n}} импортировано",
+      "importingItem": "Импортируем {{index}}/{{total}}: {{name}}",
+      "nothingImported": "Ничего не импортировано",
+      "ofTotal": "{{processed}} из {{total}} импортировано",
+      "unknownError": "Неизвестная ошибка",
+      "upgraded": "{{n}} улучшено"
+    },
+    "upload": {
+      "addFiles": "Добавить файлы",
+      "addFolder": "Добавить папку",
+      "andMore": "и ещё {{n}}",
+      "clear": "Очистить",
+      "dropHint": "Перетащите сюда файлы или папки, или",
+      "dropOverlay": "Отпустите, чтобы добавить в папку импорта",
+      "dropOverlayHint": "Папки сохраняют имена, так альбом не развалится",
+      "listAria": "Загрузки",
+      "noAudio": "В этом наборе нет аудиофайлов",
+      "nothingToUpload": "Нечего загружать",
+      "nothingUploaded": "Ничего не загружено",
+      "rowDone": "готово",
+      "rowWaiting": "ждёт",
+      "uploaded": "{{n}} загружено",
+      "uploadingOf": "Загружаем {{current}} из {{total}}",
+      "toastUploaded_one": "{{count}} файл в папке импорта",
+      "toastUploaded_few": "{{count}} файла в папке импорта",
+      "toastUploaded_many": "{{count}} файлов в папке импорта",
+      "toastUploaded_other": "{{count}} файла в папке импорта",
+      "toastUploadedFailed_one": "{{count}} файл в папке импорта, не загружено: {{failed}}",
+      "toastUploadedFailed_few": "{{count}} файла в папке импорта, не загружено: {{failed}}",
+      "toastUploadedFailed_many": "{{count}} файлов в папке импорта, не загружено: {{failed}}",
+      "toastUploadedFailed_other": "{{count}} файла в папке импорта, не загружено: {{failed}}"
+    }
+  }
+}

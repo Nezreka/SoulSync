@@ -227,7 +227,7 @@ function updateHydrabaseStatusFromData(data) {
 
 async function updateRepairStatus() {
     if (socketConnected) return; // WebSocket handles this
-    if (document.hidden) return; // Skip polling when tab is not visible
+    if (document.hidden || window.managerCovered?.()) return; // nobody sees the manager
     try {
         const response = await fetch('/api/repair/status');
         if (!response.ok) { console.warn('Repair status endpoint unavailable'); return; }
@@ -288,15 +288,10 @@ function openRepairModal() {
 // #repair-button gate could never pass now (the orb renders after load), so
 // the poll starts unconditionally; updateRepairStatus itself already skips
 // ticks while the socket pushes or the tab is hidden.
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => {
-        updateRepairStatus();
-        setInterval(updateRepairStatus, 5000);
-    });
-} else {
+whenPageReady(() => {
     updateRepairStatus();
     setInterval(updateRepairStatus, 5000);
-}
+});
 
 // Turn a snake_case setting key into a human label. Handles acronym fix-ups
 // (EP, ID, URL, MB, AC, OS) that the naive Title-Case would otherwise botch.

@@ -1,0 +1,453 @@
+/* the catalog of published playlists: a wall of covers, and the window one opens */
+
+.catalog {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 1.3);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.8);
+  align-items: center;
+}
+
+.search {
+  display: flex;
+  flex: 1 1 calc(var(--u) * 20);
+  gap: calc(var(--u) * 0.6);
+  align-items: center;
+  max-width: calc(var(--u) * 38);
+  height: calc(var(--u) * 3);
+  padding: 0 calc(var(--u) * 0.35) 0 calc(var(--u) * 1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-3);
+  transition: background var(--dur-fast) ease;
+}
+
+.search:focus-within {
+  border-color: var(--line-a15);
+  background: var(--elev-a10);
+}
+
+.search > svg,
+.clear svg {
+  flex: none;
+  width: calc(var(--u) * 1.1);
+  height: calc(var(--u) * 1.1);
+}
+
+.search input {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+}
+
+.search input:focus-visible {
+  box-shadow: none;
+}
+
+.search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.clear {
+  display: grid;
+  place-items: center;
+  width: calc(var(--u) * 1.9);
+  height: calc(var(--u) * 1.9);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-circle);
+  background: none;
+  color: var(--pl-text-3);
+  cursor: pointer;
+}
+
+.clear:hover {
+  color: var(--pl-text);
+}
+
+.go {
+  height: calc(var(--u) * 2.3);
+  padding: 0 calc(var(--u) * 1.1);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a12);
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.88);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.go:hover {
+  background: var(--elev-a16);
+}
+
+.go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.order,
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.4);
+}
+
+.tag {
+  padding: calc(var(--u) * 0.38) calc(var(--u) * 0.85);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.84);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+button.tag {
+  cursor: pointer;
+  transition: background var(--dur-fast) ease;
+}
+
+button.tag:hover {
+  background: var(--elev-a12);
+  color: var(--pl-text);
+}
+
+.tag[aria-pressed='true'] {
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+.tag[aria-pressed='true']:hover {
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+/* ── the wall ────────────────────────────────────────────────────────── */
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 12), 1fr));
+  gap: calc(var(--u) * 1.8) calc(var(--u) * 1.3);
+}
+
+.waiting {
+  aspect-ratio: 1;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.card:focus-visible {
+  box-shadow: none;
+}
+
+.art {
+  position: relative;
+  display: block;
+  margin-bottom: calc(var(--u) * 0.5);
+  border-radius: var(--radius-lg);
+  transition: transform var(--dur-moderate) var(--pl-ease);
+}
+
+.card:hover .art {
+  transform: translateY(calc(var(--u) * -0.25));
+}
+
+.card:focus-visible .art {
+  box-shadow: var(--pl-ring);
+}
+
+.word {
+  position: absolute;
+  top: calc(var(--u) * 0.5);
+  left: calc(var(--u) * 0.5);
+  display: inline-flex;
+  gap: calc(var(--u) * 0.3);
+  align-items: center;
+  max-width: calc(100% - var(--u));
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.6) calc(var(--u) * 0.22) calc(var(--u) * 0.45);
+  border-radius: var(--radius-pill);
+  background: var(--black-a70);
+  color: rgb(var(--white-rgb));
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 650;
+}
+
+.word svg {
+  width: calc(var(--u) * 0.8);
+  height: calc(var(--u) * 0.8);
+}
+
+.cardName {
+  overflow: hidden;
+  font-size: calc(var(--u) * 0.98);
+  font-weight: 650;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardSub {
+  overflow: hidden;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.84);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fit {
+  display: flex;
+  gap: calc(var(--u) * 0.5);
+  align-items: center;
+  margin-top: calc(var(--u) * 0.3);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.78);
+  white-space: nowrap;
+}
+
+.meter {
+  display: block;
+  flex: 1 1 calc(var(--u) * 2);
+  overflow: hidden;
+  min-width: calc(var(--u) * 1.5);
+  max-width: calc(var(--u) * 12);
+  height: calc(var(--u) * 0.28);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.more {
+  align-self: center;
+}
+
+/* ── the window ──────────────────────────────────────────────────────── */
+
+.top {
+  display: flex;
+  gap: calc(var(--u) * 1.4);
+  align-items: flex-end;
+}
+
+.facts {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.7);
+  min-width: 0;
+}
+
+.count {
+  margin: 0;
+  color: var(--pl-text);
+  font-weight: 650;
+}
+
+.count span {
+  color: var(--pl-text-2);
+  font-weight: 500;
+}
+
+.owned {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.45);
+  font-size: calc(var(--u) * 0.9);
+}
+
+.owned .meter {
+  flex: none;
+  width: 100%;
+}
+
+.desc,
+.mine,
+.rest {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.desc {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.mine {
+  margin-top: calc(var(--u) * 1.3);
+}
+
+/* what the two buttons beside it do */
+.ways {
+  flex: 1 1 calc(var(--u) * 16);
+  align-self: center;
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.88);
+  line-height: 1.4;
+}
+
+.tracks {
+  margin: calc(var(--u) * 1.1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track {
+  display: flex;
+  gap: calc(var(--u) * 0.9);
+  align-items: center;
+  padding: calc(var(--u) * 0.45) 0;
+  /* a list of a few hundred only draws what's on screen */
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(var(--u) * 3.4);
+}
+
+.num {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--u) * 1.6);
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.84);
+  font-variant-numeric: tabular-nums;
+}
+
+.num svg {
+  width: calc(var(--u) * 1);
+  height: calc(var(--u) * 1);
+  color: var(--accent-light);
+}
+
+.trackText {
+  flex: 1;
+  min-width: 0;
+}
+
+.trackTitle,
+.trackSub {
+  display: block;
+  overflow: hidden;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.trackTitle {
+  color: var(--pl-text-2);
+}
+
+.track[data-have] .trackTitle {
+  color: var(--pl-text);
+}
+
+.trackSub,
+.dur {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.84);
+}
+
+.dur {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.rest {
+  padding: calc(var(--u) * 0.7) 0 0;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.88);
+}
+
+.report {
+  align-self: flex-start;
+  margin-top: calc(var(--u) * 0.9);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: calc(var(--u) * 0.84);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.report:hover {
+  color: var(--pl-text);
+}
+
+.open {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+@media (max-width: 640px) {
+  .grid {
+    grid-template-columns: 1fr 1fr;
+    gap: calc(var(--u) * 1.3) calc(var(--u) * 0.9);
+  }
+
+  .top {
+    align-items: center;
+  }
+
+  /* one line that's swiped: five rows of them pushed the covers away */
+  .strip {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .strip > * {
+    flex: none;
+  }
+
+  /* over the buttons, not beside them */
+  .ways {
+    flex-basis: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .art {
+    transition: none;
+  }
+
+  .card:hover .art {
+    transform: none;
+  }
+}

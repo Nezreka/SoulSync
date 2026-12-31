@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { WatchlistScanRun } from '../-watchlist.types';
 
 import { formatTimeAgo } from '../-watchlist.helpers';
@@ -47,24 +49,31 @@ export function WatchlistScanDeck({
 }
 
 function ScanningDeck({ frame }: { frame: WatchlistScanFrame }) {
+  const { t } = useTranslation();
   const additions = frame.recent_wishlist_additions ?? [];
   const progressText = scanProgressText(frame);
   const pct = scanProgressPercent(frame);
 
   return (
-    <div className={home.deck} role="status" aria-label="Watchlist scan">
+    <div
+      className={home.deck}
+      role="status"
+      aria-label={t('watchlist.scanDeck.scanAria', { defaultValue: 'Watchlist scan' })}
+    >
       <div className={home.deckHead}>
         <span className={home.deckLive}>
           <span className={home.spin} aria-hidden="true" />
-          Scanning
+          {t('watchlist.scanDeck.scanning', { defaultValue: 'Scanning' })}
         </span>
         <span className={home.deckProgressText}>{progressText}</span>
         <div className={home.deckCounters}>
           <span className={home.deckCounter}>
-            <b>{frame.tracks_found_this_scan || 0}</b> found
+            <b>{frame.tracks_found_this_scan || 0}</b>{' '}
+            {t('watchlist.scanDeck.foundWord', { defaultValue: 'found' })}
           </span>
           <span className={`${home.deckCounter} ${home.deckCounterAdded}`}>
-            <b>{frame.tracks_added_this_scan || 0}</b> added
+            <b>{frame.tracks_added_this_scan || 0}</b>{' '}
+            {t('watchlist.scanDeck.addedWord', { defaultValue: 'added' })}
           </span>
         </div>
       </div>
@@ -88,7 +97,10 @@ function ScanningDeck({ frame }: { frame: WatchlistScanFrame }) {
             </div>
           </div>
           <div className={home.deckHeroText}>
-            <div className={home.deckArtist}>{frame.current_artist_name || 'Starting…'}</div>
+            <div className={home.deckArtist}>
+              {frame.current_artist_name ||
+                t('watchlist.scanDeck.starting', { defaultValue: 'Starting…' })}
+            </div>
             <div className={home.deckPhase}>{prettyScanPhase(frame.current_phase)}</div>
             <div className={home.deckNow}>{scanAlbumLine(frame)}</div>
             <div className={home.deckNow}>{frame.current_track_name || '—'}</div>
@@ -96,7 +108,9 @@ function ScanningDeck({ frame }: { frame: WatchlistScanFrame }) {
         </div>
 
         <div>
-          <div className={home.feedLabel}>Added to wishlist this run</div>
+          <div className={home.feedLabel}>
+            {t('watchlist.scanDeck.feedLabel', { defaultValue: 'Added to wishlist this run' })}
+          </div>
           <div className={home.feed}>
             {additions.length > 0 ? (
               additions.map((item, index) => (
@@ -111,7 +125,9 @@ function ScanningDeck({ frame }: { frame: WatchlistScanFrame }) {
                 </div>
               ))
             ) : (
-              <div className={home.feedEmpty}>No tracks added yet…</div>
+              <div className={home.feedEmpty}>
+                {t('watchlist.scanDeck.feedEmpty', { defaultValue: 'No tracks added yet…' })}
+              </div>
             )}
           </div>
         </div>
@@ -156,10 +172,6 @@ function scanFacts(frame: WatchlistScanFrame | null, lastRun: WatchlistScanRun |
   return null;
 }
 
-function plural(n: number, word: string) {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 /**
  * Where the watchlist stands, in a sentence: up to date, or what the last
  * scan found, and when the next one runs. The ledger of the scan this session
@@ -176,37 +188,103 @@ function ScanStatusCard({
   nextScan: string;
   onOpenHistory: () => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const facts = scanFacts(frame, lastRun);
   const events = frame?.scan_track_events ?? [];
   const ago = facts?.finishedAt ? formatTimeAgo(facts.finishedAt) : '';
-  const when = ago ? `The last scan, ${ago},` : 'The last scan';
+  const when = ago
+    ? t('watchlist.scanDeck.theLastScanAt', {
+        defaultValue: 'The last scan, {{when}},',
+        when: ago,
+      })
+    : t('watchlist.scanDeck.theLastScan', { defaultValue: 'The last scan' });
+  const artistCount = (count: number) =>
+    t('watchlist.scanDeck.artistCount', {
+      count,
+      defaultValue_one: '{{count}} artist',
+      defaultValue_other: '{{count}} artists',
+    });
+  /** after "of": "3 of 3 artists" takes the genitive in Russian */
+  const artistCountOf = (count: number) =>
+    t('watchlist.scanDeck.artistCountOf', {
+      count,
+      defaultValue_one: '{{count}} artist',
+      defaultValue_other: '{{count}} artists',
+    });
+  const newTrackCount = (count: number) =>
+    t('watchlist.scanDeck.newTrackCount', {
+      count,
+      defaultValue_one: '{{count}} new track',
+      defaultValue_other: '{{count}} new tracks',
+    });
 
   let tone: 'ok' | 'new' | 'idle' = 'idle';
-  let headline = 'No scans yet';
-  let line = 'Scan now checks every artist for new releases.';
+  let headline = t('watchlist.scanDeck.headline.noScans', { defaultValue: 'No scans yet' });
+  let line = t('watchlist.scanDeck.line.noScans', {
+    defaultValue: 'Scan now checks every artist for new releases.',
+  });
   if (facts?.cancelled) {
-    headline = 'Last scan stopped';
-    line = `It was stopped after ${plural(facts.scanned, 'artist')} and added ${facts.added} to the wishlist.`;
+    headline = t('watchlist.scanDeck.headline.stopped', { defaultValue: 'Last scan stopped' });
+    line = t('watchlist.scanDeck.line.stopped', {
+      count: facts.scanned,
+      added: facts.added,
+      defaultValue_one:
+        'It was stopped after {{count}} artist and added {{added}} to the wishlist.',
+      defaultValue_other:
+        'It was stopped after {{count}} artists and added {{added}} to the wishlist.',
+    });
   } else if (facts && facts.added > 0) {
     tone = 'new';
-    headline = `${plural(facts.added, 'new track')} added`;
-    line = `${when} checked ${facts.scanned} of ${plural(facts.total, 'artist')}, found ${plural(facts.found, 'new track')} and added ${facts.added} to the wishlist.`;
+    headline = t('watchlist.scanDeck.headline.tracksAdded', {
+      count: facts.added,
+      defaultValue_one: '{{count}} new track added',
+      defaultValue_other: '{{count}} new tracks added',
+    });
+    line = t('watchlist.scanDeck.line.allAdded', {
+      when,
+      scanned: facts.scanned,
+      total: artistCountOf(facts.total),
+      found: newTrackCount(facts.found),
+      added: facts.added,
+      defaultValue:
+        '{{when}} checked {{scanned}} of {{total}}, found {{found}} and added {{added}} to the wishlist.',
+    });
   } else if (facts && facts.found > 0) {
     tone = 'ok';
-    headline = 'Up to date';
-    line = `${when} checked ${facts.scanned} of ${plural(facts.total, 'artist')} and found ${plural(facts.found, 'new track')}, all already queued or blocklisted.`;
+    headline = t('watchlist.scanDeck.headline.upToDate', { defaultValue: 'Up to date' });
+    line = t('watchlist.scanDeck.line.allQueued', {
+      when,
+      scanned: facts.scanned,
+      total: artistCountOf(facts.total),
+      found: newTrackCount(facts.found),
+      defaultValue:
+        '{{when}} checked {{scanned}} of {{total}} and found {{found}}, all already queued or blocklisted.',
+    });
   } else if (facts) {
     tone = 'ok';
-    headline = 'Up to date';
+    headline = t('watchlist.scanDeck.headline.upToDate', { defaultValue: 'Up to date' });
     line =
       facts.scanned >= facts.total
-        ? `${when} checked all ${plural(facts.total, 'artist')} and found nothing new.`
-        : `${when} checked ${facts.scanned} of ${plural(facts.total, 'artist')} and found nothing new.`;
+        ? t('watchlist.scanDeck.line.nothingAll', {
+            when,
+            total: artistCount(facts.total),
+            defaultValue: '{{when}} checked all {{total}} and found nothing new.',
+          })
+        : t('watchlist.scanDeck.line.nothingSome', {
+            when,
+            scanned: facts.scanned,
+            total: artistCountOf(facts.total),
+            defaultValue: '{{when}} checked {{scanned}} of {{total}} and found nothing new.',
+          });
   }
 
   return (
-    <section className={home.status} role="status" aria-label="Last watchlist scan">
+    <section
+      className={home.status}
+      role="status"
+      aria-label={t('watchlist.scanDeck.statusAria', { defaultValue: 'Last watchlist scan' })}
+    >
       <div className={home.statusMain}>
         <span
           className={`${home.statusIcon}${tone === 'idle' ? '' : ` ${home.statusIconOn}`}`}
@@ -262,7 +340,7 @@ function ScanStatusCard({
         <div className={home.statusSide}>
           {nextScan ? (
             <div className={home.statusNext}>
-              <span>Next scan</span>
+              <span>{t('watchlist.scanDeck.nextScan', { defaultValue: 'Next scan' })}</span>
               <b>{nextScan}</b>
             </div>
           ) : null}
@@ -273,11 +351,13 @@ function ScanStatusCard({
               aria-expanded={open}
               onClick={() => setOpen((previous) => !previous)}
             >
-              {open ? 'Hide tracks' : 'Show tracks'}
+              {open
+                ? t('watchlist.scanDeck.hideTracks', { defaultValue: 'Hide tracks' })
+                : t('watchlist.scanDeck.showTracks', { defaultValue: 'Show tracks' })}
             </button>
           ) : null}
           <button type="button" className={home.statusBtn} onClick={onOpenHistory}>
-            Scan history
+            {t('watchlist.scanDeck.scanHistory', { defaultValue: 'Scan history' })}
           </button>
         </div>
       </div>
@@ -295,18 +375,28 @@ function ScanStatusCard({
 type LedgerEvent = NonNullable<WatchlistScanFrame['scan_track_events']>[number];
 
 function ScanTrackLedger({ events, open }: { events: LedgerEvent[]; open: boolean }) {
+  const { t } = useTranslation();
   const added = events.filter((event) => event.status === 'added');
   const skipped = events.filter((event) => event.status !== 'added');
 
   return (
     <div className={home.feed} style={{ display: open ? '' : 'none', maxHeight: 360 }}>
-      <LedgerSection label="Added to wishlist" list={added} />
-      <LedgerSection label="Found but skipped, already queued or blocklisted" list={skipped} />
+      <LedgerSection
+        label={t('watchlist.scanDeck.ledger.addedLabel', { defaultValue: 'Added to wishlist' })}
+        list={added}
+      />
+      <LedgerSection
+        label={t('watchlist.scanDeck.ledger.skippedLabel', {
+          defaultValue: 'Found but skipped, already queued or blocklisted',
+        })}
+        list={skipped}
+      />
     </div>
   );
 }
 
 function LedgerSection({ label, list }: { label: string; list: LedgerEvent[] }) {
+  const { t } = useTranslation();
   if (list.length === 0) return null;
   return (
     <>
@@ -328,7 +418,9 @@ function LedgerSection({ label, list }: { label: string; list: LedgerEvent[] }) 
           <span
             className={`${home.feedBadge}${event.status === 'added' ? ` ${home.feedBadgeAdded}` : ''}`}
           >
-            {event.status === 'added' ? 'added' : 'skipped'}
+            {event.status === 'added'
+              ? t('watchlist.scanDeck.badgeAdded', { defaultValue: 'added' })
+              : t('watchlist.scanDeck.badgeSkipped', { defaultValue: 'skipped' })}
           </span>
         </div>
       ))}

@@ -1,0 +1,360 @@
+/* whose row it is, small beside its title */
+.by {
+  margin: -6px 0 10px;
+  color: var(--pl-text-3);
+  font-size: 13px;
+}
+
+.text {
+  max-width: 72ch;
+  margin: 0 0 14px;
+  color: var(--pl-text-2);
+  font-size: 15px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 4px 0 14px;
+}
+
+/* a list of anything that isn't songs */
+.list {
+  display: grid;
+  gap: 2px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  text-align: left;
+  text-decoration: none;
+}
+
+a.row:hover,
+button.row:hover,
+a.row:focus-visible,
+button.row:focus-visible {
+  background: var(--pl-panel);
+}
+
+button.row {
+  cursor: pointer;
+}
+
+.rowArt {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.rowText {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rowTitle {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.rowSub {
+  overflow: hidden;
+  color: var(--pl-text-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+
+.field {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-md);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font: inherit;
+}
+
+.fields {
+  display: grid;
+  gap: 16px;
+}
+
+.label {
+  display: grid;
+  gap: 6px;
+  color: var(--pl-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.help {
+  color: var(--pl-text-3);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.headArt {
+  flex: none;
+  width: 132px;
+  height: 132px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+
+.headText {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+/* written: 1808. key: c minor */
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 12px 0 14px;
+  color: var(--pl-text);
+  font-size: 14px;
+}
+
+.fact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-width: 0;
+}
+
+.fact dt {
+  color: var(--pl-text-3);
+}
+
+.fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: grid;
+  gap: 16px;
+  justify-items: start;
+  max-width: 520px;
+  margin: 4px 0 18px;
+}
+
+.form .fields {
+  width: 100%;
+}
+
+/* several songs that are played together, with a + for the queue */
+.set {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.set[data-off='true'] {
+  opacity: 0.55;
+}
+
+.setPlay,
+.setAdd {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+}
+
+.setPlay svg,
+.setAdd svg {
+  width: 16px;
+  height: 16px;
+}
+
+.setAdd {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--pl-text-2);
+  cursor: pointer;
+}
+
+.setAdd:hover,
+.setAdd:focus-visible {
+  background: var(--pl-panel);
+  color: var(--pl-text);
+}
+
+/* above the first song of a work */
+.heading {
+  margin: 0;
+  padding: 18px 12px 2px;
+  color: var(--pl-text);
+  font-size: 16px;
+}
+
+.heading a {
+  color: inherit;
+}
+
+.headingSub {
+  margin: 0;
+  padding: 0 12px 6px;
+  color: var(--pl-text-2);
+  font-size: 13px;
+}
+
+.headButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pageTitle {
+  margin: 0;
+  color: var(--pl-text);
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.pageSub {
+  margin: 6px 0 0;
+  color: var(--pl-text-2);
+}
+
+@media (width <= 640px) {
+  .pageTitle {
+    font-size: 24px;
+  }
+}
+
+.own {
+  display: grid;
+  gap: 16px;
+  padding: 16px;
+}
+
+/* words of a field that takes several, each with its own x */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 36px;
+  padding-left: 12px;
+  border-radius: var(--radius-pill);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tagText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tagOff {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-2);
+  cursor: pointer;
+}
+
+.tagOff:hover,
+.tagOff:focus-visible {
+  color: var(--pl-text);
+}
+
+.tagOff svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* where somebody wants a plugin: each place is on or off */
+.spots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.spot[aria-pressed='true'] {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--pl-text);
+}
+
+.spot:hover,
+.spot:focus-visible {
+  border-color: var(--pl-text-3);
+}

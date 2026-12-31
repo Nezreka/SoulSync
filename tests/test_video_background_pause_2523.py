@@ -55,7 +55,7 @@ def test_video_automations_belong_to_video():
                    'video_sync_collections', 'video_run_repair_job'):
         assert uf.feature_for_automation({'action_type': action}) == 'video'
     assert uf.feature_for_automation({'trigger_type': 'video_download_completed'}) == 'video'
-    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) is None
+    assert uf.feature_for_automation({'action_type': 'process_wishlist'}) == 'music'
 
 
 def test_video_pauses_only_while_every_profile_hides_it():

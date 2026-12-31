@@ -429,6 +429,11 @@ ALBUM_SORT_INDEXES = {
     "idx_lib2_albums_year_asc_order":
         "lib2_albums(COALESCE(year, 0) = 0, year, title COLLATE NOCASE, id)",
     "idx_lib2_albums_added_order": "lib2_albums(added_at DESC, id)",
+    # not a sort: a genre page reads every release's genres and artist
+    "idx_lib2_albums_genre": "lib2_albums(primary_artist_id, genres)",
+    # nor this: the few files that are gone, which the count of formats takes off
+    "idx_lib2_track_files_gone":
+        "lib2_track_files(path) WHERE COALESCE(file_state, 'active') <> 'active'",
 }
 
 
@@ -446,19 +451,29 @@ def _album_membership(conn) -> str:
     return " AND ".join(clauses)
 
 
-def _album_page_ids(conn, members: set, frm: str, where: str, order: str,
-                    params: Dict[str, Any], offset: int, limit: int) -> List[int]:
-    """One page of member releases in ``order``, read off the sort index a
-    batch at a time and checked against the member set in Python. Nearly every
-    release is a member, so the first batch is usually the page."""
-    want = offset + limit
+def _genre_sql(row: str, genre: str) -> str:
+    """``row``'s genres hold ``:genre``. a plain word is looked for in the text
+    first, most lists don't have it and needn't be taken apart"""
+    exact = (f"EXISTS (SELECT 1 FROM json_each({row}.genres) gg"
+             " WHERE LOWER(gg.value) = :genre)")
+    # json writes these another way than they're read (a quote, an accent)
+    plain = genre.isascii() and genre.isprintable() and not set(genre) & set('"\\/')
+    return f"INSTR(LOWER({row}.genres), :genre) AND {exact}" if plain and genre else exact
+
+
+def _album_page_ids(conn, members: set, order: str, offset: int, limit: int) -> List[int]:
+    """One page of ``members`` in ``order``, read off the sort index a batch at
+    a time and checked against the set in Python. Without a filter nearly every
+    release is one, so the first batch is usually the page."""
+    want = min(offset + limit, len(members))
+    if offset >= want:
+        return []
     found: List[int] = []
     skip, batch = 0, max(want, 100)
     while len(found) < want:
         rows = [r[0] for r in conn.execute(
-            f"SELECT al.id {frm}{' WHERE ' + where if where else ''}"
-            f" ORDER BY {order}, al.id LIMIT :batch OFFSET :skip",
-            {**params, "batch": batch, "skip": skip})]
+            f"SELECT al.id FROM lib2_albums al ORDER BY {order}, al.id LIMIT ? OFFSET ?",
+            (batch, skip))]
         found.extend(i for i in rows if i in members)
         if len(rows) < batch:
             break
@@ -500,12 +515,13 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
     elif monitored == "unmonitored":
         filters.append(f"{album_monitored} = 0")
     if genre:
-        # the player's genre pages: the release's own genres, else its artist's
+        # the player's genre pages: the release's own genres, else its artist's.
+        # the artists are looked up once, not again for every release, and
+        # idx_lib2_albums_genre hands both columns over without the rows
         params["genre"] = str(genre).strip().lower()[:80]
-        filters.append("(EXISTS (SELECT 1 FROM json_each(al.genres) gg"
-                       " WHERE LOWER(gg.value) = :genre)"
-                       " OR EXISTS (SELECT 1 FROM lib2_artists ga, json_each(ga.genres) gg"
-                       " WHERE ga.id = al.primary_artist_id AND LOWER(gg.value) = :genre))")
+        filters.append(f"(al.primary_artist_id IN (SELECT ga.id FROM lib2_artists ga"
+                       f" WHERE {_genre_sql('ga', params['genre'])})"
+                       f" OR ({_genre_sql('al', params['genre'])}))")
     if label:
         # the player's label pages: releases on that label
         params["label"] = str(label).strip().lower()[:120]
@@ -566,11 +582,11 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
         frm = joined if search else "FROM lib2_albums al"
         where = " AND ".join(filters)
         if where:
-            total = sum(1 for r in conn.execute(f"SELECT al.id {frm} WHERE {where}", params)
-                        if r[0] in members)
-        else:
-            total = len(members)
-        page_ids = _album_page_ids(conn, members, frm, where, order, params, offset, limit)
+            members &= {r[0] for r in conn.execute(f"SELECT al.id {frm} WHERE {where}", params)}
+        total = len(members)
+        # what the filters left is known now: the page is a walk down the index
+        # and doesn't ask them again
+        page_ids = _album_page_ids(conn, members, order, offset, limit)
         page_sql = (f"SELECT al.id, al.title, al.album_type, al.year, al.image_url, al.added_at,"
                     f" al.spotify_id, al.musicbrainz_id, al.external_ids,"
                     f" {album_monitored} AS monitored,"
@@ -1108,6 +1124,19 @@ def list_song_ids(conn, *, search: str = "", letter: str = "all", dupes: bool = 
     return {"ids": ids, "total": len(ids), "capped": capped}
 
 
+def guide_song_rows(conn, track_ids: List[int]) -> List[Dict[str, Any]]:
+    """Only the fields used by the guide, in the playable shuffle's order."""
+    if not track_ids:
+        return []
+    rows = conn.execute(
+        f"""SELECT t.id, t.title, t.track_artist, ar.name, t.duration, t.album_id
+              {_SONG_FROM}
+             WHERE t.id IN (SELECT value FROM json_each(?))""", (json.dumps(track_ids),))
+    by_id = {r[0]: {"id": r[0], "title": r[1] or "", "artist_name": r[2] or r[3] or "",
+                    "duration": r[4], "album_id": r[5]} for r in rows}
+    return [by_id[i] for i in track_ids if i in by_id]
+
+
 def song_rows(conn, track_ids: List[int], *, per_file: bool = False) -> List[Dict[str, Any]]:
     """The Songs rows for ``track_ids`` in that order: upstream's LibrarySong
     shape on catalogue ids, plus ``track_id`` and the live ``file_ids`` a
@@ -1304,7 +1333,7 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
         -- `list_artists` had the identical defect and it was fixed there
         -- (perf25-03); this one was missed.
         track_primary_files AS (
-            SELECT tf.track_id, tf.size,
+            SELECT tf.track_id, t2.album_id, tf.size,
                    ROW_NUMBER() OVER (
                        PARTITION BY tf.track_id ORDER BY {primary_order('tf')}
                    ) AS rank
@@ -1320,11 +1349,13 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
         -- files_present fan-out below (that join isn't restricted to one row
         -- per track, so a SUM(size) sharing it would double-count).
         album_size AS (
-            SELECT t.album_id, COALESCE(SUM(pf.size), 0) AS total_size_bytes
-              FROM artist_albums aa3
-              JOIN lib2_tracks t ON t.album_id=aa3.album_id
-              JOIN track_primary_files pf ON pf.track_id=t.id AND pf.rank=1
-             GROUP BY t.album_id
+            -- off the files above, which know their album: asking lib2_tracks
+            -- again walked every song there is, 2.1 million steps an artist page
+            -- on 312,000 of them (tests/perf/test_sql_budgets.py)
+            SELECT pf.album_id, COALESCE(SUM(pf.size), 0) AS total_size_bytes
+              FROM track_primary_files pf
+             WHERE pf.rank=1
+             GROUP BY pf.album_id
         )
         SELECT al.id, al.title, al.album_type, al.release_date, al.year,
                al.image_url, {monitored_sql("album", "al")} AS monitored, al.quality_profile_id,
@@ -1379,7 +1410,7 @@ def get_artist(conn, artist_id: int) -> Optional[Dict[str, Any]]:
                    THEN t.id END) AS monitored_missing,
                COALESCE(asz.total_size_bytes, 0) AS total_size_bytes
         FROM artist_albums aa
-        JOIN lib2_albums al ON al.id = aa.album_id
+        CROSS JOIN lib2_albums al ON al.id = aa.album_id
         JOIN lib2_artists pa ON pa.id=al.primary_artist_id
         LEFT JOIN lib2_tracks t ON t.album_id=al.id
         LEFT JOIN lib2_track_files tf ON tf.track_id=t.id{tf_owner}

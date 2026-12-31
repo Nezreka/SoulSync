@@ -40,6 +40,7 @@ from collections import Counter
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
     get_scope_artist, JobContext, JobResult, RepairJob, artist_scoped_subjects, drop_hand_tagged,
+    compares_outside, whole_albums_in_scope,
 )
 from utils.logging_config import get_logger
 
@@ -302,9 +303,10 @@ class _Piece:
             raise KeyError(name) from None
 
 
-def _splittable(pieces):
+def _splittable(pieces, about=None):
     """the files whose album title another album of the same library has too:
-    every split group shares its title, so the rest can't be in one"""
+    every split group shares its title, so the rest can't be in one.
+    ``about``: only the titles of these albums (a scoped run's)"""
     albums = {}
     keys = {}
     for piece in pieces:
@@ -312,7 +314,8 @@ def _splittable(pieces):
         if title not in keys:
             keys[title] = split_group_key('', title)[1]
         albums.setdefault((keys[title], piece.owner_profile_id), set()).add(piece.album_id)
-    return [p for p in pieces if len(albums[(keys[p.album_title], p.owner_profile_id)]) > 1]
+    split = {key for key, ids in albums.items() if len(ids) > 1 and (about is None or not about.isdisjoint(ids))}
+    return [p for p in pieces if (keys[p.album_title], p.owner_profile_id) in split]
 
 
 def _with_stored_tags(conn, subjects):
@@ -532,6 +535,7 @@ class AlbumTagConsistencyJob(RepairJob):
             # are compared while its chunk is here, and of each file only what
             # the split passes need is kept
             pieces, shared = [], {}
+            about = set() if compares_outside(context) else None
             files = {'done': 0, 'total': None}
             chunks = active_file_subject_chunks(
                 context.db, context.config_manager, read=active_file_subjects,
@@ -542,7 +546,9 @@ class AlbumTagConsistencyJob(RepairJob):
                     if chunk is None:
                         break
                     read = len(chunk)
-                    chunk = drop_hand_tagged(context, artist_scoped_subjects(context, chunk))
+                    everything = chunk
+                    in_scope = artist_scoped_subjects if about is None else whole_albums_in_scope
+                    chunk = drop_hand_tagged(context, in_scope(context, chunk))
                 except Exception as e:
                     logger.warning("V2 subject enumeration failed: %s", e)
                     result.errors += 1
@@ -557,17 +563,22 @@ class AlbumTagConsistencyJob(RepairJob):
                     context.update_progress(files['done'], files['total'])
                 if context.check_stop() or context.wait_if_paused():
                     return result
+                if about is not None:
+                    # the other half of a split album is on another album: it
+                    # is read too, only a split of an asked one is reported
+                    about.update(s['album_id'] for s in chunk)
+                    chunk = drop_hand_tagged(context, everything)
                 pieces.extend(_Piece(s, shared) for s in chunk)
             del shared
-            subjects = _splittable(pieces)
+            subjects = _splittable(pieces, about)
             del pieces
             if not context.check_stop():
-                self._scan_split_groups(context, result, subjects, check_album, check_artist, check_mbid)
+                self._scan_split_groups(context, result, subjects, check_album, check_artist, check_mbid, about)
             if check_artist and not context.check_stop():
-                self._scan_folder_splits(context, result, subjects, check_album, check_mbid)
+                self._scan_folder_splits(context, result, subjects, check_album, check_mbid, about)
         return result
 
-    def _scan_split_groups(self, context, result, subjects, check_album, check_artist, check_mbid):
+    def _scan_split_groups(self, context, result, subjects, check_album, check_artist, check_mbid, about=None):
         """Review same-name native rows as a group, without merging the catalogue."""
         try:
             groups = {}
@@ -583,7 +594,7 @@ class AlbumTagConsistencyJob(RepairJob):
                 if context.check_stop() or context.wait_if_paused():
                     return
                 album_ids = sorted({s['album_id'] for s in subjects})
-                if len(album_ids) < 2:
+                if len(album_ids) < 2 or (about is not None and about.isdisjoint(album_ids)):
                     continue
                 tags = _read_subject_tags(subjects, context)
                 if len({t['album_id'] for t in tags}) < 2:
@@ -620,7 +631,7 @@ class AlbumTagConsistencyJob(RepairJob):
             logger.warning('Native split album scan failed: %s', exc)
             result.errors += 1
 
-    def _scan_folder_splits(self, context, result, subjects, check_album, check_mbid):
+    def _scan_folder_splits(self, context, result, subjects, check_album, check_mbid, about=None):
         """One folder, one album title, several album artists (#2072).
 
         The same-artist pass above cannot see these: a compilation with no
@@ -753,7 +764,7 @@ class AlbumTagConsistencyJob(RepairJob):
                 album_ids = sorted({s['album_id'] for s in members})
                 artists = {str(s.get('album_artist_name') or s.get('artist_name') or '').casefold()
                            for s in members}
-                if len(album_ids) < 2 or len(artists) < 2:
+                if len(album_ids) < 2 or len(artists) < 2 or (about is not None and about.isdisjoint(album_ids)):
                     continue
                 tags = _read_subject_tags(members, context, read)
                 if len({t['album_id'] for t in tags}) < 2:

@@ -89,75 +89,42 @@ def _provider_id(db, entity_type: str, entity_id: int, service: str):
         return stored_provider_id(conn, entity_type, entity_id, service)
 
 
-def _worker(db, service: str):
-    if service == "tidal":
-        from core.tidal_worker import TidalWorker
-        return TidalWorker(database=db)
-    if service == "qobuz":
-        from core.qobuz_worker import QobuzWorker
-        return QobuzWorker(database=db)
-    if service == "audiodb":
-        from core.audiodb_worker import AudioDBWorker
-        return AudioDBWorker(database=db)
-    raise AssertionError(service)
+# #988: a song on somebody else's album wrote that artist's id over ours, in the
+# four workers that had a copy of the correction. A song says what it saw now,
+# and which page is the artist's is asked once, of everything there is
+# (core/library2/whose_artist.py)
+FOUR = pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb", "deezer"])
 
 
-def _smear_case(db, service: str):
+def _song_matched(db, service: str, page: str, name):
+    from core.library2.provider_writes import write_provider_enrichment
     parent_id = _artist(db, "parent", "Parent Artist", **{service: "100"})
-    album_id = _album(db, "album", "Some Album", parent_id)
-    return parent_id, {
-        "type": "album",
-        "id": album_id,
-        "name": "Some Album",
-        "artist": "Parent Artist",
-        f"artist_{service}_id": "100",
-    }
+    with db._get_connection() as conn:
+        # the id is the worker's own, not one a person chose
+        conn.execute("DELETE FROM metadata_match_provenance")
+        track_id = conn.execute("SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                                " WHERE al.primary_artist_id=?", (parent_id,)).fetchone()[0]
+        write_provider_enrichment(
+            conn, entity_type="track", entity_id=track_id, service=service, provider_id="t1",
+            payload={"provider_entity_id": "t1", "title": "Parent Artist", "duration_ms": 0, "isrc": None,
+                     "artists": [{"id": page, "name": name}]})
+        conn.commit()
+    return parent_id
 
 
-def _verify(worker, service: str, item: dict, result_id: str, result_name):
-    if service == "audiodb":
-        return worker._verify_artist_id(
-            item, {"idArtist": result_id, "strArtist": result_name or ""}
-        )
-    return worker._verify_artist_id(item, result_id, result_name)
-
-
-@pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb"])
-def test_missing_result_name_never_corrects(db, service):
-    parent_id, item = _smear_case(db, service)
-    _verify(_worker(db, service), service, item, "999", None)
+@FOUR
+@pytest.mark.parametrize("name", [None, "", "Someone Else Entirely", "Parent Artist"])
+def test_one_song_never_rewrites_its_artists_id(db, service, name):
+    parent_id = _song_matched(db, service, "999", name)
     assert _provider_id(db, "artist", parent_id, service) == "100"
 
 
-@pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb"])
-def test_mismatched_result_name_never_corrects(db, service):
-    parent_id, item = _smear_case(db, service)
-    _verify(_worker(db, service), service, item, "999", "Someone Else Entirely")
-    assert _provider_id(db, "artist", parent_id, service) == "100"
-
-
-@pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb"])
-def test_matching_result_name_still_corrects(db, service):
-    parent_id, item = _smear_case(db, service)
-    _verify(_worker(db, service), service, item, "999", "Parent Artist")
-    assert _provider_id(db, "artist", parent_id, service) == "999"
-
-
-@pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb"])
-def test_correction_refuses_id_held_by_differently_named_artist(db, service):
-    parent_id, item = _smear_case(db, service)
-    other_id = _artist(db, "other", "Totally Different Band", **{service: "999"})
-    _verify(_worker(db, service), service, item, "999", "Parent Artist")
-    assert _provider_id(db, "artist", parent_id, service) == "100"
-    assert _provider_id(db, "artist", other_id, service) == "999"
-
-
-@pytest.mark.parametrize("service", ["tidal", "qobuz", "audiodb"])
-def test_same_named_holder_still_allows_correction(db, service):
-    parent_id, item = _smear_case(db, service)
-    _artist(db, "twin", "Parent Artist", **{service: "999"})
-    _verify(_worker(db, service), service, item, "999", "Parent Artist")
-    assert _provider_id(db, "artist", parent_id, service) == "999"
+@FOUR
+def test_only_a_song_by_the_artist_says_which_page_is_theirs(db, service):
+    from core.library2.whose_artist import held_artist
+    parent_id = _song_matched(db, service, "999", "Someone Else Entirely")
+    with db._get_connection() as conn:
+        assert not held_artist(conn, parent_id, service).named
 
 
 def test_existing_id_paths_stamp_matched(db):

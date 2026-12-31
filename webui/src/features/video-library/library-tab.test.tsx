@@ -623,7 +623,7 @@ describe('the one-page show', () => {
     expect(screen.getByText('Fixed by you')).toBeTruthy();
     // the episode list is the page's own: it gets the data, and no season is
     // probed until one of its episodes is opened
-    expect(showData.get()).toMatchObject({ kind: 'show', id: 445 });
+    await waitFor(() => expect(showData.get()).toMatchObject({ kind: 'show', id: 445 }));
     expect(calls.some((c) => c.url.includes('season='))).toBe(false);
   });
 
@@ -669,6 +669,45 @@ describe('the one-page show', () => {
     await waitFor(() =>
       expect(calls.find((c) => c.url.includes('rename-preview'))?.url).toContain('file_ids=31'),
     );
+  });
+
+  /** the first answer about a title's files waits until it is let go */
+  function holdTheFiles(): () => void {
+    let letGo = () => {};
+    const held = new Promise<void>((r) => (letGo = r));
+    const fetched = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (String(url).includes('/library')) await held;
+      return fetched(url, init);
+    });
+    return () => letGo();
+  }
+
+  it('opens it once the files are read when the click came first', async () => {
+    const answer = holdTheFiles();
+    routes['/library'] = () => show();
+    routes['/history'] = () => ({ success: true, items: [] });
+    render(<LibraryTab kind="show" id={445} />);
+    act(() => videoLibraryTab.open('history'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await act(async () => answer());
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+  });
+
+  it('what was asked of one title does not open on the next', async () => {
+    routes['/library'] = () => show();
+    const answer = holdTheFiles();
+    const { unmount } = render(<LibraryTab kind="show" id={445} />);
+    act(() => videoLibraryTab.open('history'));
+    unmount();
+    answer();
+    render(<LibraryTab kind="show" id={445} />);
+    await screen.findByText('2 files below your 1080p target');
+    // its listener is there a moment after its text
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('a stuck grab and a running one are rows in needs attention', async () => {

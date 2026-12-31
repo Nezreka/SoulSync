@@ -5,6 +5,7 @@ Library endpoints — browse artists, albums, tracks, genres, and stats.
 from datetime import datetime, timedelta, timezone
 
 from flask import request, current_app
+from core.listening_import.mbid_enrichment import ASKED_KEY
 from database.music_database import get_database
 from .auth import require_api_key
 from .helpers import api_success, api_error, build_pagination, parse_pagination, parse_fields, parse_profile_id
@@ -582,6 +583,45 @@ def register_routes(bp):
             db = get_database()
             albums = db.api_listening_activity(since=since, until=until)
             return api_success({"albums": albums})
+        except Exception as e:
+            return api_error("LIBRARY_ERROR", str(e), 500)
+
+    @bp.route("/library/listening-track-activity", methods=["GET"])
+    @require_api_key
+    def listening_track_activity():
+        """Per-track listening aggregates for one window, for the MetaSync node.
+
+        MusicBrainz recording ids + counts only (see
+        db.api_listening_track_activity): plays and distinct days per
+        recording in ``[since, until)``, from the shared listening pile
+        only. The track-level companion of /library/listening-activity
+        (MetaSync DESIGN-LISTEN-TRACK-SIGNALS.md), under the same window
+        discipline: both bounds required, at most
+        LISTENING_WINDOW_MAX_DAYS — "what was played this week", never
+        "everything ever played".
+        """
+        since = (request.args.get("since") or "").strip()
+        until = (request.args.get("until") or "").strip()
+        start, end = _parse_instant(since), _parse_instant(until)
+        if start is None or end is None:
+            return api_error(
+                "BAD_REQUEST",
+                "since and until are both required ISO-8601 timestamps "
+                "(e.g. 2026-10-19T00:00:00).",
+                400,
+            )
+        if not timedelta(0) < end - start <= timedelta(days=LISTENING_WINDOW_MAX_DAYS):
+            return api_error(
+                "BAD_REQUEST",
+                f"until must be after since, at most {LISTENING_WINDOW_MAX_DAYS} days later.",
+                400,
+            )
+        try:
+            db = get_database()
+            if not db.get_metadata(ASKED_KEY):
+                db.set_metadata(ASKED_KEY, "1")
+            tracks = db.api_listening_track_activity(since=since, until=until)
+            return api_success({"tracks": tracks})
         except Exception as e:
             return api_error("LIBRARY_ERROR", str(e), 500)
 

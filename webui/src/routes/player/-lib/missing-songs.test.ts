@@ -42,6 +42,19 @@ beforeEach(() => {
 });
 
 describe("a song that isn't in the library", () => {
+  it('says which music service it plays from (#2994)', async () => {
+    answers({ success: true, url: '/u', clip: false, seconds: 181, service: 'Deezer' });
+    expect((await findMissing(song)).service).toBe('Deezer');
+  });
+
+  it('one a playlist keeps out of the library is asked for by its number, and says so', async () => {
+    const kept = { ...song, id: 'apart:7' };
+    answers({ success: true, url: '/api/player/music/missing/a7', clip: false });
+    expect((await findMissing(kept)).via).toBe('disk');
+    expect(post.mock.calls[0][1].json).toMatchObject({ apart: 7, title: 'Blue' });
+    expect(itemLine(kept)).toBe('Joni · Kept out of your library');
+  });
+
   it('is asked for by name and length, once', async () => {
     answers({ success: true, url: '/api/player/music/missing/s4', clip: false, seconds: 180 });
     const [first, again] = await Promise.all([findMissing(song), findMissing(song)]);

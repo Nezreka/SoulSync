@@ -118,12 +118,19 @@ export function trimPlayed(q: Queue, keep: number): Queue {
   };
 }
 
+/** at the end; songs somebody picked go before the ones the player found by
+ *  itself to keep the music going */
 export function append(q: Queue, items: PlayItem[]): Queue {
   if (!q.items.length) return play(q, items);
+  const onto = (now: PlayItem[], first: number) => {
+    let at = now.length;
+    if (!items.every((x) => x.similar)) while (at > first && now[at - 1].similar) at--;
+    return [...now.slice(0, at), ...items, ...now.slice(at)];
+  };
   return {
     ...q,
-    items: [...q.items, ...items],
-    unshuffled: q.unshuffled ? [...q.unshuffled, ...items] : null,
+    items: onto(q.items, q.index + 1),
+    unshuffled: q.unshuffled ? onto(q.unshuffled, 0) : null,
   };
 }
 
@@ -138,14 +145,63 @@ export function remove(q: Queue, index: number): Queue {
   };
 }
 
+/** ``item`` back where it was in ``was`` (an undone remove): before the first
+ *  of its followers still there, never before what plays */
+export function putBack(q: Queue, item: PlayItem, was: Queue): Queue {
+  if (q.items.includes(item) || !was.items.some((x) => q.items.includes(x))) return q;
+  const into = (now: PlayItem[], then: PlayItem[], first: number) => {
+    const after = then.slice(then.indexOf(item) + 1).find((x) => now.includes(x));
+    const at = Math.max(first, after ? now.indexOf(after) : now.length);
+    return [...now.slice(0, at), item, ...now.slice(at)];
+  };
+  return {
+    ...q,
+    items: into(q.items, was.items, q.index + 1),
+    unshuffled: q.unshuffled && into(q.unshuffled, was.unshuffled ?? was.items, 0),
+  };
+}
+
+/** nothing after the one playing */
+export function clearUpcoming(q: Queue): Queue {
+  const items = q.items.slice(0, q.index + 1);
+  const kept = new Set(items);
+  return { ...q, items, unshuffled: q.unshuffled && q.unshuffled.filter((x) => kept.has(x)) };
+}
+
+/** the order of ``was`` again (an undone clear or flow), with what plays now
+ *  as the one playing, and what was added meanwhile kept, last */
+export function backTo(q: Queue, was: Queue): Queue {
+  const playing = q.items[q.index];
+  const index = was.items.indexOf(playing);
+  if (index < 0) return q;
+  const added = q.items.slice(q.index + 1).filter((x) => !was.items.includes(x));
+  return {
+    ...was,
+    repeat: q.repeat,
+    items: [...was.items, ...added],
+    index,
+    unshuffled: was.unshuffled && [...was.unshuffled, ...added],
+  };
+}
+
 /** drag a row: from one place to another; the playing item stays the playing item */
 export function move(q: Queue, from: number, to: number): Queue {
   if (from === to || from < 0 || to < 0 || from >= q.items.length || to >= q.items.length) return q;
   const items = q.items.slice();
-  const [moved] = items.splice(from, 1);
+  const [was] = items.splice(from, 1);
+  // a found song put before a picked one is picked now
+  const picked = was.similar && from !== q.index && items[to] && !items[to].similar;
+  const moved = picked ? { ...was, similar: false } : was;
   items.splice(to, 0, moved);
-  const playing = q.items[q.index];
-  return { ...q, items, index: items.indexOf(playing) };
+  const at = q.index;
+  const index =
+    from === at ? to : at + (from < at && to >= at ? -1 : from > at && to <= at ? 1 : 0);
+  return {
+    ...q,
+    items,
+    index,
+    unshuffled: q.unshuffled && q.unshuffled.map((x) => (x === was ? moved : x)),
+  };
 }
 
 export function setRepeat(q: Queue, repeat: RepeatMode): Queue {

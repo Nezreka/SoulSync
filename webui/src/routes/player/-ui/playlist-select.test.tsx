@@ -123,7 +123,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       // the page asks for other things too
-      if (String(url).startsWith('/api/user-playlists/'))
+      if (String(url).startsWith('/api/user-playlists/') && !String(url).includes('/suggestions'))
         calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
       return new Response(JSON.stringify(answer));
     }),

@@ -4,6 +4,8 @@
  * spotify and deezer workers keep (/api/artist/<id>/appears-on).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface AppearsOnTrack {
   id: string | number;
   lib2_track_id?: number;
@@ -83,7 +85,10 @@ export function albumSubLine(album: AppearsOnAlbum, pageArtist: string): string 
     { id: album.id, credits: album.credits, artist_name: album.artist_name },
     pageArtist,
   );
-  return [who ? `with ${who}` : '', album.year ? String(album.year) : '']
+  return [
+    who ? i18nT('artist.appearsOn.with', { defaultValue: 'with {{who}}', who }) : '',
+    album.year ? String(album.year) : '',
+  ]
     .filter(Boolean)
     .join(' · ');
 }
@@ -103,7 +108,11 @@ export function withLine(track: AppearsOnTrack, pageArtist: string): string {
 /** "with Calvin Harris · 18 Months · 2012", skipping whatever's missing. */
 export function subLine(track: AppearsOnTrack, pageArtist: string): string {
   const who = withLine(track, pageArtist);
-  return [who ? `with ${who}` : '', track.album_title ?? '', track.year ? String(track.year) : '']
+  return [
+    who ? i18nT('artist.appearsOn.with', { defaultValue: 'with {{who}}', who }) : '',
+    track.album_title ?? '',
+    track.year ? String(track.year) : '',
+  ]
     .filter(Boolean)
     .join(' · ');
 }

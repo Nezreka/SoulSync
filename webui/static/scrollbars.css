@@ -97,57 +97,104 @@ html *::-webkit-scrollbar-track:horizontal {
 }
 
 /* ── 3. Slide affordance: edge fade ───────────────────────────────────────
-   Applied to the main card rails via the :is() list, and opt-in anywhere
-   else with the .hscroll-fade utility class.
+   every row that scrolls sideways fades out at the side that hides more, and
+   only there: right at the start, both in the middle, left at the end (#3046).
 
-   Two layers UNIONED (not intersected):
-     1. a horizontal fade on both edges, for the content;
-     2. a bottom strip kept fully opaque, so the scrollbar zone never fades.
-   Union (mask-composite: add / -webkit-mask-composite: source-over): a pixel
-   is visible if EITHER layer is opaque there. An intersect here would be
-   wrong — it would punch the scrollbar itself out of the mask.
+   the browser does the watching. the scroll timeline only exists while a row
+   is longer than its box, and the mask comes from the animation too, so a row
+   that fits has no mask at all and nothing around it gets clipped.
 
-   Notes:
-   - each edge only fades when there's content hidden past it (the left fade
-     used to sit on the first card at scroll 0). a scroll-driven animation
-     ramps --hscroll-fade-l / -r over the first and last fade-size of the
-     scroll range. a rail that fits has no scroll timeline, so both stay 0.
-     browsers without animation-timeline fall back to a right-only fade.
-   - `.discover-grid` is deliberately NOT in the fade list: in the
-     "Your Albums" section it becomes a non-scrolling multi-row grid, where
-     a static fade would wrongly dim cards. */
-.hscroll-fade,
-:is(
-  .discover-carousel,
-  .discover-mixes-grid,
-  .dsc-video-rail-track,
-  .vd-rail,
-  .dash-rail,
-  .explorer-picker-scroll
-) {
-  --hscroll-fade-size: 32px;
-  --hscroll-fade-l: 0px;
-  --hscroll-fade-r: var(--hscroll-fade-size);
-  -webkit-mask-image:
-    linear-gradient(
-      to right,
-      transparent,
-      #000 var(--hscroll-fade-l),
-      #000 calc(100% - var(--hscroll-fade-r)),
-      transparent
-    ),
-    linear-gradient(to bottom, transparent calc(100% - 16px), #000 calc(100% - 16px));
-  -webkit-mask-composite: source-over;
-  mask-image:
-    linear-gradient(
-      to right,
-      transparent,
-      #000 var(--hscroll-fade-l),
-      #000 calc(100% - var(--hscroll-fade-r)),
-      transparent
-    ),
-    linear-gradient(to bottom, transparent calc(100% - 16px), #000 calc(100% - 16px));
-  mask-composite: add;
+   in a page's own module: `composes: hscroll-fade from global`.
+
+   the mask has two layers and a pixel shows if either is solid: the fade, and
+   a strip along the bottom for rows with a scrollbar (--hscroll-bar), which
+   should not fade with the cards. */
+@supports (animation-timeline: scroll()) {
+  .hscroll-fade,
+  :is(
+    .discover-carousel,
+    .discover-mixes-grid,
+    .discover-grid,
+    .discover-stations-row,
+    .dsc-video-rail-track,
+    .vd-rail,
+    .dash-rail,
+    .explorer-picker-scroll,
+    .similar-artists-bubbles-container,
+    .genre-dive-artists,
+    .sync-history-cards,
+    .em-rail,
+    .ss-rail,
+    .wlp-cast,
+    .repair-album-grid,
+    [role='tablist'],
+    .nav-hub-bar,
+    .dz-ed-genres,
+    .dsc-nav-chips,
+    .dsc-picker-genres,
+    .dsc-posters-grid,
+    .pgf-pills,
+    .dash-band-tabs,
+    .dash-sync-sortbar,
+    .dlh-chips,
+    .automx-pills,
+    .stg-tabbar,
+    .support-tabs,
+    .notif-filter-row,
+    .download-audit-tabs,
+    .sync-activity-tabs,
+    .sync-history-tabs,
+    .auto-sync-tabs,
+    .chat-browse-format-filters,
+    .chat-want-sources-bar,
+    .chat-set-nav,
+    .chat-emoji-tabs,
+    .gsearch-source-row,
+    .download-audit-stepper,
+    .watchlist-attention-strip,
+    .explorer-picker-tabs,
+    .repair-status-segments,
+    .repair-view-mode-tabs,
+    .repair-view-switch
+  ) {
+    --hscroll-fade-size: 28px;
+    --hscroll-bar: 0px;
+    /* a focused or snapped card stops beside the fade, not under it */
+    scroll-padding-inline: var(--hscroll-fade-size);
+    animation:
+      hscroll-fade-mask linear both,
+      hscroll-fade-in-left linear both,
+      hscroll-fade-out-right linear both;
+    animation-timeline: scroll(self inline);
+    animation-range:
+      0% 100%,
+      0px var(--hscroll-fade-size),
+      calc(100% - var(--hscroll-fade-size)) 100%;
+  }
+
+  /* the ones that show a scrollbar */
+  :is(
+    .discover-carousel,
+    .discover-mixes-grid,
+    .discover-grid,
+    .discover-stations-row,
+    .dsc-video-rail-track,
+    .vd-rail,
+    .dash-rail,
+    .explorer-picker-scroll
+  ) {
+    --hscroll-bar: 16px;
+  }
+}
+
+/* no scroll timelines: these always run on, so the right side fades for good */
+@supports not (animation-timeline: scroll()) {
+  :is(.discover-mixes-grid, .dsc-video-rail-track, .vd-rail, .dash-rail) {
+    mask-image:
+      linear-gradient(to right, #000 calc(100% - 28px), transparent),
+      linear-gradient(to bottom, transparent calc(100% - 16px), #000 calc(100% - 16px));
+    mask-composite: add;
+  }
 }
 
 /* registered so the animation interpolates them as lengths */
@@ -161,6 +208,26 @@ html *::-webkit-scrollbar-track:horizontal {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
+}
+
+@keyframes hscroll-fade-mask {
+  from,
+  to {
+    mask-image:
+      linear-gradient(
+        to right,
+        transparent,
+        #000 var(--hscroll-fade-l),
+        #000 calc(100% - var(--hscroll-fade-r)),
+        transparent
+      ),
+      linear-gradient(
+        to bottom,
+        transparent calc(100% - var(--hscroll-bar)),
+        #000 calc(100% - var(--hscroll-bar))
+      );
+    mask-composite: add;
+  }
 }
 
 @keyframes hscroll-fade-in-left {
@@ -178,61 +245,6 @@ html *::-webkit-scrollbar-track:horizontal {
   }
   to {
     --hscroll-fade-r: 0px;
-  }
-}
-
-@supports (animation-timeline: scroll()) {
-  .hscroll-fade,
-  :is(
-    .discover-carousel,
-    .discover-mixes-grid,
-    .dsc-video-rail-track,
-    .vd-rail,
-    .dash-rail,
-    .explorer-picker-scroll
-  ) {
-    --hscroll-fade-r: 0px;
-    animation:
-      hscroll-fade-in-left linear both,
-      hscroll-fade-out-right linear both;
-    animation-timeline: scroll(self inline), scroll(self inline);
-    animation-range:
-      0px var(--hscroll-fade-size),
-      calc(100% - var(--hscroll-fade-size)) 100%;
-  }
-}
-
-/* When keyboard-navigating a rail, drop the fade so focus rings stay fully
-   visible — focus scrolling parks cards flush at the edge, inside the fade
-   zone. */
-.hscroll-fade:focus-within,
-:is(
-  .discover-carousel,
-  .discover-mixes-grid,
-  .dsc-video-rail-track,
-  .vd-rail,
-  .dash-rail,
-  .explorer-picker-scroll
-):focus-within {
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-
-/* Mobile: .discover-carousel wraps instead of scrolling (mobile.css), so
-   the edge fade would wrongly imply scrollability. */
-@media (max-width: 768px) {
-  .discover-carousel {
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-}
-
-/* The picker becomes a non-scrolling vertical grid on phones
-   (style.css @media max-width: 600px) — same treatment. */
-@media (max-width: 600px) {
-  .explorer-picker-scroll {
-    -webkit-mask-image: none;
-    mask-image: none;
   }
 }
 

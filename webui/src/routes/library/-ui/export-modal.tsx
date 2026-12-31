@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ExportFormat, ExportScope } from '../-library.export';
 
 import { downloadExport, downloadLibraryM3u, fetchExport } from '../-library.export';
@@ -23,6 +25,7 @@ export function ExportArtistsModal({
   initialScope?: ExportScope;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [scope, setScope] = useState<ExportScope>(initialScope);
   const [format, setFormat] = useState<ExportFormat>('json');
   const [links, setLinks] = useState(false);
@@ -55,20 +58,31 @@ export function ExportArtistsModal({
 
   return (
     <LibraryToolDialog
-      title="Export Artists"
-      description="Choose the roster and format, then copy or download the preview."
+      title={t('library.export.title', { defaultValue: 'Export Artists' })}
+      description={t('library.export.description', {
+        defaultValue: 'Choose the roster and format, then copy or download the preview.',
+      })}
       onClose={onClose}
       footer={
         state.kind === 'loaded' ? (
           <span className={styles.previewQuiet}>
-            <b>{state.count}</b> {scope === 'library' ? 'library' : 'watchlist'} artists ·{' '}
-            {format.toUpperCase()}
+            <b>{state.count}</b>{' '}
+            {scope === 'library'
+              ? t('library.export.scopeLibraryArtists', { defaultValue: 'library artists' })
+              : t('library.export.scopeWatchlistArtists', {
+                  defaultValue: 'watchlist artists',
+                })}{' '}
+            · {format.toUpperCase()}
           </span>
         ) : null
       }
     >
       <div className={styles.previewToolbar}>
-        <div className="arec-tabs" id="wlx-scope" aria-label="Export roster">
+        <div
+          className="arec-tabs"
+          id="wlx-scope"
+          aria-label={t('library.export.rosterAria', { defaultValue: 'Export roster' })}
+        >
           {(['watchlist', 'library'] as ExportScope[]).map((s) => (
             <button
               className={`arec-tab${scope === s ? ' active' : ''}`}
@@ -78,7 +92,9 @@ export function ExportArtistsModal({
               key={s}
               onClick={() => setScope(s)}
             >
-              {s === 'watchlist' ? 'Watchlist' : 'Library'}
+              {s === 'watchlist'
+                ? t('library.export.tabWatchlist', { defaultValue: 'Watchlist' })
+                : t('library.export.tabLibrary', { defaultValue: 'Library' })}
             </button>
           ))}
         </div>
@@ -98,7 +114,7 @@ export function ExportArtistsModal({
               key={f}
               onClick={() => setFormat(f)}
             >
-              {label}
+              {f === 'txt' ? t('library.export.formatText', { defaultValue: 'Text' }) : label}
             </button>
           ))}
         </div>
@@ -109,7 +125,7 @@ export function ExportArtistsModal({
             checked={links}
             onChange={(e) => setLinks(e.target.checked)}
           />{' '}
-          external links
+          {t('library.export.externalLinks', { defaultValue: 'external links' })}
         </label>
         {scope === 'library' ? (
           <label className={styles.checkOption} id="wlx-contents-wrap">
@@ -119,7 +135,7 @@ export function ExportArtistsModal({
               checked={contents}
               onChange={(e) => setContents(e.target.checked)}
             />{' '}
-            library counts
+            {t('library.export.libraryCounts', { defaultValue: 'library counts' })}
           </label>
         ) : null}
         <div className="arec-actions">
@@ -130,11 +146,14 @@ export function ExportArtistsModal({
             type="button"
             onClick={() => {
               void copyRecordText(content).then(() =>
-                window.showToast?.('Export copied', 'success'),
+                window.showToast?.(
+                  t('library.export.copiedToast', { defaultValue: 'Export copied' }),
+                  'success',
+                ),
               );
             }}
           >
-            Copy
+            {t('library.export.copy', { defaultValue: 'Copy' })}
           </button>
           <button
             className={styles.btnGhost}
@@ -143,7 +162,7 @@ export function ExportArtistsModal({
             type="button"
             onClick={() => downloadExport(content, scope, format)}
           >
-            Download
+            {t('common.action.download', { defaultValue: 'Download' })}
           </button>
           {/* A track-level export only makes sense for the library (7421). */}
           {scope === 'library' ? (
@@ -153,16 +172,23 @@ export function ExportArtistsModal({
               type="button"
               onClick={downloadLibraryM3u}
             >
-              Download M3U
+              {t('library.export.downloadM3u', { defaultValue: 'Download M3U' })}
             </button>
           ) : null}
         </div>
       </div>
       <div className={`arec-body ${styles.exportPreview}`} id="wlx-body">
         {state.kind === 'loading' ? (
-          <div className="arec-loading">Building export…</div>
+          <div className="arec-loading">
+            {t('library.export.building', { defaultValue: 'Building export…' })}
+          </div>
         ) : state.kind === 'error' ? (
-          <div className="arec-error">Export failed: {state.message}</div>
+          <div className="arec-error">
+            {t('library.export.failed', {
+              defaultValue: 'Export failed: {{message}}',
+              message: state.message,
+            })}
+          </div>
         ) : format === 'json' ? (
           <pre className="arec-code">
             {jsonHighlightTokens(safeParse(state.content)).map((token, index) =>
@@ -176,7 +202,9 @@ export function ExportArtistsModal({
             )}
           </pre>
         ) : (
-          <pre className="arec-code">{state.content || '(empty)'}</pre>
+          <pre className="arec-code">
+            {state.content || t('library.export.empty', { defaultValue: '(empty)' })}
+          </pre>
         )}
       </div>
     </LibraryToolDialog>

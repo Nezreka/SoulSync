@@ -234,7 +234,7 @@ def test_a_transaction_is_aged_from_its_first_write_not_the_checkout(tmp_path):
     setup.close()
     conn = connection_pool.acquire(path, _opener(path))
     try:
-        object.__setattr__(conn, "_since", _time.monotonic() - 300)  # taken 5 minutes ago
+        object.__setattr__(conn, "_since", _time.perf_counter() - 300)  # taken 5 minutes ago
         conn.execute("SELECT * FROM t").fetchall()
         conn.execute("INSERT INTO t VALUES (1)")
         (holder,) = connection_pool.open_transactions()

@@ -609,6 +609,8 @@ CREATE TABLE IF NOT EXISTS video_watchlist (
     -- un-followed something that is on the watchlist by default (an actively
     -- airing library show), so the default must not re-add it. Library shows
     -- that are still airing are watched by default WITHOUT a row here.
+    -- 'picked' (#3082) = just the episodes they picked: off the watchlist like
+    -- a mute, but what's on the wishlist is still searched for.
     state       TEXT NOT NULL DEFAULT 'follow',
     date_added  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- per-profile isolation (music side is per-profile; the video side was
@@ -1046,6 +1048,25 @@ CREATE TABLE IF NOT EXISTS collection_server_order (
     PRIMARY KEY (server_source, server_id)
 );
 
+-- a collection of the server's given a rule or a list to follow (#2966), and
+-- what it was before, so it can be put back. adopted: soulsync didn't manage it
+-- until then, so undoing lets it go again. state: doing (the backup is written
+-- before anything changes) | done. undone and failed ones aren't kept.
+CREATE TABLE IF NOT EXISTS collection_conversions (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    definition_id  INTEGER NOT NULL REFERENCES collection_definitions(id) ON DELETE CASCADE,
+    server_source  TEXT NOT NULL,
+    server_id      TEXT NOT NULL,
+    name           TEXT NOT NULL,
+    adopted        INTEGER NOT NULL DEFAULT 0,
+    before         TEXT NOT NULL,                    -- the definition's own columns as they were (JSON)
+    members        TEXT NOT NULL DEFAULT '[]',       -- what the server's collection held (native ids)
+    after          TEXT NOT NULL,                    -- the kind and definition it got (JSON)
+    state          TEXT NOT NULL DEFAULT 'doing',
+    created_at     TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_collection_conversions_def ON collection_conversions(definition_id);
+
 -- what each collection holds in the library, resolved ahead of time for the
 -- player. home used to resolve 400 collections on the request (list ones fetch
 -- a remote chart) inside a 12s budget, so only the first few ever made it.
@@ -1144,7 +1165,8 @@ CREATE TABLE IF NOT EXISTS video_requests (
     approved_by_name TEXT,                         -- display name of approver/decliner (#2416)
     modified_by    INTEGER,                        -- profile_id of last modifier (#2416)
     modified_by_name TEXT,                         -- display name of last modifier (#2416)
-    modified_at    TIMESTAMP                       -- when the request was last modified (#2416)
+    modified_at    TIMESTAMP,                      -- when the request was last modified (#2416)
+    follow         INTEGER                         -- 0 = without its new episodes (#3082), NULL = the watchlist too
 );
 CREATE INDEX IF NOT EXISTS idx_vreq_profile ON video_requests(profile_id);
 CREATE INDEX IF NOT EXISTS idx_vreq_status  ON video_requests(status);

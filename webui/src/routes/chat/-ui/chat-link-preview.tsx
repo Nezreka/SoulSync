@@ -1,6 +1,8 @@
 import { memo, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useTranslation } from '@/i18n';
+
 import { fetchLinkPreview, type ChatLinkPreview } from '../-chat.api';
 
 // a card under a message for the web links in it: site, title, blurb and
@@ -65,6 +67,7 @@ function hostOf(url: string): string {
 }
 
 function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
+  const { t } = useTranslation();
   const [loaded, setLoaded] = useState(false);
   const [stuck, setStuck] = useState(false);
   const [round, setRound] = useState(0);
@@ -72,21 +75,24 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
   useEffect(() => {
     setLoaded(false);
     setStuck(false);
-    const t = setTimeout(() => setStuck(true), FRAME_PATIENCE_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setStuck(true), FRAME_PATIENCE_MS);
+    return () => clearTimeout(timer);
   }, [round]);
   return (
     <div className="chat-inline-web-frame">
       <div className="chat-inline-web-toolbar">
-        <div className="chat-inline-web-ssl" title="Secure web preview">
+        <div
+          className="chat-inline-web-ssl"
+          title={t('chat.linkPreview.secureTitle', { defaultValue: 'Secure web preview' })}
+        >
           <span className="chat-inline-ssl-lock">🔒</span> {hostOf(url)}
         </div>
         <div className="chat-inline-web-actions">
           <button
             type="button"
             className="chat-inline-web-btn"
-            title="Reload frame"
-            aria-label="Reload frame"
+            title={t('chat.linkPreview.reload', { defaultValue: 'Reload frame' })}
+            aria-label={t('chat.linkPreview.reload', { defaultValue: 'Reload frame' })}
             onClick={() => setRound((n) => n + 1)}
           >
             ⟳
@@ -94,8 +100,8 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
           <button
             type="button"
             className="chat-inline-web-btn"
-            title="Expand"
-            aria-label="Expand preview"
+            title={t('chat.linkPreview.expandTitle', { defaultValue: 'Expand' })}
+            aria-label={t('chat.linkPreview.expandAria', { defaultValue: 'Expand preview' })}
             onClick={() => setBig(true)}
           >
             ⛶
@@ -105,16 +111,16 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
             target="_blank"
             rel="noopener noreferrer"
             className="chat-inline-web-btn"
-            title="Open in browser tab"
-            aria-label="Open in browser tab"
+            title={t('chat.linkPreview.openTab', { defaultValue: 'Open in browser tab' })}
+            aria-label={t('chat.linkPreview.openTab', { defaultValue: 'Open in browser tab' })}
           >
             ↗
           </a>
           <button
             type="button"
             className="chat-inline-web-btn chat-inline-web-btn--close"
-            title="Close inline preview"
-            aria-label="Close inline preview"
+            title={t('chat.linkPreview.closeInline', { defaultValue: 'Close inline preview' })}
+            aria-label={t('chat.linkPreview.closeInline', { defaultValue: 'Close inline preview' })}
             onClick={onClose}
           >
             ✕
@@ -122,11 +128,18 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
         </div>
       </div>
       <div className="chat-inline-web-body">
-        {!loaded && !stuck ? <div className="chat-inline-web-loader">Loading preview…</div> : null}
+        {!loaded && !stuck ? (
+          <div className="chat-inline-web-loader">
+            {t('chat.linkPreview.loading', { defaultValue: 'Loading preview…' })}
+          </div>
+        ) : null}
         <iframe
           key={round}
           src={url}
-          title={`Preview of ${hostOf(url)}`}
+          title={t('chat.linkPreview.frameTitle', {
+            defaultValue: 'Preview of {{host}}',
+            host: hostOf(url),
+          })}
           sandbox={SANDBOX}
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -134,14 +147,18 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
         />
         {stuck && !loaded ? (
           <div className="chat-inline-web-fallback">
-            <span>If this site won't show inside another page, </span>
+            <span>
+              {t('chat.linkPreview.fallbackLead', {
+                defaultValue: "If this site won't show inside another page, ",
+              })}
+            </span>
             <a
               href={url}
               target="_blank"
               rel="noopener noreferrer"
               className="chat-inline-fallback-btn"
             >
-              Open in New Tab ↗
+              {t('chat.linkPreview.openNewTab', { defaultValue: 'Open in New Tab ↗' })}
             </a>
           </div>
         ) : null}
@@ -153,6 +170,7 @@ function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
 
 /** the bigger view (chat.js openWebPreviewModal), on the body: a message group can't hold a fixed box */
 function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
+  const { t } = useTranslation();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
@@ -167,7 +185,7 @@ function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
         className="chat-web-modal-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Web preview"
+        aria-label={t('chat.linkPreview.dialogAria', { defaultValue: 'Web preview' })}
       >
         <div className="chat-web-modal-header">
           <div className="chat-web-modal-title">
@@ -181,34 +199,34 @@ function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
             <button
               type="button"
               className="chat-web-modal-btn"
-              title="Copy link"
+              title={t('chat.linkPreview.copyTitle', { defaultValue: 'Copy link' })}
               onClick={() => {
                 void navigator.clipboard
                   ?.writeText(url)
                   .then(() =>
                     (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(
-                      'Copied link to clipboard!',
+                      t('chat.linkPreview.copied', { defaultValue: 'Copied link to clipboard!' }),
                       'success',
                     ),
                   );
               }}
             >
-              📋 Copy
+              {t('chat.linkPreview.copy', { defaultValue: '📋 Copy' })}
             </button>
             <a
               href={url}
               target="_blank"
               rel="noopener noreferrer"
               className="chat-web-modal-btn chat-web-modal-ext"
-              title="Open in a new tab"
+              title={t('chat.linkPreview.openNewTabTitle', { defaultValue: 'Open in a new tab' })}
             >
-              ↗ External
+              {t('chat.linkPreview.external', { defaultValue: '↗ External' })}
             </a>
             <button
               type="button"
               className="chat-web-modal-btn chat-web-modal-close"
-              title="Close preview"
-              aria-label="Close preview"
+              title={t('chat.linkPreview.closeTitle', { defaultValue: 'Close preview' })}
+              aria-label={t('chat.linkPreview.closeTitle', { defaultValue: 'Close preview' })}
               onClick={onClose}
             >
               ✕
@@ -219,7 +237,10 @@ function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
           <iframe
             className="chat-web-modal-iframe"
             src={url}
-            title={`Preview of ${hostOf(url)}`}
+            title={t('chat.linkPreview.frameTitle', {
+              defaultValue: 'Preview of {{host}}',
+              host: hostOf(url),
+            })}
             sandbox={SANDBOX}
             referrerPolicy="no-referrer"
           />
@@ -231,6 +252,7 @@ function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
 }
 
 function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
+  const { t } = useTranslation();
   const url = safeHttps(p.url);
   const [thumbOk, setThumbOk] = useState(true);
   const [framed, setFramed] = useState(false);
@@ -239,7 +261,8 @@ function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
   const theme = /^#[0-9a-f]{3,8}$/i.test(String(p.theme_color ?? ''))
     ? p.theme_color!
     : 'var(--accent-light)';
-  const site = p.site_name || p.domain || 'Website';
+  const site =
+    p.site_name || p.domain || t('chat.linkPreview.website', { defaultValue: 'Website' });
   const image = safeHttps(p.image);
   return (
     <div className="chat-unfurl-card" style={{ ['--unfurl-color' as string]: theme }}>
@@ -255,11 +278,15 @@ function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
               <button
                 type="button"
                 className={`chat-unfurl-btn chat-unfurl-btn--preview${framed ? ' chat-unfurl-btn--active' : ''}`}
-                title="Open an inline preview"
+                title={t('chat.linkPreview.inlinePreviewTitle', {
+                  defaultValue: 'Open an inline preview',
+                })}
                 aria-expanded={framed}
                 onClick={() => setFramed((f) => !f)}
               >
-                {framed ? '✕ Close' : '👁 Preview'}
+                {framed
+                  ? t('chat.linkPreview.close', { defaultValue: '✕ Close' })
+                  : t('chat.linkPreview.preview', { defaultValue: '👁 Preview' })}
               </button>
             )}
             <a
@@ -267,15 +294,15 @@ function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
               target="_blank"
               rel="noopener noreferrer"
               className="chat-unfurl-btn"
-              title="Open in browser"
+              title={t('chat.linkPreview.openInBrowser', { defaultValue: 'Open in browser' })}
             >
-              ↗ Open
+              {t('chat.linkPreview.open', { defaultValue: '↗ Open' })}
             </a>
             <button
               type="button"
               className="chat-unfurl-btn chat-unfurl-btn--close"
-              title="Dismiss preview"
-              aria-label="Dismiss preview"
+              title={t('chat.linkPreview.dismiss', { defaultValue: 'Dismiss preview' })}
+              aria-label={t('chat.linkPreview.dismiss', { defaultValue: 'Dismiss preview' })}
               onClick={onClose}
             >
               ✕

@@ -355,7 +355,7 @@ FOUR_K_RULES = ("ask", "allow", "never")
 SEGMENT_CACHE_DEFAULT_GB = 2.0
 SEGMENT_CACHE_RANGE_GB = (0.0, 200.0)
 REMOTE_BITRATE_RANGE_MBPS = (0.0, 200.0)
-_BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations")
+_BOOL_FLAGS = ("browser_remux", "hls_throttle", "cast_declarations", "wake_drives")
 
 
 def settings() -> Dict[str, Any]:
@@ -373,6 +373,7 @@ def settings() -> Dict[str, Any]:
         "browser_remux": True,
         "hls_throttle": True,
         "cast_declarations": True,
+        "wake_drives": True,    # core/player/wake.py
     }
     try:
         from core.settings import config_manager
@@ -508,6 +509,11 @@ DECODE_CONFIG_KEY = "player.gpu_decode_cpu"
 DETECT_CONFIG_KEY = "player.gpu_detected"
 DETECT_WAIT_TIMEOUT = 30.0
 _decode_loaded = False
+# a decode that failed gets a second look (the test suite turns this off)
+SECOND_LOOKS = True
+# this often in an hour and it stays marked: the test passes, the films don't
+MOST_LOOKS = 3
+_looked: Dict[Tuple[str, str, int], List[float]] = {}
 # backend + device -> the card's name (or PCI ids), asked once
 _gpu_ids: Dict[Tuple[str, str], str] = {}
 _detect_inflight: Optional[threading.Event] = None
@@ -582,7 +588,7 @@ def _load_decode_broken() -> None:
             return
         _decode_loaded = True
     entries = _store_load()
-    keep = {}
+    keep, again = {}, []
     for e in entries:
         try:
             key, codec, depth = str(e["key"]), str(e["codec"]).lower(), int(e.get("bit_depth") or 8)
@@ -591,20 +597,90 @@ def _load_decode_broken() -> None:
         if str(e.get("gpu") or "") != gpu_id(key, str(e.get("device") or "")):
             continue  # another card: it gets its own go
         keep[(key, codec, depth)] = str(e.get("reason") or "")
+        if not e.get("tested") and key in BACKENDS:
+            again.append((make(key, str(e.get("device") or "")), codec, depth))
     if keep:
         with _lock:
             for k, r in keep.items():
                 _decode_broken.setdefault(k, r)
         logger.info("decoding on the CPU, from before the restart: %s",
                     ", ".join(f"{d}-bit {c.upper()} on {k}" for k, c, d in keep))
+    _look_again(None, again)
 
 
-def _keep_decode_broken(enc: Enc, codec: str, depth: int, reason: str) -> None:
+def _keep_decode_broken(enc: Enc, codec: str, depth: int, reason: str, tested: bool = False) -> None:
     entry = {"key": enc.key, "device": enc.device or "", "gpu": gpu_id(enc.key, enc.device),
              "codec": codec, "bit_depth": depth, "reason": reason, "at": int(time.time())}
+    if tested:
+        entry["tested"] = True
     same = ("key", "device", "gpu", "codec", "bit_depth")
     entries = [e for e in _store_load() if any(e.get(f) != entry[f] for f in same)]
     _store_save(entries + [entry])
+
+
+# what makes the clip a decode is tried with
+_CLIP_MAKERS = {"h264": "libx264", "hevc": "libx265", "av1": "libsvtav1", "vp9": "libvpx-vp9",
+                "mpeg2video": "mpeg2video"}
+
+
+def try_decode(ffmpeg: str, enc: Enc, codec: str, depth: int) -> Optional[bool]:
+    """a made-up clip of this kind, decoded on the GPU. None: nothing here can make one"""
+    maker = _CLIP_MAKERS.get(codec)
+    if maker is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="ss_gpulook_") as tmp:
+        clip = os.path.join(tmp, "clip.mkv")
+        quiet = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+        try:
+            made = subprocess.run([*quiet, "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=0.5",  # noqa: S603
+                                   "-c:v", maker, "-pix_fmt", "yuv420p10le" if depth > 8 else "yuv420p", clip],
+                                  capture_output=True, timeout=60)
+            if made.returncode != 0:
+                return None
+            run = subprocess.run([*quiet, *enc.pre, *decode_args(enc, False), "-i", clip,  # noqa: S603
+                                  "-vf", "scale=16:16,format=gray", "-frames:v", "1", "-f", "rawvideo", "-"],
+                                 capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return None
+    # a GPU that can't leaves it to the CPU, and says so
+    return run.returncode == 0 and len(run.stdout) == 256 and not decode_refused(run.stderr.decode(errors="replace"))
+
+
+def _second_look(ffmpeg: Optional[str], enc: Enc, codec: str, depth: int) -> bool:
+    """a broken file, or an ffmpeg somebody stopped, looks like a GPU that can't
+    decode. one job like that and every H.264 film went to the CPU for good (a
+    GTX 1080, Dec 17 to 29 2026). True: it can, so the mark is gone"""
+    global _last_fallback
+    if ffmpeg is None:
+        from core.player import transcode as T
+        ffmpeg = T.ffmpeg_path()
+    if not ffmpeg or not try_decode(ffmpeg, enc, codec, depth):
+        return False
+    with _lock:
+        _decode_broken.pop((enc.key, codec, depth), None)
+        last = _last_fallback
+        if last and last.get("decode") == (enc.key, codec, depth):
+            _last_fallback = {**last, "what": f"{enc.label} failed to decode one {depth}-bit {codec.upper()} job "
+                                              "(it still passes a test), so the CPU decoded that one"}
+    _store_save([e for e in _store_load()
+                 if (e.get("key"), e.get("codec"), e.get("bit_depth")) != (enc.key, codec, depth)])
+    logger.info("%s decodes %d-bit %s after all", enc.label, depth, codec.upper())
+    return True
+
+
+def _look_again(ffmpeg: Optional[str], what: List[Tuple[Enc, str, int]]) -> None:
+    """the second look, beside whatever is playing. until then the CPU decodes them"""
+    if not what or not SECOND_LOOKS:
+        return
+
+    def look() -> None:
+        for enc, codec, depth in what:
+            try:
+                _second_look(ffmpeg, enc, codec, depth)
+            except Exception:  # noqa: BLE001 - it stays marked
+                logger.debug("couldn't look at the GPU again", exc_info=True)
+
+    threading.Thread(target=look, name="gpu-second-look", daemon=True).start()
 
 
 def forget() -> None:
@@ -617,6 +693,7 @@ def forget() -> None:
         _results.clear()
         _broken.clear()
         _decode_broken.clear()
+        _looked.clear()
         _hevc.clear()
         _tonemap.clear()
         _gpu_ids.clear()
@@ -940,10 +1017,11 @@ def encoder_failed(stderr_text: str, enc: Any = None) -> bool:
 
 
 def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reason: str,
-                tester=None) -> str:
+                tester=None, tested: bool = False) -> str:
     """a GPU job failed before it wrote anything. a GPU decode that failed is
-    remembered for that codec; otherwise the encoder is tested again and
-    marked broken when that fails too. what happened, in words"""
+    remembered for that codec, until a second look says it can; otherwise the
+    encoder is tested again and marked broken when that fails too. what
+    happened, in words. ``tested``: it was a test that failed, no second look"""
     global _last_fallback, _chosen, _checked
     tester = tester or try_encode
     reason = (reason or "ffmpeg stopped without saying why")[:300]
@@ -954,9 +1032,16 @@ def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reaso
             _decode_broken[(enc.key, codec, depth)] = reason
             what = (f"{enc.label} couldn't decode {depth}-bit {codec.upper()}: the CPU decodes those "
                     "and the GPU still encodes")
-            _last_fallback = {"at": time.time(), "backend": enc.key, "what": what, "reason": reason}
-        _keep_decode_broken(enc, codec, depth, reason)
+            _last_fallback = {"at": time.time(), "backend": enc.key, "what": what, "reason": reason,
+                              "decode": (enc.key, codec, depth)}
+            now = time.time()
+            looks = [t for t in _looked.get((enc.key, codec, depth), []) if now - t < 3600]
+            again = not tested and len(looks) < MOST_LOOKS
+            _looked[(enc.key, codec, depth)] = looks + [now] if again else looks
+        _keep_decode_broken(enc, codec, depth, reason, tested)
         logger.warning("%s: %s", what, reason)
+        if again:
+            _look_again(ffmpeg, [(enc, codec, depth)])
         return what
     if enc.name in HEVC.values():
         # the HEVC encoder let a job down: HEVC goes off for this card, its
@@ -1004,7 +1089,7 @@ def status(ffmpeg: Optional[str]) -> Dict[str, Any]:
                            for (k, c, d), r in _decode_broken.items()],
             # converting to HEVC (for a device that plays it): works, 10-bit HDR too
             "hevc": next(({"key": k[0], **v} for k, v in _hevc.items() if k[0] == enc.key), None),
-            "last_fallback": dict(_last_fallback) if _last_fallback else None,
+            "last_fallback": {k: v for k, v in _last_fallback.items() if k != "decode"} if _last_fallback else None,
             "devices": render_devices(),
         }
 

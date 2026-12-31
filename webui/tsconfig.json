@@ -22,6 +22,7 @@
     "./src",
     "./tests",
     "./vitest.setup.ts",
+    "./chunks.ts",
     "./vite.config.ts",
     "./vitest.config.ts",
     "./playwright.config.ts"

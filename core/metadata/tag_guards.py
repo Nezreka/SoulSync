@@ -12,6 +12,7 @@ import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.matching.recording_length import SAME_RECORDING_MS
 from core.text.release_folder import names_a_release
 
 # Minimum plausible recorded music year (Edison phonograph 1877).
@@ -160,8 +161,8 @@ def check_duration_match(
     file_duration_sec: Optional[float],
     expected_duration_sec: Optional[float],
     *,
-    min_tolerance_sec: float = 10.0,
-    relative_tolerance: float = 0.10,
+    min_tolerance_sec: float = SAME_RECORDING_MS / 1000,
+    relative_tolerance: float = 0.0,
 ) -> Dict[str, Any]:
     """Compare an audio file's actual length against candidate metadata duration.
 

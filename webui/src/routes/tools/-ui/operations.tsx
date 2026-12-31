@@ -19,6 +19,8 @@
 import { Link } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { Cadence, IntervalUnit } from '../-tools.ops';
 import type { RepairJob, RepairJobProgress, RepairJobRun } from '../-tools.types';
 
@@ -38,11 +40,13 @@ import {
   repairJobMeta,
   repairSettingInput,
   repairSettingText,
+  settingOptionLabel,
 } from '../-tools.core';
 import { sparklinePoints } from '../-tools.groups';
 import {
   cadenceFromHours,
   cadenceLabel,
+  categoryLabel,
   familySummary,
   hoursFromCadence,
   jobFamilies,
@@ -69,6 +73,18 @@ function isDryRunOff(value: unknown): boolean {
 
 const UNITS: IntervalUnit[] = ['hours', 'days', 'weeks'];
 
+const UNIT_LABELS: Record<IntervalUnit, string> = {
+  get hours() {
+    return i18nT('tools.operations.units.hours', { defaultValue: 'hours' });
+  },
+  get days() {
+    return i18nT('tools.operations.units.days', { defaultValue: 'days' });
+  },
+  get weeks() {
+    return i18nT('tools.operations.units.weeks', { defaultValue: 'weeks' });
+  },
+};
+
 /**
  * The schedule control, on the tile face.
  *
@@ -81,6 +97,7 @@ const UNITS: IntervalUnit[] = ['hours', 'days', 'weeks'];
  * monthly triggers.
  */
 function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }) {
+  const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Cadence>(() =>
     // Custom non-interval triggers start the editor at 24h; saving resets to a schedule trigger.
@@ -112,22 +129,36 @@ function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }
         // Fallback: legacy path (migration hasn't seeded the row yet).
         await saveRepairJobSettings(job.job_id, hours, { ...job.settings });
       }
-      toast(`${job.display_name} now runs ${cadenceLabel(hours)}`, 'success');
+      toast(
+        t('tools.operations.toast.cadenceSaved', {
+          defaultValue: '{{name}} now runs {{cadence}}',
+          name: job.display_name,
+          cadence: cadenceLabel(hours),
+        }),
+        'success',
+      );
       setEditing(false);
       onSaved();
     } catch {
-      toast('Could not save the schedule', 'error');
+      toast(
+        t('tools.operations.toast.saveScheduleError', {
+          defaultValue: 'Could not save the schedule',
+        }),
+        'error',
+      );
     } finally {
       setSaving(false);
     }
-  }, [draft, job.automation_id, job.display_name, job.job_id, job.settings, onSaved]);
+  }, [draft, job.automation_id, job.display_name, job.job_id, job.settings, onSaved, t]);
 
   if (!editing) {
     return (
       <button
         type="button"
         className="repair-tile-cadence"
-        title="Change how often this job runs"
+        title={t('tools.operations.cadence.changeTitle', {
+          defaultValue: 'Change how often this job runs',
+        })}
         onClick={() => setEditing(true)}
       >
         {cadenceLabel(job.interval_hours)}
@@ -141,7 +172,7 @@ function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }
         type="number"
         min="1"
         step="1"
-        aria-label="Interval"
+        aria-label={t('tools.operations.cadence.intervalAria', { defaultValue: 'Interval' })}
         value={String(draft.interval)}
         onChange={(event) =>
           setDraft((current) => ({
@@ -151,7 +182,7 @@ function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }
         }
       />
       <select
-        aria-label="Interval unit"
+        aria-label={t('tools.operations.cadence.unitAria', { defaultValue: 'Interval unit' })}
         value={draft.unit}
         onChange={(event) =>
           setDraft((current) => ({ ...current, unit: event.target.value as IntervalUnit }))
@@ -159,7 +190,7 @@ function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }
       >
         {UNITS.map((unit) => (
           <option value={unit} key={unit}>
-            {unit}
+            {UNIT_LABELS[unit]}
           </option>
         ))}
       </select>
@@ -169,22 +200,24 @@ function CadenceEditor({ job, onSaved }: { job: RepairJob; onSaved: () => void }
         disabled={saving}
         onClick={() => void save()}
       >
-        {saving ? '…' : 'Save'}
+        {saving ? '…' : t('common.action.save', { defaultValue: 'Save' })}
       </button>
       <button
         type="button"
         className="repair-tile-cadence-cancel"
         onClick={() => setEditing(false)}
       >
-        Cancel
+        {t('common.action.cancel', { defaultValue: 'Cancel' })}
       </button>
       {job.automation_id && (
         <Link
           to="/automations"
           className="repair-tile-cadence-custom"
-          title="Set a daily, weekly, or monthly schedule"
+          title={t('tools.operations.cadence.customTitle', {
+            defaultValue: 'Set a daily, weekly, or monthly schedule',
+          })}
         >
-          Custom schedule
+          {t('tools.operations.cadence.custom', { defaultValue: 'Custom schedule' })}
         </Link>
       )}
     </span>
@@ -202,6 +235,7 @@ function JobSettings({
   onSaved: () => void;
   open: boolean;
 }) {
+  const { t } = useTranslation();
   const [values, setValues] = useState<Record<string, unknown>>(() => ({ ...job.settings }));
 
   const save = useCallback(async () => {
@@ -216,12 +250,18 @@ function JobSettings({
       // The interval moved to the tile face, so this drawer no longer owns
       // it — it sends the job's current value back untouched.
       await saveRepairJobSettings(job.job_id, job.interval_hours, settings);
-      toast('Settings saved', 'success');
+      toast(
+        t('tools.operations.toast.settingsSaved', { defaultValue: 'Settings saved' }),
+        'success',
+      );
       onSaved();
     } catch {
-      toast('Error saving settings', 'error');
+      toast(
+        t('tools.operations.toast.settingsSaveError', { defaultValue: 'Error saving settings' }),
+        'error',
+      );
     }
-  }, [job.interval_hours, job.job_id, onSaved, values]);
+  }, [job.interval_hours, job.job_id, onSaved, t, values]);
 
   /**
    * Boulder: flipping dry run OFF must warn, at the moment of the flip — with
@@ -235,16 +275,26 @@ function JobSettings({
     const writesFiles = job.writes_library_files === true;
     return Boolean(
       await window.showConfirmDialog?.({
-        title: 'Turn Off Dry Run?',
+        title: t('tools.operations.confirm.dryRunOffTitle', { defaultValue: 'Turn Off Dry Run?' }),
         message: writesFiles
-          ? 'This job will now directly manage your library — it can move, retag, or rewrite files without asking first. Continue?'
-          : 'This job will now apply its fixes automatically instead of only reporting findings for your review. Continue?',
-        confirmText: 'Turn off dry run',
-        cancelText: 'Keep dry run',
+          ? t('tools.operations.confirm.dryRunOffWritesFiles', {
+              defaultValue:
+                'This job will now directly manage your library — it can move, retag, or rewrite files without asking first. Continue?',
+            })
+          : t('tools.operations.confirm.dryRunOffAutoApply', {
+              defaultValue:
+                'This job will now apply its fixes automatically instead of only reporting findings for your review. Continue?',
+            }),
+        confirmText: t('tools.operations.confirm.dryRunOffConfirm', {
+          defaultValue: 'Turn off dry run',
+        }),
+        cancelText: t('tools.operations.confirm.dryRunOffCancel', {
+          defaultValue: 'Keep dry run',
+        }),
         destructive: true,
       }),
     );
-  }, [job.writes_library_files]);
+  }, [job.writes_library_files, t]);
 
   // Tracks whether a dry-run-off confirm dialog is currently open. While it
   // is, the dry_run control is disabled and any stale dialog resolution is
@@ -321,7 +371,7 @@ function JobSettings({
               >
                 {field.options.map((option) => (
                   <option value={option} key={option}>
-                    {prettifyRepairSettingKey(option)}
+                    {settingOptionLabel(option)}
                   </option>
                 ))}
               </select>
@@ -375,7 +425,7 @@ function JobSettings({
         );
       })}
       <button className="repair-save-settings-btn" type="button" onClick={() => void save()}>
-        Save Settings
+        {t('tools.operations.button.saveSettings', { defaultValue: 'Save Settings' })}
       </button>
     </div>
   );
@@ -401,6 +451,7 @@ export function OperationTile({
   onHelp,
   onShowFindings,
 }: OperationTileProps) {
+  const { t } = useTranslation();
   const [enabled, setEnabled] = useState(job.enabled);
   const [stopping, setStopping] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -420,21 +471,27 @@ export function OperationTile({
       try {
         await setRepairJobEnabled(job.job_id, next);
       } catch {
-        toast('Error toggling job', 'error');
+        toast(
+          t('tools.operations.toast.toggleError', { defaultValue: 'Error toggling job' }),
+          'error',
+        );
       }
     },
-    [job.job_id],
+    [job.job_id, t],
   );
 
   const onRun = useCallback(async () => {
     try {
       await runRepairJob(job.job_id);
-      toast('Job started', 'success');
+      toast(t('tools.operations.toast.started', { defaultValue: 'Job started' }), 'success');
       setTimeout(onChanged, 1000);
     } catch {
-      toast('Error starting job', 'error');
+      toast(
+        t('tools.operations.toast.startError', { defaultValue: 'Error starting job' }),
+        'error',
+      );
     }
-  }, [job.job_id, onChanged]);
+  }, [job.job_id, onChanged, t]);
 
   const onStop = useCallback(async () => {
     // The scan can't unwind until its current item returns, so the stop is not
@@ -443,15 +500,17 @@ export function OperationTile({
     try {
       const result = await stopRepairJob(job.job_id);
       toast(
-        result.stopped ? 'Stopping job…' : 'Job is not running',
+        result.stopped
+          ? t('tools.operations.toast.stopping', { defaultValue: 'Stopping job…' })
+          : t('tools.operations.toast.notRunning', { defaultValue: 'Job is not running' }),
         result.stopped ? 'success' : 'info',
       );
       if (!result.stopped) setTimeout(onChanged, 600);
     } catch {
-      toast('Error stopping job', 'error');
+      toast(t('tools.operations.toast.stopError', { defaultValue: 'Error stopping job' }), 'error');
       setStopping(false);
     }
-  }, [job.job_id, onChanged]);
+  }, [job.job_id, onChanged, t]);
 
   return (
     <div
@@ -476,13 +535,24 @@ export function OperationTile({
             className={`repair-tile-badge${badge.kind === 'pending' ? '' : ' historical'}`}
             title={
               badge.kind === 'pending'
-                ? 'Show these findings'
-                : 'Findings this job raised on its last scan'
+                ? t('tools.operations.badge.showTitle', { defaultValue: 'Show these findings' })
+                : t('tools.operations.badge.lastScanTitle', {
+                    defaultValue: 'Findings this job raised on its last scan',
+                  })
             }
             onClick={() => onShowFindings(job.job_id)}
           >
-            {badge.count.toLocaleString()}
-            {badge.kind === 'pending' ? ' open' : ' last scan'}
+            {badge.kind === 'pending'
+              ? t('tools.operations.badge.open', {
+                  count: badge.count,
+                  formatted: badge.count.toLocaleString(),
+                  defaultValue: '{{formatted}} open',
+                })
+              : t('tools.operations.badge.lastScan', {
+                  count: badge.count,
+                  formatted: badge.count.toLocaleString(),
+                  defaultValue: '{{formatted}} last scan',
+                })}
           </button>
         ) : null}
       </div>
@@ -494,7 +564,9 @@ export function OperationTile({
         <span className={`repair-tile-next ${schedule.state}`}>{schedule.label}</span>
         {job.auto_fix ? (
           <span className={`repair-flow-badge ${dryRun ? 'dryrun' : 'autofix'}`}>
-            {dryRun ? 'Dry Run' : 'Auto-fix'}
+            {dryRun
+              ? t('tools.operations.mode.dryRun', { defaultValue: 'Dry Run' })
+              : t('tools.operations.mode.autofix', { defaultValue: 'Auto-fix' })}
           </span>
         ) : null}
       </div>
@@ -505,7 +577,12 @@ export function OperationTile({
           // same words the health hero's trend uses.
           <span
             className="repair-tile-trend"
-            title={`Findings raised per run — this job's last ${trend.length} runs, oldest to newest (${trend.join(', ')})`}
+            title={t('tools.operations.trend.title', {
+              count: trend.length,
+              values: trend.join(', '),
+              defaultValue:
+                "Findings raised per run — this job's last {{count}} runs, oldest to newest ({{values}})",
+            })}
           >
             <svg
               className="repair-tile-spark"
@@ -523,7 +600,9 @@ export function OperationTile({
                 strokeLinejoin="round"
               />
             </svg>
-            <span className="repair-tile-trend-label">findings / run</span>
+            <span className="repair-tile-trend-label">
+              {t('tools.operations.trend.label', { defaultValue: 'findings / run' })}
+            </span>
           </span>
         ) : (
           <span className="repair-tile-meta">{meta.join(' · ')}</span>
@@ -532,7 +611,11 @@ export function OperationTile({
         <div className="repair-job-actions">
           <label
             className="repair-job-toggle"
-            title={enabled ? 'Disable this job' : 'Enable this job'}
+            title={
+              enabled
+                ? t('tools.operations.toggle.disableTitle', { defaultValue: 'Disable this job' })
+                : t('tools.operations.toggle.enableTitle', { defaultValue: 'Enable this job' })
+            }
           >
             <input
               type="checkbox"
@@ -546,7 +629,11 @@ export function OperationTile({
               className={`repair-stop-btn${stopping ? ' stopping' : ''}`}
               type="button"
               disabled={stopping}
-              title={stopping ? 'Stopping…' : 'Stop this run'}
+              title={
+                stopping
+                  ? t('tools.operations.stop.stoppingTitle', { defaultValue: 'Stopping…' })
+                  : t('tools.operations.stop.stopTitle', { defaultValue: 'Stop this run' })
+              }
               onClick={() => void onStop()}
             >
               <svg
@@ -563,7 +650,7 @@ export function OperationTile({
             <button
               className="repair-run-btn"
               type="button"
-              title="Run now"
+              title={t('tools.operations.run.title', { defaultValue: 'Run now' })}
               onClick={() => void onRun()}
             >
               <svg
@@ -581,7 +668,7 @@ export function OperationTile({
             <button
               className="repair-settings-btn"
               type="button"
-              title="Settings"
+              title={t('tools.operations.settings.title', { defaultValue: 'Settings' })}
               onClick={(event) => {
                 event.stopPropagation();
                 setSettingsOpen((previous) => !previous);
@@ -606,7 +693,7 @@ export function OperationTile({
           <button
             className="repair-help-btn"
             type="button"
-            title="About this job"
+            title={t('tools.operations.help.title', { defaultValue: 'About this job' })}
             onClick={(event) => {
               event.stopPropagation();
               onHelp(job);
@@ -662,19 +749,34 @@ export function Operations({
   onHelp,
   onShowFindings,
 }: OperationsProps) {
+  const { t } = useTranslation();
   const families = useMemo(() => jobFamilies(jobs || []), [jobs]);
   /** Collapsed families, by name. Everything starts open — a page that hides
    *  its own contents on arrival is the tab problem again, one level down. */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
 
-  if (error) return <div className="repair-empty">Error loading jobs</div>;
-  if (jobs === null) return <div className="repair-loading">Loading jobs...</div>;
+  if (error)
+    return (
+      <div className="repair-empty">
+        {t('tools.operations.empty.loadError', { defaultValue: 'Error loading jobs' })}
+      </div>
+    );
+  if (jobs === null)
+    return (
+      <div className="repair-loading">
+        {t('tools.operations.empty.loading', { defaultValue: 'Loading jobs...' })}
+      </div>
+    );
   if (jobs.length === 0) {
     return (
       <div className="repair-empty-state">
-        <div className="repair-empty-title">No Maintenance Jobs</div>
+        <div className="repair-empty-title">
+          {t('tools.operations.empty.title', { defaultValue: 'No Maintenance Jobs' })}
+        </div>
         <div className="repair-empty-text">
-          Library maintenance jobs will appear here once available.
+          {t('tools.operations.empty.text', {
+            defaultValue: 'Library maintenance jobs will appear here once available.',
+          })}
         </div>
       </div>
     );
@@ -704,11 +806,15 @@ export function Operations({
                   })
                 }
               >
-                <span className="repair-family-title">{family.category}</span>
+                <span className="repair-family-title">{categoryLabel(family.category)}</span>
                 <span className="repair-family-summary">{familySummary(family)}</span>
                 {family.pending > 0 ? (
                   <span className="repair-family-pending">
-                    {family.pending.toLocaleString()} open
+                    {t('tools.operations.family.pending', {
+                      count: family.pending,
+                      formatted: family.pending.toLocaleString(),
+                      defaultValue: '{{formatted}} open',
+                    })}
                   </span>
                 ) : null}
                 <svg

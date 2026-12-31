@@ -372,11 +372,25 @@ def quality_options(db) -> list:
     return out
 
 
+# the media types a profile may carry for each kind to be offered for it
+# (None, both, always fits). anime shows take the anime profiles and the tv
+# ones, so nothing a tv profile did for anime stops working; a tv show never
+# gets an anime-only one
+MEDIA_TYPES_FOR = {"movie": ("movie",), "show": ("tv",), "anime": ("anime", "tv")}
+
+
+def media_types_for(kind: Any) -> tuple:
+    """the media types that fit a kind: movie, anime, else a show's."""
+    if str(kind or "").strip().lower() == "anime":
+        return MEDIA_TYPES_FOR["anime"]
+    return MEDIA_TYPES_FOR["movie" if title_kind(kind) == "movie" else "show"]
+
+
 def options_for_kind(options: list, kind: Any) -> list:
-    """the options a movie (or a show) can use: its own media type or both."""
-    k = title_kind(kind)
-    want = "movie" if k == "movie" else "tv"
-    return [o for o in options if (o.get("media_type") or None) in (None, want)]
+    """the options a movie, a show or an anime show can use: a media type
+    that fits it (media_types_for) or both."""
+    want = media_types_for(kind)
+    return [o for o in options if (o.get("media_type") or None) in (None,) + want]
 
 
 def _profile_from_row(row: Any) -> dict:
@@ -493,11 +507,17 @@ def delete_named(db, profile_id: Any) -> bool:
 def load_for_item(db, item: Any) -> dict:
     """The profile for a drain/RSS/manual-search item dict — honors the
     ``quality_profile_id`` the wishlist queries annotate (COALESCEd from the
-    wishlist row and the library row), else Default."""
+    wishlist row and the library row), else its library's default, else its
+    kind's default (new movies use / new shows use), else Default.
+
+    the wishlist rows carry no ``kind``, so it's read from the row's shape the
+    way :func:`library_profile_for_item` does (``show_tmdb_id`` -> a show).
+    without that the kind's default never reached the drain, rss or search
+    now, though the cutoff check on landing used it."""
     pid = kind = None
     if isinstance(item, dict):
         pid = item.get("quality_profile_id")
-        kind = item.get("kind")
+        kind = item.get("kind") or ("movie" if item.get("show_tmdb_id") is None else "show")
         if not pid:
             # no profile of its own: its video library's default (#2029)
             pid = library_profile_for_item(db, item)
@@ -528,5 +548,5 @@ __all__ = [
     "normalize_tiers", "load", "save", "list_profiles", "profile_by_id",
     "save_named", "delete_named", "load_for_item",
     "title_kind", "kind_default_id", "kind_defaults", "set_kind_default",
-    "profile_tags", "quality_options", "options_for_kind",
+    "profile_tags", "quality_options", "options_for_kind", "MEDIA_TYPES_FOR", "media_types_for",
 ]

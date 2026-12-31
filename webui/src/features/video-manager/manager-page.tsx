@@ -31,7 +31,15 @@ import type {
   ViewMode,
 } from './types';
 
-import { fetchFacets, fetchFiles, fetchMatchingIds, fetchTitles, ManagerError } from './api';
+import {
+  fetchFacets,
+  fetchFiles,
+  fetchMatchingIds,
+  fetchSides,
+  fetchTitles,
+  ManagerError,
+  type UsableSides,
+} from './api';
 import { NEED_COPY, NEED_ORDER, countFilters, formatSize, noun, plural } from './format';
 import { BulkBar } from './manager-bulk';
 import { HistoryDialog, UndoStrip, ViewsMenu } from './manager-extras';
@@ -55,6 +63,15 @@ import { EMPTY_FILTERS } from './types';
 import s from './video-manager.module.css';
 
 type Tab = Side | 'channels';
+
+/** the tabs in the order they're drawn, and tried for the first usable one */
+const TAB_ORDER: Tab[] = ['movies', 'shows', 'anime', 'channels'];
+const TAB_LABEL: Record<Tab, string> = {
+  movies: 'Movies',
+  shows: 'Shows',
+  anime: 'Anime',
+  channels: 'Channels',
+};
 
 const LIMITS: Record<ViewMode, number> = { posters: 60, table: 100, files: 100 };
 const DEFAULT_SORT: Record<ViewMode, Sort> = {
@@ -149,12 +166,19 @@ export function ManagerPage() {
   const [selected, setSelected] = useState<Set<number>>(() => new Set());
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [editing, setEditing] = useState<{ kind: 'movie' | 'show'; id: number } | null>(null);
-  const [columns, setColumns] = useState<Record<Side, ColumnId[]>>(() =>
+  const [columns, setColumns] = useState<Partial<Record<Side, ColumnId[]>>>(() =>
     remembered('vmgr:columns', {
       movies: defaultColumns('movies'),
       shows: defaultColumns('shows'),
+      anime: defaultColumns('anime'),
     }),
   );
+  /** an anime library is usable: the Anime tab is offered (every facets
+   *  answer says, whichever side it is for) */
+  const [animeSide, setAnimeSide] = useState(false);
+  /** the tabs this profile can use (null until the server says, or when it
+   *  doesn't: every tab is drawn, as before). a tab it can't use is unseen */
+  const [usable, setUsable] = useState<UsableSides | null>(null);
   const [scan, setScan] = useState<{ running: boolean; label: string }>({
     running: false,
     label: '',
@@ -170,7 +194,14 @@ export function ManagerPage() {
     setPosterBadge(next);
     rememberPosterBadge(next);
   };
-  const side: Side = tab === 'shows' ? 'shows' : 'movies';
+  const side: Side = tab === 'shows' || tab === 'anime' ? tab : 'movies';
+  /** is this tab drawn? once the server has said, only the usable ones */
+  const usableTab = (t: Tab): boolean =>
+    usable ? usable[t] : t !== 'anime' || animeSide || tab === 'anime';
+  /** the server said this tab can't be used: nothing is asked for it */
+  const unusable = usable !== null && !usable[tab];
+  // columns remembered before the Anime tab existed have none for it
+  const sideColumns = columns[side] ?? defaultColumns(side);
   const libraryName =
     facets?.libraries.find((l) => String(l.id) === filters.video_library)?.name ?? '';
   const requestRef = useRef(0);
@@ -232,22 +263,72 @@ export function ManagerPage() {
 
   // what there is to filter by, for this side
   useEffect(() => {
-    if (tab === 'channels' || restricted) return;
+    if (tab === 'channels' || restricted || unusable) return;
     let live = true;
     fetchFacets(side)
-      .then((f) => live && setFacets(f))
+      .then((f) => {
+        if (!live) return;
+        setAnimeSide(Boolean(f.anime_side));
+        if (side === 'anime' && !f.anime_side) {
+          // no anime library (any more): a remembered Anime tab or a saved
+          // Anime view opens Shows, which lists every show
+          setTab('shows');
+          remember('vmgr:tab', 'shows');
+          clearRows();
+          return;
+        }
+        setFacets(f);
+      })
       .catch((e: unknown) => {
         if (live && e instanceof ManagerError && e.status === 403) setRestricted(true);
       });
     return () => {
       live = false;
     };
-  }, [side, tab, restricted, reloadKey]);
+  }, [side, tab, restricted, unusable, reloadKey]);
+
+  // which tabs this profile can use (the library names any profile can read
+  // say, with whether there is an anime side: a profile the manager is not
+  // for reads no facets)
+  useEffect(() => {
+    let live = true;
+    void fetchSides()
+      .catch(() => null)
+      .then((out) => {
+        if (!live || !out) return;
+        setUsable(out.sides);
+        if (out.sides || restricted) setAnimeSide(out.animeSide);
+      });
+    return () => {
+      live = false;
+    };
+  }, [restricted, reloadKey]);
+
+  // a tab that can't be used isn't opened: the remembered one if it can be,
+  // else Shows for Anime (anime are shows underneath), else the first usable
+  useEffect(() => {
+    const goTo = (next: Tab) => {
+      setTab(next);
+      remember('vmgr:tab', next);
+      setFacets(null);
+      clearRows();
+    };
+    if (usable) {
+      if (usable[tab]) return;
+      const next = tab === 'anime' && usable.shows ? 'shows' : TAB_ORDER.find((t) => usable[t]);
+      if (next) goTo(next);
+      return;
+    }
+    // a server that doesn't say: a profile the manager is not for has an Anime
+    // tab only with an anime side
+    if (restricted && !animeSide && tab === 'anime') goTo('shows');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usable, restricted, animeSide, tab]);
 
   // the rows
   const searchKey = filters.search;
   useEffect(() => {
-    if (tab === 'channels' || restricted) return;
+    if (tab === 'channels' || restricted || unusable) return;
     const request = ++requestRef.current;
     setLoading(true);
     const limit = LIMITS[view];
@@ -288,7 +369,7 @@ export function ManagerPage() {
     const timer = window.setTimeout(run, searchKey ? 220 : 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [side, tab, view, filters, sort, page, restricted, reloadKey]);
+  }, [side, tab, view, filters, sort, page, restricted, unusable, reloadKey]);
 
   // a scan changes everything underneath the page
   useEffect(() => {
@@ -377,7 +458,7 @@ export function ManagerPage() {
 
   /** a saved view puts back the side, layout, filters, sort and columns */
   const applyView = (state: SavedView['state']) => {
-    const nextTab: Tab = state.tab === 'shows' ? 'shows' : 'movies';
+    const nextTab: Tab = state.tab === 'shows' || state.tab === 'anime' ? state.tab : 'movies';
     const nextView: ViewMode = (['posters', 'table', 'files'] as const).includes(state.view)
       ? state.view
       : 'table';
@@ -550,11 +631,11 @@ export function ManagerPage() {
           ariaLabel="Library"
           value={tab}
           onChange={changeTab}
-          pills={[
-            { id: 'movies', label: 'Movies', count: side === 'movies' ? facets?.titles : null },
-            { id: 'shows', label: 'Shows', count: side === 'shows' ? facets?.titles : null },
-            { id: 'channels', label: 'Channels' },
-          ]}
+          pills={TAB_ORDER.filter(usableTab).map((id) => ({
+            id,
+            label: TAB_LABEL[id],
+            count: id === 'channels' ? undefined : side === id ? facets?.titles : null,
+          }))}
         />
       </PageBar>
 
@@ -610,7 +691,7 @@ export function ManagerPage() {
             </div>
             <div className={s.needsEnd}>
               <ViewsMenu
-                current={{ tab: side, view, filters, sort, columns: columns[side] }}
+                current={{ tab: side, view, filters, sort, columns: sideColumns }}
                 onApply={applyView}
               />
               <button
@@ -722,7 +803,7 @@ export function ManagerPage() {
               rows={titles}
               side={side}
               facets={facets}
-              columns={columns[side]}
+              columns={sideColumns}
               onColumns={changeColumns}
               sort={sort}
               onSort={changeSort}

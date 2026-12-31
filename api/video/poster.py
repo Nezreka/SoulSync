@@ -17,6 +17,22 @@ from utils.logging_config import get_logger
 logger = get_logger("video_api.poster")
 
 
+def _stream_image(upstream):
+    """Transfer ownership to Flask even for HEAD and early disconnects."""
+    if upstream.status_code != 200:
+        upstream.close()
+        abort(404)
+    try:
+        resp = Response(upstream.iter_content(8192),
+                        content_type=upstream.headers.get("Content-Type", "image/jpeg"))
+        resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
+        resp.call_on_close(upstream.close)
+        return resp
+    except Exception:
+        upstream.close()
+        raise
+
+
 def _req_width():
     """Optional ?w= thumbnail width (clamped) so the calendar/library don't pull
     full-size art into tiny cells. None = original."""
@@ -35,13 +51,16 @@ def _cached_file(url):
     Deliberately best-effort and silent: this is a page full of posters, and a
     cache problem should cost a cache miss, never a broken image. Honours the
     same `image_cache.enabled` switch as the music side, so one toggle governs
-    both."""
+    both. a server that doesn't answer is a missing picture: asked again
+    without the cache it's the same wait once more."""
+    from core.image_cache import ImageHostUnreachable, get_image_cache
     try:
         from core.settings import config_manager
         if config_manager.get("image_cache.enabled", True) is False:
             return None
-        from core.image_cache import get_image_cache
         return get_image_cache().get_url(url)
+    except ImageHostUnreachable:
+        abort(404)
     except Exception as exc:
         logger.debug("video art cache miss for %s: %s", url, exc)
         return None
@@ -151,13 +170,7 @@ def register_routes(bp):
                     resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
                     resp.headers["X-SoulSync-Image-Cache"] = cached.status
                     return resp
-                upstream = requests.get(path, timeout=15, stream=True)
-                if upstream.status_code != 200:
-                    abort(404)
-                resp = Response(upstream.iter_content(8192),
-                                content_type=upstream.headers.get("Content-Type", "image/jpeg"))
-                resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
-                return resp
+                return _stream_image(requests.get(path, timeout=15, stream=True))
             # Art is served from the VIDEO side's effective connection (its own
             # creds, or inherited from music) — that's where the item was scanned.
             from core.video.sources import video_plex_config, video_jellyfin_config
@@ -223,13 +236,9 @@ def register_routes(bp):
 
             upstream = requests.get(url, params=params, timeout=15, stream=True)
             if upstream.status_code != 200 and fallback:
+                upstream.close()
                 upstream = requests.get(fallback, params=params, timeout=15, stream=True)
-            if upstream.status_code != 200:
-                abort(404)
-            ctype = upstream.headers.get("Content-Type", "image/jpeg")
-            resp = Response(upstream.iter_content(8192), content_type=ctype)
-            resp.headers["Cache-Control"] = "public, max-age=60, must-revalidate"
-            return resp
+            return _stream_image(upstream)
         except HTTPException:
             # an expected miss (the server has no picture there yet): a quiet 404,
             # never a traceback per view (an episode's still falls back to its show)
@@ -411,13 +420,14 @@ def register_routes(bp):
                 headers["Referer"] = "https://ext.to/"
             upstream = requests.get(url, timeout=15, stream=True, headers=headers,
                                     cookies=cookies or None)
-            if upstream.status_code != 200:
-                # An expected miss (e.g. a video with no maxresdefault.jpg — the UI
-                # falls back) — a quiet 404, never an ERROR traceback in the log.
-                logger.debug("img proxy upstream %s for %s", upstream.status_code, url)
-                abort(404)
-            ctype = upstream.headers.get("Content-Type", "image/jpeg")
-            raw_data = upstream.content
+            try:
+                if upstream.status_code != 200:
+                    logger.debug("img proxy upstream %s for %s", upstream.status_code, url)
+                    abort(404)
+                ctype = upstream.headers.get("Content-Type", "image/jpeg")
+                raw_data = upstream.content
+            finally:
+                upstream.close()
             try:
                 from core.image_cache import get_image_cache
                 saved = get_image_cache().store_bytes(url, raw_data, ctype)

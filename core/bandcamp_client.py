@@ -436,6 +436,7 @@ class BandcampClient:
             merged['label'] = release.get('label')
             merged['credits'] = release.get('credits')
             merged['release_date'] = release.get('release_date')
+            merged['duration_ms'] = release.get('duration_ms')
         return merged
 
     def search_album(self, artist_name: str, album_title: str) -> Optional[Dict[str, Any]]:

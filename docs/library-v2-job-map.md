@@ -254,6 +254,7 @@ Their file writes pass Gate 2 like every other.
 | "Same credit, spelling aside?" (Re-tag, Artist Merge Review) | two functions, one transliterated (王菲 equalled 王非) | one (`credit_name_key`), built on the name key | 🔷 #2372 |
 | "A Various Artists credit?" (path planner, VA guard, repair worker) | hand-written lists | `is_various_artists_name` | 🔷 #2372 |
 | BPM apply (Metadata Gap) | wrote the bpm with the repair worker's own codec | catalogue first, then `retag.write_approved(['bpm'])`: the file still changes on approve | 🔷 #2372 |
+| Metadata Gap Filler | took the first hit of its own MusicBrainz search, and the isrc of any stored match; applying replaced an id that had come since | asks the worker's match (`musicbrainz_worker.match_song`), takes an isrc only from a match that is the song (`Ours.refuses`), fills empty fields only, and closes an open proposal that no longer holds | after #2372 |
 | AcoustID mismatch "retag" | re-homed the file in the catalogue, then wrote title and artist with its own field set | the same re-home, then `retag.write_approved(['title', 'artist', 'artists'])`: never album artist (#1289) | 🔷 #2372 |
 | Track Number Repair | read every file's number, wrote the number tags with its own codec and renamed the file; after a download it walked the album folders with its own provider cascade | heals the library's numbering from the owning edition or a stored complete tracklist (a hand-set number wins); the files follow through `follow_approved` (number tags, Reorganize names the file); a download batch asks for a scoped run | 🟣 this PR |
 | Album Release Year | asked MusicBrainz about every album on every run, wrote ORIGINALDATE / DATE with its own codec, set the album's year, renamed the album folder itself | the original release date is a catalogue fact (`original_release_date`, new, album and song #2053) the fetchers store (`original_dates`, asked once and kept; `mb_reconcile` when it matches the group). The job asks the fetcher for albums missing it and reports the files behind; Re-tag writes ORIGINALDATE / ORIGINALYEAR. It sets no year and moves no folder | 🟣 this PR |
@@ -451,11 +452,45 @@ ReplayGain click on an album or track still writes what it measured itself,
 into a hand-tagged file too, with its own album gain (data-flow doc). The loudness
 worker and the ReplayGain Filler measure and keep; Re-tag writes the
 ReplayGain (`write_through_retag`).
+| Library Re-tag, depth "full" | asked every provider by the stored ids, the last one to answer won: the artist's own remix or a later upload gave songs and albums its title, length and year | the refresh's rules (data-flow doc, "Which field a provider may replace"); its run is in the metadata history and can be taken back | metadata integrity |
+| Metadata Check | did not exist | reads the catalogue, the stored file tags and the history; reports matches that are another recording, titles and dates another release left, and runs that rewrote a large part of the library. A fix heals the catalogue and asks Re-tag / Reorganize | metadata integrity |
+| An artist's id in the enrichment workers | the first hit with the name; then every matched song wrote its own artist id over it, the last one won | one way for all of them and the Enrich button (`artist_page_search.settle`): the page most of the artist's releases speak for. A song is a vote | metadata integrity |
+| Albums and songs of AudioDB, Discogs, JioSaavn and Genius | the name, each with its own comparison | the check the other sources have (`ours`): isrc, length, version, whose it is | metadata integrity |
 
 Left, credits: the list steps' own separator grammar, the Artist Merge
 Review's `_same_act`, #2420's placeholder split and the Øneheart / Above &
 Beyond pull (data-flow doc, "Existing migration boundary"). Each changes
 answers, so each waits for a decision with the credit scan's numbers.
+
+### Metadata Check
+
+Run **Metadata Check** from the Tools job list under **Tags & metadata**. It
+asks no provider and opens no file: what a source says about a match is its
+stored answer, or the one in the cache of its searches. Three kinds of findings:
+
+- **Another Recording**: a song matched to a remix, live take or instrumental
+  of itself. The fix takes the match off and puts title and length back.
+- **Another Release's Facts**: an album whose title became another edition's
+  or whose year moved later. The fix puts back what the history has.
+- **Mass Change**: one run that replaced a hundred or more titles, lengths and
+  dates. The fix takes all of them back. It never runs by itself.
+
+An artist who may be matched to a namesake's page is no finding: the library
+can't tell by itself. When nothing speaks for the page, or our songs name
+another one, the artist goes back to that source's worker, which compares what
+is on the pages and corrects the match (data-flow doc, "Is this really it?").
+At most 500 artists wait at a source at once because of this, 100 at Spotify,
+the ones a song speaks against first. A big library gets through over some days
+and new music is still looked up in between.
+
+For the time before the history was kept, read a database backup in first:
+`POST /api/library/v2/metadata-history/adopt-backup {"filename": "..."}` with
+a name from the backup list. It changes no metadata.
+
+`GET /api/library/v2/metadata-history` lists the runs, with `run_id` or
+`entity_type` and `entity_id` the changes. `POST .../metadata-history/revert`
+takes a run, changes or a row back (`dry_run` is the default). A song's and an
+album's history shows the changes with an Undo.
 
 ### Misfiled Song Repair
 

@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
+import { t as i18nT } from '@/i18n';
 import { SHELL_PROFILE_CONTEXT_CHANGED_EVENT } from '@/platform/shell/bridge';
 
 import type { Catalogue, PermMap, Person, QualityOptions, Template } from './types';
@@ -58,7 +59,11 @@ export async function loadPeople(signal?: AbortSignal): Promise<LoadState> {
     if (!r.ok) return { status: 'error', message: r.message, forbidden: r.status === 403 };
   }
   if (!catalogue.ok || !policy.ok || !templates.ok || !profiles.ok) {
-    return { status: 'error', message: "Couldn't load people.", forbidden: false };
+    return {
+      status: 'error',
+      message: i18nT('settings.people.data.loadError', { defaultValue: "Couldn't load people." }),
+      forbidden: false,
+    };
   }
   const list: Person[] = profiles.data.profiles || [];
   const perms = await Promise.all(

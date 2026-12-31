@@ -11,6 +11,7 @@
 
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { useSidesOff } from '@/platform/features';
 
 import { sideOf } from '../kinds';
@@ -211,12 +212,20 @@ export function stateOf(hit: Hit): string {
   const el = hit.el ?? (hit.entry ? findAnchor(hit.entry.anchor) : null);
   if (!el) return '';
   if (el instanceof HTMLInputElement) {
-    if (el.type === 'checkbox') return el.checked ? 'On' : 'Off';
+    if (el.type === 'checkbox')
+      return el.checked
+        ? i18nT('settings.page.search.stateOn', { defaultValue: 'On' })
+        : i18nT('settings.page.search.stateOff', { defaultValue: 'Off' });
     if (el.type === 'search') return '';
-    return el.value ? 'Set' : 'Not set';
+    return el.value
+      ? i18nT('settings.page.search.stateSet', { defaultValue: 'Set' })
+      : i18nT('settings.page.search.stateNotSet', { defaultValue: 'Not set' });
   }
   if (el instanceof HTMLSelectElement) return tidy(el.selectedOptions[0]?.textContent).slice(0, 40);
-  if (el instanceof HTMLTextAreaElement) return el.value ? 'Set' : 'Not set';
+  if (el instanceof HTMLTextAreaElement)
+    return el.value
+      ? i18nT('settings.page.search.stateSet', { defaultValue: 'Set' })
+      : i18nT('settings.page.search.stateNotSet', { defaultValue: 'Not set' });
   return '';
 }
 
@@ -298,6 +307,7 @@ function Lit({ text, query }: { text: string; query: string }) {
 }
 
 export function SettingsSearch({ side }: { side: 'music' | 'video' }) {
+  const { t } = useTranslation();
   const off = useSidesOff();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -352,8 +362,10 @@ export function SettingsSearch({ side }: { side: 'music' | 'video' }) {
         type="text"
         id="stg-search-input"
         className={s.findInput}
-        placeholder="Search every setting"
-        aria-label="Search settings"
+        placeholder={t('settings.page.search.placeholder', {
+          defaultValue: 'Search every setting',
+        })}
+        aria-label={t('settings.page.search.ariaSearch', { defaultValue: 'Search settings' })}
         autoComplete="off"
         role="combobox"
         aria-expanded={showing}
@@ -376,12 +388,14 @@ export function SettingsSearch({ side }: { side: 'music' | 'video' }) {
         id="stg-search-results"
         className={s.results}
         role="listbox"
-        aria-label="Settings found"
+        aria-label={t('settings.page.search.ariaFound', { defaultValue: 'Settings found' })}
         hidden={!showing}
       >
         {showing && hits.length === 0 ? (
           <p className={s.resultEmpty} role="status">
-            No settings found. Try a service name, a folder or a feature.
+            {t('settings.page.search.empty', {
+              defaultValue: 'No settings found. Try a service name, a folder or a feature.',
+            })}
           </p>
         ) : null}
         {showing

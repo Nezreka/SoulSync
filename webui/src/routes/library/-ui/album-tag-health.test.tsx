@@ -57,4 +57,29 @@ describe('AlbumTagHealthBadge (Phase 8 per-album UI)', () => {
     expect(await screen.findByText(/Updated 2 files/)).toBeInTheDocument();
     expect(await screen.findByText('Tag health: 100 (A+)')).toBeInTheDocument();
   });
+
+  it('says when a file keeps the artist id it had (#3172)', async () => {
+    server.use(
+      http.get('/api/library/v2/albums/42/tag-health', () =>
+        HttpResponse.json({ success: true, album_id: 42, score: 72, grade: 'C', missing: [] }),
+      ),
+      http.post('/api/library/v2/make-it-perfect', () =>
+        HttpResponse.json({
+          success: true,
+          dry_run: true,
+          total_tracks: 2,
+          kept_ids: 2,
+          previews: [{ file_path: '/a.flac', changes: [{ changed: true }] }],
+        }),
+      ),
+    );
+
+    render(<AlbumTagHealthBadge albumId={42} canTag pollIntervalMs={15} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Make it perfect' }));
+
+    expect(
+      await screen.findByText(/2 tracks name another MusicBrainz artist than the library/),
+    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Apply to 1 track/ })).toBeInTheDocument();
+  });
 });

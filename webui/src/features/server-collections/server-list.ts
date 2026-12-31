@@ -11,8 +11,15 @@ export interface ServerCollection {
   smart?: boolean;
   kometa?: boolean;
   managed?: boolean;
+  /** SoulSync has a rule or a list for it. an adopted one starts without: it
+   *  holds what it held that day */
+  follows?: boolean;
   definition_name?: string | null;
 }
+
+/** could be given something to follow (#2966). Plex fills a smart one itself,
+ *  and an empty one is a heading */
+export const canFollow = (c: ServerCollection) => !c.smart && !c.follows && (c.count || 0) > 0;
 
 export type Source = 'soulsync' | 'kometa' | 'unmanaged';
 export type SortKey = 'name' | 'count' | 'type' | 'source';

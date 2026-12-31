@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedTrack } from '../-artist-detail.enhanced';
 import type {
   RedownloadMetadataResponse,
@@ -51,6 +53,7 @@ export function RedownloadModal({
   onReload: () => void;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [step, setStep] = useState(1);
   const [metadata, setMetadata] = useState<RedownloadMetadataResponse | null>(null);
   const [metadataError, setMetadataError] = useState('');
@@ -63,7 +66,10 @@ export function RedownloadModal({
   const [pickedIdx, setPickedIdx] = useState<number | null>(null);
   const [deleteOld, setDeleteOld] = useState(true);
 
-  const [progress, setProgress] = useState({ pct: 0, text: 'Starting download...' });
+  const [progress, setProgress] = useState({
+    pct: 0,
+    text: t('artist.redownloadModal.starting', { defaultValue: 'Starting download...' }),
+  });
   const [downloading, setDownloading] = useState<InspectorCandidate | null>(null);
   const [startError, setStartError] = useState('');
   const [had, setHad] = useState<Set<string>>(() => new Set());
@@ -115,7 +121,12 @@ export function RedownloadModal({
 
   const goToSources = () => {
     if (!choice || !metadata) {
-      window.showToast?.('Select a metadata source first', 'error');
+      window.showToast?.(
+        t('artist.redownloadModal.selectMetadataFirst', {
+          defaultValue: 'Select a metadata source first',
+        }),
+        'error',
+      );
       return;
     }
     const meta = { ...metadata.metadata_results[choice.source][choice.index] };
@@ -150,7 +161,10 @@ export function RedownloadModal({
   const startDownload = async (chosen?: InspectorCandidate) => {
     const candidate = chosen ?? (selectedIdx != null ? candidates[selectedIdx] : null);
     if (!candidate) {
-      window.showToast?.('Select a download source', 'error');
+      window.showToast?.(
+        t('artist.redownloadModal.selectSource', { defaultValue: 'Select a download source' }),
+        'error',
+      );
       return;
     }
     await begin(candidate, metadata?.current_track?.id);
@@ -178,13 +192,25 @@ export function RedownloadModal({
         onFailed: (why) =>
           setStartError(
             candidate
-              ? `Download failed${why ? `: ${why}` : ''}. The file you have is still there.`
-              : 'Nothing else was found that is good enough. The file you have is still there.',
+              ? why
+                ? t('artist.redownloadModal.failedWithReason', {
+                    defaultValue: 'Download failed: {{why}}. The file you have is still there.',
+                    why,
+                  })
+                : t('artist.redownloadModal.failed', {
+                    defaultValue: 'Download failed. The file you have is still there.',
+                  })
+              : t('artist.redownloadModal.nothingGoodEnough', {
+                  defaultValue:
+                    'Nothing else was found that is good enough. The file you have is still there.',
+                }),
           ),
         onTimeout: () =>
           setProgress((prev) => ({
             ...prev,
-            text: 'You can close this. Downloads shows how it goes.',
+            text: t('artist.redownloadModal.timeoutText', {
+              defaultValue: 'You can close this. Downloads shows how it goes.',
+            }),
           })),
       });
     } catch (error) {
@@ -208,13 +234,30 @@ export function RedownloadModal({
       <div className="redownload-modal">
         <div className="redownload-header">
           <div>
-            <h3>{another ? 'Get another copy' : upgrade ? 'Upgrade Track' : 'Redownload Track'}</h3>
+            <h3>
+              {another
+                ? t('artist.redownloadModal.getAnotherCopy', { defaultValue: 'Get another copy' })
+                : upgrade
+                  ? t('artist.redownloadModal.upgradeTrack', { defaultValue: 'Upgrade Track' })
+                  : t('artist.redownloadModal.redownloadTrack', {
+                      defaultValue: 'Redownload Track',
+                    })}
+            </h3>
             <p className="redownload-header-sub">
               {another
-                ? 'It takes the place of the file you have. Your playlists stay as they are.'
+                ? t('artist.redownloadModal.subAnother', {
+                    defaultValue:
+                      'It takes the place of the file you have. Your playlists stay as they are.',
+                  })
                 : upgrade
-                  ? 'Find a copy that reaches your quality profile, and replace this one'
-                  : 'Find the correct version and download from your preferred source'}
+                  ? t('artist.redownloadModal.subUpgrade', {
+                      defaultValue:
+                        'Find a copy that reaches your quality profile, and replace this one',
+                    })
+                  : t('artist.redownloadModal.subRedownload', {
+                      defaultValue:
+                        'Find the correct version and download from your preferred source',
+                    })}
             </p>
           </div>
           <button className="redownload-close" type="button" onClick={onClose}>
@@ -239,15 +282,18 @@ export function RedownloadModal({
         {another ? null : (
           <div className="redownload-steps">
             <div className={`redownload-step${step === 1 ? ' active' : ''}`} data-step="1">
-              <span className="redownload-step-num">1</span> Choose Metadata
+              <span className="redownload-step-num">1</span>{' '}
+              {t('artist.redownloadModal.stepMetadata', { defaultValue: 'Choose Metadata' })}
             </div>
             <div className="redownload-step-line" />
             <div className={`redownload-step${step === 2 ? ' active' : ''}`} data-step="2">
-              <span className="redownload-step-num">2</span> Choose Source
+              <span className="redownload-step-num">2</span>{' '}
+              {t('artist.redownloadModal.stepSource', { defaultValue: 'Choose Source' })}
             </div>
             <div className="redownload-step-line" />
             <div className={`redownload-step${step === 3 ? ' active' : ''}`} data-step="3">
-              <span className="redownload-step-num">3</span> Downloading
+              <span className="redownload-step-num">3</span>{' '}
+              {t('artist.redownloadModal.stepDownloading', { defaultValue: 'Downloading' })}
             </div>
           </div>
         )}
@@ -255,15 +301,29 @@ export function RedownloadModal({
         <div className="redownload-body" id="redownload-body">
           {step === 1 ? (
             metadataError ? (
-              <div className="redownload-error">Error: {metadataError}</div>
+              <div className="redownload-error">
+                {t('artist.redownloadModal.error', {
+                  defaultValue: 'Error: {{message}}',
+                  message: metadataError,
+                })}
+              </div>
             ) : !metadata ? (
               <div className="redownload-loading">
                 <div className="server-search-spinner" />
-                {another ? 'Looking the song up...' : 'Searching metadata sources...'}
+                {another
+                  ? t('artist.redownloadModal.lookingUp', {
+                      defaultValue: 'Looking the song up...',
+                    })
+                  : t('artist.redownloadModal.searchingMetadata', {
+                      defaultValue: 'Searching metadata sources...',
+                    })}
               </div>
             ) : Object.keys(metadata.metadata_results).length === 0 ? (
               <div className="redownload-error">
-                No metadata sources available. Check your Spotify/iTunes/Deezer connections.
+                {t('artist.redownloadModal.noMetadataSources', {
+                  defaultValue:
+                    'No metadata sources available. Check your Spotify/iTunes/Deezer connections.',
+                })}
               </div>
             ) : (
               <MetadataColumns metadata={metadata} choice={choice} onChoose={setChoice} />
@@ -273,14 +333,25 @@ export function RedownloadModal({
           {step === 2 ? (
             <div className="rdl-src-columns" id="rdl-src-columns">
               {streamError ? (
-                <div className="redownload-error">Error: {streamError}</div>
+                <div className="redownload-error">
+                  {t('artist.redownloadModal.error', {
+                    defaultValue: 'Error: {{message}}',
+                    message: streamError,
+                  })}
+                </div>
               ) : columns.length === 0 ? (
                 streamDone ? (
-                  <div className="rdl-src-col-empty">No download sources found for this track.</div>
+                  <div className="rdl-src-col-empty">
+                    {t('artist.redownloadModal.noDownloadSources', {
+                      defaultValue: 'No download sources found for this track.',
+                    })}
+                  </div>
                 ) : (
                   <div className="redownload-loading" id="rdl-src-loading">
                     <div className="server-search-spinner" />
-                    Searching download sources...
+                    {t('artist.redownloadModal.searchingSources', {
+                      defaultValue: 'Searching download sources...',
+                    })}
                   </div>
                 )
               ) : (
@@ -307,17 +378,29 @@ export function RedownloadModal({
               <div className="redownload-progress">
                 <div className="redownload-progress-title">
                   {downloading
-                    ? `Downloading: ${downloading.display_name}`
-                    : 'Finding another copy everywhere you download from'}
+                    ? t('artist.redownloadModal.downloadingTitle', {
+                        defaultValue: 'Downloading: {{name}}',
+                        name: downloading.display_name,
+                      })
+                    : t('artist.redownloadModal.findingAnotherCopy', {
+                        defaultValue: 'Finding another copy everywhere you download from',
+                      })}
                 </div>
                 <div className="redownload-progress-from">
                   {downloading
-                    ? `from ${
-                        downloading.source_service === 'soulseek'
-                          ? downloading.username
-                          : downloading.source_service || 'unknown'
-                      }`
-                    : 'You can close this, it carries on.'}
+                    ? t('artist.redownloadModal.fromSource', {
+                        defaultValue: 'from {{source}}',
+                        source:
+                          downloading.source_service === 'soulseek'
+                            ? downloading.username
+                            : downloading.source_service ||
+                              t('artist.redownloadModal.unknownSource', {
+                                defaultValue: 'unknown',
+                              }),
+                      })
+                    : t('artist.redownloadModal.canClose', {
+                        defaultValue: 'You can close this, it carries on.',
+                      })}
                 </div>
                 <div className="redownload-progress-bar-wrap">
                   <div
@@ -338,7 +421,7 @@ export function RedownloadModal({
           <div className="redownload-sticky-footer">
             <div className="redownload-actions">
               <button className="redownload-btn secondary" type="button" onClick={onClose}>
-                Cancel
+                {t('artist.redownloadModal.cancel', { defaultValue: 'Cancel' })}
               </button>
               <button
                 className="redownload-btn primary"
@@ -346,7 +429,9 @@ export function RedownloadModal({
                 type="button"
                 onClick={goToSources}
               >
-                Search Download Sources →
+                {t('artist.redownloadModal.searchSources', {
+                  defaultValue: 'Search Download Sources →',
+                })}
               </button>
             </div>
           </div>
@@ -361,11 +446,13 @@ export function RedownloadModal({
                 checked={deleteOld}
                 onChange={(e) => setDeleteOld(e.target.checked)}
               />
-              Delete old file after successful download
+              {t('artist.redownloadModal.deleteOld', {
+                defaultValue: 'Delete old file after successful download',
+              })}
             </label>
             <div className="redownload-actions">
               <button className="redownload-btn secondary" type="button" onClick={onClose}>
-                Cancel
+                {t('artist.redownloadModal.cancel', { defaultValue: 'Cancel' })}
               </button>
               <button
                 className="redownload-btn primary"
@@ -375,10 +462,16 @@ export function RedownloadModal({
                 onClick={() => void startDownload()}
               >
                 {anySelectable
-                  ? 'Download Selected'
+                  ? t('artist.redownloadModal.downloadSelected', {
+                      defaultValue: 'Download Selected',
+                    })
                   : streamDone
-                    ? 'No match to download'
-                    : 'Waiting for results...'}
+                    ? t('artist.redownloadModal.noMatch', {
+                        defaultValue: 'No match to download',
+                      })
+                    : t('artist.redownloadModal.waitingForResults', {
+                        defaultValue: 'Waiting for results...',
+                      })}
               </button>
             </div>
           </div>
@@ -397,6 +490,7 @@ function MetadataColumns({
   choice: { source: string; index: number } | null;
   onChoose: (choice: { source: string; index: number }) => void;
 }) {
+  const { t } = useTranslation();
   const sources = Object.keys(metadata.metadata_results);
   return (
     <div className="redownload-columns">
@@ -413,7 +507,9 @@ function MetadataColumns({
             </div>
             <div className="redownload-col-results">
               {results.length === 0 ? (
-                <div className="redownload-col-empty">No results</div>
+                <div className="redownload-col-empty">
+                  {t('artist.redownloadModal.noResults', { defaultValue: 'No results' })}
+                </div>
               ) : (
                 results.slice(0, 8).map((r, i) => {
                   const pct = Math.round((r.match_score || 0) * 100);
@@ -443,7 +539,12 @@ function MetadataColumns({
                         <div className="redownload-result-title">
                           {r.name}
                           {r.is_current_match ? (
-                            <span className="redownload-current-badge"> current</span>
+                            <span className="redownload-current-badge">
+                              {' '}
+                              {t('artist.redownloadModal.currentBadge', {
+                                defaultValue: 'current',
+                              })}
+                            </span>
                           ) : null}
                         </div>
                         <div className="redownload-result-meta">

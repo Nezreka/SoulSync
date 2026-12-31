@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { ActionMenu } from '@/routes/artist-detail/-ui/action-menu';
 
 import type { VideoMedia, VideoMovieItem, VideoShowItem, VideoSort } from '../-video.types';
@@ -33,7 +34,7 @@ import {
   videoZones,
   ytImg,
 } from '../-video.helpers';
-import { VIDEO_SORTS } from '../-video.types';
+import { MEDIA_KIND, VIDEO_SORTS, isShowMedia } from '../-video.types';
 import {
   type VideoWishlistActions,
   VIDEO_WISHLIST_CHANGED,
@@ -45,13 +46,15 @@ import {
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
 import { VideoDestinationsDialog } from './video-destinations';
-import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
+import { VideoMovieSheet, VideoShowSheet } from './video-sheets';
 import { WishlistExportDialog } from './wishlist-export';
 
-const TABS: { media: VideoMedia; label: string }[] = [
-  { media: 'movies', label: 'Movies' },
-  { media: 'tv', label: 'TV' },
-  { media: 'youtube', label: 'YouTube' },
+// Anime sits right after TV, and only while an anime library is usable
+const TABS: { media: VideoMedia; labelKey: string; label: string }[] = [
+  { media: 'movies', labelKey: 'wishlist.common.movies', label: 'Movies' },
+  { media: 'tv', labelKey: 'wishlist.videoPage.tabTv', label: 'TV' },
+  { media: 'anime', labelKey: 'wishlist.common.anime', label: 'Anime' },
+  { media: 'youtube', labelKey: 'wishlist.videoPage.tabYoutube', label: 'YouTube' },
 ];
 
 interface Props {
@@ -68,9 +71,11 @@ interface Props {
 }
 
 /**
- * The video wishlist: movies, TV and YouTube, on the music wishlist's grammar.
- * Same hero, command bar, zones by what's wrong, and the same side panel.
- * Movies are posters (a film is a poster); shows and channels are orbs.
+ * The video wishlist: movies, TV, anime and YouTube, on the music wishlist's
+ * grammar. Same hero, command bar, zones by what's wrong, and the same side
+ * panel. Movies are posters (a film is a poster); shows and channels are orbs.
+ * Anime is a tab only while an anime library is usable: TV then leaves anime
+ * out, and its Clear all, Export and library filter act on its own shows.
  */
 export function VideoWishlist({
   profileId,
@@ -82,6 +87,7 @@ export function VideoWishlist({
   onFailing,
   canSeeEveryone = false,
 }: Props) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const ownActions = useVideoWishlistActions(media);
 
@@ -97,8 +103,8 @@ export function VideoWishlist({
   // the server searches, so the box is debounced like the old page (250ms).
   const [debounced, setDebounced] = useState(query);
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(query.trim()), 250);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => setDebounced(query.trim()), 250);
+    return () => clearTimeout(timer);
   }, [query]);
 
   const [sort, setSort] = useState<VideoSort>('added');
@@ -108,8 +114,12 @@ export function VideoWishlist({
   // kind has two
   const [libraryPick, setLibraryPick] = useState<{ media: VideoMedia; id: number } | null>(null);
   const libraryNames = useQuery(videoLibraryNamesQueryOptions());
+  // each tab's filter lists its own libraries: Anime the anime ones, TV the rest
   const tabLibraries = (libraryNames.data ?? []).filter(
-    (l) => media !== 'youtube' && l.kind === (media === 'movies' ? 'movie' : 'show'),
+    (l) =>
+      media !== 'youtube' &&
+      l.kind === (media === 'movies' ? 'movie' : 'show') &&
+      (media === 'movies' || Boolean(l.anime) === (media === 'anime')),
   );
   const library =
     libraryPick?.media === media && tabLibraries.some((l) => l.id === libraryPick.id)
@@ -171,6 +181,13 @@ export function VideoWishlist({
   useEffect(() => {
     if (canSwitch) setServerSaysEveryone(true);
   }, [canSwitch]);
+  // the counts carry `anime` only while an anime library is usable (mine or
+  // everyone's)
+  const animeOn = typeof counts.data?.anime === 'number';
+  // a remembered Anime tab with no anime library left falls back to TV
+  useEffect(() => {
+    if (media === 'anime' && counts.data?.success && !animeOn) onMedia('tv');
+  }, [media, counts.data, animeOn, onMedia]);
 
   // adds and removes elsewhere (the get modal, a detail page) refresh this page.
   useEffect(() => {
@@ -211,7 +228,7 @@ export function VideoWishlist({
 
   const failingCount = isMovies
     ? movies.filter((m) => isFailingItem(m)).length
-    : media === 'tv'
+    : isShowMedia(media)
       ? shows.reduce(
           (n, sh) => n + showEpisodes(sh).filter((e) => isFailingItem(e, sh.muted)).length,
           0,
@@ -246,8 +263,10 @@ export function VideoWishlist({
   const tabCount: Record<VideoMedia, number> = {
     movies: c?.movie ?? 0,
     tv: c?.show ?? 0,
+    anime: c?.anime ?? 0,
     youtube: c?.video ?? 0,
   };
+  const tabs = TABS.filter((tab) => tab.media !== 'anime' || animeOn);
   const pagination = list.data?.pagination;
   const total = pagination?.total_count ?? 0;
   const tabHasItems =
@@ -257,51 +276,107 @@ export function VideoWishlist({
     <>
       <header className="pgf-head wlp-hero">
         <div className="pgf-actions wlp-hero-side">
-          <div className="wlp-media-tabs" role="tablist" aria-label="Video wishlist">
-            {TABS.map((t) => (
+          <div
+            className="wlp-media-tabs"
+            role="tablist"
+            aria-label={t('wishlist.videoPage.tabsLabel', { defaultValue: 'Video wishlist' })}
+          >
+            {tabs.map((tab) => (
               <button
-                key={t.media}
+                key={tab.media}
                 type="button"
                 role="tab"
-                aria-selected={media === t.media}
-                onClick={() => onMedia(t.media)}
+                aria-selected={media === tab.media}
+                onClick={() => onMedia(tab.media)}
               >
-                {t.label}
-                <span className="wlp-tab-count">{tabCount[t.media]}</span>
+                {t(tab.labelKey, { defaultValue: tab.label })}
+                <span className="wlp-tab-count">{tabCount[tab.media]}</span>
               </button>
             ))}
           </div>
         </div>
         <div className="pgf-head-main">
-          <h1 className="pgf-title">Wishlist</h1>
+          <h1 className="pgf-title">
+            {t('wishlist.common.wishlist', { defaultValue: 'Wishlist' })}
+          </h1>
           {c && (c.total ?? 0) > 0 ? (
             <div className="pgf-status wlp-stats">
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{c.movie ?? 0}</span>
-                <span className="wlp-stat-label">Movies</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.videoPage.statMovies', {
+                    count: c.movie ?? 0,
+                    defaultValue: 'Movies',
+                  })}
+                </span>
               </div>
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{c.show ?? 0}</span>
-                <span className="wlp-stat-label">Shows</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.videoPage.statShows', {
+                    count: c.show ?? 0,
+                    defaultValue: 'Shows',
+                  })}
+                </span>
               </div>
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{c.episode ?? 0}</span>
-                <span className="wlp-stat-label">Episodes</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.videoPage.statEpisodes', {
+                    count: c.episode ?? 0,
+                    defaultValue: 'Episodes',
+                  })}
+                </span>
               </div>
+              {animeOn ? (
+                <>
+                  <div className="wlp-stat">
+                    <span className="wlp-stat-value">{c.anime ?? 0}</span>
+                    <span className="wlp-stat-label">
+                      {t('wishlist.videoPage.statAnime', {
+                        count: c.anime ?? 0,
+                        defaultValue: 'Anime',
+                      })}
+                    </span>
+                  </div>
+                  <div className="wlp-stat">
+                    <span className="wlp-stat-value">{c.anime_episode ?? 0}</span>
+                    <span className="wlp-stat-label">
+                      {t('wishlist.videoPage.statAnimeEpisodes', {
+                        count: c.anime_episode ?? 0,
+                        defaultValue: 'Anime episodes',
+                      })}
+                    </span>
+                  </div>
+                </>
+              ) : null}
               <div className="wlp-stat">
                 <span className="wlp-stat-value">{c.video ?? 0}</span>
-                <span className="wlp-stat-label">YouTube videos</span>
+                <span className="wlp-stat-label">
+                  {t('wishlist.videoPage.statVideos', {
+                    count: c.video ?? 0,
+                    defaultValue: 'YouTube videos',
+                  })}
+                </span>
               </div>
               {stuckCount > 0 && (pagination?.total_pages ?? 1) <= 1 ? (
                 <div className="wlp-stat">
                   <span className="wlp-stat-value wlp-stat-value--warn">{stuckCount}</span>
-                  <span className="wlp-stat-label">Stuck</span>
+                  <span className="wlp-stat-label">
+                    {t('wishlist.videoPage.statStuck', {
+                      count: stuckCount,
+                      defaultValue: 'Stuck',
+                    })}
+                  </span>
                 </div>
               ) : null}
             </div>
           ) : (
             <p className="pgf-status">
-              Everything you&apos;re hunting down. The automation searches this list every hour.
+              {t('wishlist.videoPage.huntHint', {
+                defaultValue:
+                  "Everything you're hunting down. The automation searches this list every hour.",
+              })}
             </p>
           )}
         </div>
@@ -314,15 +389,21 @@ export function VideoWishlist({
           </span>
           <span className="wlp-triage-text">
             <strong>
-              {stuckCount} {stuckCount === 1 ? 'item is' : 'items are'} stuck.
+              {t('wishlist.videoPage.stuckHeadline', {
+                count: stuckCount,
+                defaultValue_one: '{{count}} item is stuck.',
+                defaultValue_other: '{{count}} items are stuck.',
+              })}
             </strong>{' '}
-            Searched three times or more without a grab. Open one to see what the last search found,
-            then retry it or pick a release yourself.
+            {t('wishlist.videoPage.stuckDetail', {
+              defaultValue:
+                'Searched three times or more without a grab. Open one to see what the last search found, then retry it or pick a release yourself.',
+            })}
           </span>
           {media !== 'youtube' ? (
             <div className="wlp-triage-actions">
               <button type="button" className="wlp-btn wlp-btn--sm" onClick={() => onFailing(true)}>
-                Review
+                {t('wishlist.videoPage.reviewButton', { defaultValue: 'Review' })}
               </button>
             </div>
           ) : null}
@@ -334,45 +415,56 @@ export function VideoWishlist({
           <button
             type="button"
             className={`pgf-pill wlp-chip wlp-chip--warn${failingOn ? ' active' : ''}`}
-            title="Show only what keeps failing to download"
+            title={t('wishlist.videoPage.failingTitle', {
+              defaultValue: 'Show only what keeps failing to download',
+            })}
             aria-pressed={failingOn}
             onClick={() => onFailing(!failing)}
           >
-            <span aria-hidden="true">⚠ </span>Failing
+            <span aria-hidden="true">⚠ </span>
+            {t('wishlist.videoPage.failingChip', { defaultValue: 'Failing' })}
             {failingCount > 0 && <span className="wlp-count">{failingCount}</span>}
           </button>
         ) : null}
         <div className="wlp-search">
           <input
             type="text"
-            placeholder="Filter wishlist…"
-            aria-label="Filter wishlist"
+            placeholder={t('wishlist.common.filterWishlistPlaceholder', {
+              defaultValue: 'Filter wishlist…',
+            })}
+            aria-label={t('wishlist.common.filterWishlist', { defaultValue: 'Filter wishlist' })}
             value={query}
             onChange={(event) => onQuery(event.target.value)}
           />
         </div>
         {mayToggle && media !== 'youtube' ? (
           <label className="wlp-sort">
-            Whose
+            {t('wishlist.videoPage.whoseLabel', { defaultValue: 'Whose' })}
             <select
-              aria-label="Whose wishlist"
+              aria-label={t('wishlist.videoPage.whoseWishlistAria', {
+                defaultValue: 'Whose wishlist',
+              })}
               value={everyone ? 'everyone' : 'mine'}
               onChange={(event) => pickEveryone(event.target.value === 'everyone')}
             >
-              <option value="mine">Mine</option>
-              <option value="everyone">Everyone's</option>
+              <option value="mine">
+                {t('wishlist.videoPage.whoseMine', { defaultValue: 'Mine' })}
+              </option>
+              <option value="everyone">
+                {t('wishlist.videoPage.whoseEveryone', { defaultValue: "Everyone's" })}
+              </option>
             </select>
           </label>
         ) : null}
         {tabLibraries.length > 1 ? (
           <label className="wlp-sort">
-            Library
+            {t('wishlist.videoPage.libraryLabel', { defaultValue: 'Library' })}
             <select
-              aria-label="Show one library"
+              aria-label={t('wishlist.videoPage.libraryAria', { defaultValue: 'Show one library' })}
               value={library}
               onChange={(event) => setLibraryPick({ media, id: Number(event.target.value) })}
             >
-              <option value={0}>All</option>
+              <option value={0}>{t('wishlist.common.all', { defaultValue: 'All' })}</option>
               {tabLibraries.map((l) => (
                 <option key={l.id} value={l.id}>
                   {l.name}
@@ -385,16 +477,18 @@ export function VideoWishlist({
           <button
             type="button"
             className="wlp-btn"
-            title="See which library each wanted title goes to, and move many at once"
+            title={t('wishlist.videoPage.librariesTitle', {
+              defaultValue: 'See which library each wanted title goes to, and move many at once',
+            })}
             onClick={() => setRouting(true)}
           >
-            Libraries…
+            {t('wishlist.videoPage.librariesButton', { defaultValue: 'Libraries…' })}
           </button>
         ) : null}
         <label className="wlp-sort">
-          Sort
+          {t('wishlist.common.sort', { defaultValue: 'Sort' })}
           <select
-            aria-label="Sort wishlist"
+            aria-label={t('wishlist.common.sortWishlist', { defaultValue: 'Sort wishlist' })}
             value={sort}
             onChange={(event) => setSort(event.target.value as VideoSort)}
           >
@@ -411,13 +505,15 @@ export function VideoWishlist({
             items={[
               {
                 key: 'export',
-                label: 'Export…',
-                title: 'Save the wishlist as CSV or JSON',
+                label: t('wishlist.common.exportEllipsis', { defaultValue: 'Export…' }),
+                title: t('wishlist.common.exportHint', {
+                  defaultValue: 'Save the wishlist as CSV or JSON',
+                }),
                 onSelect: () => setExporting(true),
               },
               {
                 key: 'clear',
-                label: 'Clear all',
+                label: t('wishlist.common.clearAll', { defaultValue: 'Clear all' }),
                 danger: true,
                 onSelect: () => void actions.clearAll(),
               },
@@ -426,8 +522,10 @@ export function VideoWishlist({
               <button
                 type="button"
                 className="wlp-btn wlp-more"
-                title="Export, clear all"
-                aria-label="More wishlist actions"
+                title={t('wishlist.videoPage.moreTitle', { defaultValue: 'Export, clear all' })}
+                aria-label={t('wishlist.common.moreActions', {
+                  defaultValue: 'More wishlist actions',
+                })}
                 {...props}
                 ref={props.ref as (el: HTMLButtonElement | null) => void}
               >
@@ -443,30 +541,43 @@ export function VideoWishlist({
             disabled={actions.isBusy('bulk')}
             title={
               media === 'youtube'
-                ? 'Queue every waiting video now instead of waiting for the automation — skips the retry wait, ignores nothing else'
-                : 'Search every eligible wishlist item now instead of waiting for the hourly automation'
+                ? t('wishlist.videoPage.bulkYoutubeTitle', {
+                    defaultValue:
+                      'Queue every waiting video now instead of waiting for the automation — skips the retry wait, ignores nothing else',
+                  })
+                : t('wishlist.videoPage.bulkTitle', {
+                    defaultValue:
+                      'Search every eligible wishlist item now instead of waiting for the hourly automation',
+                  })
             }
             onClick={() => void actions.bulk()}
           >
-            {media === 'youtube' ? 'Download all waiting' : 'Search all missing'}
+            {media === 'youtube'
+              ? t('wishlist.videoPage.bulkYoutubeButton', { defaultValue: 'Download all waiting' })
+              : t('wishlist.videoPage.bulkButton', { defaultValue: 'Search all missing' })}
           </button>
         ) : null}
       </div>
 
       {list.isPending ? (
-        <div className="wl-nebula-empty">Loading wishlist…</div>
+        <div className="wl-nebula-empty">
+          {t('wishlist.videoPage.loading', { defaultValue: 'Loading wishlist…' })}
+        </div>
       ) : list.isError || !list.data?.success ? (
         <div className="wl-nebula-empty">
-          Could not load the wishlist.{' '}
+          {t('wishlist.videoPage.loadFailed', { defaultValue: 'Could not load the wishlist.' })}{' '}
           <button type="button" className="wlp-btn wlp-btn--sm" onClick={() => void list.refetch()}>
-            Try again
+            {t('wishlist.common.tryAgain', { defaultValue: 'Try again' })}
           </button>
         </div>
       ) : total === 0 ? (
         <div className="wlp-empty">
           <h3>{emptyTitle(media, Boolean(debounced))}</h3>
           <p>
-            Add a movie or episodes from any title&rsquo;s get button — they queue up here to grab.
+            {t('wishlist.videoPage.emptyHint', {
+              defaultValue:
+                'Add a movie or episodes from any title’s get button — they queue up here to grab.',
+            })}
           </p>
         </div>
       ) : (
@@ -476,7 +587,11 @@ export function VideoWishlist({
             field={
               <div className="wl-nebula-field wlp-field" data-testid="video-wishlist-field">
                 {(isMovies ? visibleMovies.length : visibleShows.length) === 0 ? (
-                  <div className="wl-nebula-empty">Nothing on this page keeps failing.</div>
+                  <div className="wl-nebula-empty">
+                    {t('wishlist.videoPage.nothingFailing', {
+                      defaultValue: 'Nothing on this page keeps failing.',
+                    })}
+                  </div>
                 ) : isMovies ? (
                   movieZones.map((zone) => (
                     <NebulaZone
@@ -543,17 +658,24 @@ export function VideoWishlist({
             }
           />
           {pagination && pagination.total_pages > 1 ? (
-            <nav className="wlp-pager" aria-label="Wishlist pages">
+            <nav
+              className="wlp-pager"
+              aria-label={t('wishlist.videoPage.pagesAria', { defaultValue: 'Wishlist pages' })}
+            >
               <button
                 type="button"
                 className="wlp-btn wlp-btn--sm"
                 disabled={!pagination.has_prev}
                 onClick={() => setPage(Math.max(1, page - 1))}
               >
-                Previous
+                {t('wishlist.videoPage.previous', { defaultValue: 'Previous' })}
               </button>
               <span className="wlp-pager-info">
-                Page {pagination.page} of {pagination.total_pages}
+                {t('wishlist.videoPage.pageOf', {
+                  defaultValue: 'Page {{page}} of {{total}}',
+                  page: pagination.page,
+                  total: pagination.total_pages,
+                })}
               </span>
               <button
                 type="button"
@@ -561,7 +683,7 @@ export function VideoWishlist({
                 disabled={!pagination.has_next}
                 onClick={() => setPage(page + 1)}
               >
-                Next
+                {t('wishlist.videoPage.next', { defaultValue: 'Next' })}
               </button>
             </nav>
           ) : null}
@@ -569,14 +691,15 @@ export function VideoWishlist({
       )}
       {routing && media !== 'youtube' ? (
         <VideoDestinationsDialog
-          kind={media === 'movies' ? 'movie' : 'show'}
+          kind={media === 'movies' ? 'movie' : media === 'anime' ? 'anime' : 'show'}
           onClose={() => setRouting(false)}
         />
       ) : null}
       {exporting ? (
         <WishlistExportDialog
           side="video"
-          initialScope={media === 'movies' ? 'movie' : media === 'tv' ? 'show' : 'all'}
+          initialScope={media === 'youtube' ? 'all' : MEDIA_KIND[media]}
+          animeSide={animeOn}
           onClose={() => setExporting(false)}
         />
       ) : null}
@@ -597,6 +720,7 @@ function ShowOrb({
   expanded: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation();
   const youtube = show.source === 'youtube';
   const img = (u: string | null | undefined) => (youtube ? ytImg(u) : u);
   // a channel's avatar can be missing: the newest video's thumb stands in.
@@ -623,18 +747,20 @@ function ShowOrb({
       ringCovers={ring.length >= 3 ? ring : []}
       index={index}
       data={youtube ? { channel: show.youtube_id || '' } : { show: String(show.tmdb_id) }}
-      tooltipSub={`${wanted} ${youtube ? 'video' : 'episode'}${wanted === 1 ? '' : 's'}`}
-      onToggle={onToggle}
-      onOpen={() =>
+      tooltipSub={
         youtube
-          ? openVideoDetail('channel', show.youtube_id || '', 'youtube')
-          : openVideoDetail(
-              'show',
-              show.library_id != null ? show.library_id : show.tmdb_id,
-              show.library_id != null ? 'library' : 'tmdb',
-            )
+          ? t('wishlist.videoPage.showOrb.videoCount', {
+              count: wanted,
+              defaultValue_one: '{{count}} video',
+              defaultValue_other: '{{count}} videos',
+            })
+          : t('wishlist.videoPage.showOrb.episodeCount', {
+              count: wanted,
+              defaultValue_one: '{{count}} episode',
+              defaultValue_other: '{{count}} episodes',
+            })
       }
-      openTitle={youtube ? 'Open channel page' : 'Open show page'}
+      onToggle={onToggle}
     />
   );
 }
@@ -642,6 +768,7 @@ function ShowOrb({
 /** #2560: search now and pick a release, right on the poster. in everyone's
  *  view the search is for the first person who wants it (the panel picks) */
 function MovieQuick({ movie, actions }: { movie: VideoMovieItem; actions: VideoWishlistActions }) {
+  const { t } = useTranslation();
   const target = movieTarget(movie);
   const act = forOwner(actions, movie.wanted_by?.[0] ?? null);
   const whose = actions.searchOthers && movie.wanted_by_names?.[0];
@@ -650,19 +777,44 @@ function MovieQuick({ movie, actions }: { movie: VideoMovieItem; actions: VideoW
       <button
         type="button"
         disabled={actions.isBusy(targetKey('hunt', target))}
-        aria-label={`Search ${movie.title} now${whose ? ` for ${whose}` : ''}`}
-        title={`Search now, past the release window${whose ? `, for ${whose}` : ''}`}
+        aria-label={
+          whose
+            ? t('wishlist.videoPage.movieQuick.searchAriaFor', {
+                defaultValue: 'Search {{title}} now for {{who}}',
+                title: movie.title,
+                who: whose,
+              })
+            : t('wishlist.videoPage.movieQuick.searchAria', {
+                defaultValue: 'Search {{title}} now',
+                title: movie.title,
+              })
+        }
+        title={
+          whose
+            ? t('wishlist.videoPage.movieQuick.searchTitleFor', {
+                defaultValue: 'Search now, past the release window, for {{who}}',
+                who: whose,
+              })
+            : t('wishlist.videoPage.movieQuick.searchTitle', {
+                defaultValue: 'Search now, past the release window',
+              })
+        }
         onClick={() => void act.searchNow(target)}
       >
-        Search now
+        {t('wishlist.common.searchNow', { defaultValue: 'Search now' })}
       </button>
       <button
         type="button"
-        aria-label={`Pick a release for ${movie.title}`}
-        title="Manual search — pick a release"
+        aria-label={t('wishlist.videoPage.movieQuick.pickAria', {
+          defaultValue: 'Pick a release for {{title}}',
+          title: movie.title,
+        })}
+        title={t('wishlist.common.manualSearch', {
+          defaultValue: 'Manual search — pick a release',
+        })}
         onClick={() => actions.pickMovie(movie)}
       >
-        Pick
+        {t('wishlist.videoPage.movieQuick.pick', { defaultValue: 'Pick' })}
       </button>
     </>
   );

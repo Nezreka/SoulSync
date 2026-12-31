@@ -118,6 +118,24 @@ def discord_helper():
         "Content-Disposition": 'attachment; filename="soulsync_discord.py"', "Cache-Control": "no-store"})
 
 
+@bp.route("/api/player/discord/link", methods=["GET"])
+@requires("music.access")
+@self_only
+def discord_own_link():
+    """for the desktop app, which tells discord by itself: ``path`` is this
+    profile's link and ``app`` the application ID. both empty when the status
+    is off, or on the server's own discord already"""
+    pid, no = _me()
+    if no:
+        return no
+    row = discord.get(_player_db(), pid)
+    app_id = discord.application_id(_config())
+    on = bool(row and app_id and not row["here"])
+    res = jsonify({"success": True, "path": discord.link_path(row["token"]) if on else "", "app": app_id if on else ""})
+    res.headers["Cache-Control"] = "no-store"
+    return res
+
+
 @bp.route(discord.PREFIX + "<token>.json", methods=["GET"])
 @public
 def discord_link(token):

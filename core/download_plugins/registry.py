@@ -41,6 +41,7 @@ from core.download_plugins.base import DownloadSourcePlugin
 from core.amazon_download_client import AmazonDownloadClient
 from core.deezer_download_client import DeezerDownloadClient
 from core.download_plugins.friend import FriendDownloadPlugin
+from core.download_plugins.plugins import PluginDownloadPlugin
 from core.download_plugins.torrent import TorrentDownloadPlugin
 from core.download_plugins.usenet import UsenetDownloadPlugin
 from core.hifi_client import HiFiClient
@@ -195,6 +196,7 @@ def build_default_registry() -> DownloadPluginRegistry:
     registry.register(PluginSpec(name='soundcloud',factory=SoundcloudClient,       display_name='SoundCloud'))
     registry.register(PluginSpec(name='torrent',   factory=TorrentDownloadPlugin,  display_name='Torrent (Prowlarr)'))
     registry.register(PluginSpec(name='friend',    factory=FriendDownloadPlugin,   display_name="Friends' servers"))
+    registry.register(PluginSpec(name='plugin',    factory=PluginDownloadPlugin,   display_name='Plugins'))
     registry.register(PluginSpec(name='usenet',    factory=UsenetDownloadPlugin,   display_name='Usenet (Prowlarr)'))
 
     return registry

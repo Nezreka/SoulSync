@@ -77,6 +77,40 @@ def _ts(v: Any) -> float:
         return 0.0
 
 
+def record_state(db: Any, name: str, size: int, status: str, *, location=None, nbytes=0,
+                 error=None, clock=None) -> None:
+    """one video_preview_thumbs row, with ThumbsJob._record's exact
+    semantics (attempts increments only on the failed transition). the
+    remote (Processync) path records through here too, so a worker's
+    outcome and a local one are the same row."""
+    now = (clock or time.time)()
+    with db._get_connection() as conn:
+        conn.execute(
+            """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
+                                                 error, updated_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
+                   location = excluded.location, bytes = excluded.bytes, error = excluded.error,
+                   updated_at = excluded.updated_at,
+                   attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
+            (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
+             now))
+        conn.commit()
+
+
+def claimed_media_ids() -> set:
+    """media file ids a paired Processync worker holds a live
+    thumbnails lease on (core/workers, in the music database). the same
+    video is never thumbnailed in two places at once; workers are an
+    accelerator, never a dependency: any trouble reading the claims
+    reads as no claims."""
+    try:
+        from core.workers.store import claimed_media_ids as _claimed_media_ids
+        return _claimed_media_ids("thumbnails")
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 class ThumbsJob:
     def __init__(self, db: Any, *, resolve=None, make=None, gate=None, modes=None, clock=None):
         self.db = db
@@ -189,25 +223,20 @@ class ThumbsJob:
         with self.db._get_connection() as conn:
             for i in range(0, len(keys), 400):
                 chunk = keys[i:i + 400]
-                where = " OR ".join("(file_name = ? AND size_bytes = ?)" for _ in chunk)
+                marks = ",".join(["(?, ?)"] * len(chunk))
                 args = [x for k in chunk for x in k]
-                for r in conn.execute(f"SELECT * FROM video_preview_thumbs WHERE {where}", args):  # noqa: S608
+                # Drive lookups from the small batch, via the composite PK.
+                for r in conn.execute(
+                        f"WITH wanted(name, size) AS (VALUES {marks}) "  # noqa: S608
+                        "SELECT t.file_name, t.size_bytes, t.status, t.attempts, t.updated_at "
+                        "FROM wanted w CROSS JOIN video_preview_thumbs t "
+                        "WHERE t.file_name=w.name AND t.size_bytes=w.size", args):
                     out[(r["file_name"], int(r["size_bytes"]))] = dict(r)
         return out
 
     def _record(self, name: str, size: int, status: str, *, location=None, nbytes=0, error=None) -> None:
-        with self.db._get_connection() as conn:
-            conn.execute(
-                """INSERT INTO video_preview_thumbs (file_name, size_bytes, status, location, bytes, attempts,
-                                                     error, updated_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT(file_name, size_bytes) DO UPDATE SET status = excluded.status,
-                       location = excluded.location, bytes = excluded.bytes, error = excluded.error,
-                       updated_at = excluded.updated_at,
-                       attempts = CASE WHEN excluded.status = 'failed' THEN attempts + 1 ELSE attempts END""",
-                (name, int(size), status, location, int(nbytes), 1 if status == "failed" else 0, error,
-                 self._clock()))
-            conn.commit()
+        record_state(self.db, name, size, status, location=location, nbytes=nbytes,
+                     error=error, clock=self._clock)
 
     def fallback_used(self) -> int:
         with self.db._get_connection() as conn:
@@ -237,8 +266,8 @@ class ThumbsJob:
         return self.mode_for(row, self._library_modes()) != "off"
 
     # ── the queue ──
-    def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
-        return [dict(r) for r in conn.execute(
+    def _ordered(self, conn, offset: int, limit: int):
+        return conn.execute(
             f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                       f.movie_id, f.episode_id, f.video_id,
                       {FILE_LIBRARY_SQL} AS library_id
@@ -250,7 +279,26 @@ class ThumbsJob:
                 ORDER BY (f.added_at >= datetime('now', '-14 days')) DESC,
                          (COALESCE(m.play_count, s.watched_episodes, 0) > 0) DESC,
                          f.added_at DESC, f.id DESC
-                LIMIT ? OFFSET ?""", (BATCH, int(offset)))]
+                LIMIT ? OFFSET ?""", (limit, int(offset)))
+
+    def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
+        return [dict(r) for r in self._ordered(conn, offset, BATCH)]
+
+    def _pages(self, conn):
+        # Cheap top-N for a ready queue. If a backlog is already done, sort
+        # the rest only once and drain in batches, never across video work.
+        offset = self._offset
+        first = self._rows(conn, offset)
+        if first:
+            yield first
+        if len(first) < BATCH:
+            return
+        cursor = self._ordered(conn, offset + BATCH, -1)
+        try:
+            while rows := cursor.fetchmany(BATCH):
+                yield [dict(r) for r in rows]
+        finally:
+            cursor.close()
 
     def _wanted(self, row: Dict[str, Any], mode: str, since: float, played: bool) -> bool:
         if mode == "off":
@@ -280,9 +328,30 @@ class ThumbsJob:
                 return {**dict(r), "_local": local}
         return None
 
-    def next_item(self) -> Optional[Dict[str, Any]]:
+    def row(self, media_id: int) -> Optional[Dict[str, Any]]:
+        """one video the way the queue hands it out (a youtube one too)"""
+        with self.db._get_connection() as conn:
+            r = conn.execute(
+                f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+                          f.movie_id, f.episode_id, f.video_id,
+                          {FILE_LIBRARY_SQL} AS library_id
+                     FROM media_files f
+                     LEFT JOIN movies m ON m.id = f.movie_id
+                     LEFT JOIN episodes e ON e.id = f.episode_id
+                     LEFT JOIN shows s ON s.id = e.show_id
+                    WHERE f.id = ?""", (int(media_id),)).fetchone()
+        return dict(r) if r else None
+
+    def next_item(self, *, exclude_ids: Any = None) -> Optional[Dict[str, Any]]:
+        rows = self.next_items(exclude_ids=exclude_ids)
+        return rows[0] if rows else None
+
+    def next_items(self, *, exclude_ids: Any = None) -> List[Dict[str, Any]]:
+        """what's next, best first: the video someone just started, else all
+        that's due in the first stretch of the library with anything due"""
         modes = self._library_modes()
         since = self.since()
+        skip = {int(x) for x in (exclude_ids or ())} | claimed_media_ids()
         with self.db._get_connection() as conn:
             # 1. a video someone started
             while True:
@@ -291,27 +360,30 @@ class ThumbsJob:
                         break
                     path, _ = self._bumped.popitem(last=False)
                 row = self._row_for_path(conn, path)
-                if row is None:
+                if row is None or int(row["id"]) in skip:
                     continue
                 key = (os.path.basename(path).lower(), int(row["size_bytes"]))
                 if (self._wanted(row, self.mode_for(row, modes), since, played=True)
                         and self._due(self._states([key]).get(key), key)):
-                    return row
+                    return [row]
             # 2-4. the library in its order; start over when something new arrived
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
             if top > self._top:
                 self._top, self._offset = top, 0
-            while True:
-                rows = self._rows(conn, self._offset)
-                if not rows:
-                    return None
+            for rows in self._pages(conn):
                 keys = [(os.path.basename(str(r["relative_path"]).replace("\\", "/")).lower(),
                          int(r["size_bytes"])) for r in rows]
                 states = self._states(keys)
-                for r, k in zip(rows, keys, strict=True):
-                    if self._wanted(r, self.mode_for(r, modes), since, played=False) and self._due(states.get(k), k):
-                        return r
-                self._offset += BATCH
+                due = [r for r, k in zip(rows, keys, strict=True) if int(r["id"]) not in skip
+                       and self._wanted(r, self.mode_for(r, modes), since, played=False)
+                       and self._due(states.get(k), k)]
+                if due:
+                    return due
+                self._offset += len(rows)
+            # A later sweep must see retries and newly enabled libraries
+            # even if the highest file ID has not changed.
+            self._offset = 0
+            return []
 
     # ── one video ──
     def room(self) -> Optional[str]:
@@ -476,6 +548,18 @@ def get_job(db: Any = None) -> ThumbsJob:
             db = get_video_db()
         _job = ThumbsJob(db)
     return _job
+
+
+def job_for(db: Any) -> ThumbsJob:
+    """one to ask about the queue for a paired worker, never the running one:
+    asking moves its place in the list and takes what someone just started
+    out of its hands"""
+    return ThumbsJob(db)
+
+
+def running_job(db: Any) -> Optional[ThumbsJob]:
+    """the job at work on this database, if there is one"""
+    return _job if _job is not None and _job.db is db else None
 
 
 def bump(local_path: Optional[str]) -> None:

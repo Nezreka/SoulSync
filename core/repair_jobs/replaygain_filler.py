@@ -26,7 +26,7 @@ from typing import Any, Dict, Optional
 
 from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_jobs.replaygain_filler")
@@ -125,45 +125,27 @@ class ReplayGainFillerJob(RepairJob):
         rescan_capped = False
         rescan_flagged = 0
 
-        rows = []
-        native_subjects = {}
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.maintenance_subjects import active_file_subjects, subject_details
 
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
-                file_path = str(subject["path"])
-                native_subjects[file_path] = subject
-                rows.append((
-                    f"lib2:{subject['track_id']}", subject["title"],
-                    subject["artist_name"], file_path,
-                ))
-        except Exception as e:
-            # G12-6: a run that checked nothing isn't a clean run (3.6.1
-            # counted it and stopped)
-            logger.error("[ReplayGain Filler] V2 subject enumeration failed: %s", e, exc_info=True)
-            result.errors += 1
-            return result
         # library tracks only, as in 3.6.1: v2 also tagged every audio file
         # on disk the library never imported
-
-        total = len(rows)
+        files = RunFiles(context, active_file_subjects)
+        total = files.total
         if context.update_progress:
             context.update_progress(0, total)
         if context.report_progress:
             context.report_progress(phase=f'Checking ReplayGain on {total} tracks...', total=total)
 
-        for i, row in enumerate(rows):
+        for i, subject in enumerate(files):
             if context.check_stop():
                 return result
             if i % 10 == 0 and context.wait_if_paused():
                 return result
 
-            track_id, title, artist_name, file_path = row[:4]
+            track_id, file_path = f"lib2:{subject['track_id']}", str(subject["path"])
+            title, artist_name = subject["title"], subject["artist_name"]
             result.scanned += 1
 
-            subject = native_subjects.get(str(file_path))
             resolved = _resolve(file_path, context)
             if not resolved:
                 # Can't read the file from here → can't analyze it on apply either.
@@ -208,16 +190,13 @@ class ReplayGainFillerJob(RepairJob):
                             'file_path': resolved,
                             'current_gain': current_gain,
                         }
-                        if subject:
-                            from core.library2.maintenance_subjects import subject_details
-
-                            details.update(subject_details(subject))
+                        details.update(subject_details(subject))
                         inserted = context.create_finding(
                             job_id=self.job_id,
                             finding_type='replaygain_retag',
                             severity='info',
-                            entity_type='track' if subject else 'file',
-                            entity_id=str(track_id) if track_id is not None else None,
+                            entity_type='track',
+                            entity_id=track_id,
                             file_path=file_path,
                             title=f'Re-analyze ReplayGain: {title or "Unknown"}',
                             description=(f'"{title}" by {artist_name or "Unknown"} already has '
@@ -240,16 +219,13 @@ class ReplayGainFillerJob(RepairJob):
                             'artist': artist_name,
                             'file_path': resolved,
                         }
-                        if subject:
-                            from core.library2.maintenance_subjects import subject_details
-
-                            details.update(subject_details(subject))
+                        details.update(subject_details(subject))
                         inserted = context.create_finding(
                             job_id=self.job_id,
                             finding_type='missing_replaygain',
                             severity='info',
-                            entity_type='track' if subject else 'file',
-                            entity_id=str(track_id) if track_id is not None else None,
+                            entity_type='track',
+                            entity_id=track_id,
                             file_path=file_path,
                             title=f'No ReplayGain: {title or "Unknown"}',
                             description=(f'"{title}" by {artist_name or "Unknown"} has no '
@@ -266,6 +242,13 @@ class ReplayGainFillerJob(RepairJob):
             if context.update_progress and (i + 1) % 10 == 0:
                 context.update_progress(i + 1, total)
 
+        if files.failed is not None:
+            # G12-6: a run that couldn't read the library isn't a clean run
+            # (3.6.1 counted it and stopped)
+            logger.error("[ReplayGain Filler] V2 subject enumeration failed: %s", files.failed,
+                         exc_info=files.failed)
+            result.errors += 1
+            return result
         if context.update_progress:
             context.update_progress(total, total)
         logger.info("[ReplayGain Filler] %d tracks checked, %d missing ReplayGain, %d skipped",

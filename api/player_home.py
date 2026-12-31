@@ -32,7 +32,7 @@ logger = get_logger("player.home")
 
 bp = Blueprint("player_home", __name__)
 
-SECTIONS = ("movies.access", "tv.access")
+SECTIONS = ("movies.access", "tv.access", "anime.access")
 
 
 def create_blueprint():

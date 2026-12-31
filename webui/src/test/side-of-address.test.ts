@@ -150,6 +150,8 @@ describe('an address opens on its own side', () => {
       ['/settings?media=video&tab=quality', 'video-settings'],
       ['/wishlist?media=tv', 'video-wishlist'],
       ['/calendar', 'video-calendar'],
+      ['/social?media=video', 'video-social'],
+      ['/social/owl?media=video', 'video-social'],
     ])(`%s is video's, with ${last} used last`, (path, page) => {
       open(path, last);
       expect(side()).toBe('video');
@@ -165,6 +167,8 @@ describe('an address opens on its own side', () => {
       '/active-downloads?media=games',
       '/settings?media=games',
       '/automations?media=games',
+      '/social?media=games',
+      '/social/owl?media=games',
     ])(`%s is games', with ${last} used last`, (path) => {
       open(path, last);
       expect(side()).toBe('games');
@@ -319,5 +323,90 @@ describe('a button on the video side that opens a place in Settings', () => {
       query: { media: 'video' },
       replace: false,
     });
+  });
+});
+
+describe('music off for the server, with nothing else in its menu (#3051)', () => {
+  const off = (...sides: string[]) => {
+    g.SOULSYNC_SIDES_OFF = sides;
+    localStorage.setItem(
+      'ss_features',
+      JSON.stringify({ off: [...sides, 'audio_menu'], pages: [] }),
+    );
+  };
+
+  it('a shared page opens as the same page of movies & tv', () => {
+    off('music');
+    open('/settings', 'music');
+    expect(side()).toBe('video');
+    expect(router.navigateToPage).toHaveBeenCalledWith('settings', {
+      query: { media: 'video' },
+      replace: true,
+    });
+  });
+
+  it('a settings link keeps the place it names', () => {
+    off('music');
+    open('/settings?tab=downloads&view=clients', 'music');
+    expect(router.navigateToPage).toHaveBeenCalledWith('settings', {
+      query: { media: 'video', tab: 'downloads', view: 'clients', open: undefined },
+      replace: true,
+    });
+  });
+
+  it('the bare address opens under movies & tv', () => {
+    off('music');
+    open('/', 'music');
+    expect(side()).toBe('video');
+  });
+
+  it('an old music link opens the same page of movies & tv', () => {
+    off('music');
+    open('/library', 'music');
+    expect(side()).toBe('video');
+    expect(address()).toBe('/video-library');
+  });
+
+  it('games when movies & tv is off as well, on its own settings', () => {
+    off('music', 'video');
+    document.querySelector('.games-nav')!.innerHTML +=
+      '<a class="nav-button" data-games-path="/settings?media=games"></a>';
+    open('/settings?tab=quality', 'music');
+    expect(side()).toBe('games');
+    expect(router.navigateToHref).toHaveBeenCalledWith('/settings?media=games&tab=quality', {
+      replace: true,
+    });
+  });
+
+  it('the menu says what it still has', () => {
+    const words = () => document.querySelector('.app-subtitle')!.textContent;
+    open('/podcasts', 'music');
+    expect(words()).toBe('Music Sync & Manager');
+    g.SOULSYNC_SIDES_OFF = ['music'];
+    window.dispatchEvent(new Event('ss:features-changed'));
+    expect(words()).toBe('Podcasts & Audiobooks');
+  });
+
+  it('the menu going away under a page opens it over there', () => {
+    open('/library', 'music');
+    window.history.replaceState(null, '', '/tools');
+    g._switchAppSide!('video', { force: true, sameMenu: true } as never);
+    expect(side()).toBe('video');
+    expect(router.navigateToPage).toHaveBeenCalledWith('tools', {
+      query: { media: 'video' },
+      replace: true,
+    });
+    document.querySelector('.games-nav')!.innerHTML +=
+      '<a class="nav-button" data-games-path="/settings?media=games"></a>';
+    window.history.replaceState(null, '', '/settings');
+    g._switchAppSide!('games', { force: true, sameMenu: true } as never);
+    expect(router.navigateToHref).toHaveBeenCalledWith('/settings?media=games', { replace: true });
+  });
+
+  it('podcasts still there: the audio side is where they are', () => {
+    g.SOULSYNC_SIDES_OFF = ['music'];
+    localStorage.setItem('ss_features', JSON.stringify({ off: ['music'], pages: [] }));
+    open('/podcasts', 'video');
+    expect(side()).toBe('music');
   });
 });

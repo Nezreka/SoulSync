@@ -264,11 +264,9 @@ describe('ChatView', () => {
     const box = screen.getByRole('textbox', { name: /Message #general/ }) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: 'hi @a', selectionStart: 5 } });
     const pop = await screen.findByRole('listbox', { name: 'Mention someone' });
-    expect(
-      within(pop)
-        .getAllByRole('option')
-        .map((o) => o.textContent),
-    ).toEqual(['@amy']);
+    // by its spoken name: the face beside it is only a picture
+    expect(within(pop).getAllByRole('option')).toHaveLength(1);
+    expect(within(pop).getByRole('option', { name: '@amy' })).toBeInTheDocument();
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(box.value).toBe('hi @amy ');
   });
@@ -378,6 +376,41 @@ describe('ChatView', () => {
     expect(screen.getByRole('textbox', { name: /Message/ })).toHaveProperty('disabled', true);
     fireEvent.click(screen.getByRole('button', { name: 'Back to the room' }));
     expect(await screen.findByText('hello')).toBeTruthy();
+  });
+
+  it('shows our own face and everybody we know by face, before anybody speaks', async () => {
+    const face = (root: Element | null, n: number) =>
+      root?.querySelector(`img[src="/static/avatar/${n}.png"]`);
+    const row = (name: string) =>
+      [...document.querySelectorAll('.chat-user')].find((r) => r.textContent?.includes(name)) ??
+      null;
+    const f = fakeApi();
+    f.raw.status.mockResolvedValue({ ...(await f.raw.status()), avatar: 7, badge: 'vinyl' });
+    f.setRoom({
+      messages: [],
+      users: ['me', 'amy', 'bob', 'cat'].map((username) => ({ username })),
+      protocol: [
+        { username: 'amy', timestamp: '2026-12-08T10:00:00', p: { k: 'hello', av: 12 } },
+      ] as never,
+    });
+    localStorage.setItem('chat_avatar_cache', JSON.stringify({ bob: 9 }));
+    renderChat(f);
+    await waitFor(() => expect(face(row('amy'), 12)).toBeTruthy());
+    expect(face(document.querySelector('.chat-userpanel-av'), 7)).toBeTruthy();
+    expect(face(row('me'), 7)).toBeTruthy();
+    expect(face(row('bob'), 9)).toBeTruthy();
+    expect(row('cat')?.querySelector('img')).toBeNull();
+    // the next visit knows them too, and what we send carries our own
+    expect(JSON.parse(localStorage.getItem('chat_avatar_cache')!)).toEqual({
+      bob: 9,
+      amy: 12,
+      me: 7,
+    });
+    expect(localStorage.getItem('chat_avatar')).toBe('7');
+    expect(localStorage.getItem('chat_badge')).toBe('vinyl');
+    // their card has it as well
+    fireEvent.click(row('amy')!);
+    expect(face(await screen.findByRole('dialog', { name: "amy's card" }), 12)).toBeTruthy();
   });
 
   it("draws the creator's reserved face only on its owner, never a forged claim", async () => {

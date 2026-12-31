@@ -569,3 +569,75 @@ def test_there_is_room_for_every_database_the_app_keeps_open():
     """music, video, games and the image index. with 16 for all of them they
     pushed each other's out, and music reopened three times as often"""
     assert cp.MAX_IDLE_TOTAL >= 4 * cp.MAX_IDLE
+
+
+def test_pool_and_wal_timings_are_bounded_and_anonymous(db, monkeypatch):
+    from collections import deque
+    from contextlib import closing
+    from database import timings
+
+    monkeypatch.setattr(timings, "_samples", {k: deque(maxlen=256) for k in timings._samples})
+    with closing(db._get_connection()) as conn:
+        with conn:
+            conn.execute("INSERT INTO metadata(key,value) VALUES ('private', 'secret')")
+        timings.checkpoint(conn, "PASSIVE")
+    for _ in range(260):
+        db._get_connection().close()
+    report = timings.snapshot()
+    assert report["checkout"]["samples"] == 256
+    assert report["transaction"]["samples"] == 1
+    assert report["checkpoint_passive"]["samples"] == 1
+    for stage in report.values():
+        assert set(stage) == {"samples", "p50_ms", "p95_ms", "max_ms"}
+        assert 0 <= stage["p50_ms"] <= stage["p95_ms"] <= stage["max_ms"]
+
+
+def test_discard_waits_for_a_deferred_reset_on_this_file_only(db, tmp_path, monkeypatch):
+    """A concurrent checkout took the last slot out of the queue, but its
+    SQLite handle still needs closing before Windows can remove the file."""
+    proxy = db._get_connection()
+    raw = proxy._slot.raw
+    entered, resume, started = threading.Event(), threading.Event(), threading.Event()
+    original = cp._return_slot
+
+    def stalled(slot, path):
+        if slot.raw is raw:
+            entered.set()
+            resume.wait(10)
+        original(slot, path)
+
+    def discard():
+        started.set()
+        cp.discard(db.database_path)
+
+    monkeypatch.setattr(cp, "_return_slot", stalled)
+    # Drop the last reference on the draining thread, as happens naturally
+    # for "with db.connect()" after its function returns.
+    holder = [proxy]
+    del proxy
+
+    def drain():
+        holder.clear()
+        cp._drain_deferred()
+
+    worker = threading.Thread(target=drain)
+    cleanup = threading.Thread(target=discard)
+    other = threading.Thread(target=cp.discard, args=(tmp_path / "other.db",))
+    worker.start()
+    try:
+        assert entered.wait(5)
+        cleanup.start()
+        assert started.wait(5)
+        other.start()
+        other.join(3)
+        assert not other.is_alive()
+        cleanup.join(0.2)
+        assert cleanup.is_alive()
+    finally:
+        resume.set()
+        for thread in (worker, cleanup, other):
+            if thread.ident is not None:
+                thread.join(5)
+    assert not worker.is_alive() and not cleanup.is_alive()
+    with pytest.raises(sqlite3.ProgrammingError):
+        raw.execute("SELECT 1")

@@ -7,7 +7,11 @@ the library never get one. This job backfills BPM for existing tracks:
 2. Beatport, by the track's isrc — the label's own BPM, the reference for
    electronic music (#1939)
 3. Deezer API (via deezer_id) — fast, no local CPU cost
-4. Local librosa analysis fallback — no API calls, works offline
+4. The song analysis, when it has been over this file already
+5. Local librosa analysis fallback — no API calls, works offline
+
+4 and 5 only count when they are sure of the tempo (#3034): a guess written
+into a file reads like a measured number.
 
 A BPM the file already carries is taken straight into SoulSync: nothing about
 the file changes, it only stops being invisible. Every other source is
@@ -16,18 +20,36 @@ The existing _fix_metadata_gap handler applies the bpm field.
 """
 
 import os
+from contextlib import closing
 
 from core.metadata_service import get_client_for_source
 from core.repair_jobs import register_job
 from core.library2.maintenance_subjects import active_file_subjects, subject_details
 from core.library2.paths import resolve_lib2_path
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scoped_file_subjects,
+    JobContext, JobResult, RepairJob, RunFiles, drop_hand_tagged_albums,
 )
 from core.repair_jobs.metadata_gap_filler import _gap_cursor
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.bpm_backfill")
+
+
+def _analysed_bpm(context, row):
+    """the tempo the song analysis measured on this file, when it was sure"""
+    if not row.get('file_id'):
+        return None
+    from core.sample.analyze import SURE_TEMPO
+    try:
+        with closing(context.db._get_connection()) as conn:
+            found = conn.execute(
+                "SELECT bpm FROM lib2_music_analysis WHERE track_id=? AND file_id=?"
+                " AND bpm_source='analysis' AND bpm > 0 AND bpm_confidence >= ?",
+                (int(row['track_id']), int(row['file_id']), SURE_TEMPO)).fetchone()
+    except Exception as exc:  # noqa: BLE001 - no analysis tables yet: measure it
+        logger.debug("no stored tempo for track %s: %s", row.get('track_id'), exc)
+        return None
+    return round(float(found[0]), 1) if found else None
 
 
 @register_job
@@ -42,7 +64,8 @@ class BpmBackfillJob(RepairJob):
         '1. The file\'s own BPM tag — free, taken into SoulSync straight away\n'
         '2. Beatport (by the track\'s ISRC) — the label\'s own BPM, best for electronic music\n'
         '3. Deezer API (via the track\'s Deezer ID) — fast, accurate\n'
-        '4. Local audio analysis (librosa) — no API calls, works on any file\n\n'
+        '4. Local audio analysis — no API calls, works on any file. A song without a '
+        'clear beat is left without a BPM instead of given a guess\n\n'
         'A BPM found in the file is saved in SoulSync right away, since the file already has it. '
         'Anything else is reported as a finding for your review. Nothing changes until you '
         'apply a finding: then the BPM is saved in SoulSync and written into the file\'s '
@@ -125,8 +148,7 @@ class BpmBackfillJob(RepairJob):
         # made the next library-wide run skip everything below that id
         scoped = bool(getattr(context, 'scope', None))
         cursor = 0 if scoped else _gap_cursor(context, _BPM_CURSOR_KEY)
-        tracks = ([s for s in missing if int(s['track_id']) > cursor]
-                  + [s for s in missing if int(s['track_id']) <= cursor])
+        tracks = [m for m in missing if m[0] > cursor] + [m for m in missing if m[0] <= cursor]
         done = {'last': None}
 
         def _stopped():
@@ -145,9 +167,10 @@ class BpmBackfillJob(RepairJob):
         if context.report_progress:
             context.report_progress(phase=f'Finding BPM for {total} tracks...', total=total)
 
-        for i, row in enumerate(tracks):
+        track_id = None
+        for i, row in enumerate(_subjects_in_order(context, tracks)):
             if i:
-                done['last'] = tracks[i - 1]['track_id']
+                done['last'] = track_id
             if context.check_stop():
                 return _stopped()
             if i % 20 == 0 and context.wait_if_paused():
@@ -219,7 +242,13 @@ class BpmBackfillJob(RepairJob):
             elif bpm_value is None and not deezer_id:
                 logger.debug("Track %s has no deezer_id, skipping Deezer BPM lookup", track_id)
 
-            # 4. Fall back to local analysis
+            # 4. what the song analysis measured on this very file
+            if bpm_value is None and use_local:
+                bpm_value = _analysed_bpm(context, row)
+                if bpm_value is not None:
+                    bpm_source = 'local'
+
+            # 5. Fall back to local analysis
             if bpm_value is None and local_available and file_path:
                 if not local_path:
                     # upstream 1db9c12bf: counted and reported below, never silent
@@ -227,9 +256,9 @@ class BpmBackfillJob(RepairJob):
                 else:
                     try:
                         from core.sample.isolated import analyze_track_isolated
-                        analysis = analyze_track_isolated(local_path)
+                        analysis = analyze_track_isolated(local_path, bpm_only=True)
                         bpm_val = analysis.get('bpm')
-                        if bpm_val and float(bpm_val) > 0:
+                        if bpm_val and float(bpm_val) > 0 and analysis.get('bpm_sure', True):
                             bpm_value = round(float(bpm_val), 1)
                             bpm_source = 'local'
                         else:
@@ -393,20 +422,38 @@ def _beatport_bpm(row: dict, search_all: bool):
 
 
 def _missing_bpm_subjects(context: JobContext) -> list:
-    """Library-v2 tracks without a BPM, by track id, hand-tagged files left out."""
+    """``(track id, file id)`` of Library-v2 tracks without a BPM, by track id,
+    hand-tagged files left out."""
     by_track: dict = {}
-    _everything = active_file_subjects(context.db, context.config_manager)
-    for subject in drop_hand_tagged_albums(
-            context, scoped_file_subjects(context, _everything), _everything):
-        if not str(subject.get('title') or '').strip():
-            continue
-        try:
-            if subject.get('bpm') and float(subject['bpm']) > 0:
+    files = RunFiles(context, active_file_subjects)
+    for mine, albums in files.chunks():
+        for subject in drop_hand_tagged_albums(context, mine, albums):
+            if not str(subject.get('title') or '').strip():
                 continue
-        except (TypeError, ValueError):
-            pass
-        track_id = int(subject['track_id'])
-        if track_id in by_track and not subject.get('is_primary'):
-            continue
-        by_track[track_id] = subject
-    return [by_track[k] for k in sorted(by_track)]
+            try:
+                if subject.get('bpm') and float(subject['bpm']) > 0:
+                    continue
+            except (TypeError, ValueError):
+                pass
+            track_id = int(subject['track_id'])
+            if track_id in by_track and not subject.get('is_primary'):
+                continue
+            by_track[track_id] = subject.get('file_id')
+    if files.failed is not None:
+        raise files.failed
+    return sorted(by_track.items())
+
+
+# songs whose details are read at once while the run goes on
+_READ_AT_ONCE = 500
+
+
+def _subjects_in_order(context: JobContext, tracks: list):
+    """each song's details in the run's order, read as it gets there: the ids
+    of every song without a bpm are kept for the whole run, their details not"""
+    for start in range(0, len(tracks), _READ_AT_ONCE):
+        part = tracks[start:start + _READ_AT_ONCE]
+        found = {(int(s['track_id']), s.get('file_id')): s for s in active_file_subjects(
+            context.db, context.config_manager, file_ids=[file_id for _track, file_id in part])}
+        # (a song deleted since is left out)
+        yield from (found[key] for key in part if key in found)

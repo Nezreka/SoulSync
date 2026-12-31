@@ -28,6 +28,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
 
+from core.devices_i18n import _t
+
 PROBE_PATH = "/api/devices/reachability/"
 PROBE_LIFETIME = 10 * 60
 MAX_PROBES = 10
@@ -53,6 +55,24 @@ GUIDANCE = [
      "body": "A reverse proxy (Caddy, nginx, Traefik) with a certificate in front of SoulSync. "
              "Use that https address."},
 ]
+
+_GUIDANCE_SLUGS = {
+    "port-forward": "portForward",
+    "cloudflare-tunnel": "cloudflareTunnel",
+    "tailscale": "tailscale",
+    "own-domain": "ownDomain",
+}
+
+
+def guidance() -> List[Dict[str, str]]:
+    """GUIDANCE with its title and body in the request's language."""
+    out = []
+    for item in GUIDANCE:
+        slug = _GUIDANCE_SLUGS[item["id"]]
+        out.append({**item,
+                    "title": _t(f"reach.guidance.{slug}.title", item["title"]),
+                    "body": _t(f"reach.guidance.{slug}.body", item["body"])})
+    return out
 
 
 def _prune(now: float) -> None:
@@ -129,33 +149,47 @@ def self_check(remote_url: str, nonce: str, *, fetch: Optional[Callable[..., Any
         body = None
     if isinstance(body, dict) and body.get("soulsync_probe") == nonce:
         return {"ok": True, "code": "ok", "elapsed_ms": ms,
-                "words": f"{remote_url} answered as this server in {ms} ms."}
+                "words": _t("reach.selfCheck.answered",
+                            "{{remote_url}} answered as this server in {{ms}} ms.",
+                            remote_url=remote_url, ms=ms)}
     if status in (401, 403):
-        return {"ok": False, "code": "blocked", "words":
-                f"{remote_url} answered with {status}: something in front of SoulSync (a proxy's "
-                "sign-in, an access rule) turned the check away. Let /api/devices/ through."}
-    return {"ok": False, "code": "not_this_server", "words":
-            f"Something answered at {remote_url} (status {status}), but it isn't this SoulSync. "
-            "Check the address, and that your proxy or tunnel points here."}
+        return {"ok": False, "code": "blocked", "words": _t(
+            "reach.selfCheck.blocked",
+            "{{remote_url}} answered with {{status}}: something in front of SoulSync (a proxy's "
+            "sign-in, an access rule) turned the check away. Let /api/devices/ through.",
+            remote_url=remote_url, status=status)}
+    return {"ok": False, "code": "not_this_server", "words": _t(
+        "reach.selfCheck.notThisServer",
+        "Something answered at {{remote_url}} (status {{status}}), but it isn't this SoulSync. "
+        "Check the address, and that your proxy or tunnel points here.",
+        remote_url=remote_url, status=status)}
 
 
 def _failed(exc: Exception, remote_url: str) -> Dict[str, Any]:
     name = type(exc).__name__
-    text = str(exc)
-    if "SSL" in name or "SSL" in text or "certificate" in text.lower():
-        return {"ok": False, "code": "certificate", "words":
-                f"{remote_url} answered, but its certificate isn't valid for that name. "
-                "Apps refuse it too. Fix the certificate on your proxy or tunnel."}
-    if "Timeout" in name or "timed out" in text:
-        return {"ok": False, "code": "timeout", "words":
-                f"Nothing answered at {remote_url} in time. The port may not be forwarded, or a "
-                "firewall drops it."}
-    if "resolve" in text.lower() or "Name or service not known" in text or "getaddrinfo" in text:
-        return {"ok": False, "code": "dns", "words":
-                f"The name in {remote_url} doesn't lead anywhere yet. Check its DNS record."}
-    return {"ok": False, "code": "unreachable", "words":
-            f"Couldn't connect to {remote_url}. The port may be closed, or your router may not "
-            "loop its own public address back inside: try the phone link below from mobile data."}
+    detail = str(exc)
+    if "SSL" in name or "SSL" in detail or "certificate" in detail.lower():
+        return {"ok": False, "code": "certificate", "words": _t(
+            "reach.selfCheck.certificate",
+            "{{remote_url}} answered, but its certificate isn't valid for that name. "
+            "Apps refuse it too. Fix the certificate on your proxy or tunnel.",
+            remote_url=remote_url)}
+    if "Timeout" in name or "timed out" in detail:
+        return {"ok": False, "code": "timeout", "words": _t(
+            "reach.selfCheck.timeout",
+            "Nothing answered at {{remote_url}} in time. The port may not be forwarded, or a "
+            "firewall drops it.",
+            remote_url=remote_url)}
+    if "resolve" in detail.lower() or "Name or service not known" in detail or "getaddrinfo" in detail:
+        return {"ok": False, "code": "dns", "words": _t(
+            "reach.selfCheck.dns",
+            "The name in {{remote_url}} doesn't lead anywhere yet. Check its DNS record.",
+            remote_url=remote_url)}
+    return {"ok": False, "code": "unreachable", "words": _t(
+        "reach.selfCheck.unreachable",
+        "Couldn't connect to {{remote_url}}. The port may be closed, or your router may not "
+        "loop its own public address back inside: try the phone link below from mobile data.",
+        remote_url=remote_url)}
 
 
 def _reset_for_tests() -> None:
@@ -163,5 +197,5 @@ def _reset_for_tests() -> None:
         _probes.clear()
 
 
-__all__ = ["PROBE_PATH", "PROBE_LIFETIME", "SELF_HEADER", "GUIDANCE", "start", "latest", "view",
+__all__ = ["PROBE_PATH", "PROBE_LIFETIME", "SELF_HEADER", "GUIDANCE", "guidance", "start", "latest", "view",
            "record_hit", "self_check"]

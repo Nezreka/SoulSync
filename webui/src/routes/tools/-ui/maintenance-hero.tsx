@@ -25,6 +25,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useTranslation } from '@/i18n';
+
 import type { RepairJob, RepairJobProgress, RepairJobRun } from '../-tools.types';
 import type { ToolsTab } from './tools-page';
 
@@ -41,6 +43,7 @@ import {
   linkedJobId,
   prettifyRepairSettingKey,
   repairSettingText,
+  settingOptionLabel,
 } from '../-tools.core';
 import { useRepairProgressEvent, useRepairStatusEvent } from '../-tools.events';
 import { takeFindingsFocus } from '../-tools.findings-focus';
@@ -78,12 +81,16 @@ function toast(message: string, type = 'info') {
  * the leading "- " stripped from each line.
  */
 function JobHelpOverlay({ job, onClose }: { job: RepairJob; onClose: () => void }) {
+  const { t } = useTranslation();
   const dryRun = isRepairJobDryRun(job);
   const settingRows = Object.entries(job.settings || {}).filter(
     ([key]) => !key.startsWith('_section_'),
   );
 
   const paragraphs = (job.help_text || job.description || '').split('\n\n');
+  // The server's help text ends with a "Settings:" block (lines of "- Name: …").
+  // A translated help keeps its own heading word, so both spellings are checked.
+  const settingsHeading = t('tools.hero.helpSettingsHeading', { defaultValue: 'Settings:' });
 
   return (
     <div
@@ -103,31 +110,40 @@ function JobHelpOverlay({ job, onClose }: { job: RepairJob; onClose: () => void 
         <div className="repair-help-badges">
           {job.auto_fix ? (
             <span className={`repair-flow-badge ${dryRun ? 'dryrun' : 'autofix'}`}>
-              {dryRun ? 'Dry Run' : 'Auto-fix'}
+              {dryRun
+                ? t('tools.hero.dryRun', { defaultValue: 'Dry Run' })
+                : t('tools.hero.autoFix', { defaultValue: 'Auto-fix' })}
             </span>
           ) : (
-            <span className="repair-flow-badge scan">Scan Only</span>
+            <span className="repair-flow-badge scan">
+              {t('tools.hero.scanOnly', { defaultValue: 'Scan Only' })}
+            </span>
           )}
-          <span className="repair-flow-badge scan">Every {job.interval_hours}h</span>
+          <span className="repair-flow-badge scan">
+            {t('tools.hero.everyHours', {
+              hours: job.interval_hours,
+              defaultValue: 'Every {{hours}}h',
+            })}
+          </span>
           {job.enabled ? (
             <span
               className="repair-flow-badge"
               style={{ background: 'rgba(var(--success-rgb), 0.12)', color: 'var(--success)' }}
             >
-              Enabled
+              {t('tools.hero.enabled', { defaultValue: 'Enabled' })}
             </span>
           ) : (
             <span
               className="repair-flow-badge"
               style={{ background: 'var(--white-a06)', color: 'var(--white-a40)' }}
             >
-              Disabled
+              {t('tools.hero.disabled', { defaultValue: 'Disabled' })}
             </span>
           )}
         </div>
         <div className="repair-help-body">
           {paragraphs.map((paragraph, index) =>
-            paragraph.startsWith('Settings:\n') ? (
+            paragraph.startsWith('Settings:\n') || paragraph.startsWith(`${settingsHeading}\n`) ? (
               <div className="repair-help-setting-list" key={index}>
                 {paragraph
                   .split('\n')
@@ -152,12 +168,20 @@ function JobHelpOverlay({ job, onClose }: { job: RepairJob; onClose: () => void 
         </div>
         {settingRows.length ? (
           <div className="repair-help-settings-section">
-            <div className="repair-help-section-title">Current Settings</div>
+            <div className="repair-help-section-title">
+              {t('tools.hero.currentSettings', { defaultValue: 'Current Settings' })}
+            </div>
             {settingRows.map(([key, value]) => (
               <div className="repair-help-setting" key={key}>
                 <span className="repair-help-setting-key">{prettifyRepairSettingKey(key)}</span>
                 <span className="repair-help-setting-val">
-                  {typeof value === 'boolean' ? (value ? 'Yes' : 'No') : repairSettingText(value)}
+                  {typeof value === 'boolean'
+                    ? value
+                      ? t('tools.hero.yes', { defaultValue: 'Yes' })
+                      : t('tools.hero.no', { defaultValue: 'No' })
+                    : job.setting_options?.[key]?.some((option) => String(option) === String(value))
+                      ? settingOptionLabel(String(value))
+                      : repairSettingText(value)}
                 </span>
               </div>
             ))}
@@ -184,6 +208,7 @@ export function MaintenanceHero({
   headerSlot,
   onPendingChanged,
 }: MaintenanceHeroProps) {
+  const { t } = useTranslation();
   const media = useToolsMedia();
   const [enabled, setEnabled] = useState(false);
   // Driven by the same /api/repair/status payload as the master toggle. Hidden
@@ -263,12 +288,34 @@ export function MaintenanceHero({
     if (media === 'video') {
       // a video library is movies AND episodes. both are things a finding can
       // be about, so both count toward the per-1,000 health normalisation.
+      // while an anime library is usable the episodes leave anime out, so
+      // anime episodes are added back.
       void fetchVideoLibraryStats().then((stats) => {
         if (!stats) return;
-        setTrackCount(stats.movies + stats.episodes);
-        setSizeLabel(
-          `${stats.movies.toLocaleString()} movies · ${stats.episodes.toLocaleString()} episodes`,
-        );
+        const anime = stats.animeEpisodes;
+        setTrackCount(stats.movies + stats.episodes + (anime ?? 0));
+        const parts = [
+          t('tools.hero.size.movies', {
+            count: stats.movies,
+            formatted: stats.movies.toLocaleString(),
+            defaultValue: '{{formatted}} movies',
+          }),
+          t('tools.hero.size.episodes', {
+            count: stats.episodes,
+            formatted: stats.episodes.toLocaleString(),
+            defaultValue: '{{formatted}} episodes',
+          }),
+        ];
+        if (anime != null) {
+          parts.push(
+            t('tools.hero.size.animeEpisodes', {
+              count: anime,
+              formatted: anime.toLocaleString(),
+              defaultValue: '{{formatted}} anime episodes',
+            }),
+          );
+        }
+        setSizeLabel(parts.join(' · '));
       });
     } else {
       void fetchDatabaseStats().then((stats) => {
@@ -278,7 +325,7 @@ export function MaintenanceHero({
     void fetchRepairProgress().then((frames) => {
       if (Object.keys(frames).length) setProgress(frames);
     });
-  }, [loadHistory, loadJobs, media]);
+  }, [loadHistory, loadJobs, media, t]);
 
   useEffect(() => {
     if (media !== 'video') return;
@@ -328,9 +375,12 @@ export function MaintenanceHero({
       const result = await toggleRepairMaster();
       setEnabled(result.enabled);
     } catch {
-      toast('Error toggling maintenance worker', 'error');
+      toast(
+        t('tools.hero.toggleError', { defaultValue: 'Error toggling maintenance worker' }),
+        'error',
+      );
     }
-  }, []);
+  }, [t]);
 
   const [helpJob, setHelpJob] = useState<RepairJob | null>(null);
 
@@ -419,11 +469,18 @@ export function MaintenanceHero({
         ? createPortal(
             <label
               className="repair-master-toggle"
-              title="Lets enabled jobs run on their schedules. Off, a job only runs when you start it. The same switch as Music automations on the Automations page, so off pauses those too."
+              title={t('tools.hero.masterToggleTitle', {
+                defaultValue:
+                  'Lets enabled jobs run on their schedules. Off, a job only runs when you start it. The same switch as Music automations on the Automations page, so off pauses those too.',
+              })}
             >
-              <span className="repair-master-name">Scheduled jobs</span>
+              <span className="repair-master-name">
+                {t('tools.hero.scheduledJobs', { defaultValue: 'Scheduled jobs' })}
+              </span>
               <span className="repair-toggle-label" id="repair-master-label">
-                {enabled ? 'Enabled' : 'Disabled'}
+                {enabled
+                  ? t('tools.hero.enabled', { defaultValue: 'Enabled' })
+                  : t('tools.hero.disabled', { defaultValue: 'Disabled' })}
               </span>
               <input
                 type="checkbox"
@@ -469,11 +526,25 @@ export function MaintenanceHero({
 
         <section className="repair-section" id="repair-section-operations">
           <div className="tools-section-head">
-            <h3 className="tools-section-title">All jobs</h3>
+            <h3 className="tools-section-title">
+              {t('tools.hero.allJobs', { defaultValue: 'All jobs' })}
+            </h3>
             {jobs && jobs.length ? (
               <span className="tools-section-blurb">
-                {jobs.length} jobs, {enabledJobs} on a schedule.
-                {enabled ? '' : ' Scheduled jobs are off, so none of them runs by itself.'}
+                {t('tools.hero.jobsSummary', {
+                  count: jobs.length,
+                  jobs: jobs.length,
+                  enabled: enabledJobs,
+                  defaultValue: '{{jobs}} jobs, {{enabled}} on a schedule.',
+                })}
+                {enabled ? null : (
+                  <>
+                    {' '}
+                    {t('tools.hero.jobsScheduleOff', {
+                      defaultValue: 'Scheduled jobs are off, so none of them runs by itself.',
+                    })}
+                  </>
+                )}
               </span>
             ) : null}
           </div>
@@ -499,9 +570,13 @@ export function MaintenanceHero({
       >
         <section className="repair-section" id="repair-section-history">
           <div className="tools-section-head">
-            <h3 className="tools-section-title">Recent runs</h3>
+            <h3 className="tools-section-title">
+              {t('tools.hero.recentRuns', { defaultValue: 'Recent runs' })}
+            </h3>
             <span className="tools-section-blurb">
-              Every time a job ran, what it checked and what it found.
+              {t('tools.hero.recentRunsBlurb', {
+                defaultValue: 'Every time a job ran, what it checked and what it found.',
+              })}
             </span>
           </div>
           <div className="repair-runs-card" id="repair-history-list">

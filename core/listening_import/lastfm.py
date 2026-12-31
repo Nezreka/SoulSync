@@ -400,17 +400,16 @@ class LastFMListeningImportWorker:
         query as ``listening_stats_worker._resolve_db_track_ids_batch``, which
         fills the identical column for the media-server importer.
         """
-        from core.library2.title_match import resolve_title_artist_pairs, title_fold
+        from core.library2.title_match import link_plays, title_fold
 
-        pairs = {(ev.get("title"), _name_key(ev.get("artist")))
-                 for ev in events if ev.get("title")}
-        if not pairs:
+        plays = {(ev.get("title"), ev.get("artist")) for ev in events if ev.get("title")}
+        if not plays:
             return
         conn = self.db._get_connection()
         try:
             # review 5 R5-H-5: sqlite's LOWER() folds only A-Z, so a title
             # like 'WÖRLDENDER' never matched a python-lowered key
-            found = resolve_title_artist_pairs(conn.cursor(), pairs)
+            found = link_plays(conn.cursor(), plays)
             for ev in events:
                 # INT-01: this resolves against `lib2_tracks`, so the id is a
                 # CATALOGUE id and belongs in `lib2_track_id` — the column every
@@ -471,6 +470,12 @@ def normalize_lastfm_scrobble(track: Dict[str, Any]) -> Optional[Dict[str, Any]]
         "duration_ms": _int(track.get("duration"), 0),
         "server_source": SOURCE,
         "lib2_track_id": None,
+        # Last.fm's track mbid is the MusicBrainz recording id, present
+        # on some tracks and absent on others; kept as an id in its own
+        # right (it used to survive only inside track_id) so the play
+        # can key the listen_track signal even when the install does
+        # not own the song.
+        "musicbrainz_recording_id": mbid or None,
         # an attested Last.fm play: may be forwarded to ListenBrainz, just
         # never back to Last.fm (dedup marks scrobbled_lastfm on insert).
         "scrobble_eligible": 1,

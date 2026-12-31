@@ -7,6 +7,8 @@
 
 import { type ReactNode, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { JourneyStep } from '../-dl.format';
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
 
@@ -214,6 +216,7 @@ export function DlLead({
   fallback,
 }: DlLeadProps) {
   // remember WHICH url broke: the server can fill a cover in on a later poll
+  const { t } = useTranslation();
   const [broken, setBroken] = useState<string | null>(null);
   const showArt = Boolean(art) && broken !== art && number == null;
   const showAvatar = !showArt && number == null && Boolean(avatar) && broken !== avatar;
@@ -251,8 +254,8 @@ export function DlLead({
         <button
           type="button"
           className="dlc-play"
-          title="Play"
-          aria-label="Play"
+          title={t('downloads.parts.play', { defaultValue: 'Play' })}
+          aria-label={t('downloads.parts.play', { defaultValue: 'Play' })}
           onClick={(e) => {
             e.stopPropagation();
             onPlay();
@@ -361,12 +364,19 @@ export function DlSelectionBar({
   children: ReactNode;
   onClear: () => void;
 }) {
+  const { t } = useTranslation();
   if (count <= 0) return null;
   return (
-    <div className="dlc-selbar" role="toolbar" aria-label="Selection">
-      <span className="dlc-selbar-n">{count} selected</span>
+    <div
+      className="dlc-selbar"
+      role="toolbar"
+      aria-label={t('downloads.parts.selectionAria', { defaultValue: 'Selection' })}
+    >
+      <span className="dlc-selbar-n">
+        {t('downloads.parts.selectedCount', { defaultValue: '{{n}} selected', n: count })}
+      </span>
       {children}
-      <DlButton onClick={onClear}>Clear</DlButton>
+      <DlButton onClick={onClear}>{t('downloads.parts.clear', { defaultValue: 'Clear' })}</DlButton>
     </div>
   );
 }
@@ -411,6 +421,7 @@ function hasFacts(facts: DlFact[]): boolean {
 
 /** label / value pairs; a path gets mono type and a copy button. */
 export function DlFacts({ facts }: { facts: DlFact[] }) {
+  const { t } = useTranslation();
   const shown = shownFacts(facts);
   if (!shown.length) return null;
   return (
@@ -424,13 +435,22 @@ export function DlFacts({ facts }: { facts: DlFact[] }) {
               <button
                 type="button"
                 className="dlc-copy"
-                title={`Copy ${label.toLowerCase()}`}
+                title={t('downloads.parts.copyTitle', {
+                  defaultValue: 'Copy {{label}}',
+                  label: label.toLowerCase(),
+                })}
                 onClick={(e) => {
                   e.stopPropagation();
-                  copyText(opts.copy as string, `${label} copied`);
+                  copyText(
+                    opts.copy as string,
+                    t('downloads.parts.copiedLabel', {
+                      defaultValue: '{{label}} copied',
+                      label,
+                    }),
+                  );
                 }}
               >
-                copy
+                {t('downloads.parts.copy', { defaultValue: 'copy' })}
               </button>
             ) : null}
           </dd>
@@ -516,7 +536,7 @@ export function DlButton({
 /** The ⋯ menu. Renders nothing when there is nothing in it. */
 export function DlMore({
   items,
-  label = 'More actions',
+  label = i18nT('downloads.parts.moreActions', { defaultValue: 'More actions' }),
 }: {
   items: ActionMenuItem[];
   label?: string;
@@ -546,7 +566,10 @@ export function DlMore({
  * Copy text with a toast. navigator.clipboard is missing on plain-http lan
  * installs, so fall back to the old execCommand path before giving up.
  */
-export function copyText(text: string, done = 'Copied'): void {
+export function copyText(
+  text: string,
+  done = i18nT('downloads.parts.copied', { defaultValue: 'Copied' }),
+): void {
   const legacy = () => {
     try {
       const ta = document.createElement('textarea');
@@ -557,9 +580,17 @@ export function copyText(text: string, done = 'Copied'): void {
       ta.select();
       const ok = document.execCommand('copy');
       document.body.removeChild(ta);
-      toast(ok ? done : 'Copy not supported here', ok ? 'success' : 'info');
+      toast(
+        ok
+          ? done
+          : i18nT('downloads.parts.copyUnsupported', { defaultValue: 'Copy not supported here' }),
+        ok ? 'success' : 'info',
+      );
     } catch {
-      toast('Copy not supported here', 'info');
+      toast(
+        i18nT('downloads.parts.copyUnsupported', { defaultValue: 'Copy not supported here' }),
+        'info',
+      );
     }
   };
   if (navigator.clipboard) {

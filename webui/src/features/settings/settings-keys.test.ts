@@ -3,6 +3,7 @@
  * page used to take it first for its own search box. Its search is on `/`
  * now, and only on the Settings page, never while typing.
  */
+import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { installHelpKeys, uninstallHelpKeys } from '@/features/help/host';
@@ -46,18 +47,19 @@ afterEach(async () => {
 });
 
 describe('keys on the Settings page', () => {
-  it('Ctrl K opens the help palette, not the Settings search', () => {
+  // the palette is a file of its own, fetched by the first press
+  it('Ctrl K opens the help palette, not the Settings search', async () => {
     const input = settingsPage();
     const event = press('k', { ctrlKey: true });
-    expect(isPaletteOpen()).toBe(true);
+    await waitFor(() => expect(isPaletteOpen()).toBe(true));
     expect(document.activeElement).not.toBe(input);
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it('Cmd K too', () => {
+  it('Cmd K too', async () => {
     settingsPage();
     press('K', { metaKey: true });
-    expect(isPaletteOpen()).toBe(true);
+    await waitFor(() => expect(isPaletteOpen()).toBe(true));
   });
 
   it('/ goes to the Settings search', () => {

@@ -25,6 +25,8 @@
 
 import type { ReactNode } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { FindingGroup, FindingTypeInfo } from '../-tools.groups';
 
 import { findingSeverityClass } from '../-tools.core';
@@ -40,6 +42,27 @@ import {
 import { useToolsMedia } from '../-tools.media';
 import { FindingArtMosaic } from './finding-art';
 import { STUDIO_CONFIG } from './operations-studio';
+
+/** why a bulk run leaves some of a type for a person, on its "need you" mark */
+const NEEDS_YOU_WHY: Record<string, string> = {
+  get native_duplicate_tracks() {
+    return i18nT('tools.inbox.needsYouWhy.nativeDuplicates', {
+      defaultValue:
+        "Keep Best all can't act on these by itself: copies named differently, or every other copy protected. They stay open, marked Needs you.",
+    });
+  },
+  get library_retag() {
+    return i18nT('tools.inbox.needsYouWhy.libraryRetag', {
+      defaultValue:
+        'No tag is blank in these, some only differ from your library. Fix all fills blank tags and leaves the rest, so you decide which value is right.',
+    });
+  },
+};
+const needsYouGuess = () =>
+  i18nT('tools.inbox.needsYouGuess', {
+    defaultValue:
+      'These are guesses, like a photo found by name alone. Fix all safe leaves them for you to check.',
+  });
 
 export interface FindingsInboxProps {
   /** Already filtered by the toolbar; ordering is this component's job. */
@@ -68,9 +91,24 @@ export interface FindingsInboxProps {
 type Bucket = 'safe' | 'call' | 'review';
 
 const BUCKETS: ReadonlyArray<{ id: Bucket; title: string }> = [
-  { id: 'safe', title: 'Safe to fix' },
-  { id: 'call', title: 'Needs your call' },
-  { id: 'review', title: 'Review only' },
+  {
+    id: 'safe',
+    get title() {
+      return i18nT('tools.inbox.bucket.safe', { defaultValue: 'Safe to fix' });
+    },
+  },
+  {
+    id: 'call',
+    get title() {
+      return i18nT('tools.inbox.bucket.call', { defaultValue: 'Needs your call' });
+    },
+  },
+  {
+    id: 'review',
+    get title() {
+      return i18nT('tools.inbox.bucket.review', { defaultValue: 'Review only' });
+    },
+  },
 ];
 
 function bucketOf(info: FindingTypeInfo | undefined): Bucket {
@@ -111,6 +149,7 @@ export function FindingsInbox({
   loading = false,
   children,
 }: FindingsInboxProps) {
+  const { t } = useTranslation();
   const media = useToolsMedia();
   const hints = STUDIO_CONFIG[media];
   const ordered = sortInboxGroups(groups, (findingType) =>
@@ -120,7 +159,7 @@ export function FindingsInbox({
   if (loading && ordered.length === 0) {
     return (
       <div className="repair-loading" role="status">
-        Loading findings…
+        {t('tools.inbox.loading', { defaultValue: 'Loading findings…' })}
       </div>
     );
   }
@@ -128,9 +167,13 @@ export function FindingsInbox({
   if (ordered.length === 0) {
     return (
       <div className="repair-empty-state">
-        <div className="repair-empty-title">All Clear</div>
+        <div className="repair-empty-title">
+          {t('tools.inbox.allClear', { defaultValue: 'All Clear' })}
+        </div>
         <div className="repair-empty-text">
-          Nothing matches these filters. Your library is looking good.
+          {t('tools.inbox.emptyText', {
+            defaultValue: 'Nothing matches these filters. Your library is looking good.',
+          })}
         </div>
       </div>
     );
@@ -158,9 +201,38 @@ export function FindingsInbox({
     const auto = isAutoFixType(info);
     // the switch sits on the opened type, where the list says what it is about
     const autoSwitch = open && Boolean(info?.auto_fix_switch) && Boolean(onSetAutoFix);
+    const oppositeLabel = info?.auto_fix_opposite
+      ? typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')
+      : '';
     const blurb =
       findingTypeBlurb(group.finding_type, info) ||
-      (info?.fixable ? '' : 'Review only — no automatic fix for this one.');
+      (info?.fixable
+        ? ''
+        : t('tools.inbox.reviewOnlyBlurb', {
+            defaultValue: 'Review only — no automatic fix for this one.',
+          }));
+    const verb = info?.verb || t('tools.inbox.verbFallback', { defaultValue: 'Fix' });
+    const pendingFormatted = group.pending.toLocaleString();
+    const autofixTitle = autoSwitch
+      ? (safe
+          ? t('tools.inbox.autofixTitleSafe', {
+              prefix: `${info?.direction ? `${info.direction} ` : ''}${fixNatureNote(info)}`,
+              defaultValue:
+                '{{prefix}} On: Fix all safe and the maintenance automation fix these without asking.',
+            })
+          : t('tools.inbox.autofixTitle', {
+              prefix: `${info?.direction ? `${info.direction} ` : ''}${fixNatureNote(info)}`,
+              defaultValue:
+                '{{prefix}} On: Fix all and the maintenance automation fix these without asking.',
+            })) +
+        (info?.auto_fix_opposite
+          ? t('tools.inbox.autofixOpposite', {
+              label: oppositeLabel,
+              defaultValue:
+                ' Only one tag direction can fix itself: switching this on switches {{label}} off.',
+            })
+          : '')
+      : '';
 
     return (
       <div
@@ -200,42 +272,58 @@ export function FindingsInbox({
               {destructive ? (
                 <span
                   className="repair-inbox-risk"
-                  title="Fixing this moves or deletes files — it always asks first"
+                  title={t('tools.inbox.touchesFilesTitle', {
+                    defaultValue: 'Fixing this moves or deletes files — it always asks first',
+                  })}
                 >
-                  touches files
+                  {t('tools.inbox.touchesFiles', { defaultValue: 'touches files' })}
                 </span>
               ) : null}
-              {/* #2179: the ones Keep Best all leaves for a person */}
+              {/* the ones a bulk run leaves for a person (#2179, #3085) */}
               {group.needs_you && showsPending ? (
                 <span
                   className="repair-inbox-risk needs-you"
-                  title="Keep Best all can't act on these by itself: copies named differently, or every other copy protected. They stay open, marked Needs you."
+                  title={NEEDS_YOU_WHY[group.finding_type] || needsYouGuess()}
                 >
-                  {group.needs_you.toLocaleString()} need{group.needs_you === 1 ? 's' : ''} you
+                  {t('tools.inbox.needsYou', {
+                    count: group.needs_you,
+                    formatted: group.needs_you.toLocaleString(),
+                    defaultValue_one: '{{formatted}} needs you',
+                    defaultValue_other: '{{formatted}} need you',
+                  })}
                 </span>
               ) : null}
               {info?.acquires ? (
                 <span
                   className="repair-inbox-risk acquires"
-                  title="Fixing this starts downloads, so Fix all safe leaves it alone unless you set it to fix automatically"
+                  title={t('tools.inbox.downloadsTitle', {
+                    defaultValue:
+                      'Fixing this starts downloads, so Fix all safe leaves it alone unless you set it to fix automatically',
+                  })}
                 >
-                  downloads
+                  {t('tools.inbox.downloads', { defaultValue: 'downloads' })}
                 </span>
               ) : null}
               {info?.moves_files ? (
                 <span
                   className="repair-inbox-risk moves"
-                  title="Fixing this moves or rewrites files, so Fix all safe leaves it alone unless you set it to fix automatically"
+                  title={t('tools.inbox.movesFilesTitle', {
+                    defaultValue:
+                      'Fixing this moves or rewrites files, so Fix all safe leaves it alone unless you set it to fix automatically',
+                  })}
                 >
-                  moves files
+                  {t('tools.inbox.movesFiles', { defaultValue: 'moves files' })}
                 </span>
               ) : null}
               {info?.needs_decision ? (
                 <span
                   className="repair-inbox-risk decides"
-                  title="Each one is a decision for you, so nothing fixes these by itself"
+                  title={t('tools.inbox.yourCallTitle', {
+                    defaultValue:
+                      'Each one is a decision for you, so nothing fixes these by itself',
+                  })}
                 >
-                  your call
+                  {t('tools.inbox.yourCall', { defaultValue: 'your call' })}
                 </span>
               ) : null}
               {/* #2789: only where the switch differs from what the row's
@@ -243,17 +331,23 @@ export function FindingsInbox({
               {auto && !safe ? (
                 <span
                   className="repair-inbox-risk auto"
-                  title="You set this to fix automatically: Fix all and the maintenance automation take it"
+                  title={t('tools.inbox.fixesItselfTitle', {
+                    defaultValue:
+                      'You set this to fix automatically: Fix all and the maintenance automation take it',
+                  })}
                 >
-                  fixes itself
+                  {t('tools.inbox.fixesItself', { defaultValue: 'fixes itself' })}
                 </span>
               ) : null}
               {safe && !auto && info?.auto_fix_switch ? (
                 <span
                   className="repair-inbox-risk held"
-                  title="You switched Fix automatically off, so Fix all safe and the automation leave it alone"
+                  title={t('tools.inbox.waitsForYouTitle', {
+                    defaultValue:
+                      'You switched Fix automatically off, so Fix all safe and the automation leave it alone',
+                  })}
                 >
-                  waits for you
+                  {t('tools.inbox.waitsForYou', { defaultValue: 'waits for you' })}
                 </span>
               ) : null}
             </span>
@@ -261,7 +355,11 @@ export function FindingsInbox({
               {blurb}
               {/* the two tag types go opposite ways: say so where the switch is */}
               {autoSwitch && info?.auto_fix_opposite
-                ? ` Only one direction fixes itself: switching this on turns ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
+                ? t('tools.inbox.oppositeBlurb', {
+                    label: oppositeLabel,
+                    defaultValue:
+                      ' Only one direction fixes itself: switching this on turns {{label}} off.',
+                  })
                 : ''}
             </span>
           </span>
@@ -270,12 +368,7 @@ export function FindingsInbox({
             {autoSwitch ? (
               <label
                 className="operations-pillar-autopilot repair-inbox-autofix"
-                title={
-                  `${info?.direction ? `${info.direction} ` : ''}${fixNatureNote(info)} On: Fix all${safe ? ' safe' : ''} and the maintenance automation fix these without asking.` +
-                  (info?.auto_fix_opposite
-                    ? ` Only one tag direction can fix itself: switching this on switches ${typeInfo(info.auto_fix_opposite)?.label || info.auto_fix_opposite.replace(/_/g, ' ')} off.`
-                    : '')
-                }
+                title={autofixTitle}
               >
                 <input
                   type="checkbox"
@@ -284,7 +377,9 @@ export function FindingsInbox({
                   onChange={(event) => onSetAutoFix?.(group.finding_type, event.target.checked)}
                 />
                 <span className="repair-toggle-slider small" />
-                <span className="operations-pillar-autopilot-label">Fix automatically</span>
+                <span className="operations-pillar-autopilot-label">
+                  {t('tools.inbox.fixAutomatically', { defaultValue: 'Fix automatically' })}
+                </span>
               </label>
             ) : null}
             {canFix ? (
@@ -294,16 +389,34 @@ export function FindingsInbox({
                 disabled={busy}
                 title={
                   group.finding_type === 'shelf_life'
-                    ? 'Pick which titles to delete, lowest Shelf Life first'
+                    ? t('tools.inbox.shelfLifeTitle', {
+                        defaultValue: 'Pick which titles to delete, lowest Shelf Life first',
+                      })
                     : destructive
-                      ? `${info?.verb || 'Fix'} all ${group.pending.toLocaleString()} — asks before touching any file`
-                      : `${info?.verb || 'Fix'} all ${group.pending.toLocaleString()}`
+                      ? t('tools.inbox.fixAllDestructiveTitle', {
+                          verb,
+                          count: group.pending,
+                          formatted: pendingFormatted,
+                          defaultValue:
+                            '{{verb}} all {{formatted}} — asks before touching any file',
+                        })
+                      : t('tools.inbox.fixAllTitle', {
+                          verb,
+                          count: group.pending,
+                          formatted: pendingFormatted,
+                          defaultValue: '{{verb}} all {{formatted}}',
+                        })
                 }
                 onClick={() => onFixGroup(group, info)}
               >
                 {group.finding_type === 'shelf_life'
-                  ? 'Free up space…'
-                  : `${info?.verb || 'Fix'} all (${group.pending.toLocaleString()})`}
+                  ? t('tools.inbox.freeUpSpace', { defaultValue: 'Free up space…' })
+                  : t('tools.inbox.fixAllButton', {
+                      verb,
+                      count: group.pending,
+                      formatted: pendingFormatted,
+                      defaultValue: '{{verb}} all ({{formatted}})',
+                    })}
               </button>
             ) : null}
             {group.pending > 0 && showsPending ? (
@@ -311,10 +424,12 @@ export function FindingsInbox({
                 type="button"
                 className="repair-inbox-btn ghost"
                 disabled={busy}
-                title="Dismiss this whole group — never show these again"
+                title={t('tools.inbox.dismissAllTitle', {
+                  defaultValue: 'Dismiss this whole group — never show these again',
+                })}
                 onClick={() => onDismissGroup(group, info)}
               >
-                Dismiss all
+                {t('tools.inbox.dismissAll', { defaultValue: 'Dismiss all' })}
               </button>
             ) : null}
             {group.dismissed > 0 && showsDismissed ? (
@@ -322,18 +437,23 @@ export function FindingsInbox({
                 type="button"
                 className="repair-inbox-btn ghost"
                 disabled={busy}
-                title="Reopen all dismissed findings of this type"
+                title={t('tools.inbox.reopenAllTitle', {
+                  defaultValue: 'Reopen all dismissed findings of this type',
+                })}
                 onClick={() => onReopenGroup(group, info)}
               >
-                Reopen all
+                {t('tools.inbox.reopenAll', { defaultValue: 'Reopen all' })}
               </button>
             ) : null}
             {open ? null : (
               <button
                 type="button"
                 className="repair-inbox-expand"
-                aria-label={`Show ${label}`}
-                title="Show the list"
+                aria-label={t('tools.inbox.showType', {
+                  label,
+                  defaultValue: 'Show {{label}}',
+                })}
+                title={t('tools.inbox.showList', { defaultValue: 'Show the list' })}
                 onClick={() => onToggleOpen(group.finding_type)}
               >
                 <Chevron direction="right" />
@@ -356,7 +476,7 @@ export function FindingsInbox({
           onClick={() => onToggleOpen(opened.finding_type)}
         >
           <Chevron direction="left" />
-          All findings
+          {t('tools.inbox.allFindings', { defaultValue: 'All findings' })}
         </button>
         {row(opened)}
       </div>

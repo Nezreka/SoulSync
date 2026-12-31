@@ -4,7 +4,9 @@
  * rides the wire: muting or closing is this browser's preference only.
  */
 
-import { avatarAllowed } from './-chat.settings';
+import type { ChatProtocolEvent } from './-chat.types';
+
+import { avatarAllowed, avatarId } from './-chat.settings';
 
 /** localStorage keys chat.js uses, so both pages agree */
 export const CHAN_MUTED_KEY = 'chat_chan_muted';
@@ -71,17 +73,47 @@ export function roomsMatching(rooms: readonly AvailableRoom[], filter: string): 
   return rooms.filter((r) => !r.private && (!f || r.name.toLowerCase().includes(f))).slice(0, 200);
 }
 
-/** who wears which avatar: chat.js's cache of faces seen before, then this room's lines */
+/** faces seen before, kept in this browser: somebody who's quiet today still has theirs */
+export const FACES_KEY = 'chat_avatar_cache';
+const FACES_KEPT = 2000;
+
+/** the faces worth keeping, newest last */
+export function facesToKeep(faces: Readonly<Record<string, number>>): string {
+  return JSON.stringify(Object.fromEntries(Object.entries(faces).slice(-FACES_KEPT)));
+}
+
+/**
+ * who wears which avatar: the faces seen before, then what this room says, the
+ * newest last. a line carries its sender's face, and so does the hello somebody
+ * sends on joining or picking one, before they've said a word. a hello without
+ * a face takes it off. ``mine`` is our own, as saved: it needs no line at all.
+ */
 export function avatarsFrom(
-  msgs: readonly { username?: string; av?: number }[],
+  msgs: readonly { username?: string; av?: number; timestamp?: string }[],
   cached: Readonly<Record<string, unknown>> = {},
+  more: { events?: readonly ChatProtocolEvent[]; self?: string; mine?: number } = {},
 ): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const [u, id] of Object.entries(cached)) {
-    const n = Number(id);
-    if (n > 0) out[u] = n;
+  for (const [u, id] of Object.entries(cached)) if (avatarId(id)) out[u] = avatarId(id);
+  const said: { user: string; face: number; at: string }[] = [];
+  for (const e of more.events ?? []) {
+    const face = avatarId(e.p?.av);
+    if (e.username && (face || e.p?.k === 'hello'))
+      said.push({ user: e.username, face, at: e.timestamp ?? '' });
   }
-  for (const m of msgs) if (m.username && m.av && m.av > 0) out[m.username] = m.av;
+  for (const m of msgs) {
+    const face = avatarId(m.av);
+    if (m.username && face) said.push({ user: m.username, face, at: m.timestamp ?? '' });
+  }
+  said.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  for (const { user, face } of said) {
+    if (face) out[user] = face;
+    else delete out[user];
+  }
+  if (more.self && more.mine !== undefined) {
+    if (more.mine) out[more.self] = more.mine;
+    else delete out[more.self];
+  }
   // a reserved face (the creator's) is drawn only on its owner: anyone else
   // claiming it falls back to initials, as chat.js's _avatarMap did
   for (const [u, n] of Object.entries(out)) if (!avatarAllowed(n, u)) delete out[u];

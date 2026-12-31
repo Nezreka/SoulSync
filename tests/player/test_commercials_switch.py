@@ -126,8 +126,8 @@ def test_it_pages_past_what_it_has_until_the_era_is_full(monkeypatch):
     assert got == ["n1", "n2"] and asked == [1, 2]        # stopped once 3 MB was there
 
 
-# a weekly fresh set: new spots one day, the oldest go the next morning
-def test_the_set_rotates_weekly_and_never_deletes_a_spot_the_same_day(monkeypatch, tmp_path):
+# a weekly fresh set: new spots one day, the oldest go out the next, their files days later
+def test_the_set_rotates_weekly_and_never_deletes_a_spot_a_planned_break_has(monkeypatch, tmp_path):
     import datetime as dt
     monkeypatch.setattr(commercials, "cache_dir", lambda: tmp_path)
     monkeypatch.setattr(commercials, "_server_enabled", lambda: True)
@@ -162,9 +162,36 @@ def test_the_set_rotates_weekly_and_never_deletes_a_spot_the_same_day(monkeypatc
     # the same day: nothing deleted (today's breaks may play any of them)
     assert commercials.maybe_rotate("auto", now=week + 3600) is False
     assert len(cache) == total
-    # the next morning, before the day's breaks: the oldest make room
+    # the next day the oldest are out of the set, but the day the guide planned
+    # with them (it plans hours ahead, past midnight) still plays them
+    monkeypatch.setattr(commercials.Path, "is_file", lambda self: True)
     commercials.maybe_rotate("auto", now=week + 86400)
-    assert len(cache) < total and "80s0" not in cache and "new-80s0" in cache
+    new = {c["id"] for c in commercials.list_clips_sorted()}
+    assert "80s0" not in new and "new-80s0" in new and len(new) < total
+    assert commercials.get_clip("80s0") is not None and len(cache) == total
+    assert commercials.status()["total_count"] == len(new)
+    assert commercials._era_bytes("80s") <= commercials.FILL_BYTES // 3    # and nothing is fetched for them
+    # days later no break has them any more
+    commercials.maybe_rotate("auto", now=week + 86400 + commercials.RETIRED_FOR_SEC)
+    assert len(cache) == len(new) and commercials.get_clip("80s0") is None
+
+
+def test_a_spot_that_went_out_is_still_out_after_a_restart(monkeypatch, tmp_path):
+    monkeypatch.setattr(commercials, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(commercials, "_scan_local_locked", lambda: None)
+    cache = {}
+    for i, out in enumerate((0.0, 77.0)):
+        clip = _clip(f"c{i}", "80s", 1)
+        clip.path = str(tmp_path / f"c{i}.mp4")
+        (tmp_path / f"c{i}.mp4").write_bytes(b"x" * 2048)
+        clip.retired_at = out
+        cache[clip.id] = clip
+    monkeypatch.setattr(commercials, "_clips_cache", cache)
+    commercials._save_manifest_locked()
+    monkeypatch.setattr(commercials, "_clips_cache", {})
+    monkeypatch.setattr(commercials, "_loaded", False)
+    assert [c["id"] for c in commercials.list_clips_sorted()] == ["c0"]
+    assert commercials.get_clip("c1").retired_at == 77.0
 
 
 def test_rotation_is_off_with_commercials_off(monkeypatch, tmp_path):

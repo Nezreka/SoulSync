@@ -40,35 +40,21 @@ def _provider_id_sql(alias: str, service: str) -> str:
     return f"json_extract({alias}.external_ids, '$.{service}')"
 
 
-# The parent artist row a child item hangs off, so a child can be handed its
-# artist's provider id. A track reaches it through its album — lib2 has no
-# tracks.artist_id the way legacy did.
-_PARENT_ALIAS = {"artist": None, "album": "ar", "track": "ar"}
-
-
-def _sources(service: str) -> Dict[str, str]:
-    """The per-entity SELECT, optionally carrying the parent artist's provider id."""
-    parent = _provider_id_sql("ar", service)
-    return {
-        "artist": """
-            SELECT e.id AS id, e.name AS name, NULL AS artist_name,
-                   NULL AS parent_provider_id
-              FROM lib2_artists e
-        """,
-        "album": f"""
-            SELECT e.id AS id, e.title AS name, ar.name AS artist_name,
-                   {parent} AS parent_provider_id
-              FROM lib2_albums e
-              JOIN lib2_artists ar ON ar.id = e.primary_artist_id
-        """,
-        "track": f"""
-            SELECT e.id AS id, e.title AS name, ar.name AS artist_name,
-                   {parent} AS parent_provider_id
-              FROM lib2_tracks e
-              JOIN lib2_albums al ON al.id = e.album_id
-              JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-        """,
-    }
+_SOURCES: Dict[str, str] = {
+    "artist": "SELECT e.id AS id, e.name AS name, NULL AS artist_name FROM lib2_artists e",
+    "album": """
+        SELECT e.id AS id, e.title AS name, ar.name AS artist_name
+          FROM lib2_albums e
+          JOIN lib2_artists ar ON ar.id = e.primary_artist_id
+    """,
+    # lib2 has no tracks.artist_id the way legacy did
+    "track": """
+        SELECT e.id AS id, e.title AS name, ar.name AS artist_name
+          FROM lib2_tracks e
+          JOIN lib2_albums al ON al.id = e.album_id
+          JOIN lib2_artists ar ON ar.id = al.primary_artist_id
+    """,
+}
 _TABLES = {"artist": "lib2_artists", "album": "lib2_albums", "track": "lib2_tracks"}
 _RETRYABLE = ("not_found", "error")
 _STATUSES = frozenset({"matched", "not_found", "error", "skipped"})
@@ -130,7 +116,7 @@ def _pending_sql(entity_type: str, retry_statuses: tuple = _RETRYABLE,
         # itself the planner started a track walk from the albums' artist
         # index and then sorted every unattempted track to hand back one, so
         # the half that is meant to stop at its first row never did.
-        source = _sources(service)[entity_type].replace(" JOIN ", " CROSS JOIN ")
+        source = _SOURCES[entity_type].replace(" JOIN ", " CROSS JOIN ")
         return f"""
             {source}
              WHERE NOT EXISTS (SELECT 1 FROM lib2_provider_attempts a
@@ -143,7 +129,7 @@ def _pending_sql(entity_type: str, retry_statuses: tuple = _RETRYABLE,
         """
     # Driven from the due index (CROSS JOIN pins the order): the planner
     # otherwise walked every album/artist to find the few failed attempts.
-    source = _sources(service)[entity_type].replace(
+    source = _SOURCES[entity_type].replace(
         "FROM lib2_", "FROM lib2_provider_attempts a CROSS JOIN lib2_", 1).replace(
         "SELECT e.id AS id", "SELECT a.last_attempted_at AS due_at, e.id AS id", 1)
     return f"""
@@ -236,7 +222,6 @@ def next_pending(
     entity_types: tuple = ENTITY_ORDER,
     retry_statuses: tuple = _RETRYABLE,
     require_provider_id: bool = False,
-    include_parent_id: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """The next item this provider should look at, or None when nothing is due.
 
@@ -251,13 +236,6 @@ def next_pending(
     ``require_provider_id`` narrows the universe to entities already
     matched to a metadata source, for work that is keyed by that id and has
     nothing to do without one.
-
-    ``include_parent_id`` adds ``artist_<service>_id`` to an album or track item.
-    Five workers compare a child's result against that id, because a track our
-    library credits to one artist but which lives on another artist's album would
-    otherwise stamp the wrong id onto our artist. It is None when the parent is
-    unmatched, so the callers' ``if not parent_id: return True`` guard reads the same
-    as it did on legacy.
     """
     overrides = dict(type_overrides or {})
     order = list(entity_types)
@@ -303,9 +281,6 @@ def next_pending(
             }
             if row["artist_name"] is not None:
                 item["artist"] = row["artist_name"]
-            if include_parent_id and entity_type != "artist":
-                item[f"artist_{str(service).strip().lower()}_id"] = (
-                    row["parent_provider_id"])
             return item
     return None
 
@@ -491,9 +466,11 @@ _READY_FROM_TEMP = {
     "artist": "NOT EXISTS (SELECT 1 FROM temp.lib2_q_unresolved u WHERE u.id = e.id)",
     "album": ("NOT EXISTS (SELECT 1 FROM temp.lib2_q_unresolved u "
               "WHERE u.id = e.primary_artist_id)"),
-    "track": ("NOT EXISTS (SELECT 1 FROM lib2_albums al "
-              "JOIN temp.lib2_q_unresolved u ON u.id = al.primary_artist_id "
-              "WHERE al.id = e.album_id)"),
+    # Walk only the unresolved artists' albums, once. A correlated
+    # NOT EXISTS looked up the parent album for every track in the library.
+    "track": ("(e.album_id IS NULL OR e.album_id NOT IN (SELECT al.id "
+              "FROM temp.lib2_q_unresolved u CROSS JOIN lib2_albums al "
+              "ON al.primary_artist_id = u.id))"),
 }
 
 
@@ -518,6 +495,7 @@ def _end_read(conn) -> None:
 
 def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
     from core.library2.artist_credit_gate import held_from_workers_sql
+    from core.library2.locks import unlocked_sql
 
     windows = tuple(sorted(_snapshot_windows))
     out: Dict[str, Dict[str, Any]] = {}
@@ -545,7 +523,7 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
             conn.execute(
                 f"INSERT INTO {ids} SELECT e.id FROM {table} e "
                 f"WHERE {owned_sql(entity_type, 'e', scope=ANY_OWNER)} "
-                f"{ready}AND {_unlocked(entity_type, 'e')}")
+                f"{ready}AND {unlocked_sql(entity_type, 'e', 'metadata', bulk=True)}")
             _end_read(conn)
             total = int(conn.execute(f"SELECT COUNT(*) FROM {ids}").fetchone()[0] or 0)
             # only picks the cheaper way to count below, both give the same

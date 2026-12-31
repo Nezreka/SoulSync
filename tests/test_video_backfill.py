@@ -40,6 +40,62 @@ def test_youtube_enrich_queue_apply_breakdown(db):
     assert vids["a"]["like_count"] == 100 and vids["a"]["dislike_count"] == 5
 
 
+def test_a_video_asked_for_one_thing_is_still_offered_for_the_others(db):
+    db.cache_channel_videos("UC1", [{"youtube_id": "a", "title": "A"}])
+    db.apply_youtube_votes("a", 1, 0, "ok")
+    db.apply_youtube_votes("gone", 1, 0, "ok")      # in no channel's list anymore
+    assert db.youtube_enrich_next("ryd_status") is None
+    assert db.youtube_enrich_next("sb_status") == {
+        "kind": "video", "id": "a", "title": "A", "name": "A", "youtube_id": "a"}
+    db.apply_youtube_segments("a", [], "not_found")
+    assert db.youtube_enrich_next("sb_status") is None
+
+
+def test_what_the_workers_ask_all_day_reads_no_whole_table(db):
+    """"how many have an answer" and "the next one without" walk one narrow
+    index. each read every row of movies, twelve workers over"""
+    from database.video_database import _BACKFILL, _ENRICH
+    asked = []
+    connect = db._get_connection
+
+    def tracing():
+        conn = connect()
+        conn.set_trace_callback(asked.append)
+        return conn
+    db._get_connection = tracing
+    plain = [s for s in _BACKFILL if s != "anilist"]     # that one looks at titles and genres
+    for service in (*_ENRICH, "omdb", "ryd", "sponsorblock", *plain):
+        db.enrichment_breakdown(service)
+    for service in plain:
+        db.backfill_next(service)
+    for service in _ENRICH:
+        db.enrichment_next(service)
+    db.ratings_next(), db.detail_backfill_next("show"), db.detail_backfill_next("movie")
+    db._get_connection = connect
+    conn = connect()
+    wide = {}
+    for sql in {s for s in asked if s.startswith("SELECT")}:
+        if "<" in sql and "last_attempted" in sql:
+            continue        # the retry of an old miss, asked when nothing is new
+        for step in conn.execute("EXPLAIN QUERY PLAN " + sql):
+            # idx_episodes_with_still has only the rows that count: they are counted, not read
+            if step[3].startswith("SCAN ") and "COVERING INDEX" not in step[3] and (
+                    "idx_episodes_with_still" not in step[3]):
+                wide[sql] = step[3]
+    conn.close()
+    assert len(asked) > 40 and not wide
+
+
+def test_counts_and_next_agree_on_every_kind_of_answer(db):
+    ids = [db.upsert_movie("plex", {"server_id": f"m{i}", "title": f"M{i}", "imdb_id": f"tt{i}"}) for i in range(6)]
+    db.upsert_movie("plex", {"server_id": "bare", "title": "No ids"})
+    for movie, status in zip(ids, ("ok", "ok", "not_found", "error"), strict=False):
+        db.backfill_mark("wikidata", "movie", movie, status)
+    assert db.backfill_breakdown("wikidata")["movie"] == {
+        "matched": 2, "not_found": 1, "errors": 1, "pending": 2}
+    assert db.backfill_next("wikidata")["id"] == ids[4]
+
+
 def test_youtube_enrich_shared_video_counted_once(db):
     # Same video cached under two channels/playlists → one enrichment unit.
     db.cache_channel_videos("UC1", [{"youtube_id": "x", "title": "X"}])
@@ -745,3 +801,30 @@ def test_a_disabled_worker_sleeps_the_ttl_not_one_second(db):
     w._stop = _Stop()
     w._run()
     assert waits == [w.ENABLED_TTL] and w.ENABLED_TTL >= 5
+
+
+def test_wikidata_throttle_retries_the_claims_step_and_backs_off(monkeypatch):
+    from core.video.enrichment import backfill as bf
+    worker = bf.WikidataWorker(None)
+    item = {"id": 1, "imdb_id": "tt1", "kind": "movie"}
+    worker.next_item = lambda: item
+    recorded = []
+    worker.record_empty = recorded.append
+    calls = []
+
+    def request(url, params):
+        calls.append(params["action"])
+        if params["action"] == "query":
+            return {"query": {"search": [{"title": "Q1"}]}}
+        if len(calls) < 4:
+            raise bf._RateLimited(30)
+        return {}
+
+    monkeypatch.setattr(bf, "_http_get_json", request)
+    assert not worker.process_one()
+    assert worker._limit_delay == 30 and not recorded
+    assert not worker.process_one()
+    assert worker._limit_delay == 60 and not recorded
+    assert worker.process_one()
+    assert worker._limit_delay == 0 and recorded == [item]
+    assert calls == ["query", "wbgetentities", "wbgetentities", "wbgetentities"]

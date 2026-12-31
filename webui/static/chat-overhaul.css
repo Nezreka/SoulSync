@@ -275,7 +275,7 @@
 .chat-guild-sep {
     width: 32px;
     height: 1px;
-    background: var(--elev-a08);
+    background: var(--line-a08);
     margin: 2px 0;
 }
 
@@ -1854,7 +1854,7 @@
     flex-shrink: 0;
     margin: 0;
     border-radius: var(--radius-pill);
-    background: var(--elev-a16);
+    background: var(--line-a16);
     cursor: pointer;
     transition: background var(--dur-quick) ease;
 }
@@ -6270,7 +6270,7 @@
     width: 100%;
     height: 8px;
     border-radius: var(--radius-pill);
-    background: var(--elev-a10);
+    background: var(--line-a10);
     overflow: hidden;
     position: relative;
 }

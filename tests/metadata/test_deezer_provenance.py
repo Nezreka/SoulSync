@@ -37,9 +37,12 @@ class _DzClient:
         self.search_calls = []
         self.detail_calls = []
 
-    def search_track(self, artist_name, track_title):
+    def search_track(self, artist_name, track_title, pick):
         self.search_calls.append((artist_name, track_title))
-        return self.search_result
+        return pick([self.search_result] if self.search_result else [])
+
+    def tracks_by_isrc(self, code):
+        return []
 
     def get_track_details(self, track_id):
         self.detail_calls.append(str(track_id))
@@ -217,7 +220,7 @@ def test_a_missing_title_no_longer_blocks_a_known_id():
 
 
 def test_programmer_errors_still_surface():
-    class _Boom:
+    class _Boom(_DzClient):
         def search_track(self, *_a):
             raise ValueError("boom")
 
@@ -306,9 +309,9 @@ class _Recorder(_DzClient):
         super().__init__(search_result, details)
         self.calls = []
 
-    def search_track(self, artist_name, track_title):
+    def search_track(self, artist_name, track_title, pick):
         self.calls.append(("search", artist_name, track_title))
-        return super().search_track(artist_name, track_title)
+        return super().search_track(artist_name, track_title, pick)
 
     def get_track_details(self, track_id):
         self.calls.append(("details", str(track_id)))

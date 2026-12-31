@@ -397,7 +397,7 @@ def test_playback_downloads_and_devices_know_home():
     from core.connect.pick import KIND_ITEM_TYPES
     from core.player import downloads, offline_catalog as C
     from core.player.playable import KINDS
-    assert KINDS["home"].permissions == ("movies.access", "tv.access")
+    assert KINDS["home"].permissions == ("movies.access", "tv.access", "anime.access")
     assert "home" in C.VIDEO_KINDS and C.GROUP_ITEM["home_album"] == "home" and C.kind_of("home") == "video"
     assert any("home" in kinds for kinds in KIND_ITEM_TYPES.values())
     assert "home" in downloads.VALID_TYPES

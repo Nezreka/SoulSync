@@ -3,6 +3,7 @@ Playlist endpoints — list and inspect playlists from Spotify/Tidal.
 """
 
 from flask import request, current_app
+from core.playlists.account_lists import ListUnavailable
 from .auth import require_api_key
 from .helpers import api_success, api_error
 
@@ -60,6 +61,9 @@ def register_routes(bp):
                 })
 
             return api_error("BAD_REQUEST", "source must be 'spotify' or 'tidal'.", 400)
+        except ListUnavailable as e:
+            return api_error("NOT_AUTHENTICATED" if e.signed_out else "NOT_AVAILABLE", str(e),
+                             401 if e.signed_out else 503)
         except Exception as e:
             return api_error("PLAYLIST_ERROR", str(e), 500)
 

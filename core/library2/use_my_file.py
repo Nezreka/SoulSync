@@ -1,7 +1,7 @@
 """Use a file I already have: fill a wanted or missing track from a file you
 have instead of downloading it.
 
-Two sources, one flow:
+Three sources, one flow:
 
 - a file already in the library (the copy on the wrong album, a stray single).
   it is relinked, never duplicated: the slot move (``track_slot_move``) folds
@@ -11,6 +11,11 @@ Two sources, one flow:
   already knows is that library case again. any other goes through the normal
   import (``missing_track_import.import_file_into_album_slot``): tags, the
   naming template, the move into the library, the catalogue row.
+- a file from the computer the person sits at, sent by the browser
+  (``own_file_upload``). it goes through that same import.
+
+a folder's or the computer's file may also take the place of the copy a track
+has (``replace``): the old one goes the way an upgrade's does, restorable.
 
 a file in a read-only folder (``core/library/read_only.py``) is linked where it
 is: no tags, no move, no copy.
@@ -27,6 +32,7 @@ nothing reads outside the configured folders: every path is resolved
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -389,19 +395,35 @@ def reset_for_tests() -> None:
 # -- working out what a pick means -----------------------------------------------
 
 def _resolve_source(database: Any, config_manager: Any, target_id: int, *,
-                    path: Optional[str], source_track_id: Optional[int]) -> Dict[str, Any]:
+                    path: Optional[str], source_track_id: Optional[int],
+                    upload: Optional[str] = None, replace: bool = False) -> Dict[str, Any]:
     """the target, the file on disk, and the plan: relink a library track,
-    link a read-only file in place, or import"""
+    link a read-only file in place, or import. ``replace``: the track has a
+    file and the import takes its place"""
     from core.library import read_only
     from core.library2.locks import scopes_for
     from core.library2.track_slot_move import _files, files_read_only
 
     with closing(database._get_connection()) as conn:
         target = _target(conn, target_id)
-        if _target_has_file(conn, target_id):
-            raise UseFileError("This track already has a file", 409)
+        replaces = _target_has_file(conn, target_id)
+        if replaces and not replace:
+            raise UseFileError("This track already has a file", 409, code="has_file")
+        if replaces:
+            # another profile's own library may hold the only copy: nothing of ours goes
+            from core.library2.track_files import primary_file_row
+            replaces = primary_file_row(conn, int(target_id), scoped=True) is not None
         if scopes_for("album", target["album_id"], conn):
             raise UseFileError("This album is locked. Unlock it to link a file", 423)
+        if upload:
+            from core.library2.own_file_upload import path_of
+            real = path_of(upload)
+            return {"target": target, "plan": "import", "real": real,
+                    "shown": os.path.basename(real)[len("song "):], "source_track_id": None,
+                    "read_only": False, "folder": "This computer", "root_key": "upload",
+                    "replaces": replaces}
+        if source_track_id and replaces:
+            raise UseFileError("This track already has a file", 409, code="has_file")
         if source_track_id:
             if int(source_track_id) == int(target_id):
                 raise UseFileError("Pick a different track: that's the missing one")
@@ -423,11 +445,64 @@ def _resolve_source(database: Any, config_manager: Any, target_id: int, *,
     if known is not None:
         if known == int(target_id):
             raise UseFileError("That file is already this track's", 409)
+        if replaces:
+            raise UseFileError("That file is another track's in your library, so it can't take"
+                               " this one's place", 409)
         return {"target": target, "plan": "relink", "real": str(real_path), "shown": shown,
                 "source_track_id": known, "read_only": in_place, "folder": root["label"]}
+    if in_place and replaces:
+        raise UseFileError("That file is in a read-only folder, so it can't take the place of the"
+                           " one you have", 409)
     return {"target": target, "plan": "link_in_place" if in_place else "import",
             "real": str(real_path), "shown": shown, "source_track_id": None,
-            "read_only": in_place, "folder": root["label"], "root_key": root["key"]}
+            "read_only": in_place, "folder": root["label"], "root_key": root["key"],
+            "replaces": replaces}
+
+
+def _copy_it_has(database: Any, config_manager: Any, track_id: int,
+                 incoming: str) -> Optional[Dict[str, Any]]:
+    """the file that would be replaced, in the same words as the new one, and
+    ``better``: whether the quality profile ranks the new one higher"""
+    from core.library.path_resolver import resolve_library_file_path
+    from core.library2.track_files import primary_file_row
+    with closing(database._get_connection()) as conn:
+        row = primary_file_row(conn, int(track_id), scoped=True)
+        profile = _profile_of(conn, int(track_id)) if row else None
+    if not row:
+        return None
+    real = resolve_library_file_path(row["path"], config_manager=config_manager)
+    if real and os.path.isfile(real):
+        info = describe_file(real)
+        info["better"] = _is_better(real, incoming, profile)
+    else:
+        info = {"better": None, "name": os.path.basename(str(row["path"]).replace("\\", "/")),
+                "format": str(row.get("format") or "").upper(), "bitrate": row.get("bitrate"),
+                "sample_rate": row.get("sample_rate"), "bit_depth": row.get("bit_depth"),
+                "size": row.get("size")}
+    info["path"] = row["path"]
+    return info
+
+
+def _profile_of(conn: Any, track_id: int) -> Optional[Dict[str, Any]]:
+    from core.library2.quality_eval import effective_track_profile
+    try:
+        profile = effective_track_profile(conn, track_id)
+        if isinstance(profile.get("ranked_targets"), str):
+            # it's the row as stored. unread, no file ever ranks above another
+            profile["ranked_targets"] = json.loads(profile["ranked_targets"] or "[]")
+        return profile
+    except Exception as exc:  # noqa: BLE001 - then nobody says which is better
+        logger.debug("no quality profile for track %s: %s", track_id, exc)
+        return None
+
+
+def _is_better(has: str, incoming: str, profile: Optional[Dict[str, Any]]) -> Optional[bool]:
+    from core.imports.file_ops import probe_audio_quality
+    from core.imports.quality_replace import is_quality_gain
+    old, new = probe_audio_quality(has), probe_audio_quality(incoming)
+    if not profile or old is None or new is None:
+        return None
+    return is_quality_gain(old, new, profile)
 
 
 def _duration_note(file_ms: Optional[int], wanted_ms: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -438,12 +513,13 @@ def _duration_note(file_ms: Optional[int], wanted_ms: Optional[int]) -> Optional
 
 
 def check(database: Any, target_id: int, *, path: Optional[str] = None,
-          source_track_id: Optional[int] = None, config_manager: Any = None,
+          source_track_id: Optional[int] = None, upload: Optional[str] = None,
+          replace: bool = False, config_manager: Any = None,
           verifier: Any = None, preview_fn: Optional[Callable[..., Dict[str, Any]]] = None
           ) -> Dict[str, Any]:
     """everything the person needs before linking, nothing changed"""
     picked = _resolve_source(database, config_manager, target_id, path=path,
-                             source_track_id=source_track_id)
+                             source_track_id=source_track_id, upload=upload, replace=replace)
     target = picked["target"]
     file_info = describe_file(picked["real"])
     file_info["path"] = picked["shown"]
@@ -460,6 +536,8 @@ def check(database: Any, target_id: int, *, path: Optional[str] = None,
         "needs_override": found["verdict"] == "mismatch",
         **found,
     }
+    if picked.get("replaces"):
+        result["replaces"] = _copy_it_has(database, config_manager, int(target_id), picked["real"])
     if picked["plan"] == "relink":
         result["source_track_id"] = picked["source_track_id"]
         try:
@@ -524,15 +602,18 @@ def _settle_wanted(database: Any, track_id: int, album_id: int, profile_id: int)
         logger.debug("outbox drain after use-my-file skipped: %s", exc)
 
 
-def _stamp_check(database: Any, track_id: int, found: Dict[str, Any], overridden: bool) -> None:
-    """the file row remembers what the check said, and that the person chose it"""
+def _stamp_check(database: Any, track_id: int, found: Dict[str, Any], overridden: bool,
+                 path: Optional[str] = None) -> None:
+    """the file row remembers what the check said, and that the person chose
+    it. ``path``: only that one, the track may keep others beside it"""
     status = {"match": "pass", "mismatch": "fail"}.get(found.get("verdict"), "skip")
     with closing(database._get_connection()) as conn:
         conn.execute(
             f"UPDATE lib2_track_files SET acoustid_status=?, verification_status=?,"
-            f" updated_at=CURRENT_TIMESTAMP WHERE track_id=? AND {_LIVE}",
+            f" updated_at=CURRENT_TIMESTAMP WHERE track_id=? AND {_LIVE}"
+            " AND (? IS NULL OR path=?)",
             (status, "force_imported" if overridden else
-             ("verified" if status == "pass" else "unverified"), int(track_id)))
+             ("verified" if status == "pass" else "unverified"), int(track_id), path, path))
         conn.commit()
 
 
@@ -558,7 +639,8 @@ def _link_in_place(database: Any, target: Dict[str, Any], shown: str, real: str)
 
 
 def link(database: Any, target_id: int, *, path: Optional[str] = None,
-         source_track_id: Optional[int] = None, use_anyway: bool = False,
+         source_track_id: Optional[int] = None, upload: Optional[str] = None,
+         replace: bool = False, use_anyway: bool = False,
          keep_original: bool = False, config_manager: Any = None, profile_id: int = 1,
          import_fn: Optional[Callable[..., Dict[str, Any]]] = None,
          apply_fn: Optional[Callable[..., Dict[str, Any]]] = None,
@@ -566,7 +648,7 @@ def link(database: Any, target_id: int, *, path: Optional[str] = None,
          remove_fn: Callable[[str], None] = os.remove) -> Dict[str, Any]:
     """link the file to the track, the way the check said it would"""
     picked = _resolve_source(database, config_manager, target_id, path=path,
-                             source_track_id=source_track_id)
+                             source_track_id=source_track_id, upload=upload, replace=replace)
     target = picked["target"]
     found = _recall(_cache_key(target_id, picked["real"])) or fingerprint(
         picked["real"], target, verifier=verifier)
@@ -606,6 +688,14 @@ def link(database: Any, target_id: int, *, path: Optional[str] = None,
             "source_service": "use_my_file",
             "profile_id": int(profile_id or 1),
         }
+        if picked.get("replaces"):
+            # an upgrade somebody decided by hand: the old file goes to the
+            # deleted folder like an upgrade's, whichever of the two is better
+            from core.imports.approve_over_copy import REPLACES
+            from core.imports.upgrade_intent import attach_upgrade_intent, issue_upgrade_intent
+            attach_upgrade_intent(context_extra, issue_upgrade_intent(int(target_id),
+                                                                      origin="use_my_file"))
+            context_extra[REPLACES] = True
         try:
             imported = import_fn(int(target["album_id"]), picked["real"], _expected(target),
                                  target_track_id=int(target_id), context_extra=context_extra)
@@ -614,8 +704,12 @@ def link(database: Any, target_id: int, *, path: Optional[str] = None,
             raise UseFileError(str(exc), int(status)) from exc
         result["final_path"] = imported.get("final_path")
         result["track_id"] = int(imported.get("track_id") or target_id)
-        result["kept_original"] = bool(keep_original)
-        if not keep_original:
+        result["replaced"] = bool(picked.get("replaces"))
+        result["kept_original"] = bool(keep_original) or bool(upload)
+        if upload:
+            from core.library2.own_file_upload import forget
+            forget(upload)
+        elif not keep_original:
             # the import worked on a copy; the person asked for a move
             try:
                 if os.path.isfile(picked["real"]) and os.path.normcase(
@@ -635,7 +729,8 @@ def link(database: Any, target_id: int, *, path: Optional[str] = None,
         _settle_wanted(database, result["track_id"], int(target["album_id"]), profile_id)
 
     try:
-        _stamp_check(database, result["track_id"], found, overridden)
+        _stamp_check(database, result["track_id"], found, overridden,
+                     result["final_path"] if picked.get("replaces") else None)
     except Exception as exc:  # noqa: BLE001 - the link stands
         logger.debug("use-my-file could not stamp the check: %s", exc)
     if scan_fn is not None and picked["plan"] != "relink":

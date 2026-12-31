@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { InspectorCandidate } from '../../features/downloads/inspector';
 import type { EnhancedAlbum } from './-artist-detail.enhanced';
 
@@ -175,8 +177,18 @@ export function followRedownload(
         switch (task.status) {
           case 'completed':
             stop();
-            callbacks.onTick({ pct: 100, text: 'Done. The new file took the old one’s place.' });
-            window.showToast?.('The new file took the old one’s place', 'success');
+            callbacks.onTick({
+              pct: 100,
+              text: i18nT('artist.redownload.done', {
+                defaultValue: 'Done. The new file took the old one’s place.',
+              }),
+            });
+            window.showToast?.(
+              i18nT('artist.redownload.replaced', {
+                defaultValue: 'The new file took the old one’s place',
+              }),
+              'success',
+            );
             callbacks.onComplete();
             break;
           case 'failed':
@@ -188,13 +200,27 @@ export function followRedownload(
             callbacks.onFailed(String(task.error_message || ''));
             break;
           case 'downloading':
-            callbacks.onTick({ pct: Math.min(95, pct), text: `Downloading... ${pct}%` });
+            callbacks.onTick({
+              pct: Math.min(95, pct),
+              text: i18nT('artist.redownload.downloading', {
+                defaultValue: 'Downloading... {{pct}}%',
+                pct,
+              }),
+            });
             break;
           case 'post_processing':
-            callbacks.onTick({ pct: 95, text: 'Checking it and putting it in your library...' });
+            callbacks.onTick({
+              pct: 95,
+              text: i18nT('artist.redownload.checking', {
+                defaultValue: 'Checking it and putting it in your library...',
+              }),
+            });
             break;
           default:
-            callbacks.onTick({ pct: 0, text: 'Looking for the file...' });
+            callbacks.onTick({
+              pct: 0,
+              text: i18nT('artist.redownload.looking', { defaultValue: 'Looking for the file...' }),
+            });
         }
       } catch {
         /* ignore poll errors */
@@ -258,7 +284,12 @@ export async function redownloadAlbumFlow(album: EnhancedAlbum, artistName: stri
   const canonical = getAlbumCanonicalSource(album);
 
   if (!canonical && !spotifyAlbumId && !itunesAlbumId && !albumName) {
-    window.showToast?.('No album ID or name available for redownload', 'warning');
+    window.showToast?.(
+      i18nT('artist.redownload.noAlbum', {
+        defaultValue: 'No album ID or name available for redownload',
+      }),
+      'warning',
+    );
     return;
   }
 
@@ -308,13 +339,21 @@ export async function redownloadAlbumFlow(album: EnhancedAlbum, artistName: stri
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query }),
       });
-      if (!searchResponse.ok) throw new Error('Album search failed');
+      if (!searchResponse.ok)
+        throw new Error(
+          i18nT('artist.redownload.searchFailed', { defaultValue: 'Album search failed' }),
+        );
       const searchData = await searchResponse.json();
       const spotHit = searchData.spotify_albums?.[0];
       const found = spotHit || searchData.itunes_albums?.[0];
       if (!found || !found.id) {
         window.showToast?.(
-          `Could not find "${albumName}" by ${artistName || 'unknown'}`,
+          i18nT('artist.redownload.notFound', {
+            defaultValue: 'Could not find "{{album}}" by {{artist}}',
+            album: albumName,
+            artist:
+              artistName || i18nT('artist.redownload.unknownArtist', { defaultValue: 'unknown' }),
+          }),
           'warning',
         );
         return;
@@ -329,13 +368,25 @@ export async function redownloadAlbumFlow(album: EnhancedAlbum, artistName: stri
       );
     }
 
-    if (!response.ok) throw new Error(`Failed to load album: ${response.status}`);
+    if (!response.ok)
+      throw new Error(
+        i18nT('artist.redownload.loadFailed', {
+          defaultValue: 'Failed to load album: {{status}}',
+          status: response.status,
+        }),
+      );
     albumData = await response.json();
   }
 
   const tracks = (albumData?.tracks || []) as Record<string, unknown>[];
   if (!albumData || tracks.length === 0) {
-    window.showToast?.(`No tracks found for "${albumName}"`, 'warning');
+    window.showToast?.(
+      i18nT('artist.redownload.noTracks', {
+        defaultValue: 'No tracks found for "{{album}}"',
+        album: albumName,
+      }),
+      'warning',
+    );
     return;
   }
 

@@ -30,6 +30,7 @@ from typing import Any, FrozenSet, Iterable, List, Tuple
 
 from utils.logging_config import get_logger
 from core.matching.artist_credit import split_names
+from core.matching.recording_length import durations_compatible
 
 logger = get_logger("playlists.uncatalogued")
 
@@ -47,10 +48,6 @@ _OTHER_VERSION = frozenset({
 # said in a credit without naming anything
 _FILLER = frozenset({"feat", "ft", "featuring", "with", "prod", "by", "the", "a", "an", "and"})
 _BRACKETS = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
-
-# how far a file's length may be from the playlist's
-LENGTH_SLACK_SECONDS = 7.0
-LENGTH_SLACK_SHARE = 0.03
 
 
 def _fold(text: Any) -> str:
@@ -113,14 +110,8 @@ def strict_match(artist: Any, title: Any, candidate_text: Any, *,
     artists = _artists(artist)
     if artists and not any(all(w in have for w in words) for words in artists):
         return False, "none of the artists is in the name"
-    try:
-        want, got = float(wanted_ms or 0), float(candidate_ms or 0)
-    except (TypeError, ValueError):
-        want = got = 0.0
-    if want > 0 and got > 0:
-        slack = max(LENGTH_SLACK_SECONDS * 1000.0, want * LENGTH_SLACK_SHARE)
-        if abs(want - got) > slack:
-            return False, f"length is {abs(want - got) / 1000.0:.0f}s off"
+    if not durations_compatible(wanted_ms, candidate_ms):
+        return False, f"length is {abs(float(wanted_ms) - float(candidate_ms)) / 1000.0:.0f}s off"
     return True, ""
 
 

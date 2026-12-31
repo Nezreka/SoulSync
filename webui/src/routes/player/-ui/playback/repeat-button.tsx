@@ -5,7 +5,7 @@ import type { PlayerState } from '../../-engine/engine';
 import { EndlessIcon, RepeatIcon, RepeatOneIcon } from './icons';
 import { getEngine } from './use-player';
 
-function label({ queue, endless }: PlayerState) {
+export function repeatLabel({ queue, endless }: PlayerState) {
   if (queue.repeat !== 'endless') return `Repeat ${queue.repeat}`;
   if (endless === 'finding') return 'Endless song, getting it ready';
   return endless === 'cannot' ? 'Endless song, but this one just repeats' : 'Endless song';
@@ -17,8 +17,8 @@ export function RepeatButton({ state, className }: { state: PlayerState; classNa
     <button
       type="button"
       className={className}
-      aria-label={label(state)}
-      title={label(state)}
+      aria-label={repeatLabel(state)}
+      title={repeatLabel(state)}
       aria-pressed={repeat !== 'off'}
       disabled={state.room}
       onClick={() => getEngine().cycleRepeat()}

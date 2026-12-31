@@ -1,7 +1,7 @@
 import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Callable, Dict, Optional
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -9,15 +9,13 @@ from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.tidal_client import TidalClient
-from core.worker_utils import idle_backoff_seconds, interruptible_sleep
+from core.worker_utils import bare_name, idle_backoff_seconds, interruptible_sleep
 from core.item_clock import ItemClock
-from core.library2.ours import Ours
+from core.library2.ours import Ours, said
 from core.library2.worker_support import (
     MATCHED,
-    accept_artist_match,
     honor_stored_match,
-    parent_artist_id,
-    provider_id_conflict,
+    match_artist,
     song_on_its_album,
 )
 
@@ -47,7 +45,10 @@ def _parse_duration_to_ms(duration) -> Optional[int]:
 
 
 class TidalWorker:
-    """Background worker for enriching library artists, albums, and tracks with Tidal metadata"""
+    """Background worker for enriching library artists, albums, and tracks with Tidal metadata
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
+    """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
@@ -215,9 +216,7 @@ class TidalWorker:
 
         Priority, retry window and the pinned-group override all live in
         ``core.library2.worker_queue`` — the same rules every enrichment worker uses
-        (docs §32.3.1 stage 2). ``include_parent_id`` puts the parent artist's
-        Tidal id on an album or track item, which ``_verify_artist_id`` compares
-        the result against.
+        (docs §32.3.1 stage 2).
         """
         conn = None
         try:
@@ -229,7 +228,6 @@ class TidalWorker:
                 conn, 'tidal',
                 retry_after_days=self.retry_days,
                 pinned=read_enrichment_priority('tidal') or None,
-                include_parent_id=True,
             )
 
         except Exception as e:
@@ -240,13 +238,7 @@ class TidalWorker:
                 conn.close()
 
     def _normalize_name(self, name: str) -> str:
-        """Normalize name for comparison"""
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_matches(self, query_name: str, result_name: str) -> bool:
         """Check if Tidal result name matches our query with fuzzy matching"""
@@ -264,82 +256,9 @@ class TidalWorker:
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
 
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity >= self.name_similarity_threshold
-
-    def _verify_artist_id(self, item: Dict[str, Any], result_artist_id,
-                          result_artist_name: Optional[str] = None) -> bool:
-        """Verify/correct parent artist's Tidal ID based on album/track match.
-
-        Only corrects when the result's artist *name* matches our parent artist —
-        otherwise a collaboration/compilation would stamp the wrong Tidal id onto
-        our artist. See the Deezer fix for the full write-up."""
-        parent_tidal_id = item.get('artist_tidal_id')
-        if not parent_tidal_id or not result_artist_id:
-            return True
-
-        if str(result_artist_id) != str(parent_tidal_id):
-            # Guard: only correct on a POSITIVE name match, so a collaboration
-            # or compilation never rewrites the parent artist's id (the Deezer
-            # #988 fix). No name means no verification, so no correction.
-            parent_name = item.get('artist') or ''
-            if not (result_artist_name and parent_name
-                    and self._name_matches(parent_name, result_artist_name)):
-                logger.info(
-                    f"Skipping artist-ID correction from {item['type']} "
-                    f"'{item['name']}': cannot verify result artist "
-                    f"'{result_artist_name}' == parent '{parent_name}' "
-                    f"(collab/compilation or missing name, not a correction)"
-                )
-                return True
-
-            logger.info(
-                f"Artist ID correction from {item['type']} '{item['name']}': "
-                f"updating parent artist Tidal ID from {parent_tidal_id} to {result_artist_id}"
-            )
-            self._correct_artist_tidal_id(item, str(result_artist_id))
-
-        return True
-
-    def _correct_artist_tidal_id(self, item: Dict[str, Any], correct_tidal_id: str):
-        """Correct the parent artist's Tidal id from a more specific album/track
-        match. The name guard in ``_verify_artist_id`` has already run."""
-        conn = None
-        try:
-            from core.library2.provider_writes import write_provider_enrichment
-
-            conn = self.db._get_connection()
-            artist_id = parent_artist_id(conn, item['type'], item['id'])
-            if artist_id is None:
-                return
-
-            row = conn.execute(
-                "SELECT name FROM lib2_artists WHERE id=?", (artist_id,)
-            ).fetchone()
-            this_name = (row[0] if row else '') or (item.get('artist') or '')
-            conflict = provider_id_conflict(
-                conn, 'tidal', correct_tidal_id, artist_id, this_name)
-            if conflict:
-                logger.warning(
-                    "Refusing Tidal-ID correction: id %s is already held by "
-                    "'%s' (≠ '%s') — avoiding a shared/duplicate id (artist #%s)",
-                    correct_tidal_id, conflict, this_name, artist_id,
-                )
-                return
-
-            write_provider_enrichment(
-                conn, entity_type='artist', entity_id=artist_id,
-                service='tidal', provider_id=correct_tidal_id)
-            conn.commit()
-
-            logger.info(f"Corrected artist #{artist_id} Tidal ID to {correct_tidal_id}")
-
-        except Exception as e:
-            logger.error(f"Error correcting artist Tidal ID: {e}")
-        finally:
-            if conn:
-                conn.close()
 
     @with_job("tidal", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -388,47 +307,8 @@ class TidalWorker:
 
     def _process_artist(self, artist_id: int, artist_name: str):
         """Process an artist: search Tidal, verify, store metadata"""
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing Tidal ID for artist '{artist_name}': {existing_id}")
-            # Mark as matched so this row is not re-selected on every loop.
-            self._mark_status('artist', artist_id, 'matched')
-            return
-
-        result = self.client.search_artist(artist_name)
-        if result:
-            result_name = result.get('name', '')
-            tidal_artist_id = result.get('id')
-            conn = self.db._get_connection()
-            try:
-                ok, reason = accept_artist_match(
-                    conn, 'tidal', tidal_artist_id, artist_id, artist_name, result_name,
-                )
-            finally:
-                conn.close()
-            if not ok:
-                self._mark_status('artist', artist_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Artist '{artist_name}' not matched: {reason}")
-            elif not tidal_artist_id:
-                self._mark_status('artist', artist_id, 'error')
-                self.stats['errors'] += 1
-                logger.warning(f"Tidal search result for '{artist_name}' has no ID")
-            else:
-                # Fetch full artist details for image
-                full_artist = None
-                try:
-                    full_artist = self.client.get_artist(tidal_artist_id)
-                except Exception as e:
-                    logger.warning(f"Failed to fetch full artist details for '{artist_name}': {e}")
-
-                self._update_artist(artist_id, result, full_artist)
-                self.stats['matched'] += 1
-                logger.info(f"Matched artist '{artist_name}' -> Tidal ID: {tidal_artist_id}")
-        else:
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No match for artist '{artist_name}'")
+        match_artist(self, 'tidal', artist_id, artist_name, read=self.client.get_artist,
+                     search=self.client.search_artists)
 
     def _refresh_album_via_stored_id(self, album_id, stored_id, full_album_dict):
         """Issue #501 callback. Stored ID exists → fetched full Tidal
@@ -471,8 +351,6 @@ class TidalWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
             return
-        artist = result.get('artist') or {}
-        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
         self._update_album(album_id, result, result)
         self.stats['matched'] += 1
         logger.info(f"Matched album '{album_name}' -> Tidal ID: {result.get('id')}")
@@ -535,8 +413,6 @@ class TidalWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for track '{track_name}'")
             return
-        artist = result.get('artist') or {}
-        self._verify_artist_id(item, artist.get('id'), artist.get('name'))
         self._update_track(track_id, result, result)
         self.stats['matched'] += 1
         logger.info(f"Matched track '{track_name}' -> Tidal ID: {result.get('id')}")
@@ -591,7 +467,7 @@ class TidalWorker:
                        full_data: Optional[Dict[str, Any]] = None):
         """Store Tidal metadata for an artist"""
         self._write('artist', artist_id, data.get('id'),
-                    backfill={'image_url': self._artist_image(data, full_data)})
+                    backfill={'image_url': self._artist_image(data, full_data or data)})
 
     def _update_album(self, album_id: int, search_data: Dict[str, Any],
                       full_data: Optional[Dict[str, Any]]):
@@ -631,6 +507,7 @@ class TidalWorker:
         if isinstance(isrc, str) and isrc:
             backfill['isrc'] = isrc
         self._write('track', track_id, search_data.get('id'), backfill=backfill,
+                    payload=said(data, search_data.get('id')),
                     artists=data.get('artists'))
 
     def _write(self, entity_type: str, entity_id: int, provider_id,

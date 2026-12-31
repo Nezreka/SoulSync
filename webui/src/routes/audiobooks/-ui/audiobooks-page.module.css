@@ -668,6 +668,7 @@
 }
 
 .railTrack {
+  composes: hscroll-fade from global;
   display: flex;
   gap: 18px;
   overflow-x: auto;
@@ -1075,7 +1076,7 @@
   flex: 1;
   height: 7px;
   border-radius: var(--radius-xs);
-  background: var(--elev-a08);
+  background: var(--line-a08);
   overflow: hidden;
 }
 
@@ -1347,7 +1348,7 @@
   width: 1px;
   height: 13px;
   margin-right: 18px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
 }
 
 .factLabel {
@@ -1697,7 +1698,7 @@
   width: 1px;
   height: 13px;
   margin-right: 18px;
-  background: var(--elev-a16);
+  background: var(--line-a16);
 }
 
 .personGenreLine {
@@ -2533,7 +2534,12 @@
   }
   .detailCoverWrap {
     width: 100%;
-    max-width: 260px;
+    max-width: 420px;
+  }
+  /* they wrap here, and a divider would push every line but the first in */
+  .fact + .fact::before,
+  .personFact + .personFact::before {
+    content: none;
   }
   .detailCover {
     width: 100%;

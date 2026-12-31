@@ -20,12 +20,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.ref }}
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
           cache: pip
@@ -36,6 +36,13 @@ jobs:
 
       - name: Lint with ruff
         run: python -m ruff check --output-format=github .
+
+      - name: Every import finds what it asks for
+        run: python scripts/check_imports.py
+
+      # the core packages in pyrightconfig.json. one that is clean joins the list
+      - name: Check types with pyright
+        run: npx --yes pyright@1.1.414
 
       - name: Build app
         run: python -m compileall -q api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
@@ -57,12 +64,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.ref }}
 
       - name: Set up Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
           cache: pip
@@ -72,9 +79,14 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
 
       # the tagging tests build their audio files with ffmpeg; without it 895
-      # of them skipped quietly and ci passed on 47
+      # of them skipped quietly and ci passed on 47. a download that crawls (it
+      # took 26 minutes once instead of 17 seconds) is asked for again
       - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+        run: |
+          for try in 1 2 3; do
+            sudo timeout 120 sh -c 'apt-get update -qq && apt-get install -y -qq --download-only ffmpeg' && break
+          done
+          sudo apt-get install -y -qq ffmpeg
 
       # Chunked on purpose: one pytest process over the whole suite leaks
       # background workers and a shared asyncio loop between files, and a single

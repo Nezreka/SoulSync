@@ -62,7 +62,7 @@ _RETRY_START_AFTER = 60.0
 _DRAIN_PER_TICK = 20
 _TICK_SECONDS = 5.0
 
-_ACTIVE = frozenset({'pending', 'queued', 'searching', 'downloading', 'post_processing'})
+ACTIVE_STATUSES = frozenset({'pending', 'queued', 'searching', 'downloading', 'post_processing'})
 
 
 @dataclass
@@ -205,7 +205,7 @@ def _run_state(batch_id: Optional[str]) -> str:
             return 'done'
         statuses = [(download_tasks.get(t) or {}).get('status') for t in batch.get('queue') or ()]
         phase = batch.get('phase')
-    if any(s in _ACTIVE for s in statuses):
+    if any(s in ACTIVE_STATUSES for s in statuses):
         return 'active'
     if not statuses and phase in ('analysis', 'downloading', 'queued'):
         return 'active'

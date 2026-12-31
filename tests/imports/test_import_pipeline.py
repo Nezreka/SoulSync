@@ -9,6 +9,15 @@ import core.imports.paths as import_paths
 import core.runtime_state as runtime_state
 
 
+@pytest.fixture(autouse=True)
+def _no_download_left_behind():
+    """a download these tests start must not wait for the next file's tests"""
+    before = dict(runtime_state.matched_downloads_context)
+    yield
+    runtime_state.matched_downloads_context.clear()
+    runtime_state.matched_downloads_context.update(before)
+
+
 class _Config:
     def __init__(self, transfer_path):
         self.transfer_path = transfer_path
@@ -631,6 +640,9 @@ def test_verified_cross_format_upgrade_retires_exactly_the_previous_file(
         "_skip_quarantine_check": "acoustid",
     }
     _wire_server_upgrade(monkeypatch, context, old_path, decision)
+    # what the release measured is kept for its other songs (#3175)
+    noted = []
+    monkeypatch.setattr(import_pipeline, "_note_measured_release", noted.append)
     runtime = types.SimpleNamespace(
         automation_engine=None, on_download_completed=None,
         web_scan_manager=None, repair_worker=None,
@@ -639,6 +651,7 @@ def test_verified_cross_format_upgrade_retires_exactly_the_previous_file(
     import_pipeline.post_process_matched_download(
         "verified-upgrade", context, str(source_path), runtime)
 
+    assert noted == [context]
     assert target_path.read_bytes() == b"new flac"
     assert not old_path.exists()
     assert not source_path.exists()
@@ -1184,6 +1197,24 @@ def test_acoustid_mismatch_requeues_next_candidate(monkeypatch):
     assert completion == []
     # Old context cleaned up (the re-run builds a fresh one for the new pick).
     assert context_key not in runtime_state.matched_downloads_context
+
+
+def test_a_file_acoustid_was_not_asked_about_burns_no_candidate(monkeypatch):
+    """the outage isn't the file's fault, and the next one could be asked about
+    just as little: it waits for the person, and nothing blocks it for later"""
+    submitted = _wire_retry_engine(monkeypatch)
+    blocked = []
+    monkeypatch.setattr(import_pipeline, "_record_failed_download_blocklist", lambda *a: blocked.append(a))
+
+    def _fake_inner(ck, ctx, fp, runtime, metadata_runtime=None):
+        ctx["_acoustid_quarantined"] = ctx["_acoustid_not_asked"] = True
+        ctx["_acoustid_failure_msg"] = "AcoustID could not be asked"
+        ctx["_quarantine_entry_id"] = "entry-1"
+
+    task, completion, _ = _run_wrapper_with_quarantine(monkeypatch, _fake_inner)
+    assert task["status"] == "failed" and task["quarantine_entry_id"] == "entry-1"
+    assert submitted == [] and blocked == []
+    assert completion == [("rbatch", "rtask", False)]
 
 
 def test_requeue_flags_quarantine_retry_for_cached_first(monkeypatch):

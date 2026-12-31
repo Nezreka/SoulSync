@@ -117,7 +117,7 @@ describe('formatTrigger', () => {
   it('prefers the map over block definitions, then falls back to them', () => {
     const block = (t: string) => (t === 'watchlist_new_release' ? 'WRONG' : `Block ${t}`);
     expect(formatTrigger('watchlist_new_release', null, block)).toBe('New Release Found');
-    expect(formatTrigger('webhook_received', null, block)).toBe('Block webhook_received');
+    expect(formatTrigger('video_something_new', null, block)).toBe('Block video_something_new');
   });
 
   it('humanizes an unknown type rather than showing the identifier', () => {
@@ -268,6 +268,37 @@ describe('automationMeta while the side is paused', () => {
 });
 
 describe('automationOutcome — the handler stops speaking its own dialect', () => {
+  it('a video run counts anime apart while an anime library is usable', () => {
+    const said = (type: string, r: Record<string, unknown>) =>
+      automationOutcome(type, { status: 'completed', ...r })?.text;
+    expect(
+      said('video_refresh_airing_schedules', { refreshed: 46, anime_refreshed: 6, failed: 2 }),
+    ).toBe('Refreshed 46 show schedules and 6 anime schedules, 2 failed');
+    expect(
+      said('video_refresh_airing_schedules', { refreshed: 0, anime_refreshed: 1, failed: 0 }),
+    ).toBe('Refreshed 0 show schedules and 1 anime schedule');
+    expect(said('video_add_airing_episodes', { episodes_added: 3, anime_episodes_added: 2 })).toBe(
+      'Wishlisted 3 aired episodes and 2 aired anime episodes',
+    );
+    expect(said('video_add_airing_episodes', { episodes_added: 0, anime_episodes_added: 1 })).toBe(
+      'Wishlisted 1 aired anime episode',
+    );
+    expect(
+      said('video_update_database', {
+        movies: 2,
+        shows: 3,
+        episodes: 9,
+        anime: 1,
+        anime_episodes: 12,
+      }),
+    ).toBe('Read 2 movies, 3 shows, 9 episodes, 1 anime, 12 anime episodes');
+    // with no anime library the results carry no anime keys, and read as before
+    expect(said('video_refresh_airing_schedules', { refreshed: 52, failed: 0 })).toBe(
+      'Refreshed 52 show schedules',
+    );
+    expect(said('video_add_airing_episodes', { episodes_added: 0 })).toBe('No new aired episodes');
+  });
+
   it('says what a watchlist scan accomplished', () => {
     expect(
       automationOutcome('scan_watchlist', {
@@ -420,7 +451,7 @@ describe('automationSchedule', () => {
         { id: 1, name: 'x', enabled: 1, trigger_type: 'schedule', next_run: at(7_200_000) },
         NOW,
       ),
-    ).toEqual({ state: 'waiting', label: 'Next in 2h', ticking: true });
+    ).toEqual({ state: 'waiting', label: 'Next in 2h', countdown: 'in 2h', ticking: true });
   });
 
   it('says due, not overdue, once the stored time has passed', () => {

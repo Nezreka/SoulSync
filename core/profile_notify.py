@@ -74,6 +74,8 @@ def notify_profile(profile_id, message: str, kind: str = "info", link: Optional[
             listener(pid, message, kind, link)
         except Exception:  # noqa: BLE001 - a listener never fails the note
             logger.debug("profile notify listener failed for %s", pid, exc_info=True)
+    from core.plugins.background import heard
+    heard("notification", {"message": message, "kind": kind}, pid)
     return journaled
 
 

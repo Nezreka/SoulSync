@@ -26,7 +26,9 @@ import re
 from core.imports.compilation import is_various_artists_name
 from core.imports.context import is_real_provider_album_id
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, drop_hand_tagged
+from core.repair_jobs.base import (
+    JobContext, JobResult, RepairJob, drop_hand_tagged, file_path_in_scope, get_scope_file_paths,
+)
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_job.suspect_album_tag")
@@ -100,6 +102,7 @@ class SuspectAlbumTagDetector(RepairJob):
         'check_missing_art': True,
         'min_multi_track_distinct_artists': 3,
     }
+    supports_file_scope = True
     auto_fix = False   # findings only; fix via Re-identify modal
     writes_library_files = False
 
@@ -196,7 +199,8 @@ class SuspectAlbumTagDetector(RepairJob):
             # no cap: a LIMIT 2000 filled with singles left 157 of 2,731 real
             # candidates checked, the same ones every run (review 5 R5-I-3).
             # the per-row check is cheap and offline.
-            rows = [dict(r) for r in cur.fetchall()]
+            allowed = get_scope_file_paths(context)
+            rows = [dict(r) for r in cur.fetchall() if file_path_in_scope(r['file_path'], allowed)]
         finally:
             conn.close()
         # Library v2 keeps the "tagged it myself" lock on the file: a hand-tagged

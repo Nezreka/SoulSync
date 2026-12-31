@@ -334,7 +334,7 @@
 .bar {
   height: 6px;
   border-radius: var(--radius-xs);
-  background: var(--elev-a10);
+  background: var(--line-a10);
   overflow: hidden;
 }
 .bar span {
@@ -524,6 +524,7 @@
 
 /* ---------- the new-releases shelf ---------- */
 .shelf {
+  composes: hscroll-fade from global;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(156px, 176px);
@@ -840,7 +841,7 @@
 }
 .menuSep {
   height: 1px;
-  background: var(--elev-a08);
+  background: var(--line-a08);
   margin: 6px 8px;
 }
 .menuScrim {

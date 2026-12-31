@@ -16,7 +16,7 @@ from core.permissions import can, enforcing, may_moderate, may_see_request, prof
 from core.profile_context import get_current_profile_id, is_admin_request
 from core.requests import acquisition
 from core.requests.acquisition import AWAITING, MANUAL
-from core.requests.music import describe, fulfillment_status, group_rows
+from core.requests.music import fulfillment_status, group_rows, say
 from utils.logging_config import get_logger
 
 logger = get_logger("api.music_requests")
@@ -177,7 +177,7 @@ def sweep_fulfillment(db, only_pid=None) -> int:
         if state and db.set_music_request_status(req["id"], state):
             changed += 1
             if state == "available":
-                _notify(pid, f"{describe(req)} is in your library now", "success")
+                _notify(pid, say(req, "is in your library now"), "success")
                 _event("music_request_available", req)
     for req in db.list_music_video_requests(profile_id=only_pid, status="approved"):
         if db.music_video_downloaded(req["video_id"]) \
@@ -416,8 +416,16 @@ def list_music_requests():
                     "asks_first": mode != "download", "can_request": mode != "none",
                     "moderator": _may_answer(None) and not is_admin_request(),
                     "acquisition": acquisition.modes(),
+                    "anime_side": _anime_side(),
                     "awaiting": _awaiting_count(db) if _may_answer(None) else 0,
                     "quota": _quota(db, me)})
+
+
+def _anime_side() -> bool:
+    """is there an anime side (an anime library)? the approval settings show
+    anime's row only then."""
+    from core.permission_store import anime_side_on
+    return anime_side_on()
 
 
 def _quota(db, profile):
@@ -562,7 +570,7 @@ def _approve_group(db, owner, group, held, response=None):
                          artist=group.get("artist"), image_url=group.get("image_url"),
                          tracks=group["tracks"], status=status, resolved_by=get_current_profile_id(),
                          admin_response=response)
-    _notify(owner, f"{describe(group)} was approved, " +
+    _notify(owner, say(group, "was approved, ") +
             ("a release gets picked for it next" if held else "it's on the way"), "success")
     _event("music_request_approved", group, owner=owner)
     return flipped
@@ -628,7 +636,7 @@ def decline_music_request():
                          artist=group.get("artist"), image_url=group.get("image_url"),
                          tracks=group["tracks"], status="declined", resolved_by=get_current_profile_id(),
                          admin_response=reason)
-    _notify(owner, f"{describe(group)} was declined" + (f": {reason}" if reason else ""), "warning")
+    _notify(owner, say(group, "was declined") + (f": {reason}" if reason else ""), "warning")
     _event("music_request_declined", group, owner=owner, reason=reason or "")
     return jsonify({"success": True})
 
@@ -1017,9 +1025,11 @@ def delete_media_request_history(request_id):
 @bp.route("/api/requests/acquisition", methods=["GET"])
 @signed_in
 def get_request_acquisition():
-    """{modes: {music, movie, tv, audiobook}: auto | manual}. anyone may read
-    it (the approve buttons word themselves from it); only admins change it."""
-    return jsonify({"success": True, "modes": acquisition.modes(), "may_change": bool(is_admin_request())})
+    """{modes: {music, movie, tv, anime, audiobook}: auto | manual, anime_side}.
+    anyone may read it (the approve buttons word themselves from it); only
+    admins change it."""
+    return jsonify({"success": True, "modes": acquisition.modes(), "anime_side": _anime_side(),
+                    "may_change": bool(is_admin_request())})
 
 
 @bp.route("/api/requests/acquisition", methods=["PUT"])
@@ -1128,7 +1138,7 @@ def music_pick_started(db, owner, track_id) -> None:
         req = next((h for h in db.list_music_requests(profile_id=int(owner))
                     if h.get("group_key") == key), None)
         if req:
-            _notify(int(owner), f"{describe(req)} is on the way", "success")
+            _notify(int(owner), say(req, "is on the way"), "success")
 
 
 def held_music_track(db, owner, track_id):
@@ -1165,7 +1175,7 @@ def release_music_request_to_auto():
     if not moved:
         return jsonify({"success": False, "error": "That request isn't waiting for a pick any more"}), 409
     if db.music_request_picked(owner, group["key"]):
-        _notify(owner, f"{describe(group)} is on the way", "success")
+        _notify(owner, say(group, "is on the way"), "success")
     return jsonify({"success": True, "released": moved})
 
 

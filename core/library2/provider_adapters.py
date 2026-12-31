@@ -1162,7 +1162,9 @@ def fetch_artwork_url(
 
     if kind == "artist":
         from core.metadata.artist_image import get_artist_image_url
-        preferred = list(source_order or _configured_source_order())
+        from core.library2.artist_pictures import picture_order
+        # the person's picture order first (#3027), then the usual one
+        preferred = list(dict.fromkeys(source_order or (*picture_order(), *_configured_source_order())))
         preferred.extend(sorted(set(normalized_ids) - set(preferred)))
         for source in preferred:
             provider_id = normalized_ids.get(source)

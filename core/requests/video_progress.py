@@ -121,12 +121,24 @@ def annotate(db, rows: Iterable[Dict[str, Any]], active: Optional[List[Dict[str,
                 drains[media] = None
         return drains[media]
 
-    for r in want:
+    # Older database adapters expose only the single-request method.
+    states = None
+    if hasattr(db, "request_search_states"):
+        try:
+            states = db.request_search_states(want)
+        except Exception:  # noqa: BLE001 - this annotation is optional
+            logger.debug("request progress: search states unreadable", exc_info=True)
+            states = [{} for _ in want]
+
+    for i, r in enumerate(want):
         kind, tid = r["kind"], int(r["tmdb_id"])
         sn, en = r.get("season_number"), r.get("episode_number")
         try:
-            search = db.request_search_state(kind, tid, profile_id=int(r.get("profile_id") or 1),
-                                             season_number=sn, episode_number=en) or {}
+            if states is not None:
+                search = states[i]
+            else:
+                search = db.request_search_state(kind, tid, profile_id=int(r.get("profile_id") or 1),
+                                                 season_number=sn, episode_number=en) or {}
         except Exception:  # noqa: BLE001
             logger.debug("request progress: search state unreadable", exc_info=True)
             search = {}

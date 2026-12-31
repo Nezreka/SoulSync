@@ -1433,6 +1433,15 @@ async function _emRunMatchSearch(service, entityType, entityId, query, container
             body: JSON.stringify({ service, entity_type: entityType, query: query.trim() }),
         });
         const data = await res.json();
+        // never really asked: no key, a refused one, or it is down (#3185)
+        if (data.why) {
+            const mendable = data.why === 'not_set_up' || data.why === 'refused';
+            const page = `/settings?tab=connections&view=services&open=${service}`;
+            const href = window.SoulSyncURL?.resolve(page) || page;
+            container.innerHTML = `<div class="enhanced-match-results-hint">${_emEscape(data.error)}${mendable
+                ? ` <a href="${_emEscape(href)}">Open its settings</a>` : ''}</div>`;
+            return;
+        }
         if (!data.success) throw new Error(data.error || 'Search failed');
         const list = data.results || [];
         if (!list.length) {

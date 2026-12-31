@@ -1,0 +1,470 @@
+{
+  "import": {
+    "api": {
+      "approveFailed": "Failed to approve import",
+      "dismissFailed": "Failed to dismiss import",
+      "noResult": "Import job returned no result",
+      "processingFailed": "Import processing failed",
+      "recordFailed": "Failed to record the import",
+      "retryFailed": "Failed to retry",
+      "uploadFailed": "Upload failed",
+      "uploadFailedWithStatus": "Upload failed ({{status}})"
+    },
+    "cleanup": {
+      "again": "Look again",
+      "back": "Keep them",
+      "cleared_one": "Deleted {{count}} song, {{size}} free again.",
+      "cleared_other": "Deleted {{count}} songs, {{size}} free again.",
+      "clearing": "Checking once more and deleting…",
+      "close": "Close",
+      "deleteNow": "Delete for good",
+      "delete_one": "Delete {{count}} song ({{size}})",
+      "delete_other": "Delete {{count}} songs ({{size}})",
+      "folderCount": "{{can}} of {{total}} can go · {{size}}",
+      "folderStays": "Stays",
+      "inLibrary": "In your library: {{path}}",
+      "lede": "Songs from finished imports that are still in the import folder. A song can go when your library has it on the same release, in a file that works and is at least as good.",
+      "looking": "Comparing the finished folders with your library…",
+      "nothing": "Nothing left over. Your finished imports are all cleaned up.",
+      "open": "Clean up finished folders…",
+      "pickAll": "Pick all",
+      "pickFolder": "Pick {{name}}",
+      "pickNone": "Pick none",
+      "summary_one": "{{count}} song can go ({{size}}), {{stay}} stay",
+      "summary_other": "{{count}} songs can go ({{size}}), {{stay}} stay",
+      "sure_one": "Delete {{count}} file from the import folder for good? Your library keeps its own. There's no way back.",
+      "sure_other": "Delete {{count}} files from the import folder for good? Your library keeps its own. There's no way back.",
+      "title": "Clean up finished folders",
+      "why": {
+        "better": "Better quality than the one in your library",
+        "broken": "Your library's file is damaged",
+        "failed": "It couldn't be deleted",
+        "gone": "Your library lists it, but its file isn't there",
+        "inUse": "Your library plays this very file",
+        "length": "Not as long as your library's file",
+        "otherRelease": "Your library has it on another release only",
+        "unclear": "More than one song in your library could be it",
+        "unknown": "Not found in your library",
+        "unreadable": "This file can't be read"
+      }
+    },
+    "helpers": {
+      "bytesGb": "{{size}} GB",
+      "bytesKb": "{{size}} KB",
+      "bytesMb": "{{size}} MB",
+      "queueDone": "Done",
+      "queueErrors": "{{processed}}/{{total}} ({{errors}} err)",
+      "queueFailed": "Failed",
+      "trackFallback": "Track {{number}}",
+      "viaSource": "via {{source}}",
+      "sourcePlaylist": "Playlist",
+      "sourceBasicSearch": "Basic Search",
+      "sourceMusicVideos": "Music Videos"
+    },
+    "inbox": {
+      "action": {
+        "approve": "Approve",
+        "dismiss": "Dismiss",
+        "fixMatch": "Fix match",
+        "identify": "Identify",
+        "retry": "Retry",
+        "remove": "Remove",
+        "removeNamed": "Remove {{name}} from the import folder"
+      },
+      "bulk": {
+        "approve": "Approve {{n}}",
+        "dismiss": "Dismiss {{n}}",
+        "importSingles": "Import {{n}} from tags",
+        "importSinglesHint": "Import these files as they are, tagged from what they carry",
+        "remove": "Remove {{n}}"
+      },
+      "clearHistory": "Clear history",
+      "confirm": {
+        "clear": "Clear",
+        "clearHistoryMessage": "Forget every imported, failed and dismissed record? Items still in the import folder are kept.",
+        "dismissMany_one": "Dismiss 1 item? Its files stay in the import folder.",
+        "dismissMany_other": "Dismiss {{count}} items? Their files stay in the import folder.",
+        "dismissOne": "Dismiss \"{{name}}\"? Its files stay in the import folder.",
+        "removeTitle": "Remove from the import folder",
+        "removeOne": "Remove \"{{name}}\"? An admin can put it back from the deleted files on the Downloads page.",
+        "removeMany_one": "Remove {{count}} file{{name}}? An admin can put it back from the deleted files on the Downloads page.",
+        "removeMany_other": "Remove {{count}} files{{name}}? An admin can put them back from the deleted files on the Downloads page."
+      },
+      "describe": {
+        "liveTrack": "Track {{index}}/{{total}}: {{name}}",
+        "liveTrackBare": "Track {{index}}/{{total}}",
+        "singleFile": "1 file",
+        "tracksMatched_one": "{{matched}}/{{count}} track matched",
+        "tracksMatched_other": "{{matched}}/{{count}} tracks matched",
+        "tracks_one": "{{count}} track",
+        "tracks_other": "{{count}} tracks"
+      },
+      "empty": {
+        "handled": "Everything in the import folder is being handled. Check Everything to watch it.",
+        "noHistory": "No history yet",
+        "nothingHere": "Nothing here",
+        "nothingHint": "Drop album folders or single tracks into the import folder and they show up here.",
+        "nothingNeedsYou": "Nothing needs you",
+        "nothingToImport": "Nothing to import"
+      },
+      "kbd": {
+        "approve": "approve",
+        "dismiss": "dismiss",
+        "move": "move",
+        "open": "open",
+        "tick": "tick",
+        "remove": "remove",
+        "ticked": "for the ticked rows"
+      },
+      "outcome": {
+        "alreadyInLibrary": "{{n}} already in library",
+        "failed": "{{n}} failed",
+        "imported": "{{n}} imported",
+        "notMatched": "not matched to a track on this release",
+        "upgraded": "{{n}} upgraded"
+      },
+      "problems": {
+        "bindMount": "If this is a bind mount, check the folder's owner against the container's PUID/PGID.",
+        "unreadable_one": "A folder in the import folder could not be read, so files inside will not appear: {{list}}.",
+        "unreadable_other": "{{count}} folders in the import folder could not be read, so files inside will not appear: {{list}}."
+      },
+      "row": {
+        "alreadyInLibrary": "Already in library",
+        "alreadyInLibraryHint": "Nothing new to import",
+        "confidenceHint": "How sure the match is",
+        "hideFiles": "Hide files",
+        "hideOutcome": "Hide what happened",
+        "identified": "identified {{method}}",
+        "openInMatcher": "Open in the matcher →",
+        "select": "Select {{name}}",
+        "showFiles_one": "Show {{count}} file",
+        "showFiles_other": "Show {{count}} files",
+        "tagsSay": "tags say “{{name}}”",
+        "whatHappened": "What happened",
+        "fromAlbum": "from “{{name}}”"
+      },
+      "scan": {
+        "progress": "{{scanned}} of {{total}} files",
+        "reading": "Reading the import folder…"
+      },
+      "selectAll": "Select all",
+      "selectNone": "Select none",
+      "selected": "{{n}} selected",
+      "singlesFromTags_one": "{{count}} single from tags",
+      "singlesFromTags_other": "{{count}} singles from tags",
+      "status": {
+        "dismissed": {
+          "hint": "Left in the import folder",
+          "label": "Dismissed"
+        },
+        "failed": {
+          "hint": "The import did not finish",
+          "label": "Failed"
+        },
+        "identifying": {
+          "hint": "Looking it up",
+          "label": "Identifying"
+        },
+        "imported": {
+          "hint": "In the library",
+          "label": "Imported"
+        },
+        "importing": {
+          "hint": "Tagging and moving files",
+          "label": "Importing"
+        },
+        "needsIdentify": {
+          "hint": "Could not work out what this is",
+          "label": "Needs identifying"
+        },
+        "needsReview": {
+          "hint": "Probable match, wants a look",
+          "label": "Needs review"
+        },
+        "partial": {
+          "hint": "Some tracks imported — the rest did not make it",
+          "label": "Partially imported"
+        },
+        "queued": {
+          "hint": "Approved, importing on the next pass",
+          "label": "Queued"
+        },
+        "waiting": {
+          "hint": "Not looked at yet",
+          "label": "Waiting"
+        }
+      },
+      "tabs": {
+        "all": "Everything",
+        "aria": "Show",
+        "attention": "Needs attention",
+        "history": "History"
+      },
+      "time": {
+        "daysAgo": "{{days}}d ago",
+        "hoursAgo": "{{hours}}h ago",
+        "justNow": "just now",
+        "minutesAgo": "{{minutes}}m ago"
+      },
+      "toast": {
+        "approved_one": "Approved, importing",
+        "approved_other": "Approved {{count}}, importing",
+        "cleared_one": "Cleared {{count}} record",
+        "cleared_other": "Cleared {{count}} records",
+        "complete": "Import complete — nothing left to import",
+        "dismissed_one": "Dismissed",
+        "dismissed_other": "Dismissed {{count}}",
+        "retryQueued": "Will be looked at again on the next scan",
+        "removed_one": "Removed {{count}} file",
+        "removed_other": "Removed {{count}} files",
+        "removeImporting": "\"{{name}}\" is being imported right now, so it stayed",
+        "removeFailed": "Could not remove \"{{name}}\""
+      },
+      "trackOutcome": {
+        "completed": "Imported",
+        "failed": "Failed",
+        "leftBehind": "Left in Import",
+        "skippedOwned": "Already in library",
+        "upgraded": "Upgraded"
+      },
+      "worker": {
+        "autoImport": "Auto-import",
+        "autoOff": "Auto-import off",
+        "autoOn": "Auto-import on",
+        "files_one": "file",
+        "files_other": "files",
+        "folderError": "Import folder: {{error}}",
+        "items_one": "item",
+        "items_other": "items",
+        "nextScanIn": "next scan in {{seconds}}s",
+        "notConfigured": "Import folder not configured",
+        "off": "off",
+        "readingFolder": "Reading import folder…",
+        "scanNow": "Scan now",
+        "scanning": "Scanning",
+        "scanningSoon": "scanning soon",
+        "statusImporting": "importing",
+        "statusScanning": "scanning",
+        "waitingFirstScan": "waiting for first scan"
+      },
+      "method": {
+        "tags": "from tags",
+        "folderName": "from folder name",
+        "acoustid": "by fingerprint",
+        "filename": "from filenames",
+        "exactId": "from embedded ids",
+        "manual": "by hand",
+        "rematchHint": "by re-identify",
+        "siblingRelease": "from the rest of the folder"
+      }
+    },
+    "jobs": {
+      "aria": "Imports in progress",
+      "clearFinished": "Clear finished",
+      "disposition": {
+        "alreadyOwned": "Already owned",
+        "failed": "Failed",
+        "imported": "Imported",
+        "upgraded": "Upgraded"
+      },
+      "filterAll": "All",
+      "filterAria": "Filter tracks by outcome",
+      "goToSettings": "Go to Settings",
+      "hideDetails": "Hide track details",
+      "showDetails": "Show track details ({{n}})",
+      "title": "Importing"
+    },
+    "matcher": {
+      "albumTracks_one": "{{count}} track",
+      "albumTracks_other": "{{count}} tracks",
+      "anySource": "Any source",
+      "back": "← Inbox",
+      "badge": {
+        "skip": "will skip · already owned",
+        "skipTitle": "{{reason}} — this track will be skipped",
+        "upgrade": "upgrade available",
+        "upgradeTitle": "{{reason}} — the better file will replace the library copy"
+      },
+      "byFingerprint": "Identify by fingerprint",
+      "candidates": "Candidates",
+      "col": {
+        "file": "File",
+        "len": "Len",
+        "match": "Match",
+        "track": "Track"
+      },
+      "couldNotSaveDefault": "Could not save the default source",
+      "defaultSaved": "Import searches start on this source now",
+      "fingerprint": {
+        "noArtist": "Recognised the tracks but not the artist",
+        "notRecognised": "AcoustID did not recognise these files",
+        "notRecognisedOne": "AcoustID did not recognise this file",
+        "soundsLike": "Sounds like {{artist}}",
+        "soundsLikeGuess": "Sounds like {{guess}}",
+        "soundsLikeTitles": "Sounds like {{artist}} ({{titles}})"
+      },
+      "footer": {
+        "leftOver_one": "{{count}} file stays in the import folder",
+        "leftOver_other": "{{count}} files stay in the import folder",
+        "matchedTail_one": "of {{count}} track matched",
+        "matchedTail_other": "of {{count}} tracks matched",
+        "ownedCount": "{{n}} already in your library (kept or replaced by quality)",
+        "upgrades_one": "{{count}} upgrade",
+        "upgrades_other": "{{count}} upgrades",
+        "willSkip": "{{n}} will skip (already owned)"
+      },
+      "fpTitleAlbum": "Fingerprint the first files with AcoustID and search from what they are",
+      "fpTitleSingle": "Fingerprint the file with AcoustID and search from what it is",
+      "fromLink": "From the link",
+      "gone": {
+        "back": "← Back to the inbox",
+        "hint": "It was imported, moved, or the folder was re-read.",
+        "title": "This item is no longer in the import folder"
+      },
+      "header": {
+        "lede": "Matches each inbox file to a catalogue release — importing moves them into your library.",
+        "savedAs": "Saved as: new library tracks (files moved into place). Affects next sync: yes."
+      },
+      "importTracks_one": "Import {{count}} track",
+      "importTracks_other": "Import {{count}} tracks",
+      "listening": "Listening…",
+      "loading": "Loading…",
+      "makeDefault": "Make default",
+      "makeDefaultHint": "Every import search starts on this source",
+      "matching": "Matching files to the tracklist…",
+      "noReleases": "No releases found. Try another search.",
+      "otherCandidates": "Other candidates",
+      "pickRelease": "Pick a release, or search for one.",
+      "pickReleaseHint": "Pick a release on the left to line the files up against its tracklist.",
+      "pool": {
+        "allMatched": "Every file has a track",
+        "hint": "drag onto a track, or tap a file then a track",
+        "unmatched_one": "{{count}} file without a track",
+        "unmatched_other": "{{count}} files without a track"
+      },
+      "preview": {
+        "destUnknown": "Destination unknown",
+        "fieldAlbum": "album",
+        "fieldAlbumArtist": "album artist",
+        "fieldArtist": "artist",
+        "fieldDisc": "disc",
+        "fieldTitle": "title",
+        "fieldTrack": "track",
+        "fieldYear": "year",
+        "hideDetails": "Hide details",
+        "landsIn": "Lands in",
+        "noDestination": "no destination",
+        "showDetails": "Show details",
+        "tagsChange_one": "tags change on {{count}} file",
+        "tagsChange_other": "tags change on {{count}} files",
+        "tagsMatch": "tags already match"
+      },
+      "queueLabel_one": "{{artist}} · {{count}} track",
+      "queueLabel_other": "{{artist}} · {{count}} tracks",
+      "releaseAria": "Release",
+      "search": "Search",
+      "searchPlaceholder": "Artist and album, or a release link",
+      "searching": "Searching…",
+      "single": {
+        "albumTag": "album tag: {{album}}",
+        "byArtist": "by",
+        "fileAria": "File",
+        "fileTitle": "The file",
+        "import": "Import",
+        "lengthDiffers": "length differs from the file",
+        "noTrackPicked": "No track picked: imported from its own tags",
+        "noTracks": "No tracks found. Try another search.",
+        "placeholder": "Artist - title",
+        "taggedAs": "Tagged as",
+        "trackAria": "Track",
+        "which": "Which track is this?"
+      },
+      "sourceAria": "Search source",
+      "track": {
+        "inLibrary": "In your library",
+        "inLibraryPath": "In your library: {{path}}",
+        "inLibraryShort": "in library",
+        "lengthDiffers": " (length differs)",
+        "noFile": "no file",
+        "tapToPlace": "tap to place here",
+        "unassignAria": "Unassign {{name}}",
+        "unassignTitle": "Take this file off the track"
+      },
+      "tracksAria": "Tracks",
+      "asSong": "Search for the song instead",
+      "asRelease": "Search for the release instead",
+      "ownTags": {
+        "instead": "Use their own tags",
+        "note_one": "No release picked: imported from its own tags",
+        "note_other": "No release picked: imported from their own tags",
+        "untitled_one": "{{count}} without a title goes by its file name",
+        "untitled_other": "{{count}} without a title go by their file names",
+        "import_one": "Import {{count}} file",
+        "import_other": "Import {{count}} files"
+      }
+    },
+    "page": {
+      "refresh": "Refresh",
+      "refreshTitle": "Re-read the import folder",
+      "refreshing": "Refreshing…",
+      "settings": "Auto-import settings",
+      "subtitle": "What is in your import folder, and what to do about it",
+      "title": "Import"
+    },
+    "settings": {
+      "appDefault": "App-wide default",
+      "autoProcessHelp": "Matches above the confidence line go straight into the library. Off, everything waits for you in Needs attention.",
+      "autoProcessLabel": "Import without asking",
+      "clearFinishedHelp": "Once every track in a folder was imported or is already in your library, remove the folder from the import folder. Anything that isn't music or release extras (cover, cue, log) keeps it there.",
+      "clearFinishedLabel": "Clear finished folders",
+      "confidenceHelp": "Above this, an album imports on its own. Between 70% and this, it waits for review. Below 70%, it needs identifying.",
+      "confidenceLabel": "Confidence line",
+      "confidenceRange": "Confidence",
+      "currentDefault": " (current default)",
+      "interval120": "2 minutes",
+      "interval30": "30 seconds",
+      "interval300": "5 minutes",
+      "interval60": "minute",
+      "interval900": "15 minutes",
+      "intervalHelp": "A folder is only picked up once its files have stopped changing.",
+      "intervalLabel": "Check the folder every",
+      "lede": "How the watcher decides what to import on its own.",
+      "profileHelp": "Which rules imported files are checked against. Leave on the app-wide default unless auto-import should be stricter or looser than downloads.",
+      "profileLabel": "Quality profile",
+      "saved": "Settings saved",
+      "title": "Auto-import settings"
+    },
+    "shared": {
+      "alreadyOwned": "{{n}} already owned",
+      "failed": "{{n}} failed",
+      "fileFallback": "File {{number}}",
+      "imported": "{{n}} imported",
+      "importingItem": "Importing {{index}}/{{total}}: {{name}}",
+      "nothingImported": "Nothing imported",
+      "ofTotal": "{{processed}} of {{total}} imported",
+      "unknownError": "Unknown error",
+      "upgraded": "{{n}} upgraded"
+    },
+    "upload": {
+      "addFiles": "Add files",
+      "addFolder": "Add a folder",
+      "andMore": "and {{n}} more",
+      "clear": "Clear",
+      "dropHint": "Drop files or folders anywhere here, or",
+      "dropOverlay": "Drop to add to the import folder",
+      "dropOverlayHint": "Folders keep their names, so an album stays together",
+      "listAria": "Uploads",
+      "noAudio": "No audio files in that drop",
+      "nothingToUpload": "Nothing to upload",
+      "nothingUploaded": "Nothing uploaded",
+      "rowDone": "done",
+      "rowWaiting": "waiting",
+      "toastUploadedFailed_one": "{{count}} file in the import folder, {{failed}} not",
+      "toastUploadedFailed_other": "{{count}} files in the import folder, {{failed}} not",
+      "toastUploaded_one": "{{count}} file in the import folder",
+      "toastUploaded_other": "{{count}} files in the import folder",
+      "uploaded": "{{n}} uploaded",
+      "uploadingOf": "Uploading {{current}} of {{total}}"
+    }
+  }
+}

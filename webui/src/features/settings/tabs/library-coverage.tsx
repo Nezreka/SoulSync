@@ -20,6 +20,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import styles from './library-coverage.module.css';
 
 export type CoverageExample = {
@@ -52,9 +54,26 @@ export type CoverageFolder = {
 export function unusedWords(list: { library: string; folder: string }[]): string {
   const names = [...new Set(list.map((u) => u.library).filter(Boolean))];
   if (!names.length || names.length > 3)
-    return `${list.length} other folder${list.length === 1 ? '' : 's'}`;
-  if (names.length === 1) return `${/^[aeiou]/i.test(names[0]) ? 'an' : 'a'} ${names[0]} library`;
-  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]} libraries`;
+    return i18nT('settings.library.coverage.unusedOther', {
+      count: list.length,
+      defaultValue_one: '{{count}} other folder',
+      defaultValue_other: '{{count}} other folders',
+    });
+  if (names.length === 1)
+    return /^[aeiou]/i.test(names[0])
+      ? i18nT('settings.library.coverage.unusedOneAn', {
+          defaultValue: 'an {{name}} library',
+          name: names[0],
+        })
+      : i18nT('settings.library.coverage.unusedOneA', {
+          defaultValue: 'a {{name}} library',
+          name: names[0],
+        });
+  return i18nT('settings.library.coverage.unusedList', {
+    defaultValue: '{{names}} and {{last}} libraries',
+    names: names.slice(0, -1).join(', '),
+    last: names[names.length - 1],
+  });
 }
 
 export type CoverageResult = {
@@ -99,7 +118,12 @@ const SERVER_NAMES: Record<string, string> = {
 };
 
 export function serverName(kind: string) {
-  return SERVER_NAMES[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Your media server');
+  return (
+    SERVER_NAMES[kind] ||
+    (kind
+      ? kind[0].toUpperCase() + kind.slice(1)
+      : i18nT('settings.library.coverage.yourMediaServer', { defaultValue: 'Your media server' }))
+  );
 }
 
 async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -108,7 +132,14 @@ async function getJson<T>(url: string, init?: RequestInit): Promise<T> {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
   });
   const data = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  if (!response.ok)
+    throw new Error(
+      data.error ||
+        i18nT('settings.library.coverage.requestFailed', {
+          defaultValue: 'Request failed ({{status}})',
+          status: response.status,
+        }),
+    );
   return data;
 }
 
@@ -120,16 +151,37 @@ export function folderVerdict(folder: CoverageFolder): string {
   switch (folder.status) {
     case 'covered':
       return folder.found_by === 'same'
-        ? 'SoulSync sees this folder under the same name, and scans it.'
-        : `SoulSync sees this folder as ${seen}, and scans it.`;
+        ? i18nT('settings.library.coverage.verdictSame', {
+            defaultValue: 'SoulSync sees this folder under the same name, and scans it.',
+          })
+        : i18nT('settings.library.coverage.verdictCovered', {
+            defaultValue: 'SoulSync sees this folder as {{path}}, and scans it.',
+            path: seen,
+          });
     case 'partly_covered':
-      return `SoulSync sees this folder as ${seen}, but only scans part of it: ${(folder.library_parts || []).join(', ')}.`;
+      return i18nT('settings.library.coverage.verdictPartly', {
+        defaultValue:
+          'SoulSync sees this folder as {{path}}, but only scans part of it: {{parts}}.',
+        path: seen,
+        parts: (folder.library_parts || []).join(', '),
+      });
     case 'not_library':
-      return `SoulSync sees this folder as ${seen}, but it isn't one of its library folders, so nothing in it is scanned.`;
+      return i18nT('settings.library.coverage.verdictNotLibrary', {
+        defaultValue:
+          "SoulSync sees this folder as {{path}}, but it isn't one of its library folders, so nothing in it is scanned.",
+        path: seen,
+      });
     default:
       return folder.broken_override
-        ? `Your override says SoulSync sees this as ${folder.broken_override}, but that folder isn't there.`
-        : "SoulSync can't see this folder. The drive or share it's on has to be mounted into SoulSync first.";
+        ? i18nT('settings.library.coverage.verdictBrokenOverride', {
+            defaultValue:
+              "Your override says SoulSync sees this as {{path}}, but that folder isn't there.",
+            path: folder.broken_override,
+          })
+        : i18nT('settings.library.coverage.verdictNotMounted', {
+            defaultValue:
+              "SoulSync can't see this folder. The drive or share it's on has to be mounted into SoulSync first.",
+          });
   }
 }
 
@@ -149,6 +201,7 @@ function PathField({
   onChange: (v: string) => void;
   id: string;
 }) {
+  const { t } = useTranslation();
   const [check, setCheck] = useState<PathCheck | null>(null);
   const seq = useRef(0);
   useEffect(() => {
@@ -176,17 +229,35 @@ function PathField({
   let state = '';
   if (check) {
     if (!check.exists) {
-      line = 'Not there inside SoulSync';
+      line = t('settings.library.coverage.pathNotThere', {
+        defaultValue: 'Not there inside SoulSync',
+      });
       state = 'bad';
     } else if (!check.is_dir) {
-      line = "That's a file, not a folder";
+      line = t('settings.library.coverage.pathIsFile', {
+        defaultValue: "That's a file, not a folder",
+      });
       state = 'bad';
     } else if (!check.readable) {
-      line = "There, but SoulSync isn't allowed to read it";
+      line = t('settings.library.coverage.pathNotReadable', {
+        defaultValue: "There, but SoulSync isn't allowed to read it",
+      });
       state = 'bad';
     } else {
       const shown = check.sample.slice(0, 3).join(', ');
-      line = `Found, ${check.entries >= 1000 ? '1,000+' : n(check.entries)} items${shown ? `: ${shown}` : ''}`;
+      const formatted = check.entries >= 1000 ? '1,000+' : n(check.entries);
+      line = shown
+        ? t('settings.library.coverage.pathFoundSome', {
+            count: check.entries,
+            defaultValue: 'Found, {{formatted}} items: {{shown}}',
+            formatted,
+            shown,
+          })
+        : t('settings.library.coverage.pathFound', {
+            count: check.entries,
+            defaultValue: 'Found, {{formatted}} items',
+            formatted,
+          });
       state = 'good';
     }
   }
@@ -198,7 +269,9 @@ function PathField({
         className={styles.pathInput}
         value={value}
         placeholder="/music"
-        aria-label="The folder as SoulSync sees it"
+        aria-label={t('settings.library.coverage.pathAria', {
+          defaultValue: 'The folder as SoulSync sees it',
+        })}
         onChange={(event) => onChange(event.target.value)}
       />
       {line ? (
@@ -223,6 +296,7 @@ function FolderRow({
   onAddLibraryFolder?: (path: string) => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation();
   const [elsewhere, setElsewhere] = useState(false);
   const [typed, setTyped] = useState('');
   const [trial, setTrial] = useState<CoverageFolder | null>(null);
@@ -287,30 +361,52 @@ function FolderRow({
         </div>
         <div className={styles.folderShare}>
           {shown.readable_pct == null ? '' : `${Math.round(shown.readable_pct)}%`}
-          <span>{n(folder.tracks)} tracks</span>
+          <span>
+            {t('settings.library.coverage.tracks', {
+              count: folder.tracks,
+              defaultValue: '{{formatted}} tracks',
+              formatted: n(folder.tracks),
+            })}
+          </span>
         </div>
       </div>
       <p className={styles.verdict}>{folderVerdict(shown)}</p>
       {shown.sampled ? (
         <p className={styles.sampleLine}>
-          {shown.readable} of {shown.sampled} sampled files open in SoulSync's library.
+          {t('settings.library.coverage.sampledLine', {
+            defaultValue: "{{readable}} of {{sampled}} sampled files open in SoulSync's library.",
+            readable: shown.readable,
+            sampled: shown.sampled,
+          })}
         </p>
       ) : null}
       {shown.status === 'not_mounted' && docker && shown.volume_example ? (
         <div className={styles.howTo}>
-          In your compose file, under the SoulSync service's <code>volumes:</code>
+          {t('settings.library.coverage.dockerBefore', {
+            defaultValue: "In your compose file, under the SoulSync service's ",
+          })}
+          <code>volumes:</code>
           <pre>{shown.volume_example}</pre>
-          then recreate the container and add the right-hand folder as a library folder.
+          {t('settings.library.coverage.dockerAfter', {
+            defaultValue:
+              'then recreate the container and add the right-hand folder as a library folder.',
+          })}
         </div>
       ) : null}
       {added ? (
         <p className={styles.sampleLine}>
-          Added. It is scanned on the next library scan; check again after that.
+          {t('settings.library.coverage.addedLine', {
+            defaultValue: 'Added. It is scanned on the next library scan; check again after that.',
+          })}
         </p>
       ) : null}
       {shown.examples.length ? (
         <details className={styles.examples}>
-          <summary>Why some files failed</summary>
+          <summary>
+            {t('settings.library.coverage.examplesSummary', {
+              defaultValue: 'Why some files failed',
+            })}
+          </summary>
           <ul>
             {shown.examples.map((ex) => (
               <li key={ex.server_path}>
@@ -330,7 +426,9 @@ function FolderRow({
               setAdded(true);
             }}
           >
-            Add as a library folder
+            {t('settings.library.coverage.addAsLibrary', {
+              defaultValue: 'Add as a library folder',
+            })}
           </button>
         ) : null}
         {shown.status !== 'covered' || trial ? (
@@ -340,15 +438,23 @@ function FolderRow({
             aria-controls={`${rowId}-elsewhere`}
             onClick={() => setElsewhere(!elsewhere)}
           >
-            SoulSync sees it somewhere else
+            {t('settings.library.coverage.seesElsewhere', {
+              defaultValue: 'SoulSync sees it somewhere else',
+            })}
           </button>
         ) : null}
       </div>
       {elsewhere ? (
         <div className={styles.elsewhere} id={`${rowId}-elsewhere`}>
           <label htmlFor={`${rowId}-input`}>
-            {serverName(server)} calls it <code>{folder.server_folder}</code>. SoulSync sees this
-            folder as:
+            {t('settings.library.coverage.callsIt', {
+              defaultValue: '{{server}} calls it ',
+              server: serverName(server),
+            })}
+            <code>{folder.server_folder}</code>
+            {t('settings.library.coverage.seesFolderAs', {
+              defaultValue: '. SoulSync sees this folder as:',
+            })}
           </label>
           <PathField id={`${rowId}-input`} value={typed} onChange={setTyped} />
           <div className={styles.actions}>
@@ -357,14 +463,14 @@ function FolderRow({
               disabled={busy || !typed.trim()}
               onClick={() => void tryIt()}
             >
-              Try it
+              {t('settings.library.coverage.tryIt', { defaultValue: 'Try it' })}
             </button>
             <button
               className="test-button"
               disabled={busy || !typed.trim() || !trial || !trial.readable}
               onClick={() => void save()}
             >
-              Save
+              {t('common.action.save', { defaultValue: 'Save' })}
             </button>
           </div>
           {note ? (
@@ -379,6 +485,7 @@ function FolderRow({
 }
 
 function Overrides({ rows, onRemoved }: { rows: PathOverride[]; onRemoved: () => void }) {
+  const { t } = useTranslation();
   if (!rows.length) return null;
   async function remove(id: number) {
     await getJson(`/api/library/path-mappings/${id}`, { method: 'DELETE' }).catch(() => null);
@@ -386,10 +493,12 @@ function Overrides({ rows, onRemoved }: { rows: PathOverride[]; onRemoved: () =>
   }
   return (
     <div className={styles.overrides}>
-      <h4>Folder overrides</h4>
+      <h4>{t('settings.library.coverage.overridesTitle', { defaultValue: 'Folder overrides' })}</h4>
       <p className="setting-help-text">
-        Used before SoulSync's own guessing. They only rename a folder, they never give SoulSync
-        access to one.
+        {t('settings.library.coverage.overridesHelp', {
+          defaultValue:
+            "Used before SoulSync's own guessing. They only rename a folder, they never give SoulSync access to one.",
+        })}
       </p>
       <ul>
         {rows.map((row) => (
@@ -399,12 +508,19 @@ function Overrides({ rows, onRemoved }: { rows: PathOverride[]; onRemoved: () =>
             <code>{row.local_prefix}</code>
             {row.verify?.sampled ? (
               <span className={styles.sampleLine}>
-                {row.verify.readable} of {row.verify.sampled} opened
+                {t('settings.library.coverage.openedCount', {
+                  defaultValue: '{{readable}} of {{sampled}} opened',
+                  readable: row.verify.readable,
+                  sampled: row.verify.sampled,
+                })}
               </span>
             ) : null}
             <button
               className={styles.remove}
-              aria-label={`Remove the override for ${row.server_prefix}`}
+              aria-label={t('settings.library.coverage.removeOverrideAria', {
+                defaultValue: 'Remove the override for {{prefix}}',
+                prefix: row.server_prefix,
+              })}
               onClick={() => void remove(row.id)}
             >
               &times;
@@ -429,6 +545,7 @@ export function ServerFoldersSection({
    *  settings overhaul's SectionLabel + Card) */
   bare?: boolean;
 }) {
+  const { t } = useTranslation();
   const [data, setData] = useState<CoverageResult | null>(null);
   const [overrides, setOverrides] = useState<PathOverride[]>([]);
   const [loading, setLoading] = useState(false);
@@ -457,17 +574,23 @@ export function ServerFoldersSection({
 
   const name = serverName(data?.server || '');
   const pct = data?.reachable_pct;
+  const unusedPhrase = data?.unused_folders?.length ? unusedWords(data.unused_folders) : '';
 
   return (
     <div className={bare ? undefined : 'settings-group'} id="library-coverage" data-stg={stg}>
-      {bare ? null : <h3>Your media server's folders</h3>}
+      {bare ? null : (
+        <h3>
+          {t('settings.library.coverage.title', { defaultValue: "Your media server's folders" })}
+        </h3>
+      )}
       <div
         className={bare ? styles.intro : 'help-text'}
         style={bare ? undefined : { marginBottom: '12px' }}
       >
-        SoulSync reads your music straight from disk, from its library folders. This compares the
-        folders your media server keeps music in with the ones SoulSync can see. The names don't
-        have to match, but the drives do have to be mounted into SoulSync.
+        {t('settings.library.coverage.intro', {
+          defaultValue:
+            "SoulSync reads your music straight from disk, from its library folders. This compares the folders your media server keeps music in with the ones SoulSync can see. The names don't have to match, but the drives do have to be mounted into SoulSync.",
+        })}
       </div>
       {error ? (
         <div className={styles.pathCheck} data-tone="bad" role="alert">
@@ -484,31 +607,64 @@ export function ServerFoldersSection({
             <strong>{pct == null ? '–' : `${Math.round(pct)}%`}</strong>
             <span>
               {pct == null
-                ? `${name} hasn't reported any tracks yet. Run a library scan first.`
-                : `of ${name}'s music SoulSync can read directly: about ${n(data.reachable_tracks || 0)} of ${n(data.total_tracks)} tracks, from a sample of each folder.`}
+                ? t('settings.library.coverage.noTracks', {
+                    defaultValue:
+                      "{{server}} hasn't reported any tracks yet. Run a library scan first.",
+                    server: name,
+                  })
+                : t('settings.library.coverage.overall', {
+                    defaultValue:
+                      "of {{server}}'s music SoulSync can read directly: about {{reachable}} of {{total}} tracks, from a sample of each folder.",
+                    server: name,
+                    reachable: n(data.reachable_tracks || 0),
+                    total: n(data.total_tracks),
+                  })}
             </span>
           </div>
           {data.relative_paths ? (
             <p className="setting-help-text">
-              {name} sends paths that start at the artist folder, so they can't be matched to a
-              folder. In Navidrome, turn on Report Real Path for the SoulSync user.
+              {t('settings.library.coverage.relativePaths', {
+                defaultValue:
+                  "{{server}} sends paths that start at the artist folder, so they can't be matched to a folder. In Navidrome, turn on Report Real Path for the SoulSync user.",
+                server: name,
+              })}
             </p>
           ) : null}
           {data.folders_from === 'inferred' && data.folders.length ? (
             <p className="setting-help-text">
-              {name} doesn't say which folders it uses, so these were worked out from its track
-              paths.
+              {t('settings.library.coverage.inferred', {
+                defaultValue:
+                  "{{server}} doesn't say which folders it uses, so these were worked out from its track paths.",
+                server: name,
+              })}
             </p>
           ) : null}
           {data.outside_folders ? (
             <p className="setting-help-text">
-              {n(data.outside_folders)} tracks sit outside every folder {name} lists.
+              {t('settings.library.coverage.outside', {
+                count: data.outside_folders,
+                defaultValue: '{{formatted}} tracks sit outside every folder {{server}} lists.',
+                formatted: n(data.outside_folders),
+                server: name,
+              })}
             </p>
           ) : null}
           {data.unused_folders?.length ? (
             <p className="setting-help-text" data-coverage-unused="">
-              {name} also has {unusedWords(data.unused_folders)}. SoulSync holds no music from{' '}
-              {data.unused_folders.length === 1 ? 'it' : 'them'}, so there is nothing there to read.
+              {t('settings.library.coverage.alsoHas', {
+                defaultValue: '{{server}} also has {{words}}.',
+                server: name,
+                words: unusedPhrase,
+              })}{' '}
+              {data.unused_folders.length === 1
+                ? t('settings.library.coverage.holdsNoneOne', {
+                    defaultValue:
+                      'SoulSync holds no music from it, so there is nothing there to read.',
+                  })
+                : t('settings.library.coverage.holdsNoneMany', {
+                    defaultValue:
+                      'SoulSync holds no music from them, so there is nothing there to read.',
+                  })}
             </p>
           ) : null}
           <ul className={styles.folders}>
@@ -528,7 +684,9 @@ export function ServerFoldersSection({
       <Overrides rows={overrides} onRemoved={() => void load(true)} />
       <div className="form-actions" style={{ marginTop: '8px' }}>
         <button className="test-button" disabled={loading} onClick={() => void load(true)}>
-          {loading ? 'Checking…' : 'Check again'}
+          {loading
+            ? t('settings.library.coverage.checking', { defaultValue: 'Checking…' })
+            : t('settings.library.coverage.checkAgain', { defaultValue: 'Check again' })}
         </button>
       </div>
     </div>

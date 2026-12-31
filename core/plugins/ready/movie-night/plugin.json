@@ -1,0 +1,74 @@
+{
+  "id": "movie-night",
+  "name": "Movie night",
+  "version": "1.0.0",
+  "author": "SoulSync",
+  "description": "Can't decide? Say what you feel like and how long it may be, and it picks a movie or show you haven't seen.",
+  "can": [
+    "sections",
+    "page",
+    "actions"
+  ],
+  "asks": [
+    "videos"
+  ],
+  "places": [
+    "movies",
+    "shows"
+  ],
+  "actions": [
+    {
+      "name": "pick",
+      "label": "Pick one for me",
+      "form": [
+        {
+          "key": "genre",
+          "label": "What do you feel like?",
+          "type": "choice",
+          "default": "Anything",
+          "choices": [
+            "Anything",
+            "Action",
+            "Adventure",
+            "Animation",
+            "Comedy",
+            "Crime",
+            "Documentary",
+            "Drama",
+            "Family",
+            "Fantasy",
+            "Horror",
+            "Mystery",
+            "Romance",
+            "Science Fiction",
+            "Thriller",
+            "War",
+            "Western"
+          ]
+        },
+        {
+          "key": "minutes",
+          "label": "At most this many minutes",
+          "type": "number",
+          "min": 0,
+          "max": 600,
+          "help": "Empty: it doesn't matter"
+        },
+        {
+          "key": "good",
+          "label": "Only well rated ones",
+          "type": "switch",
+          "default": true
+        }
+      ]
+    },
+    {
+      "name": "again",
+      "label": "Another one"
+    },
+    {
+      "name": "play",
+      "label": "Play it"
+    }
+  ]
+}

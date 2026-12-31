@@ -20,7 +20,7 @@ import s from './playback.module.css';
 import { getEngine } from './use-player';
 
 /** the kinds a mark can sit on */
-const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
+export const MARKABLE = new Set(['movie', 'episode', 'track', 'audiobook', 'youtube']);
 
 export function useMarks(item: PlayItem | null): SeekMark[] {
   const ok = !!item && MARKABLE.has(item.type) && !visiting();
@@ -37,8 +37,23 @@ export function useMarks(item: PlayItem | null): SeekMark[] {
     }));
 }
 
-export function MarkButton({ item, className }: { item: PlayItem; className?: string }) {
+/** put a mark on it. false: it couldn't be kept */
+export function useKeepMark() {
   const queryClient = useQueryClient();
+  return async (item: PlayItem, mark: { at: number; body: string; shared: boolean }) => {
+    try {
+      const body = mark.body.trim() || undefined;
+      await noteEdits.add(item.type, item.id, { ...mark, body });
+      await queryClient.invalidateQueries({ queryKey: ['player', 'notes', item.type, item.id] });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+}
+
+export function MarkButton({ item, className }: { item: PlayItem; className?: string }) {
+  const keepMark = useKeepMark();
   const [open, setOpen] = useState<number | null>(null);
   const [body, setBody] = useState('');
   const [shared, setShared] = useState(false);
@@ -78,17 +93,12 @@ export function MarkButton({ item, className }: { item: PlayItem; className?: st
   const save = async () => {
     if (open === null) return;
     setBusy(true);
-    try {
-      await noteEdits.add(item.type, item.id, { at: open, body: body.trim() || undefined, shared });
-      await queryClient.invalidateQueries({ queryKey: ['player', 'notes', item.type, item.id] });
+    if (await keepMark(item, { at: open, body, shared })) {
       setOpen(null);
       setDone(`Marked ${clock(open)}`);
       window.setTimeout(() => setDone(null), 2200);
-    } catch {
-      setDone("Couldn't keep that mark");
-    } finally {
-      setBusy(false);
-    }
+    } else setDone("Couldn't keep that mark");
+    setBusy(false);
   };
 
   return (

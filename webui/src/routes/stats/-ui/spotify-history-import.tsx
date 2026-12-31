@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useRef, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
 
 import {
   BATCH_SIZE,
@@ -56,11 +57,20 @@ const SOURCES: Record<
       return {
         rows,
         leftOut: leftOutLine(tally),
-        none: noneLine(tally, 'No Spotify history found in these files.'),
+        none: noneLine(
+          tally,
+          i18nT('stats.import.spotifyUi.noSpotifyHistory', {
+            defaultValue: 'No Spotify history found in these files.',
+          }),
+        ),
       };
     },
     accept: '.zip,.json,application/zip,application/json',
-    drop: 'Drop the zip or json files here, or choose them',
+    get drop() {
+      return i18nT('stats.import.spotifyUi.spotifyDrop', {
+        defaultValue: 'Drop the zip or json files here, or choose them',
+      });
+    },
   },
   youtube: {
     name: 'YouTube Music',
@@ -69,26 +79,42 @@ const SOURCES: Record<
       return {
         rows,
         leftOut: youtubeLeftOutLine(tally),
-        none: noneLine(tally, 'No watch-history.json found in these files.'),
+        none: noneLine(
+          tally,
+          i18nT('stats.import.spotifyUi.noWatchHistory', {
+            defaultValue: 'No watch-history.json found in these files.',
+          }),
+        ),
       };
     },
     accept: '.zip,.json,application/zip,application/json',
-    drop: 'Drop the takeout zip or watch-history.json here, or choose it',
+    get drop() {
+      return i18nT('stats.import.spotifyUi.youtubeDrop', {
+        defaultValue: 'Drop the takeout zip or watch-history.json here, or choose it',
+      });
+    },
   },
 };
 
 function noneLine(tally: ParseTally | YoutubeTally, fallback: string): string {
-  return tally.files || tally.unreadable ? 'No music plays to import.' : fallback;
+  return tally.files || tally.unreadable
+    ? i18nT('stats.import.spotifyUi.noPlays', { defaultValue: 'No music plays to import.' })
+    : fallback;
 }
 
 async function confirmRemove(name: string): Promise<boolean> {
   const ask = (window as { showConfirmDialog?: (o: ConfirmOptions) => Promise<boolean> })
     .showConfirmDialog;
   const options = {
-    title: `Remove the ${name} history?`,
-    message:
-      'Every play this import added comes out of your history. Plays ListenBrainz or Last.fm brought in stay.',
-    confirmText: 'Remove',
+    title: i18nT('stats.import.spotifyUi.removeConfirmTitle', {
+      name,
+      defaultValue: 'Remove the {{name}} history?',
+    }),
+    message: i18nT('stats.import.spotifyUi.removeConfirmBody', {
+      defaultValue:
+        'Every play this import added comes out of your history. Plays ListenBrainz or Last.fm brought in stay.',
+    }),
+    confirmText: i18nT('stats.import.spotifyUi.removeConfirmButton', { defaultValue: 'Remove' }),
     destructive: true,
   };
   if (typeof ask === 'function') return await ask(options);
@@ -111,6 +137,7 @@ export function SpotifyHistoryImport({
   onClose: () => void;
   source?: HistorySource;
 }) {
+  const { t } = useTranslation();
   const conf = SOURCES[source];
   const queryClient = useQueryClient();
   const status = useQuery(historyQueryOptions(source));
@@ -157,7 +184,13 @@ export function SpotifyHistoryImport({
       setFiles([]);
       refreshStats();
     } catch (error) {
-      setPhase({ kind: 'error', message: message(error, 'The import stopped.') });
+      setPhase({
+        kind: 'error',
+        message: message(
+          error,
+          t('stats.import.spotifyUi.importStopped', { defaultValue: 'The import stopped.' }),
+        ),
+      });
     }
   };
 
@@ -171,7 +204,13 @@ export function SpotifyHistoryImport({
       refreshStats();
     } catch (error) {
       setIncludeChoice(!next);
-      window.showToast?.(message(error, 'Could not save that'), 'error');
+      window.showToast?.(
+        message(
+          error,
+          t('stats.import.spotifyUi.saveFailed', { defaultValue: 'Could not save that' }),
+        ),
+        'error',
+      );
     } finally {
       setBusy(false);
     }
@@ -183,7 +222,12 @@ export function SpotifyHistoryImport({
     try {
       const removed = await removeHistory(source);
       window.showToast?.(
-        `Removed ${removed.toLocaleString('en-US')} imported ${removed === 1 ? 'play' : 'plays'}`,
+        t('stats.import.spotifyUi.removedToast', {
+          count: removed,
+          formatted: removed.toLocaleString(dateLocale()),
+          defaultValue_one: 'Removed {{formatted}} imported play',
+          defaultValue_other: 'Removed {{formatted}} imported plays',
+        }),
         'success',
       );
       setPhase({ kind: 'idle' });
@@ -191,7 +235,13 @@ export function SpotifyHistoryImport({
       await status.refetch();
       refreshStats();
     } catch (error) {
-      window.showToast?.(message(error, 'Could not remove the import'), 'error');
+      window.showToast?.(
+        message(
+          error,
+          t('stats.import.spotifyUi.removeFailed', { defaultValue: 'Could not remove the import' }),
+        ),
+        'error',
+      );
     } finally {
       setBusy(false);
     }
@@ -211,36 +261,53 @@ export function SpotifyHistoryImport({
       onOpenChange={(next) => {
         if (!next && !working) onClose();
       }}
-      aria-label={`Import ${conf.name} history`}
+      aria-label={t('stats.import.spotifyUi.dialogTitle', {
+        name: conf.name,
+        defaultValue: 'Import {{name}} history',
+      })}
     >
-      <DialogHeader title={`Import ${conf.name} history`} />
+      <DialogHeader
+        title={t('stats.import.spotifyUi.dialogTitle', {
+          name: conf.name,
+          defaultValue: 'Import {{name}} history',
+        })}
+      />
       <DialogBody>
         <div className={styles.spotifyImport}>
           {source === 'spotify' ? (
             <p className={styles.spotifyLead}>
-              Ask Spotify for your data under Account, Privacy settings, then pick the zip it sends
-              you (or the StreamingHistory and Streaming_History_Audio files inside it). The file is
-              read here on this device. Only music plays of 30 seconds or more are sent: podcasts,
-              audiobooks and private session plays stay out.
+              {t('stats.import.spotifyUi.spotifyLead', {
+                defaultValue:
+                  'Ask Spotify for your data under Account, Privacy settings, then pick the zip it sends you (or the StreamingHistory and Streaming_History_Audio files inside it). The file is read here on this device. Only music plays of 30 seconds or more are sent: podcasts, audiobooks and private session plays stay out.',
+              })}
             </p>
           ) : (
             <p className={styles.spotifyLead}>
-              At takeout.google.com, pick only YouTube and YouTube Music, set the history format to
-              JSON, then pick the zip Google sends you (or the watch-history.json inside it, which
-              is quicker for a big export). The file is read here on this device. Only YouTube Music
-              plays are sent: videos, searches and removed videos stay out. Takeout doesn't say how
-              long you listened, so each play counts once.
+              {t('stats.import.spotifyUi.youtubeLead', {
+                defaultValue:
+                  "At takeout.google.com, pick only YouTube and YouTube Music, set the history format to JSON, then pick the zip Google sends you (or the watch-history.json inside it, which is quicker for a big export). The file is read here on this device. Only YouTube Music plays are sent: videos, searches and removed videos stay out. Takeout doesn't say how long you listened, so each play counts once.",
+              })}
             </p>
           )}
 
           {shown ? (
             <div className={styles.spotifyCurrent} role="status">
-              <b>{phase.kind === 'done' ? 'Imported' : `Your ${conf.name} history`}</b>
+              <b>
+                {phase.kind === 'done'
+                  ? t('stats.import.spotifyUi.imported', { defaultValue: 'Imported' })
+                  : t('stats.import.spotifyUi.currentTitle', {
+                      name: conf.name,
+                      defaultValue: 'Your {{name}} history',
+                    })}
+              </b>
               <span>{summaryLine(shown)}</span>
               {shown.linked ? (
                 <span className={styles.syncQuiet}>
-                  {shown.linked.toLocaleString('en-US')} were already in your history from
-                  ListenBrainz or Last.fm, so they were linked, not added twice.
+                  {t('stats.import.spotifyUi.linkedNote', {
+                    formatted: shown.linked.toLocaleString(dateLocale()),
+                    defaultValue:
+                      '{{formatted}} were already in your history from ListenBrainz or Last.fm, so they were linked, not added twice.',
+                  })}
                 </span>
               ) : null}
               {phase.kind === 'done' && phase.leftOut ? (
@@ -278,7 +345,10 @@ export function SpotifyHistoryImport({
             {files.length
               ? files.length === 1
                 ? files[0].name
-                : `${files.length} files picked`
+                : t('stats.import.spotifyUi.filesPicked', {
+                    count: files.length,
+                    defaultValue: '{{count}} files picked',
+                  })
               : conf.drop}
           </label>
 
@@ -290,24 +360,32 @@ export function SpotifyHistoryImport({
               onChange={(e) => void toggleInStats(e.target.checked)}
             />
             <span>
-              Count these plays in Stats and Your Year. Off keeps them for your mixes and
-              recommendations only.
+              {t('stats.import.spotifyUi.includeInStats', {
+                defaultValue:
+                  'Count these plays in Stats and Your Year. Off keeps them for your mixes and recommendations only.',
+              })}
             </span>
           </label>
 
           {phase.kind === 'reading' ? (
             <p className={styles.syncQuiet} role="status">
-              Reading the export…
+              {t('stats.import.spotifyUi.reading', { defaultValue: 'Reading the export…' })}
             </p>
           ) : null}
           {phase.kind === 'sending' ? (
             <div role="status" className={styles.spotifyProgress}>
               <span>
-                Sending plays · {phase.sent.toLocaleString('en-US')} of{' '}
-                {phase.total.toLocaleString('en-US')}
+                {t('stats.import.spotifyUi.sending', {
+                  sent: phase.sent.toLocaleString(dateLocale()),
+                  total: phase.total.toLocaleString(dateLocale()),
+                  defaultValue: 'Sending plays · {{sent}} of {{total}}',
+                })}
               </span>
               <progress
-                aria-label={`${conf.name} history import progress`}
+                aria-label={t('stats.import.spotifyUi.progressAria', {
+                  name: conf.name,
+                  defaultValue: '{{name}} history import progress',
+                })}
                 max={phase.total}
                 value={phase.sent}
               />
@@ -328,7 +406,7 @@ export function SpotifyHistoryImport({
             onClick={() => void remove()}
             disabled={working}
           >
-            Remove this import
+            {t('stats.import.spotifyUi.removeButton', { defaultValue: 'Remove this import' })}
           </button>
         ) : null}
         <button
@@ -337,7 +415,9 @@ export function SpotifyHistoryImport({
           onClick={() => void runImport()}
           disabled={!files.length || working}
         >
-          {phase.kind === 'sending' || phase.kind === 'reading' ? 'Importing…' : 'Import'}
+          {phase.kind === 'sending' || phase.kind === 'reading'
+            ? t('stats.import.spotifyUi.importing', { defaultValue: 'Importing…' })
+            : t('stats.import.spotifyUi.importButton', { defaultValue: 'Import' })}
         </button>
       </DialogFooter>
     </DialogFrame>

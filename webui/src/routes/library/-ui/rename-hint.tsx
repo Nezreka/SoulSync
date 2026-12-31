@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { libraryV2ArtistRenameCheckQueryOptions } from '../-library-v2.api';
 import styles from './library-v2-page.module.css';
 import { AlbumReorganizeModal } from './reorganize-modal';
@@ -20,7 +22,13 @@ export function useRenameCheck(artistId: number | undefined) {
 }
 
 export function renameHintTitle(files: number): string {
-  return `${files} ${files === 1 ? 'file is' : 'files are'} not where your naming template puts ${files === 1 ? 'it' : 'them'}. Click to preview the rename.`;
+  return i18nT('library.renameHint.title', {
+    count: files,
+    defaultValue_one:
+      '{{count}} file is not where your naming template puts it. Click to preview the rename.',
+    defaultValue_other:
+      '{{count}} files are not where your naming template puts them. Click to preview the rename.',
+  });
 }
 
 /** the count on an album row; a click opens that album's Preview rename */
@@ -33,6 +41,7 @@ export function AlbumRenameBadge({
   albumId: number;
   albumTitle: string;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const files = useRenameCheck(artistId).album(albumId);
   if (!files) return null;
@@ -48,7 +57,7 @@ export function AlbumRenameBadge({
           setOpen(true);
         }}
       >
-        {files} to rename
+        {t('library.renameHint.badge', { defaultValue: '{{count}} to rename', count: files })}
       </button>
       {open ? (
         // the dialog is portaled, but its clicks still bubble up the react

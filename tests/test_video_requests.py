@@ -229,7 +229,7 @@ def test_requests_on_the_way_keep_the_nav_button(app_db):
 def test_the_nav_hides_only_with_nothing_waiting_or_on_the_way():
     import pathlib
     js = pathlib.Path("webui/static/video/video-requests.js").read_text(encoding="utf-8")
-    assert "setBadge(d.pending || 0, d.active || 0)" in js
+    assert "setBadge(d.pending || 0, d.active || 0, d.anime || 0)" in js
     assert "nav.classList.toggle('nav-idle', !(n || active))" in js
     core = pathlib.Path("webui/static/core.js").read_text(encoding="utf-8")
     assert "!(d.pending || d.updates || d.active)" in core

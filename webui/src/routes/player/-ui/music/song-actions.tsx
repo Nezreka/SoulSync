@@ -20,7 +20,8 @@ import { openAddToPlaylist } from './add-to-playlist';
 import { getSong } from './get-song';
 import { openAdventure, startRadio } from './sonic-adventure';
 
-export function SongActions({ item, journeys = false }: { item: PlayItem; journeys?: boolean }) {
+/** is it in your Liked Songs, and the way in and out of them */
+export function useLike(item: PlayItem) {
   const song = songFromItem(item);
   const queryClient = useQueryClient();
   const lists = useQuery({ ...playlistsQuery(), enabled: !!song });
@@ -33,12 +34,10 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
     staleTime: 60_000,
   });
   const [busy, setBusy] = useState(false);
-  const mayGet = usePermMode('music') !== 'none';
-  const [got, setGot] = useState<string | null>(null);
-  if (!song) return null;
   const isLiked = !!liked && (membership.data?.playlists[String(liked.id)] ?? 0) > 0;
 
   const toggle = async () => {
+    if (!song) return;
     setBusy(true);
     try {
       if (isLiked) await playlistEdits.unlike([song]);
@@ -54,7 +53,31 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
       setBusy(false);
     }
   };
+  return { song, isLiked, busy, toggle };
+}
 
+/** a song that isn't in the library can be fetched, once, by whoever may */
+export function useFetchSong(item: PlayItem) {
+  const mayGet = usePermMode('music') !== 'none';
+  const [got, setGot] = useState<string | null>(null);
+  return {
+    offered: !!item.missing && mayGet,
+    asked: got === item.id,
+    fetch: () => {
+      setGot(item.id);
+      void getSong(item).then((ok) => ok || setGot(null));
+    },
+  };
+}
+
+/** radio and a journey start from a song of the library you're in */
+export const startsJourneys = (item: PlayItem) =>
+  item.type === 'track' && !item.missing && !currentPlace();
+
+export function SongActions({ item, journeys = false }: { item: PlayItem; journeys?: boolean }) {
+  const { song, isLiked, busy, toggle } = useLike(item);
+  const missing = useFetchSong(item);
+  if (!song) return null;
   return (
     <span className={s.songActions}>
       <button
@@ -80,23 +103,20 @@ export function SongActions({ item, journeys = false }: { item: PlayItem; journe
       >
         <PlusIcon />
       </button>
-      {item.missing && mayGet ? (
+      {missing.offered ? (
         <button
           type="button"
           className={s.ctl}
           aria-label={`Get ${item.title}`}
           title="Get it for your library"
-          disabled={got === item.id}
-          onClick={() => {
-            setGot(item.id);
-            void getSong(item).then((ok) => ok || setGot(null));
-          }}
+          disabled={missing.asked}
+          onClick={missing.fetch}
           data-nav
         >
           <DownloadIcon />
         </button>
       ) : null}
-      {journeys && item.type === 'track' && !item.missing && !currentPlace() ? (
+      {journeys && startsJourneys(item) ? (
         <>
           <button
             type="button"

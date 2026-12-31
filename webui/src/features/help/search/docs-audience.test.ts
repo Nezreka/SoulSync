@@ -151,6 +151,9 @@ describe('a member', () => {
     signInMember({ 'movies.access': false, 'tv.access': false });
     expect(sectionIds().some((id) => id.startsWith('video-'))).toBe(false);
     expect(pageIds()).toContain('disc-hero');
+    // anime alone opens the video side, so its guides with it
+    signInMember({ 'movies.access': false, 'tv.access': false, 'anime.access': true });
+    expect(sectionIds().some((id) => id.startsWith('video-'))).toBe(true);
   });
 
   it('reads how to download only when they may download right away', () => {

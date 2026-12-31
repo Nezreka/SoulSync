@@ -970,6 +970,11 @@ class SoulseekClient(DownloadSourcePlugin):
             logger.error("Error starting download of %s from %s: %s", filename, username, error)
         return None
 
+    def _peer_of_transfer(self, transfer_id: str) -> str:
+        """who a download of ours comes from, '' when it isn't one"""
+        wanted = str(transfer_id or '').strip()
+        return next((user for user, ids in list(self._owned_downloads().items()) if wanted in ids), '')
+
     @staticmethod
     def _looks_like_transfer_id(value: str) -> bool:
         """Whether this is a slskd transfer UUID rather than a filename.
@@ -1012,9 +1017,16 @@ class SoulseekClient(DownloadSourcePlugin):
         # for it as a path segment is what slskd rejects.
         if not self._looks_like_transfer_id(download_id):
             return await self._status_from_listing(filename=download_id)
-        
+
         try:
-            response = await self._make_request('GET', f'transfers/downloads/{download_id}')
+            # slskd reads the first part as a username: with the id alone it
+            # answered 404 for every download, and a finished one ended up as
+            # "stopped reporting" (#3058). it finds the transfer by its id,
+            # whatever name is in front, so one from before a restart is asked
+            # for with a dash.
+            peer = self._peer_of_transfer(download_id) or '-'
+            response = await self._make_request(
+                'GET', f'transfers/downloads/{self._quote(peer)}/{self._quote(download_id)}')
             if not response:
                 return None
 
@@ -2276,13 +2288,28 @@ class SoulseekClient(DownloadSourcePlugin):
         artist_name: str,
         quality_profile_id=None,
         expected_tracks=None,
+        require_full_coverage: bool | None = None,
     ) -> List[AlbumResult]:
         """Folders that could be this release, best first; empty if none qualifies."""
-        from core.downloads.soulseek_identity import assign_album_tracks
+        from core.downloads.size_limit import is_silence_fraud_folder
+        from core.downloads.soulseek_identity import (
+            assign_album_tracks,
+            is_exact_release_match,
+            whole_release_only,
+        )
 
+        if require_full_coverage is None:
+            require_full_coverage = whole_release_only()
+        min_coverage = 1.0 if require_full_coverage else 0.8
         scored = []
         for album in albums:
             album_tracks = list(getattr(album, 'tracks', []) or [])
+            if is_silence_fraud_folder(album_tracks):
+                logger.info(
+                    "[Soulseek album] Condemning folder %r: multiple silence-fraud tracks",
+                    getattr(album, 'album_path', '') or getattr(album, 'album_title', '?'),
+                )
+                continue
             if quality_profile_id is None:
                 tracks = self.filter_results_by_quality_preference(album_tracks)
             else:
@@ -2294,8 +2321,11 @@ class SoulseekClient(DownloadSourcePlugin):
                 continue
             coverage = 0.0
             if expected_tracks:
-                coverage = assign_album_tracks(expected_tracks, tracks, album=album_name).coverage
-                if coverage < 0.8:
+                assignment = assign_album_tracks(expected_tracks, tracks, album=album_name)
+                coverage = assignment.coverage
+                if require_full_coverage and not is_exact_release_match(assignment):
+                    continue
+                if coverage < min_coverage:
                     continue
             album_score = max(
                 self._bundle_similarity(album_name, getattr(album, 'album_title', '')),
@@ -2329,7 +2359,7 @@ class SoulseekClient(DownloadSourcePlugin):
     @staticmethod
     def _bundle_similarity(expected: Any, actual: Any) -> float:
         import re
-        from difflib import SequenceMatcher
+        from core.acceleration import ratio as sequence_ratio
         left = re.sub(r'[^a-z0-9]+', ' ', str(expected or '').lower()).strip()
         right = re.sub(r'[^a-z0-9]+', ' ', str(actual or '').lower()).strip()
         if not left or not right:
@@ -2344,7 +2374,7 @@ class SoulseekClient(DownloadSourcePlugin):
             return 0.86
         if left in right or right in left:
             return min(len(left), len(right)) / max(len(left), len(right))
-        return SequenceMatcher(None, left, right).ratio()
+        return sequence_ratio(left, right)
 
     def _poll_album_bundle_downloads(self, transfer_keys: Dict[tuple, TrackResult], emit, *,
                                      deadline=None, switch_on_crawl=False,

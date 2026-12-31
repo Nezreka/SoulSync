@@ -104,15 +104,22 @@ def layers_for(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def effective_for(db, profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], str]:
-    """(effective map, source) for a profile row. raises PermissionsUnavailable."""
+    """(effective map, source) for a profile row. raises PermissionsUnavailable.
+    until the anime rows are live (anime_rows_live) they say what tv says.
+    that is asked before the layers are read: the first time it says yes it
+    copies tv into anime, and layers read before that would still hold anime
+    at its catalogue default."""
     if P.is_admin_row(profile):
         return P.admin_map(), "admin"
+    live = anime_rows_live(db)
     lay = layers_for(db, profile)
     try:
         eff = P.effective(lay["policy"], lay["template"],
                           lay["overrides"] if lay["source"] == "template" else {}, profile)
     except P.PermissionDataError as exc:
         raise PermissionsUnavailable(str(exc)) from exc
+    if not live:
+        eff = P.anime_as_tv(eff)
     return eff, lay["source"]
 
 
@@ -139,6 +146,104 @@ def context_for(db, profile_id) -> Dict[str, Any]:
         logger.warning("permissions: no map for profile %s (%s), refusing", pid, exc)
         return P.make_context(pid, perms=None, source="none")
     return P.make_context(pid, is_admin=P.is_admin_row(profile), perms=eff, source=source)
+
+
+def anime_side_on() -> bool:
+    """is there an anime library (the anime folder is set)? unreadable reads
+    as no. what decides whether the anime rows count is anime_rows_live."""
+    try:
+        from api.video import get_video_db
+        from core.video.library_manager import anime_side_on as _on
+        return bool(_on(get_video_db()))
+    except Exception:  # noqa: BLE001 - no video side, no anime side
+        return False
+
+
+# ── anime starts as tv, once ─────────────────────────────────────────────
+#
+# the anime rows mean nothing until there is an anime library. the first
+# time one is there, every layer's tv values (the policy, each template, each
+# personal change) are copied into its anime rows, so on that day everyone
+# keeps exactly what tv gave them; after that the anime rows are their own.
+# it runs from anime_rows_live, which everything that reads an anime row asks
+# first, so no anime row is read before it.
+
+ANIME_COPIED_KEY = "perm_anime_copied_from_tv"
+TV_TO_ANIME: Tuple[Tuple[str, str], ...] = P.ANIME_FROM_TV
+_copied: Dict[str, bool] = {}
+
+
+def _db_key(db) -> str:
+    return str(getattr(db, "database_path", None) or id(db))
+
+
+def copy_tv_into_anime(db) -> bool:
+    """copy every layer's tv rows into its anime rows and mark it done. True
+    when the copy has run (now or before). a failure logs and leaves the
+    marker unset, so it runs again next time; copying is safe to repeat."""
+    try:
+        if db.get_metadata(ANIME_COPIED_KEY) == "1":
+            return True
+        stored = _loads(db.get_permission_policy_raw(), "the global policy")
+        if not isinstance(stored, dict):
+            raise PermissionsUnavailable("the global policy is unreadable")
+        policy = dict(stored)
+        for tv_id, anime_id in TV_TO_ANIME:
+            # the policy stores only what isn't open; tv open means anime open
+            if tv_id in policy:
+                policy[anime_id] = policy[tv_id]
+            else:
+                policy.pop(anime_id, None)
+        P.clean_layer(policy)
+        if policy != stored:
+            db.set_permission_policy_raw(json.dumps(policy, sort_keys=True))
+        for t in db.list_permission_templates():
+            raw = _loads(t.get("perms"), "a template")
+            full = P.clean_layer(raw, fill=P.TEMPLATE_DEFAULTS)
+            for tv_id, anime_id in TV_TO_ANIME:
+                full[anime_id] = P._copy(full[tv_id])
+            db.update_permission_template(int(t["id"]), perms=json.dumps(full, sort_keys=True))
+        for prof in db.get_all_profiles():
+            inputs = db.get_permission_inputs(int(prof["id"]))
+            if inputs.get("missing"):
+                continue
+            ov = _loads(inputs.get("overrides"), "personal changes")
+            if not isinstance(ov, dict):
+                raise PermissionsUnavailable("personal changes for %s are unreadable" % prof["id"])
+            moved = dict(ov)
+            for tv_id, anime_id in TV_TO_ANIME:
+                if tv_id in moved:
+                    moved[anime_id] = moved[tv_id]
+                else:
+                    moved.pop(anime_id, None)
+            if moved != ov:
+                P.clean_layer(moved)
+                db.set_profile_permission_layers(int(prof["id"]), inputs.get("template_id"),
+                                                 json.dumps(moved, sort_keys=True))
+        db.set_metadata(ANIME_COPIED_KEY, "1")
+        logger.info("permissions: the anime rows start as each template's, the policy's and each person's tv rows")
+        return True
+    except Exception as exc:  # noqa: BLE001 - see docstring
+        logger.warning("permissions: copying tv into anime failed, will retry: %s", exc)
+        return False
+
+
+def anime_rows_live(db=None) -> bool:
+    """do the anime rows count? only with an anime library, and only once the
+    tv values have been copied into them (copied here the first time). while
+    this says no, anime is held to the tv rows, as before there were anime
+    rows. unreadable reads as no."""
+    if not anime_side_on():
+        return False
+    try:
+        if db is None:
+            db = profile_db()
+        key = _db_key(db)
+        if not _copied.get(key):
+            _copied[key] = copy_tv_into_anime(db)
+        return bool(_copied.get(key))
+    except Exception:  # noqa: BLE001 - see docstring
+        return False
 
 
 def needs_look(db) -> Dict[str, List[str]]:
@@ -180,6 +285,7 @@ def effective_all(db, *, policy=None, templates=None, overrides_for=None) -> Dic
     template set ({id: perms}) or per-profile overrides ({pid: map}), for
     impact previews. profiles on their own settings (legacy) are left out."""
     pol = load_policy(db) if policy is None else policy
+    live = anime_rows_live(db)
     out: Dict[int, Dict[str, Any]] = {}
     for prof in _members(db):
         lay = layers_for(db, prof)
@@ -191,7 +297,8 @@ def effective_all(db, *, policy=None, templates=None, overrides_for=None) -> Dic
         ov = lay["overrides"]
         if overrides_for is not None and prof["id"] in overrides_for:
             ov = overrides_for[prof["id"]]
-        out[int(prof["id"])] = P.effective(pol, tpl, ov, prof)
+        eff = P.effective(pol, tpl, ov, prof)
+        out[int(prof["id"])] = eff if live else P.anime_as_tv(eff)
     return out
 
 
@@ -311,17 +418,22 @@ def profile_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
         "changed_categories": changed_categories,
         "capped": [r["id"] for r in rows if r["capped"]],
         "needs_look": nl or [],
-        "summary": P.summarize(eff, is_admin=P.is_admin_row(profile), name=profile.get("name") or "They"),
+        "summary": P.summarize(eff, is_admin=P.is_admin_row(profile), name=profile.get("name") or "They",
+                               anime=anime_rows_live(db)),
     }
 
 
 def me_payload(db, profile: Mapping[str, Any]) -> Dict[str, Any]:
     """GET /api/profiles/me/permissions: the member's own effective map and
-    summary, never the layers or anyone else's."""
+    summary, never the layers or anyone else's. ``anime`` says whether the
+    anime rows count yet (anime_rows_live), so the member's own account names
+    anime only when there is an anime side."""
     eff, source = effective_for(db, profile)
     is_admin = P.is_admin_row(profile)
+    anime = anime_rows_live(db)
     return {"success": True, "profile_id": profile.get("id"), "is_admin": is_admin, "source": source,
-            "effective": eff, "summary": P.summarize(eff, is_admin=is_admin, name="You")}
+            "anime": anime, "effective": eff,
+            "summary": P.summarize(eff, is_admin=is_admin, name="You", anime=anime)}
 
 
 def _resolve_reset(reset, categories) -> List[str]:
@@ -643,7 +755,7 @@ def set_signup_template(db, template_id) -> Dict[str, Any]:
 
 SIGNUP_MOVED_KEY = "perm_signup_settings_moved"
 SIGNUP_TEMPLATE_NAME = "New sign-ups"
-_GET_ROWS = ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get")
+_GET_ROWS = ("music.get", "movies.get", "tv.get", "anime.get", "books.get", "podcasts.get")
 
 
 def signup_settings_perms(get, guest: Mapping[str, Any]) -> Dict[str, Any]:
@@ -811,7 +923,8 @@ def wish_refusal(db, profile_id, track: Optional[Mapping[str, Any]] = None) -> O
 
 
 __all__ = ["PermissionsUnavailable", "PermissionRequestError", "load_policy", "layers_for", "effective_for",
-           "context_for", "needs_look", "signup_template_id", "write_cache", "effective_all", "recompute",
+           "context_for", "anime_side_on", "anime_rows_live", "copy_tv_into_anime", "ANIME_COPIED_KEY",
+           "TV_TO_ANIME", "needs_look", "signup_template_id", "write_cache", "effective_all", "recompute",
            "resync_after_legacy_update", "templates_payload", "profile_payload", "me_payload",
            "change_profile", "change_policy", "policy_payload", "create_template", "change_template",
            "delete_template", "set_signup_template", "music_rights", "wish_refusal",

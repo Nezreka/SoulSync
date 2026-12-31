@@ -30,6 +30,9 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import type { SettingsPayload } from '../settings-store';
 
 import { KindSwitch } from '../kinds';
@@ -62,8 +65,18 @@ import { markVideoShown } from './video-shown';
 export type Kind = 'music' | 'video';
 
 export const SERVICE_KINDS: Record<Kind, { label: string; attr: string }> = {
-  music: { label: 'Music', attr: 'data-service' },
-  video: { label: 'Video', attr: 'data-video-service' },
+  music: {
+    get label() {
+      return i18nT('settings.connections.services.kindMusic', { defaultValue: 'Music' });
+    },
+    attr: 'data-service',
+  },
+  video: {
+    get label() {
+      return i18nT('settings.connections.services.kindVideo', { defaultValue: 'Video' });
+    },
+    attr: 'data-video-service',
+  },
 };
 
 // real brand art wherever the repo has it; a service with none gets the
@@ -101,36 +114,90 @@ const SERVICE_GLYPHS: Record<string, string> = {
 const SERVICE_GROUPS: Record<Kind, Array<{ label: string; hint: string; ids: string[] }>> = {
   music: [
     {
-      label: 'Metadata',
-      hint: 'artists, albums and tracks',
+      get label() {
+        return i18nT('settings.connections.services.groupMetadata', { defaultValue: 'Metadata' });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupMetadataMusicHint', {
+          defaultValue: 'artists, albums and tracks',
+        });
+      },
       ids: ['musicbrainz', 'spotify', 'itunes', 'deezer', 'discogs', 'tidal', 'qobuz', 'hydrabase'],
     },
     {
-      label: 'Scrobbling',
-      hint: 'listening history and recommendations',
+      get label() {
+        return i18nT('settings.connections.services.groupScrobbling', {
+          defaultValue: 'Scrobbling',
+        });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupScrobblingHint', {
+          defaultValue: 'listening history and recommendations',
+        });
+      },
       ids: ['lastfm', 'listenbrainz'],
     },
     {
-      label: 'Extras',
-      hint: 'lyrics, concerts, fingerprint checks, cover art and artist artwork',
+      get label() {
+        return i18nT('settings.connections.services.groupExtras', { defaultValue: 'Extras' });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupExtrasHint', {
+          defaultValue: 'lyrics, concerts, fingerprint checks, cover art and artist artwork',
+        });
+      },
       ids: ['genius', 'concerts', 'acoustid', 'pollinations', 'artist-fanart'],
     },
   ],
   video: [
-    { label: 'Metadata', hint: 'movies, shows and episodes', ids: ['tmdb', 'tvdb', 'nokey'] },
     {
-      label: 'Ratings & lists',
-      hint: 'scores and list collections',
+      get label() {
+        return i18nT('settings.connections.services.groupMetadata', { defaultValue: 'Metadata' });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupMetadataVideoHint', {
+          defaultValue: 'movies, shows and episodes',
+        });
+      },
+      ids: ['tmdb', 'tvdb', 'nokey'],
+    },
+    {
+      get label() {
+        return i18nT('settings.connections.services.groupRatings', {
+          defaultValue: 'Ratings & lists',
+        });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupRatingsHint', {
+          defaultValue: 'scores and list collections',
+        });
+      },
       ids: ['omdb', 'trakt', 'mdblist'],
     },
     {
-      label: 'Subtitles',
-      hint: 'found and downloaded for your library',
+      get label() {
+        return i18nT('settings.connections.services.groupSubtitles', {
+          defaultValue: 'Subtitles',
+        });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupSubtitlesHint', {
+          defaultValue: 'found and downloaded for your library',
+        });
+      },
       ids: ['opensubtitles', 'subdl', 'subsource'],
     },
     {
-      label: 'Artwork & extras',
-      hint: 'posters, fanart and trailers',
+      get label() {
+        return i18nT('settings.connections.services.groupArtwork', {
+          defaultValue: 'Artwork & extras',
+        });
+      },
+      get hint() {
+        return i18nT('settings.connections.services.groupArtworkHint', {
+          defaultValue: 'posters, fanart and trailers',
+        });
+      },
       ids: ['fanart', 'ytextras'],
     },
   ],
@@ -158,9 +225,11 @@ function createServicesModel() {
   const sideKind = (): Kind =>
     state.chosen
       ? state.kind
-      : document.body.getAttribute('data-side') === 'video'
-        ? 'video'
-        : 'music';
+      : startKind<Kind>(
+          ['music', 'video'],
+          document.body.getAttribute('data-side') === 'video' ? 'video' : 'music',
+          sidesOffNow(),
+        );
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -371,7 +440,7 @@ export function serviceConfigured(frame: HTMLElement): boolean | null {
   );
   if (fields.length) return [...fields].some((f) => String(f.value || '').trim() !== '');
   const toggles = frame.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-  for (const t of toggles) if (t.checked) return true;
+  for (const toggle of toggles) if (toggle.checked) return true;
   return null;
 }
 
@@ -397,7 +466,7 @@ function readGroups(kind: Kind): Group[] | null {
   }));
   const listed = new Set(SERVICE_GROUPS[kind].flatMap((g) => g.ids));
   groups.push({
-    label: 'Other',
+    label: i18nT('settings.connections.services.groupOther', { defaultValue: 'Other' }),
     hint: '',
     tiles: all.filter((f) => !listed.has(f.getAttribute(attr) || '')).map(tile),
   });
@@ -473,54 +542,152 @@ export function serviceStatus(kind: Kind, id: string, inputs: StateInputs): Serv
     if (switches) {
       const on = switches.filter((k) => inputs.videoOn[k]).length;
       return on
-        ? { tone: 'ok', text: `${on} of ${switches.length} on`, set: true, keyless: true }
-        : { tone: 'idle', text: 'All off', set: false, keyless: true };
+        ? {
+            tone: 'ok',
+            text: i18nT('settings.connections.services.switchesOn', {
+              on,
+              total: switches.length,
+              defaultValue: '{{on}} of {{total}} on',
+            }),
+            set: true,
+            keyless: true,
+          }
+        : {
+            tone: 'idle',
+            text: i18nT('settings.connections.services.allOff', { defaultValue: 'All off' }),
+            set: false,
+            keyless: true,
+          };
     }
     const field = VIDEO_KEY[id];
-    if (!field) return { tone: 'idle', text: 'Not tested yet', set: false };
-    if (filled(inputs.videoKeys[field])) return { tone: 'ok', text: 'Key saved', set: true };
+    if (!field)
+      return {
+        tone: 'idle',
+        text: i18nT('settings.connections.services.notTestedYet', {
+          defaultValue: 'Not tested yet',
+        }),
+        set: false,
+      };
+    if (filled(inputs.videoKeys[field]))
+      return {
+        tone: 'ok',
+        text: i18nT('settings.connections.services.keySaved', { defaultValue: 'Key saved' }),
+        set: true,
+      };
     return VIDEO_REQUIRED.has(id)
-      ? { tone: 'warn', text: 'Required: no key yet', set: false }
-      : { tone: 'idle', text: 'Not set up', set: false };
+      ? {
+          tone: 'warn',
+          text: i18nT('settings.connections.services.requiredNoKey', {
+            defaultValue: 'Required: no key yet',
+          }),
+          set: false,
+        }
+      : {
+          tone: 'idle',
+          text: i18nT('settings.connections.services.notSetUp', { defaultValue: 'Not set up' }),
+          set: false,
+        };
   }
   if (id === 'spotify') {
     const spotify = inputs.frame?.spotify;
-    if (spotify?.authenticated) return { tone: 'ok', text: 'Signed in', set: true };
+    if (spotify?.authenticated)
+      return {
+        tone: 'ok',
+        text: i18nT('settings.connections.services.signedIn', { defaultValue: 'Signed in' }),
+        set: true,
+      };
     if (tested) return { tone: tested.tone, text: tested.text, set: tested.tone !== 'bad' };
     if (inputs.config?.spotify?.configured)
-      return { tone: 'warn', text: 'Not signed in', set: false };
-    return { tone: 'idle', text: 'Not set up', set: false };
+      return {
+        tone: 'warn',
+        text: i18nT('settings.connections.services.notSignedIn', { defaultValue: 'Not signed in' }),
+        set: false,
+      };
+    return {
+      tone: 'idle',
+      text: i18nT('settings.connections.services.notSetUp', { defaultValue: 'Not set up' }),
+      set: false,
+    };
   }
   if (id === 'qobuz') {
     if (inputs.qobuz?.authenticated) {
       const who = inputs.qobuz.user?.display_name;
-      return { tone: 'ok', text: who ? `Signed in as ${who}` : 'Signed in', set: true };
+      return {
+        tone: 'ok',
+        text: who
+          ? i18nT('settings.connections.services.signedInAs', {
+              name: who,
+              defaultValue: 'Signed in as {{name}}',
+            })
+          : i18nT('settings.connections.services.signedIn', { defaultValue: 'Signed in' }),
+        set: true,
+      };
     }
-    if (inputs.qobuz) return { tone: 'idle', text: 'Not signed in', set: false };
+    if (inputs.qobuz)
+      return {
+        tone: 'idle',
+        text: i18nT('settings.connections.services.notSignedIn', { defaultValue: 'Not signed in' }),
+        set: false,
+      };
   }
-  if (id === 'hydrabase' && inputs.hydrabase) return { tone: 'ok', text: 'Connected', set: true };
+  if (id === 'hydrabase' && inputs.hydrabase)
+    return {
+      tone: 'ok',
+      text: i18nT('settings.connections.services.connected', { defaultValue: 'Connected' }),
+      set: true,
+    };
   if (tested) return { tone: tested.tone, text: tested.text, set: tested.tone !== 'bad' };
   if (KEYLESS.has(id)) {
     // Deezer works keyless; its sign-in adds favourites and playlists
     if (id === 'deezer' && filled((inputs.settings.deezer as Record<string, unknown>)?.arl))
-      return { tone: 'ok', text: 'Set up', set: true, keyless: true };
-    return { tone: 'idle', text: 'No key needed', set: false, keyless: true };
+      return {
+        tone: 'ok',
+        text: i18nT('settings.connections.services.setUp', { defaultValue: 'Set up' }),
+        set: true,
+        keyless: true,
+      };
+    return {
+      tone: 'idle',
+      text: i18nT('settings.connections.services.noKeyNeeded', { defaultValue: 'No key needed' }),
+      set: false,
+      keyless: true,
+    };
   }
   const known = inputs.config?.[id];
   if (known && typeof known.configured === 'boolean')
     return known.configured
-      ? { tone: 'ok', text: 'Set up', set: true }
-      : { tone: 'idle', text: 'Not set up', set: false };
+      ? {
+          tone: 'ok',
+          text: i18nT('settings.connections.services.setUp', { defaultValue: 'Set up' }),
+          set: true,
+        }
+      : {
+          tone: 'idle',
+          text: i18nT('settings.connections.services.notSetUp', { defaultValue: 'Not set up' }),
+          set: false,
+        };
   const keys = SAVED_KEYS[id];
   if (keys) {
     const saved = keys.some(([section, key]) =>
       filled((inputs.settings[section] as Record<string, unknown> | undefined)?.[key]),
     );
     return saved
-      ? { tone: 'ok', text: 'Key saved', set: true }
-      : { tone: 'idle', text: 'Not set up', set: false };
+      ? {
+          tone: 'ok',
+          text: i18nT('settings.connections.services.keySaved', { defaultValue: 'Key saved' }),
+          set: true,
+        }
+      : {
+          tone: 'idle',
+          text: i18nT('settings.connections.services.notSetUp', { defaultValue: 'Not set up' }),
+          set: false,
+        };
   }
-  return { tone: 'idle', text: 'Not tested yet', set: false };
+  return {
+    tone: 'idle',
+    text: i18nT('settings.connections.services.notTestedYet', { defaultValue: 'Not tested yet' }),
+    set: false,
+  };
 }
 
 /** everything serviceStatus reads, kept current */
@@ -639,6 +806,7 @@ export function ServicesPart({
   onCounts?: (counts: { set: number; keyless: number; unset: number; total: number }) => void;
 }) {
   const state = useServices(model);
+  const { t } = useTranslation();
   const loads = useSyncExternalStore(settingsStore.subscribe, () => settingsStore.getState().loads);
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [meta, setMeta] = useState<ServiceMeta | null>(null);
@@ -648,8 +816,8 @@ export function ServicesPart({
   // the tiles follow the side the page is on each time Settings opens, and
   // each load (the cards are other roots: let them draw the load first)
   useEffect(() => {
-    const t = setTimeout(() => model.rebuild(), 0);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => model.rebuild(), 0);
+    return () => clearTimeout(timer);
   }, [loads, opened, model]);
 
   useLayoutEffect(() => {
@@ -668,7 +836,7 @@ export function ServicesPart({
 
   const tiles = (groups || []).flatMap((g) => g.tiles);
   const statusOf = (id: string) => serviceStatus(state.kind, id, inputs);
-  const all = groups ? tiles.map((t) => statusOf(t.id)) : null;
+  const all = groups ? tiles.map((tile) => statusOf(tile.id)) : null;
   const countKey = all
     ? [
         all.filter((x) => x.set && !x.keyless).length,
@@ -719,13 +887,21 @@ export function ServicesPart({
   return (
     <>
       <SectionLabel
-        title={state.kind === 'video' ? 'Video services' : 'Services'}
-        hint="Accounts and API keys SoulSync connects to"
+        title={
+          state.kind === 'video'
+            ? t('settings.connections.services.videoServices', { defaultValue: 'Video services' })
+            : t('settings.connections.services.servicesTitle', { defaultValue: 'Services' })
+        }
+        hint={t('settings.connections.services.servicesHint', {
+          defaultValue: 'Accounts and API keys SoulSync connects to',
+        })}
         action={
           state.version ? (
             <KindSwitch
               id="svc-tabs"
-              label="Which side's services"
+              label={t('settings.connections.services.whichSides', {
+                defaultValue: "Which side's services",
+              })}
               value={state.kind}
               options={(Object.keys(SERVICE_KINDS) as Kind[]).map((k) => ({
                 value: k,
@@ -739,37 +915,50 @@ export function ServicesPart({
       {state.kind === 'video' ? (
         <div className="svc-required-note">
           <Note>
-            <strong>TMDB and TVDB are required.</strong> The video side matches, enriches and
-            automates everything from these (library matching, artwork, airing shows, collections),
-            so nothing works until both keys are set. Both are free. OMDb and fanart.tv are optional
-            extras.
+            <strong>
+              {t('settings.connections.services.tmdbRequired', {
+                defaultValue: 'TMDB and TVDB are required.',
+              })}
+            </strong>{' '}
+            {t('settings.connections.services.videoRequiredNote', {
+              defaultValue:
+                'The video side matches, enriches and automates everything from these (library matching, artwork, airing shows, collections), so nothing works until both keys are set. Both are free. OMDb and fanart.tv are optional extras.',
+            })}
           </Note>
         </div>
       ) : null}
       <div id="service-tile-grid" data-ui="">
         {groups === null ? (
           state.version ? (
-            <p>No services on this side yet.</p>
+            <p>
+              {t('settings.connections.services.noServices', {
+                defaultValue: 'No services on this side yet.',
+              })}
+            </p>
           ) : null
         ) : (
           groups.map((g) => (
             <div key={g.label} data-svc-group={g.label}>
               <SectionLabel title={g.label} hint={g.hint || undefined} />
               <Tiles>
-                {g.tiles.map((t) => {
-                  const st = statusOf(t.id);
+                {g.tiles.map((tile) => {
+                  const st = statusOf(tile.id);
                   return (
                     <Tile
-                      key={t.id}
-                      data-service-tile={t.id}
-                      mark={<ServiceMark meta={t} />}
-                      name={t.name}
+                      key={tile.id}
+                      data-service-tile={tile.id}
+                      mark={<ServiceMark meta={tile} />}
+                      name={tile.name}
                       tone={st.tone}
                       status={st.text}
                       empty={!st.set && !st.keyless}
-                      on={state.kind === 'music' && primary(inputs.settings) === t.id}
-                      aria-label={`${t.name}: ${st.text}. Settings`}
-                      onClick={() => model.open(t.id)}
+                      on={state.kind === 'music' && primary(inputs.settings) === tile.id}
+                      aria-label={t('settings.connections.services.tileAria', {
+                        name: tile.name,
+                        status: st.text,
+                        defaultValue: '{{name}}: {{status}}. Settings',
+                      })}
+                      onClick={() => model.open(tile.id)}
                     />
                   );
                 })}
@@ -782,7 +971,11 @@ export function ServicesPart({
         open={!!open}
         onClose={close}
         id="service-config-modal"
-        title={meta ? meta.name : 'Service'}
+        title={
+          meta
+            ? meta.name
+            : t('settings.connections.services.serviceFallback', { defaultValue: 'Service' })
+        }
         titleId="svc-modal-title"
         sub={<span id="svc-modal-sub">{meta?.detail || ''}</span>}
         mark={<span id="svc-modal-icon">{meta ? <ServiceMark meta={meta} /> : null}</span>}
@@ -802,7 +995,9 @@ export function ServicesPart({
                   if (open) void serviceActions.get(actionKey(open.kind, open.id))?.test?.();
                 }}
               >
-                Test connection
+                {t('settings.connections.services.testConnection', {
+                  defaultValue: 'Test connection',
+                })}
               </Btn>
             ) : null}
             <SheetFootSay>
@@ -823,7 +1018,7 @@ export function ServicesPart({
               </Btn>
             ) : (
               <Btn kind="primary" onClick={close}>
-                Done
+                {t('settings.connections.services.done', { defaultValue: 'Done' })}
               </Btn>
             )}
           </>

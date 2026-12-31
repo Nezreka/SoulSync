@@ -23,6 +23,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional
 
+from core.devices_i18n import _t
 from core.friends import copies_out as C
 from core.friends import music as M
 from core.friends import store as S
@@ -76,6 +77,7 @@ ROUTES = frozenset({
     "/api/video/banner/show/<int:show_id>",
     "/api/video/img",
     "/api/player/shared",
+    "/api/player/shared/songs",
     "/api/player/copy/shelf/<kind>",
     "/api/player/copy/file/<copy_id>",
 }) | M.ROUTES
@@ -96,21 +98,24 @@ class ShareError(ValueError):
 
 def clean(raw: Any, libraries: List[Mapping[str, Any]]) -> Dict[str, Any]:
     if not isinstance(raw, dict):
-        raise ShareError("Send what to share.")
+        raise ShareError(_t("friends.share.notObject", "Send what to share."))
     known = {int(lib["id"]) for lib in libraries if lib.get("kind") in ("movie", "show")}
     try:
         ids = sorted({int(i) for i in raw.get("libraries") or []})
         kbps, streams = int(raw.get("max_kbps") or 0), int(raw.get("streams") or 0)
     except (TypeError, ValueError):
-        raise ShareError("That share has something that isn't a number.") from None
+        raise ShareError(_t("friends.share.notNumber",
+                            "That share has something that isn't a number.")) from None
     if not set(ids) <= known:
-        raise ShareError("One of those libraries isn't here any more.")
+        raise ShareError(_t("friends.share.libraryGone", "One of those libraries isn't here any more."))
     if raw.get("max_rating", "any") not in AGES:
-        raise ShareError("Pick an age limit from the list.")
+        raise ShareError(_t("friends.share.ageLimit", "Pick an age limit from the list."))
     if not 0 <= kbps <= MAX_KBPS or (0 < kbps < 500):
-        raise ShareError("The speed limit is 0.5 to 200 Mbps, or none.")
+        raise ShareError(_t("friends.share.speedLimit",
+                            "The speed limit is 0.5 to 200 Mbps, or none."))
     if not 1 <= streams <= MAX_STREAMS:
-        raise ShareError(f"1 to {MAX_STREAMS} streams at once.")
+        raise ShareError(_t("friends.share.streamsRange",
+                            f"1 to {MAX_STREAMS} streams at once.", max=MAX_STREAMS))
     try:
         copies = C.clean(raw)
     except ValueError as exc:
@@ -166,8 +171,11 @@ class Turned(Exception):
 
 def asks(headers: Mapping[str, str], path: str) -> bool:
     """is this a friend's server asking for a player route (its links and
-    hellos go to their own routes, core/friends/links.py)"""
-    return bool(headers.get("X-Server-Signature")) and not path.startswith(W.PEER)
+    hellos go to their own routes, core/friends/links.py). a server following
+    a share link signs the same way and is nobody's friend: its routes
+    (core/player/share_links.py) check it themselves"""
+    return bool(headers.get("X-Server-Signature")) and not path.startswith(W.PEER) \
+        and not path.startswith("/api/shared/")
 
 
 def signed_path(request) -> str:
@@ -316,8 +324,13 @@ def title_page(data: Any) -> Any:
             if owned:
                 seasons.append({**plain(season), "episodes": owned,
                                 "episode_total": len(owned), "episode_owned": len(owned)})
-        have = sum(len(s["episodes"]) for s in seasons)
-        out.update(seasons=seasons, season_count=len(seasons), episode_total=have, episode_owned=have)
+        # specials apart, as on the household's own page (#3031)
+        special = sum(len(s["episodes"]) for s in seasons if s.get("season_number") == 0)
+        have = sum(len(s["episodes"]) for s in seasons) - special
+        if not have:
+            have, special = special, 0
+        out.update(seasons=seasons, season_count=len(seasons), episode_total=have, episode_owned=have,
+                   special_total=special, special_owned=special)
     return out
 
 

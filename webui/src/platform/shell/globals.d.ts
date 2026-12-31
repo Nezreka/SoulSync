@@ -5,7 +5,7 @@ import type {
 import type { IssueDomainBridge } from '@/routes/issues/-issues.types';
 import type { MirroredPipelineState } from '@/routes/sync/-sync.pipeline';
 
-import type { ShellProfileContext, ShellRouteDefinition, ShellPageId } from './bridge';
+import type { ShellProfileContext, ShellRouteDefinition, ShellPageId, VideoPageId } from './bridge';
 
 /** the profile fields the sidebar rule reads (profile-nav.js) */
 interface SoulSyncNavProfile {
@@ -59,7 +59,16 @@ declare global {
     /** src/platform/undo.ts: send what still waits on its Undo, before the profile changes */
     finishRemovals?: () => Promise<void>;
     /** index.html: the signed-in profile the server rendered in, null when it knows none (#2156) */
-    SOULSYNC_BOOT_PROFILE?: SoulSyncNavProfile | null;
+    /** keep: whose the answers are that this browser holds on to (app/kept-answers.ts) */
+    SOULSYNC_BOOT_PROFILE?: (SoulSyncNavProfile & { keep?: string | null }) | null;
+    /** index.html: /player was opened and nothing comes before it (app/player-first.ts) */
+    SOULSYNC_PLAYER_FIRST?: boolean;
+    /** static/profile-api-gate.js: api calls wait until somebody is in, and one
+     *  the profile may not make is refused here (#1763) */
+    SoulSyncProfileGate?: {
+      setProfile(profile: SoulSyncNavProfile | null): void;
+      open(): void;
+    };
     /** the sides off for the whole server when the page was served (#2783) */
     SOULSYNC_SIDES_OFF?: string[];
     /** SOULSYNC_MUSIC_ONLY is set on the server: no switch here changes it (#2973) */
@@ -107,6 +116,33 @@ declare global {
       destructive?: boolean;
     }) => Promise<boolean>;
     /**
+     * core.js: a confirm that opens at once, while what it asks about is still
+     * looked up. the check says how far it is, and answers with the finished
+     * question, or null to close the dialog.
+     */
+    showConfirmAfterCheck?: (
+      options: {
+        title: string;
+        message: string;
+        confirmText?: string;
+        cancelText?: string;
+        destructive?: boolean;
+      },
+      check: (dialog: {
+        say: (message: string) => void;
+        /** false once the user cancelled */
+        open: () => boolean;
+      }) => Promise<{ message: string; confirmText?: string } | null>,
+    ) => Promise<boolean>;
+    /** core.js: the confirm dialog with a second way to go on. null is cancelled */
+    showChoiceDialog?: (options: {
+      title: string;
+      message: string;
+      confirmText: string;
+      altText: string;
+      cancelText?: string;
+    }) => Promise<'confirm' | 'alt' | null>;
+    /**
      * Refreshes the watchlist nav badge and hero-button count.
      *
      * Owned by the vanilla shell (api-monitor.js) because those elements live
@@ -119,6 +155,8 @@ declare global {
     updateWishlistCount?: () => void;
     /** Discover inbox nav badge (src/shell/discover-inbox-badge.ts). */
     refreshDiscoverInboxBadge?: () => void;
+    /** shell/manager-rest.ts: the player lies over the manager right now. */
+    managerCovered?: () => boolean;
     /** Requests waiting on this profile, per side (src/shell/nav-badges.ts). */
     reportRequestsPending?: (side: 'music' | 'video' | 'games', n: number) => void;
     /**
@@ -258,6 +296,22 @@ declare global {
     cancelPendingPlayback?: () => void;
     /** media-player.js: pause what's loaded, or go on with it. */
     togglePlayback?: () => void;
+    /** media-player.js: the player app starts something, so this one stops. */
+    pauseLibraryPlayback?: () => void;
+    /** media-player.js: the media keys are for the mini player again. */
+    claimLibraryKeys?: () => void;
+    /** media-player.js, for the desktop app's mini player: the songs after
+     *  this one, and one of them now. */
+    npQueueNext?: (most: number) => { title: string; artist: string; art: string; index: number }[];
+    npQueueJump?: (index: number) => void;
+    /** media-player.js: the queue's neighbours, and out with the song. */
+    playPreviousInQueue?: () => void;
+    playNextInQueue?: () => void;
+    handleStop?: () => Promise<void>;
+    openNowPlayingModal?: () => void;
+    /** init.js: this profile's start page, and opening it. */
+    getProfileHomePage?: () => string;
+    openProfileHomePage?: (page: string) => void;
     /** media-player.js — the queue's auto-download switch for missing rows. */
     isQueueAutoDownloadEnabled?: () => boolean;
     playTrackList?: (
@@ -273,6 +327,10 @@ declare global {
       typeof import('@/routes/player/-engine/loudness'),
       'dbToLinear' | 'inAlbumContext' | 'levelPrefsFrom' | 'songLevelDb'
     >;
+    /** features/equalizer/dock.ts: /player's equalizer, for the dock player. */
+    SoulSyncEqualizer?: typeof import('@/features/equalizer/dock').dockEqualizer;
+    /** media-player-v2.js: follows the equalizer once it's there. */
+    npv2SyncEqualizer?: () => void;
     /** lib/milkdrop: the visual, for the dock player. */
     SoulSyncMilkdrop?: typeof import('@/lib/milkdrop').milkdrop;
     /** media-player-v2.js: shows its row when it's the visual picked. */
@@ -733,6 +791,8 @@ declare global {
     ) => Promise<void>;
     clearArtistDetailPageState?: () => void;
     openTrackDetail?: (taskId: string) => Promise<void>;
+    /** shell/quarantine-approve.ts: an approve that asks when the song has a file already */
+    approveQuarantined?: typeof import('../../shell/quarantine-approve').approveQuarantined;
     closeTrackDetail?: () => void;
     _mlmClose?: () => void;
     _mlmSourceDebounce?: (q: string) => void;
@@ -790,6 +850,10 @@ declare global {
       openDetail?: (args: { kind: string; id: number | string; source?: string }) => void;
       /** video-side.js videoPageAllowed: may this profile open a video page */
       pageAllowed?: (pageId: string) => boolean;
+      /** video-side.js: the video page a top-level url (/video-search) opens, or null */
+      pageOfPath?: (pathname: string) => string | null;
+      /** video-side.js: onto the video side, then this page (the landing) */
+      openPage?: (pageId: string, mode?: 'replace' | 'restore') => void;
     };
     /** video-download-view.js: the shared release-picker modal (manual search). */
     VideoDownload?: {
@@ -816,6 +880,19 @@ declare global {
     };
     /** video-poster-modal.js: the poster manager (search, then pick art). */
     VideoPoster?: { openSearch?: () => void };
+    /** page-ready.js: runs it once every script of the page is here */
+    whenPageReady?: (start: () => void) => void;
+    /** early-data.js: the page's first calls. startLater: the manager's part of them */
+    SoulSyncEarlyData?: { startLater: () => void };
+    /** page-ready.js: the manager's scripts, which wait while the page opens on the player */
+    SoulSyncManagerScripts?: {
+      held: () => boolean;
+      now: () => Promise<void>;
+      here: () => Promise<void>;
+      before: (start: () => void) => void;
+    };
+    /** on-demand.js: a side's own scripts, which come after the first page */
+    SoulSyncSides?: { here: (side: 'video') => boolean; ready: (side: 'video') => Promise<void> };
     /** video-overlay-editor.js / video-collection-editor.js: the two studios. */
     VideoOverlayEditor?: { open?: () => void; openSettings?: () => void };
     VideoCollectionEditor?: { open?: () => void };
@@ -863,6 +940,9 @@ declare global {
     SoulSyncWebRouter?: {
       routeManifest: ShellRouteDefinition[];
       getCurrentPath: () => string;
+      /** where the React router is, which can differ from the address bar
+       *  while the video side shows one of its own pages */
+      getRouterPath: () => string;
       resolvePageId: (pathname: string) => ShellPageId | null;
       navigateToPage: (
         pageId: ShellPageId,
@@ -892,7 +972,8 @@ declare global {
       getCurrentProfileContext: () => ShellProfileContext | null;
       /** search makes it media-aware: /wishlist?media=tv asks for video-wishlist. */
       isPageAllowed: (pageId: ShellPageId, search?: string) => boolean;
-      getProfileHomePage: () => ShellPageId;
+      /** a music page, help, or a video page when they land on the video side */
+      getProfileHomePage: () => ShellPageId | VideoPageId;
       resolveLegacyPath: (pathname: string) => ShellPageId | null;
       setActivePageChrome: (pageId: ShellPageId) => void;
       activateLegacyPath: (pathname: string) => void;
@@ -1007,6 +1088,7 @@ declare global {
     testDashboardConnection?: (service: string) => void | Promise<void>;
     getActiveMetadataSource?: () => string;
     switchSettingsTab?: (tab: string) => void;
+    whenSettingsShow?: (run: () => void) => void;
     isBandcampExperimentalEnabled?: () => boolean;
     _openRateModal?: (serviceKey: string) => void;
     _reduceEffectsActive?: boolean;

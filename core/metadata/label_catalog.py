@@ -99,13 +99,17 @@ def _artist_id_from_credit(release: Dict[str, Any]) -> str:
 
 
 def label_catalog(label_mbid: str, *, mb_getter: Optional[Callable] = None,
-                  max_pages: int = _MAX_PAGES) -> List[Dict[str, Any]]:
+                  max_pages: int = _MAX_PAGES,
+                  on_failure: Optional[Callable[[], None]] = None) -> List[Dict[str, Any]]:
     """Distinct albums released on a label, newest-first, each with its REAL
     artist. Returns ``[{artist, album, year, release_group_id}]``.
 
     Collapses the label's releases by release-group (so the 2010 vinyl and
     2011 CD of one album become ONE entry), keeps only album/EP primary
     types, and skips compilations/live/remix noise.
+
+    ``on_failure`` is called when MusicBrainz didn't answer for a page: the
+    list then ends early (or is empty) and isn't the label's whole catalog.
     """
     mbid = str(label_mbid or '').strip()
     if not mbid:
@@ -114,13 +118,15 @@ def label_catalog(label_mbid: str, *, mb_getter: Optional[Callable] = None,
     if mb is None:
         return []
 
+    browse = getattr(mb, 'browse_label_releases_strict', None) or mb.browse_label_releases
     by_rg: Dict[str, Dict[str, Any]] = {}
     for page in range(max_pages):
         try:
-            releases = mb.browse_label_releases(mbid, limit=_PAGE_SIZE,
-                                                offset=page * _PAGE_SIZE) or []
-        except Exception:
-            logger.exception("label_catalog: page %s failed for %s", page, mbid)
+            releases = browse(mbid, limit=_PAGE_SIZE, offset=page * _PAGE_SIZE) or []
+        except Exception as exc:  # noqa: BLE001 - the pages before it still count
+            logger.error("label_catalog: page %s failed for %s: %s", page, mbid, exc)
+            if on_failure:
+                on_failure()
             break
         if not releases:
             break

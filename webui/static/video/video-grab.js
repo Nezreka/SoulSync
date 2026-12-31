@@ -169,9 +169,35 @@
         });
     }
 
-    // Auto-grab a season: every missing episode on its own, as the button says.
-    // a whole-missing season used to try a season pack first, so all its rows
-    // shared one pack's progress (SeadogsBooty). a pack is the season search's job
+    // what to ask for first, ['pack', 'episodes'] or the other way round: the
+    // season pack preference of the show or its quality profile, by the
+    // wishlist's rule (#3005). no answer: the episodes, then a pack
+    function seasonPlan(opts) {
+        return getJSON('/api/video/downloads/season-plan?title=' + encodeURIComponent(opts.title || '') +
+            '&missing=' + (opts.missing || 0) +
+            (opts.lastAir ? '&last_air=' + encodeURIComponent(opts.lastAir) : '') +
+            identityQS(identityParams(opts))).then(function (d) {
+            return d && Array.isArray(d.plan) && d.plan.length ? d.plan : ['episodes', 'pack'];
+        });
+    }
+
+    // packs live on usenet and torrent indexers, asked in the user's order
+    function packSources(sources) {
+        return sources.filter(function (s) { return s === 'usenet' || s === 'torrent' || s === 'extto'; });
+    }
+    function grabPack(opts, sources) {
+        var left = packSources(sources);
+        function next() {
+            var src = left.shift();
+            if (!src) return Promise.resolve(false);
+            return grabBest(Object.assign({}, opts, { source: src }), 'season')
+                .then(function (r) { return r.ok || next(); });
+        }
+        return next();
+    }
+
+    // Auto-grab a season: as one pack or every missing episode on its own, the
+    // way the season pack preference says
     function season(opts, onEp) {
         opts = opts || {};
         var eps = (opts.episodes || []).slice().sort(function (a, b) { return a - b; });
@@ -179,23 +205,30 @@
         if (!total) return Promise.resolve({ grabbed: 0, total: 0, missed: [], pack: false });
         return allSources().then(function (sources) {
             if (opts.source && sources.indexOf(opts.source) === -1) sources = [opts.source].concat(sources);
-            if (onEp) eps.forEach(function (en) { onEp(en, 'searching'); });
-            return perEpisode(opts, eps, total, sources, onEp).then(function (res) {
-                // nothing at all for a season that is wholly missing: the
-                // episodes may only exist as one pack, named the way its
-                // language names a season ("Saison 1"). one pack search before
-                // giving up (#2368). per episode stays first (SeadogsBooty)
-                if (res.grabbed || res.missed.length !== total || !opts.wholeSeason) return res;
-                var packSrc = sources.filter(function (s) { return s === 'usenet' || s === 'torrent'; })[0];
-                if (!packSrc) return res;
-                if (onEp) eps.forEach(function (en) { onEp(en, 'searching'); });
-                return grabBest(Object.assign({}, opts, { source: packSrc }), 'season').then(function (r) {
-                    if (!r.ok) {
-                        if (onEp) eps.forEach(function (en) { onEp(en, 'none'); });
-                        return res;
-                    }
-                    if (onEp) eps.forEach(function (en) { onEp(en, 'grabbing'); });
-                    return { grabbed: total, total: total, missed: [], pack: true };
+            function all(state) { if (onEp) eps.forEach(function (en) { onEp(en, state); }); }
+            var none = { grabbed: 0, total: total, missed: eps, pack: false };
+            // the whole season as one pack, else what the step before came to
+            function pack(orElse) {
+                all('searching');
+                return grabPack(opts, sources).then(function (ok) {
+                    all(ok ? 'grabbing' : 'none');
+                    return ok ? { grabbed: total, total: total, missed: [], pack: true } : orElse;
+                });
+            }
+            all('searching');
+            return seasonPlan(Object.assign({}, opts, { missing: total })).then(function (plan) {
+                var packFirst = plan[0] === 'pack';
+                return (packFirst ? pack(none) : Promise.resolve(none)).then(function (res) {
+                    if (res.pack || plan.indexOf('episodes') < 0) return res;
+                    return perEpisode(opts, eps, total, sources, onEp);
+                }).then(function (res) {
+                    // nothing at all for a season that is wholly missing: the
+                    // episodes may only exist as one pack, named the way its
+                    // language names a season ("Saison 1"). one pack search
+                    // before giving up (#2368)
+                    if (packFirst || plan.indexOf('pack') < 0) return res;
+                    if (res.grabbed || res.missed.length !== total || !opts.wholeSeason) return res;
+                    return pack(res);
                 });
             });
         });
@@ -245,6 +278,6 @@
         });
     }
 
-    window.VideoGrab = { episode: episode, season: season,
+    window.VideoGrab = { episode: episode, season: season, seasonPlan: seasonPlan,
         wishlistEpisodes: wishlistEpisodes, pickSource: pickSource };
 })();

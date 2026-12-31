@@ -89,7 +89,7 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-circle);
-  background: var(--elev-a40);
+  background: var(--line-a40);
 }
 
 .dotLooking {

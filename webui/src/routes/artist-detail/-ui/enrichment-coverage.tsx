@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import {
   buildEnrichmentRings,
   RING_RADIUS,
@@ -20,6 +22,7 @@ interface Props {
  * tracks is a meaningless 0%.
  */
 export function EnrichmentCoverage({ enrichment }: Props) {
+  const { t } = useTranslation();
   if (!shouldShowEnrichment(enrichment)) return null;
 
   const rings = buildEnrichmentRings(
@@ -29,7 +32,9 @@ export function EnrichmentCoverage({ enrichment }: Props) {
 
   return (
     <div className="artist-enrichment-coverage" id="artist-enrichment-coverage">
-      <div className="artist-enrich-title">Enrichment Coverage</div>
+      <div className="artist-enrich-title">
+        {t('artist.enrichmentCoverage.title', { defaultValue: 'Enrichment Coverage' })}
+      </div>
       <div className="artist-enrich-grid">
         {rings.map((ring) => (
           <div className="artist-enrich-circle" key={ring.service.key}>

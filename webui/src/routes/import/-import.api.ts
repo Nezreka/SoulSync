@@ -1,9 +1,13 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
+import { postForm, SendError } from '@/platform/post-form';
 import { appURL } from '@/platform/url-base';
 
 import type {
+  FinishedClearPayload,
+  FinishedFolder,
   ImportAlbum,
   ImportAlbumMatch,
   ImportAlbumMatchPayload,
@@ -105,20 +109,28 @@ export async function matchImportAlbum(input: {
   );
 }
 
-type ImportJobResponse = {
+type JobAnswer = { success: boolean; error?: string };
+type ImportJobResponse<T> = {
   job_id?: string;
   state?: 'queued' | 'running' | 'complete';
-  result?: ImportProcessPayload;
+  result?: T;
   status?: number;
+  progress?: JobStep;
 };
+type JobStep = { done: number; total: number };
+type JobWatch = { onStep?: (step: JobStep) => void; signal?: AbortSignal };
 
-async function runImportJob(path: string, json: unknown): Promise<ImportProcessPayload> {
+async function runImportJob<T extends JobAnswer = ImportProcessPayload>(
+  path: string,
+  json: unknown,
+  { onStep, signal }: JobWatch = {},
+): Promise<T> {
   // getRandomValues also works on plain HTTP LAN installs, where randomUUID
   // is unavailable. Retain the old timeout for servers predating async imports.
   const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, '0'),
   ).join('');
-  const accepted = await readJson<ImportJobResponse & ImportProcessPayload>(
+  const accepted = await readJson<ImportJobResponse<T> & T>(
     apiClient.post(path, {
       json,
       headers: { Prefer: 'respond-async', 'Idempotency-Key': key },
@@ -130,19 +142,27 @@ async function runImportJob(path: string, json: unknown): Promise<ImportProcessP
   let failures = 0;
   for (;;) {
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    let job: ImportJobResponse;
+    signal?.throwIfAborted();
+    let job: ImportJobResponse<T>;
     try {
-      job = await readJson<ImportJobResponse>(apiClient.get(`import/jobs/${accepted.job_id}`));
+      job = await readJson<ImportJobResponse<T>>(apiClient.get(`import/jobs/${accepted.job_id}`));
       failures = 0;
     } catch (error) {
       failures += 1;
       if (failures >= 3 || (error instanceof Error && error.name === 'HTTPError')) throw error;
       continue;
     }
+    if (job.progress) onStep?.(job.progress);
     if (job.state === 'complete') {
-      if (!job.result) throw new Error('Import job returned no result');
+      if (!job.result)
+        throw new Error(
+          i18nT('import.api.noResult', { defaultValue: 'Import job returned no result' }),
+        );
       if (!job.result.success || (job.status ?? 200) >= 400) {
-        throw new Error(job.result.error || 'Import processing failed');
+        throw new Error(
+          job.result.error ||
+            i18nT('import.api.processingFailed', { defaultValue: 'Import processing failed' }),
+        );
       }
       return job.result;
     }
@@ -154,6 +174,35 @@ export async function processImportAlbumTrack(input: {
   match: ImportAlbumMatch;
 }): Promise<ImportProcessPayload> {
   return runImportJob('import/album/process', { album: input.album, matches: [input.match] });
+}
+
+/** what finished imports left in the import folder, each song judged (#3159) */
+export async function lookAtFinishedFolders(watch?: JobWatch): Promise<FinishedFolder[]> {
+  const answer = await runImportJob<JobAnswer & { folders?: FinishedFolder[] }>(
+    'import/finished/look',
+    {},
+    watch,
+  );
+  return answer.folders ?? [];
+}
+
+/** delete the picked leftovers. the server judges each one again first */
+export async function clearFinishedFiles(
+  files: string[],
+  watch?: JobWatch,
+): Promise<FinishedClearPayload> {
+  return runImportJob<FinishedClearPayload>('import/finished/clear', { files }, watch);
+}
+
+export interface StagingRemovePayload extends JobAnswer {
+  removed: number;
+  /** what stayed, and why: gone | importing | failed */
+  kept: { name: string; why: string }[];
+}
+
+/** take files out of the import folder, to the deleted files (#3184) */
+export async function removeStagingFiles(files: string[]): Promise<StagingRemovePayload> {
+  return runImportJob<StagingRemovePayload>('import/staging/remove', { files });
 }
 
 export async function searchImportTracks(query: string): Promise<ImportTrackSearchPayload> {
@@ -232,7 +281,10 @@ export async function approveAutoImportResult(id: number): Promise<void> {
     apiClient.post(`auto-import/approve/${id}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to approve import');
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.approveFailed', { defaultValue: 'Failed to approve import' }),
+    );
   }
 }
 
@@ -241,7 +293,10 @@ export async function rejectAutoImportResult(id: number): Promise<void> {
     apiClient.post(`auto-import/reject/${id}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to dismiss import');
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.dismissFailed', { defaultValue: 'Failed to dismiss import' }),
+    );
   }
 }
 
@@ -249,14 +304,21 @@ export async function retryAutoImportResult(id: number): Promise<void> {
   const payload = await readJson<{ success: boolean; error?: string }>(
     apiClient.post(`auto-import/retry/${id}`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Failed to retry');
+  if (!payload.success)
+    throw new Error(
+      payload.error || i18nT('import.api.retryFailed', { defaultValue: 'Failed to retry' }),
+    );
 }
 
 export async function resolveAutoImportResult(id: number): Promise<void> {
   const payload = await readJson<{ success: boolean; error?: string }>(
     apiClient.post(`auto-import/resolve/${id}`),
   );
-  if (!payload.success) throw new Error(payload.error || 'Failed to record the import');
+  if (!payload.success)
+    throw new Error(
+      payload.error ||
+        i18nT('import.api.recordFailed', { defaultValue: 'Failed to record the import' }),
+    );
 }
 
 export async function approveAllAutoImportResults(): Promise<number> {
@@ -405,27 +467,16 @@ export async function checkLibraryTracks(input: {
 /** pieces of a few megabytes get through any reverse proxy's body cap */
 const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 
-function postForm(url: string, form: FormData, onProgress?: (fraction: number) => void) {
-  return new Promise<ImportUploadChunkPayload>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', url);
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress) onProgress(event.loaded / event.total);
-    };
-    xhr.onload = () => {
-      let payload: ImportUploadChunkPayload | null = null;
-      try {
-        payload = JSON.parse(xhr.responseText) as ImportUploadChunkPayload;
-      } catch {
-        payload = null;
-      }
-      if (xhr.status >= 200 && xhr.status < 300 && payload?.success) resolve(payload);
-      else reject(new Error(payload?.error || `Upload failed (${xhr.status})`));
-    };
-    xhr.onerror = () => reject(new Error('Upload failed'));
-    xhr.send(form);
-  });
-}
+/** nginx takes one megabyte unless told otherwise */
+const SMALL_CHUNK_BYTES = 900 * 1024;
+
+const uploadFailed = (status: number | null) =>
+  status === null
+    ? i18nT('import.api.uploadFailed', { defaultValue: 'Upload failed' })
+    : i18nT('import.api.uploadFailedWithStatus', {
+        status,
+        defaultValue: 'Upload failed ({{status}})',
+      });
 
 /**
  * Upload one file into the import folder in pieces, keeping the relative
@@ -437,24 +488,33 @@ export async function uploadImportFile(
   file: File,
   relativePath: string,
   onProgress?: (fraction: number) => void,
+  chunkBytes = UPLOAD_CHUNK_BYTES,
 ): Promise<ImportUploadPayload> {
-  const total = Math.max(1, Math.ceil(file.size / UPLOAD_CHUNK_BYTES));
+  const total = Math.max(1, Math.ceil(file.size / chunkBytes));
   const uploadId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) =>
     b.toString(16).padStart(2, '0'),
   ).join('');
   let last: ImportUploadChunkPayload | null = null;
   for (let index = 0; index < total; index += 1) {
-    const start = index * UPLOAD_CHUNK_BYTES;
-    const piece = file.slice(start, Math.min(file.size, start + UPLOAD_CHUNK_BYTES));
+    const start = index * chunkBytes;
+    const piece = file.slice(start, Math.min(file.size, start + chunkBytes));
     const form = new FormData();
     form.append('upload_id', uploadId);
     form.append('index', String(index));
     form.append('total', String(total));
     form.append('path', relativePath);
     form.append('chunk', piece, file.name);
-    last = await postForm(appURL('/api/import/upload/chunk'), form, (fraction) => {
-      if (onProgress) onProgress((index + fraction) / total);
-    });
+    try {
+      last = await postForm<ImportUploadChunkPayload>(appURL('/api/import/upload/chunk'), form, {
+        failed: uploadFailed,
+        onProgress: (fraction) => onProgress?.((index + fraction) / total),
+      });
+    } catch (error) {
+      // the proxy won't take a piece this big: over again in small ones
+      const tooBig = error instanceof SendError && error.status === 413 && index === 0;
+      if (!tooBig || piece.size <= SMALL_CHUNK_BYTES) throw error;
+      return uploadImportFile(file, relativePath, onProgress, SMALL_CHUNK_BYTES);
+    }
   }
   if (onProgress) onProgress(1);
   return { success: true, saved: last?.saved ? [last.saved] : [], skipped: [] };

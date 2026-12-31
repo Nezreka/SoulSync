@@ -9,6 +9,7 @@
  * pushes onto that stack, so React reads the SAME array rather than guessing.
  */
 
+import { t as i18nT } from '@/i18n';
 import {
   getShellRouteByPageId,
   getShellRouteByPath,
@@ -47,6 +48,44 @@ function labels(): Record<string, string> {
   );
 }
 
+/** The page's label, in the interface language.
+ *
+ * The shell exports its own copy of this English map, so the exported label is
+ * translated through the key; a label the shell renamed (or a page it knows
+ * better) is shown as it came.
+ */
+function pageLabel(pageId: string): string {
+  const english = FALLBACK_LABELS[pageId] ?? FALLBACK_LABELS.library;
+  const label = labels()[pageId] ?? labels().library ?? english;
+  if (label !== english) return label;
+  switch (pageId) {
+    case 'search':
+      return i18nT('artist.back.search', { defaultValue: 'Back to Search' });
+    case 'discover':
+      return i18nT('artist.back.discover', { defaultValue: 'Back to Discover' });
+    case 'watchlist':
+      return i18nT('artist.back.watchlist', { defaultValue: 'Back to Watchlist' });
+    case 'wishlist':
+      return i18nT('artist.back.wishlist', { defaultValue: 'Back to Wishlist' });
+    case 'stats':
+      return i18nT('artist.back.stats', { defaultValue: 'Back to Stats' });
+    case 'playlist-explorer':
+      return i18nT('artist.back.explorer', { defaultValue: 'Back to Explorer' });
+    case 'automations':
+      return i18nT('artist.back.automations', { defaultValue: 'Back to Automations' });
+    case 'dashboard':
+      return i18nT('artist.back.dashboard', { defaultValue: 'Back to Dashboard' });
+    case 'sync':
+      return i18nT('artist.back.sync', { defaultValue: 'Back to Sync' });
+    case 'active-downloads':
+      return i18nT('artist.back.activeDownloads', { defaultValue: 'Back to Downloads' });
+    case 'podcasts':
+      return i18nT('artist.back.podcasts', { defaultValue: 'Back to Podcasts' });
+    default:
+      return i18nT('artist.back.library', { defaultValue: 'Back to Library' });
+  }
+}
+
 export function backLabelStack(): BackLabelEntry[] {
   // created when missing, so a push before the vanilla globals load isn't
   // made on a throwaway array
@@ -63,9 +102,13 @@ export function backLabelStack(): BackLabelEntry[] {
  */
 export function backButtonLabel(stack: BackLabelEntry[] = backLabelStack()): string {
   const top = stack[stack.length - 1];
-  if (!top) return '← Back';
-  if (top.type === 'artist') return `← Back to ${top.name}`;
-  return `← ${labels()[top.pageId ?? ''] ?? labels().library ?? FALLBACK_LABELS.library}`;
+  if (!top) return i18nT('artist.back.plain', { defaultValue: '← Back' });
+  if (top.type === 'artist')
+    return i18nT('artist.back.toArtist', {
+      defaultValue: '← Back to {{name}}',
+      name: top.name,
+    });
+  return `← ${pageLabel(top.pageId ?? '')}`;
 }
 
 /**

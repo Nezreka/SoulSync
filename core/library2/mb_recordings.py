@@ -39,7 +39,8 @@ def _fresh(fetched_at: Any) -> bool:
 
 def stored_recording(conn, track_id: int, mbid: str) -> Optional[Dict[str, Any]]:
     """the stored answer for ``mbid`` on this track: ``{'found', 'title',
-    'artist'}``, or None when there is none (or it is stale)."""
+    'artist', 'length'}``, or None when there is none (or it is stale). an
+    answer stored before the length was kept has no 'length' at all."""
     from core.library2.provider_snapshots import get_provider_snapshot
     snapshot = get_provider_snapshot(conn, provider="musicbrainz", entity_type="track",
                                      entity_id=int(track_id), scope=SCOPE)
@@ -76,7 +77,8 @@ def _answer_of(recording: Dict[str, Any]) -> Dict[str, Any]:
         if isinstance(credit, dict) and "artist" in credit:
             artist = credit["artist"].get("name", "")
             break
-    return {"found": True, "title": recording.get("title", "") or "", "artist": artist}
+    return {"found": True, "title": recording.get("title", "") or "", "artist": artist,
+            "length": recording.get("length")}
 
 
 def _store(conn, track_id: int, mbid: str, answer: Dict[str, Any]) -> None:

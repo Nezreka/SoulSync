@@ -1,7 +1,7 @@
 /**
  * songs of a queue that aren't in the library (api/player_missing.py): the
- * server finds the whole song, or a 30 second clip, and the engine plays that
- * like any other. what was found is kept a while, which is how the next song
+ * server finds the whole song (its own login at a music service, or youtube),
+ * or a 30 second clip, and the engine plays that like any other. what was found is kept a while, which is how the next song
  * is ready before its turn.
  */
 
@@ -16,7 +16,11 @@ import { appURL } from '@/platform/url-base';
 import type { Playable } from '../-engine/engine';
 import type { PlayItem } from '../-engine/types';
 
+import { wantedKbps } from '../-engine/song-size';
 import { playerSettingsQuery, type PlayerSettings } from '../-player.api';
+import { apartSongOf } from './apart-songs';
+import { friendNameOf, friendSongOf } from './merged-friends';
+import { followedSong, isFollowedSong } from './playlist-follows';
 
 /** the server gives up before this, and the queue moves on */
 const WAIT_MS = 25_000;
@@ -35,8 +39,15 @@ export function missingItemId(title: string, artist: string): string {
 class NotToBeHad extends Error {}
 
 async function look(item: PlayItem): Promise<Playable> {
+  if (isFollowedSong(item.id)) return followedSong(item);
+  const friend = friendSongOf(item.id);
+  const apart = apartSongOf(item.id);
   const res = await apiClient.post('player/music/missing', {
     json: {
+      ...(friend ? { friend } : {}),
+      ...(apart ? { apart } : {}),
+      // a friend's upload is slower than your own network
+      ...(wantedKbps() ? { kbps: wantedKbps() } : {}),
       title: item.title,
       artist: item.subtitle ?? '',
       album: item.parentTitle ?? '',
@@ -50,13 +61,19 @@ async function look(item: PlayItem): Promise<Playable> {
     url?: string;
     clip?: boolean;
     seconds?: number | null;
+    service?: string;
+    mime?: string;
+    loudness?: Playable['loudness'];
   };
   if (!body.success || !body.url) throw new NotToBeHad(`${item.title} isn't in your library`);
   return {
     url: appURL(body.url),
     duration: body.clip ? (body.seconds ?? null) : (item.duration ?? body.seconds ?? null),
-    via: 'online',
+    via: apart ? 'disk' : 'online',
     clip: !!body.clip,
+    service: body.service,
+    ...(body.mime ? { mime: body.mime } : {}),
+    ...(body.loudness ? { loudness: body.loudness } : {}),
   };
 }
 
@@ -99,6 +116,16 @@ export function usePlaysMissing(): boolean {
 
 /** the small line under a song: its artist, and when it isn't yours */
 export function itemLine(item: PlayItem, clip = false): string {
-  const from = clip ? '30 s clip' : item.missing ? 'Not in your library' : null;
+  const from = clip
+    ? '30 s clip'
+    : isFollowedSong(item.id)
+      ? 'From a shared playlist'
+      : friendSongOf(item.id)
+        ? `At ${friendNameOf(item.id)}`
+        : apartSongOf(item.id)
+          ? 'Kept out of your library'
+          : item.missing
+            ? 'Not in your library'
+            : null;
   return [item.subtitle, from].filter(Boolean).join(' · ');
 }

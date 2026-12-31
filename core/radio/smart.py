@@ -506,8 +506,9 @@ def analyse_missing(database, ids: Sequence[int], *, wait_s: float = ANALYSE_WAI
 
 
 def _holiday_row(r: Dict[str, Any]) -> Dict[str, Any]:
+    # the album's genres only: an artist's say nothing about one song's season
     return {"title": r.get("title"), "album": r.get("album"), "artist": r.get("artist"),
-            "genres": [r.get("album_genres"), r.get("artist_genres")]}
+            "genres": [r.get("album_genres")]}
 
 
 def visible_to_me(database) -> Optional[Allow]:

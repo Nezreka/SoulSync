@@ -1,6 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useCallback, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+import { withVideoScripts } from '@/platform/shell/video-scripts';
+
 import type { VideoEpisode, VideoMedia, VideoMovieItem, VideoShowItem } from './-video.types';
 
 import {
@@ -46,6 +49,7 @@ export function targetKey(verb: string, t: VideoActionTarget | string): string {
  * the calendar) the wishlist changed.
  */
 export function useVideoWishlistActions(media: VideoMedia) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // in flight right now: the button stands down.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -79,11 +83,16 @@ export function useVideoWishlistActions(media: VideoMedia) {
       try {
         const res = await searchVideoNow(target);
         if (!res || !res.success) throw new Error();
-        const t = searchNowToast(res);
-        toast(t.message, t.type);
+        const notice = searchNowToast(res);
+        toast(notice.message, notice.type);
         if (!res.missing_target && res.queued) setQueued((prev) => new Set(prev).add(key));
       } catch {
-        toast('Search could not start', 'error');
+        toast(
+          t('wishlist.videoActions.searchCouldNotStart', {
+            defaultValue: 'Search could not start',
+          }),
+          'error',
+        );
       }
     });
   };
@@ -93,11 +102,16 @@ export function useVideoWishlistActions(media: VideoMedia) {
       try {
         const res = await retryVideoAllSources(target);
         if (!res || !res.success) throw new Error();
-        const t = retryToast(res);
-        toast(t.message, t.type);
+        const notice = retryToast(res);
+        toast(notice.message, notice.type);
         await refresh();
       } catch {
-        toast('Retry could not start', 'error');
+        toast(
+          t('wishlist.videoActions.retryCouldNotStart', {
+            defaultValue: 'Retry could not start',
+          }),
+          'error',
+        );
       }
     });
 
@@ -112,10 +126,23 @@ export function useVideoWishlistActions(media: VideoMedia) {
           published_at: ep.air_date || null,
         });
         if (!res || !res.success) throw new Error(res?.error || 'failed');
-        toast(res.already ? 'Already downloading' : 'Downloading now', 'success');
+        toast(
+          res.already
+            ? t('wishlist.videoActions.alreadyDownloading', {
+                defaultValue: 'Already downloading',
+              })
+            : t('wishlist.common.downloadingNow', { defaultValue: 'Downloading now' }),
+          'success',
+        );
         setQueued((prev) => new Set(prev).add(targetKey('yt-now', ep.source_id || '')));
       } catch (err) {
-        toast((err as Error)?.message || 'Could not start that download', 'error');
+        toast(
+          (err as Error)?.message ||
+            t('wishlist.videoActions.couldNotStartThatDownload', {
+              defaultValue: 'Could not start that download',
+            }),
+          'error',
+        );
       }
     });
 
@@ -125,26 +152,40 @@ export function useVideoWishlistActions(media: VideoMedia) {
         try {
           const res = await downloadAllYoutubeWaiting();
           if (!res || !res.success) throw new Error(res?.error || 'failed');
-          const t = downloadAllToast(res);
-          toast(t.message, t.type);
+          const notice = downloadAllToast(res);
+          toast(notice.message, notice.type);
           await refresh();
         } catch (err) {
-          toast((err as Error)?.message || 'Could not start the downloads', 'error');
+          toast(
+            (err as Error)?.message ||
+              t('wishlist.videoActions.couldNotStartDownloads', {
+                defaultValue: 'Could not start the downloads',
+              }),
+            'error',
+          );
         }
         return;
       }
       try {
         const res = await searchAllVideoMissing();
         if (!res || !res.success) throw new Error();
-        const t = searchAllToast(res.kinds);
-        toast(t.message, t.type);
+        const notice = searchAllToast(res.kinds);
+        toast(notice.message, notice.type);
       } catch {
-        toast('Search could not start', 'error');
+        toast(
+          t('wishlist.videoActions.searchCouldNotStart', {
+            defaultValue: 'Search could not start',
+          }),
+          'error',
+        );
       }
     });
 
   const removed = async () => {
-    toast('Removed from wishlist', 'info');
+    toast(
+      t('wishlist.videoActions.removedFromWishlist', { defaultValue: 'Removed from wishlist' }),
+      'info',
+    );
     announceChange();
     await refresh();
   };
@@ -154,9 +195,9 @@ export function useVideoWishlistActions(media: VideoMedia) {
     run(targetKey('rm', target), async () => {
       if (confirmText) {
         const ok = await window.showConfirmDialog?.({
-          title: 'Remove from wishlist',
+          title: t('wishlist.common.removeFromWishlist', { defaultValue: 'Remove from wishlist' }),
           message: confirmText,
-          confirmText: 'Remove',
+          confirmText: t('wishlist.common.remove', { defaultValue: 'Remove' }),
           destructive: true,
         });
         if (ok === false) return;
@@ -175,9 +216,9 @@ export function useVideoWishlistActions(media: VideoMedia) {
       if (!ids.length) return;
       if (confirmText) {
         const ok = await window.showConfirmDialog?.({
-          title: 'Remove from wishlist',
+          title: t('wishlist.common.removeFromWishlist', { defaultValue: 'Remove from wishlist' }),
           message: confirmText,
-          confirmText: 'Remove',
+          confirmText: t('wishlist.common.remove', { defaultValue: 'Remove' }),
           destructive: true,
         });
         if (ok === false) return;
@@ -194,9 +235,17 @@ export function useVideoWishlistActions(media: VideoMedia) {
   const removeChannel = (show: VideoShowItem) =>
     run(targetKey('rm', `channel:${show.youtube_id}`), async () => {
       const ok = await window.showConfirmDialog?.({
-        title: 'Remove channel',
-        message: `Unfollow "${show.title}" and remove its ${show.wanted} video${show.wanted === 1 ? '' : 's'} from the wishlist?`,
-        confirmText: 'Remove',
+        title: t('wishlist.videoActions.removeChannel', { defaultValue: 'Remove channel' }),
+        message: t('wishlist.videoActions.removeChannelMessage', {
+          defaultValue: 'Unfollow "{{title}}" and remove its {{count}} videos from the wishlist?',
+          defaultValue_one:
+            'Unfollow "{{title}}" and remove its {{count}} video from the wishlist?',
+          defaultValue_other:
+            'Unfollow "{{title}}" and remove its {{count}} videos from the wishlist?',
+          title: show.title,
+          count: show.wanted,
+        }),
+        confirmText: t('wishlist.common.remove', { defaultValue: 'Remove' }),
         destructive: true,
       });
       if (ok === false) return;
@@ -213,35 +262,67 @@ export function useVideoWishlistActions(media: VideoMedia) {
     run('clear', async () => {
       const label = clearLabel(media);
       const ok = await window.showConfirmDialog?.({
-        title: 'Clear wishlist',
-        message: `Remove ALL ${label} from your wishlist? This can’t be undone.`,
-        confirmText: 'Clear all',
-        cancelText: 'Cancel',
+        title: t('wishlist.videoActions.clearWishlist', { defaultValue: 'Clear wishlist' }),
+        message: t('wishlist.videoActions.clearWishlistMessage', {
+          defaultValue: 'Remove ALL {{label}} from your wishlist? This can’t be undone.',
+          label,
+        }),
+        confirmText: t('wishlist.common.clearAll', { defaultValue: 'Clear all' }),
+        cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
         destructive: true,
       });
       if (ok === false) return;
       try {
         const res = await clearVideoWishlist(MEDIA_KIND[media]);
         if (res && res.success) {
-          toast(`Cleared ${res.removed || 0} ${label} from your wishlist`, 'success');
+          toast(
+            t('wishlist.videoActions.clearedToast', {
+              defaultValue: 'Cleared {{count}} {{label}} from your wishlist',
+              count: res.removed || 0,
+              label,
+            }),
+            'success',
+          );
           announceChange();
           await refresh();
         } else {
-          toast('Could not clear wishlist', 'error');
+          toast(
+            t('wishlist.videoActions.couldNotClearWishlist', {
+              defaultValue: 'Could not clear wishlist',
+            }),
+            'error',
+          );
         }
       } catch {
-        toast('Could not clear wishlist', 'error');
+        toast(
+          t('wishlist.videoActions.couldNotClearWishlist', {
+            defaultValue: 'Could not clear wishlist',
+          }),
+          'error',
+        );
       }
     });
 
   /** the shared release picker (VideoDownload.manualSearch), as the old page opened it. */
+  const manualSearch = (
+    wanted: Parameters<NonNullable<NonNullable<Window['VideoDownload']>['manualSearch']>>[0],
+  ) =>
+    withVideoScripts(() => {
+      const ms = window.VideoDownload?.manualSearch;
+      if (ms) {
+        ms(wanted);
+        return;
+      }
+      toast(
+        t('wishlist.videoActions.manualSearchUnavailable', {
+          defaultValue: 'Manual search unavailable',
+        }),
+        'error',
+      );
+    });
+
   const pickMovie = (movie: VideoMovieItem) => {
-    const ms = window.VideoDownload?.manualSearch;
-    if (!ms) {
-      toast('Manual search unavailable', 'error');
-      return;
-    }
-    ms({
+    manualSearch({
       title: movie.title || '',
       scope: 'movie',
       year: movie.year || null,
@@ -250,12 +331,7 @@ export function useVideoWishlistActions(media: VideoMedia) {
   };
 
   const pickEpisodes = (show: VideoShowItem, season: number, episode: number | null) => {
-    const ms = window.VideoDownload?.manualSearch;
-    if (!ms) {
-      toast('Manual search unavailable', 'error');
-      return;
-    }
-    ms({
+    manualSearch({
       title: show.title || '',
       scope: episode == null ? 'season' : 'episode',
       season,

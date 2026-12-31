@@ -1,5 +1,7 @@
 /** the calls the editor makes. errors carry the server's plain words. */
 
+import { t as i18nT } from '@/i18n';
+
 import type {
   Catalogue,
   FeaturesAdminPayload,
@@ -31,7 +33,12 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
       },
     });
   } catch {
-    throw new EditorApiError('Connection error. Check the server and try again.', 0);
+    throw new EditorApiError(
+      i18nT('settings.people.editor.api.connectionError', {
+        defaultValue: 'Connection error. Check the server and try again.',
+      }),
+      0,
+    );
   }
   const body = (await res.json().catch(() => null)) as
     | (T & { success?: boolean; error?: string; message?: string })
@@ -40,8 +47,13 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
     const message =
       body?.message ||
       (res.status === 403
-        ? 'Only admins can change what people can do.'
-        : body?.error || "That didn't work. Try again in a moment.");
+        ? i18nT('settings.people.editor.api.adminsOnly', {
+            defaultValue: 'Only admins can change what people can do.',
+          })
+        : body?.error ||
+          i18nT('settings.people.editor.api.genericError', {
+            defaultValue: "That didn't work. Try again in a moment.",
+          }));
     throw new EditorApiError(message, res.status, body?.error || '');
   }
   return body;

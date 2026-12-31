@@ -49,6 +49,7 @@ def _clean_shared_state():
     """Isolate the module-level sets these loops read/mutate across tests."""
     def _clear():
         web_server._connected_sids.clear()
+        web_server._resting_sids.clear()
         web_server._download_auto_paused.discard("musicbrainz")
         web_server._download_yield_override.discard("musicbrainz")
         web_server._auto_yield_cause.pop("musicbrainz", None)
@@ -266,3 +267,89 @@ def test_download_status_loop_builds_everything_when_rooms_are_unreadable(monkey
     web_server._connected_sids.add("sid-1")
     _run_one_tick(web_server._emit_download_status_loop)
     assert built == ['a', 'b']
+
+
+# the player lies over the manager in a tab: connected, but nobody there sees
+# a gauge or a badge (webui/src/shell/manager-rest.ts says so)
+
+def _says(sid, data):
+    with web_server.app.test_request_context('/'):
+        web_server.request.sid = sid
+        web_server.handle_manager_rest(data)
+
+
+MANAGER_ONLY_LOOPS = [
+    "_emit_service_status_loop", "_emit_watchlist_count_loop", "_emit_system_stats_loop",
+    "_emit_activity_feed_loop", "_emit_db_stats_loop", "_emit_wishlist_count_loop",
+    "_emit_rate_monitor_loop", "_emit_scan_status_loop", "_emit_tool_progress_loop",
+    "_emit_video_enrichment_status_loop",
+]
+
+
+@pytest.mark.parametrize("name", MANAGER_ONLY_LOOPS)
+def test_nothing_is_counted_or_sent_when_every_tab_shows_the_player(monkeypatch, name):
+    fake_emit = MagicMock()
+    monkeypatch.setattr(web_server.socketio, "emit", fake_emit)
+    monkeypatch.setattr(web_server, "_check_db_update_stall", lambda: None)
+    asked = MagicMock()
+    for helper in ("_build_status_payload", "_build_system_stats", "get_database"):
+        monkeypatch.setattr(web_server, helper, asked)
+
+    web_server._connected_sids.update({"tv", "phone"})
+    _says("tv", {"on": True})
+    _says("phone", {"on": True})
+    assert web_server._has_connected_clients() is True
+    assert web_server._manager_watched() is False
+    _run_one_tick(getattr(web_server, name))
+
+    asked.assert_not_called()
+    fake_emit.assert_not_called()
+
+
+def test_a_tab_with_the_player_is_left_out_while_another_shows_the_manager(monkeypatch):
+    fake_emit = MagicMock()
+    monkeypatch.setattr(web_server.socketio, "emit", fake_emit)
+    monkeypatch.setattr(web_server, "_build_system_stats", lambda: {"n": 1})
+
+    web_server._connected_sids.update({"tv", "desk"})
+    _says("tv", {"on": True})
+    _run_one_tick(web_server._emit_system_stats_loop)
+    fake_emit.assert_called_once_with("dashboard:stats", {"n": 1},
+                                      to=web_server.ADMIN_SOCKET_ROOM, skip_sid=["tv"])
+
+    # and it's back in once the player closes
+    fake_emit.reset_mock()
+    _says("tv", {"on": False})
+    _run_one_tick(web_server._emit_system_stats_loop)
+    fake_emit.assert_called_once_with("dashboard:stats", {"n": 1},
+                                      to=web_server.ADMIN_SOCKET_ROOM)
+
+
+def test_a_worker_still_pauses_for_a_download_while_every_tab_rests(monkeypatch):
+    worker = MagicMock(paused=False)
+    monkeypatch.setattr(web_server, "mb_worker", worker)
+    monkeypatch.setattr(web_server, "_has_active_downloads", lambda: True)
+    monkeypatch.setattr(web_server, "_has_active_discovery", lambda: False)
+    monkeypatch.setattr(web_server.socketio, "emit", MagicMock())
+    web_server._connected_sids.add("tv")
+    _says("tv", {"on": True})
+    _run_one_tick(web_server._emit_enrichment_status_loop)
+    assert worker.paused is True
+    worker.get_stats.assert_not_called()
+
+
+@pytest.mark.parametrize("odd", [None, "on", {}, {"on": "yes"}, {"on": 1}, []])
+def test_anything_but_a_plain_yes_leaves_the_tab_awake(odd):
+    web_server._connected_sids.add("tv")
+    _says("tv", odd)
+    assert web_server._manager_watched() is True
+
+
+def test_a_tab_that_leaves_is_forgotten():
+    web_server._connected_sids.add("tv")
+    _says("tv", {"on": True})
+    web_server._forget_sid("tv")
+    assert not web_server._resting_sids
+    # a word that arrives after the goodbye isn't kept either
+    _says("tv", {"on": True})
+    assert not web_server._resting_sids

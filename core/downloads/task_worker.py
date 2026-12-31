@@ -465,6 +465,7 @@ class TaskWorkerDeps:
     # (results, spotify_track, query, profile_id=None) -> [(row, Decision)]. When
     # set, the worker keeps why each hit was taken or passed over (decision_log).
     evaluate_candidates: Optional[Callable] = None
+    try_waiting_file: Optional[Callable] = None   # (task_id, batch_id, track) -> bool, waiting_file.py
 
 
 def _judge(deps, results, track, query, profile_id, pool):
@@ -541,11 +542,6 @@ def _record_decision(deps, task_id, pool, outcome, track, profile_id, merge=Fals
 # task that stood down against either is stranded with nothing and no retry
 # (L2-003), so only genuinely terminal, successful owners count.
 _SIBLING_OWNED_STATUSES = frozenset({'completed', 'already_owned'})
-
-# Two runs of the same song rarely differ by more than tagging jitter; a gap
-# this large means the sibling is a different recording (radio edit, live
-# version, extended mix) and must not be deduped away.
-_DEDUP_DURATION_TOLERANCE_MS = 5000
 
 
 def _dedup_provider_identity(track_info: Any) -> Optional[tuple]:
@@ -629,9 +625,10 @@ def _same_recording(mine: Any, theirs: Any) -> bool:
     if track_info_identity(mine) != track_info_identity(theirs):
         return False
 
-    mine_ms = _dedup_int(mine, 'duration_ms')
-    theirs_ms = _dedup_int(theirs, 'duration_ms')
-    if mine_ms and theirs_ms and abs(mine_ms - theirs_ms) > _DEDUP_DURATION_TOLERANCE_MS:
+    # another length is a different recording (radio edit, live version,
+    # extended mix) and must not be deduped away
+    from core.matching.recording_length import durations_compatible
+    if not durations_compatible(_dedup_int(mine, 'duration_ms'), _dedup_int(theirs, 'duration_ms')):
         return False
 
     for key in ('disc_number', 'track_number'):
@@ -938,6 +935,10 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 _seed_from_preflight_pool(task_id, batch_id, track)
             except Exception as _seed_err:  # noqa: BLE001 - a missed seed just means a fresh search
                 logger.debug("preflight pool seed failed for %s: %s", task_id, _seed_err)
+        # its file may be here already, waiting for AcoustID to answer again
+        waits = getattr(deps, 'try_waiting_file', None)
+        if waits is not None and waits(task_id, batch_id, track):
+            return
         if not cached_first and (_try_friend_copy(task_id, batch_id, track, deps)
                                  or _try_source_video(task_id, batch_id, track, deps)):
             with tasks_lock:

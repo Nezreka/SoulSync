@@ -56,7 +56,6 @@ export interface AdlVerificationController {
   setSubView: (view: AdlSubView) => void;
   loadQuarantine: (force?: boolean) => Promise<void>;
   loadMoreQuarantine: () => Promise<void>;
-  loadAllQuarantine: () => Promise<{ entries: AdlQuarantineEntry[]; complete: boolean }>;
   loadDeleted: (force?: boolean) => Promise<void>;
   refreshSummary: () => Promise<void>;
   toggleUnverified: (key: string) => void;
@@ -104,6 +103,9 @@ export function useAdlVerification(): AdlVerificationController {
    */
   const loadingRef = useRef(false);
   const loadedRef = useRef(false);
+  /** the load in flight, and whether the list changed again since it was asked */
+  const flightRef = useRef<Promise<void> | null>(null);
+  const againRef = useRef(false);
   const deletedLoadingRef = useRef(false);
   const deletedLoadedRef = useRef(false);
   /**
@@ -130,10 +132,27 @@ export function useAdlVerification(): AdlVerificationController {
   const loadQuarantine = useCallback(async (force = false) => {
     // One in flight at a time, and skip entirely unless forced once loaded —
     // this hits a filesystem scan server-side.
-    if (loadingRef.current || (loadedRef.current && !force)) return;
+    if (loadingRef.current) {
+      // approving two files in a row: the list in flight may still hold the
+      // second one, so it's asked for once more, and both wait for that (#3182)
+      if (force) againRef.current = true;
+      return force ? (flightRef.current ?? undefined) : undefined;
+    }
+    if (loadedRef.current && !force) return;
 
     loadingRef.current = true;
-    const result = await fetchQuarantine({ limit: QUARANTINE_PAGE_SIZE, offset: 0 });
+    const load = async () => {
+      let result: Awaited<ReturnType<typeof fetchQuarantine>>;
+      do {
+        againRef.current = false;
+        result = await fetchQuarantine({ limit: QUARANTINE_PAGE_SIZE, offset: 0 });
+      } while (againRef.current);
+      return result;
+    };
+    const pending = load();
+    flightRef.current = pending.then(() => undefined);
+    const result = await pending;
+    flightRef.current = null;
     loadedRef.current = true;
     loadingRef.current = false;
     if ('entries' in result) {
@@ -188,75 +207,6 @@ export function useAdlVerification(): AdlVerificationController {
     } else {
       setState((prev) => ({ ...prev, quarantineError: result.error }));
     }
-  }, []);
-
-  const loadAllQuarantine = useCallback(async (): Promise<{
-    entries: AdlQuarantineEntry[];
-    complete: boolean;
-  }> => {
-    if (loadingRef.current) return { entries: quarantineRef.current, complete: false };
-    // Accumulate locally and publish ONCE at the end: per-page setState
-    // re-mounted the growing full list on every page and re-froze the tab.
-    let entries = [...quarantineRef.current];
-    let expectedTotal = quarantineTotalRef.current;
-    let lastTotal = quarantineTotalRef.current;
-    let nextOffset = quarantineOffsetRef.current;
-    let loaded = loadedRef.current;
-    let fetchError: string | null = null;
-    let drifted = false;
-    // Page through until we hold `expectedTotal` entries. Start from what's
-    // loaded; when nothing is loaded yet the first fetch is offset 0.
-    while (expectedTotal === null || entries.length < expectedTotal) {
-      loadingRef.current = true;
-      const result = await fetchQuarantine({
-        limit: QUARANTINE_PAGE_SIZE,
-        offset: nextOffset,
-      });
-      loadingRef.current = false;
-      if (!('entries' in result)) {
-        fetchError = result.error;
-        break;
-      }
-      const reportedTotal = result.total;
-      nextOffset += result.entries.length;
-      const seen = new Set(entries.map((e) => e.id));
-      entries = [...entries, ...result.entries.filter((e) => !seen.has(e.id))];
-      loaded = true;
-      if (expectedTotal === null) {
-        expectedTotal = reportedTotal;
-        lastTotal = reportedTotal;
-      } else if (reportedTotal !== expectedTotal) {
-        // The queue changed mid-load: a count match against the new total
-        // would over-claim coverage of a list we never fully saw.
-        lastTotal = reportedTotal;
-        drifted = true;
-        break;
-      } else {
-        lastTotal = reportedTotal;
-      }
-      if (result.entries.length === 0) break;
-      // A page of pure duplicates (offsets shifted) advances nextOffset but
-      // not entries; the loop still terminates because nextOffset grows and
-      // the server returns an empty page past the end — guard anyway.
-      if (expectedTotal !== null && nextOffset > expectedTotal && entries.length < expectedTotal)
-        break;
-    }
-    // Refs and the single published state must agree when this returns.
-    quarantineRef.current = entries;
-    quarantineTotalRef.current = lastTotal;
-    quarantineOffsetRef.current = nextOffset;
-    loadedRef.current = loaded;
-    const complete =
-      !fetchError && !drifted && expectedTotal !== null && entries.length >= expectedTotal;
-    setState((prev) => ({
-      ...prev,
-      quarantine: entries,
-      quarantineTotal: lastTotal,
-      quarantineOffset: nextOffset,
-      quarantineLoaded: loaded,
-      quarantineError: fetchError,
-    }));
-    return { entries, complete };
   }, []);
 
   const loadDeleted = useCallback(async (force = false) => {
@@ -365,7 +315,6 @@ export function useAdlVerification(): AdlVerificationController {
     setSubView,
     loadQuarantine,
     loadMoreQuarantine,
-    loadAllQuarantine,
     loadDeleted,
     refreshSummary,
     toggleUnverified,

@@ -51,6 +51,9 @@ def test_settings_default_then_save_per_profile(db):
         "share_activity": True,
         "autoplay_next": True,
         "still_watching_after": 3,
+        "audio_language": None,
+        "subtitle_language": None,
+        "subtitles": "auto",
         "skip_intro": "ask",
         "skip_credits": "ask",
         "skip_recap": "ask",
@@ -75,7 +78,7 @@ def test_settings_default_then_save_per_profile(db):
         "loudness_prevent_clipping": True,
         "video_loudness": False,
         "sidebar_order": [],
-        "sidebar_hidden": [],
+        "sidebar_hidden": [], "sidebar_plugins": [],
     }
     settings.put(db, 2, {"share_activity": False, "still_watching_after": 0})
     assert settings.get(db, 2)["share_activity"] is False
@@ -98,6 +101,21 @@ def test_settings_routes(client):
     assert client.put("/api/player/settings", json={"autoplay_next": "x"}).status_code == 400
 
 
+@pytest.mark.parametrize("node, may, shown", [
+    ("http://192.168.1.9:8790", True, True),
+    ("http://192.168.1.9:8790", False, False),     # a child, or the switch is off
+    ("", True, False),
+    (None, True, False),
+])
+def test_the_apps_show_social_only_with_metasync(client, monkeypatch, node, may, shown):
+    from core.settings import config_manager
+    from core.social import access
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: node if key == "metasync.node_url" else default)
+    monkeypatch.setattr(access, "allowed", lambda db, pid: may)
+    _as(client, 2)
+    assert client.get("/api/player/settings").get_json()["social"] is shown
+
+
 def test_ask_resume_is_off_until_a_profile_turns_it_on(client):
     # web and the app both read this one key to show the resume or start over sheet
     _as(client, 2)
@@ -117,6 +135,19 @@ def test_a_beat_is_kept_until_it_goes_stale_or_stops():
     assert presence.everyone(now=1000 + presence.STALE_SECONDS + 1) == []
     presence.beat(2, BEAT, now=2000)
     assert presence.stop(2, "tab1") and presence.everyone(now=2000) == []
+
+
+def test_an_advert_keeps_the_programme_before_it():
+    """a guide channel's break: every beat was refused, and a long one lost the viewer"""
+    ad = {**BEAT, "item_type": "commercial", "item_id": "arc-1", "position": 3}
+    assert presence.beat(2, ad, now=990) is None              # tuned in during a break
+    before = presence.beat(2, BEAT, now=1000)
+    kept = presence.beat(2, ad, now=1070)
+    assert (kept.item_type, kept.item_id, kept.position) == (BEAT["item_type"], BEAT["item_id"], before.position)
+    assert presence.everyone(now=1140) == [kept]              # longer than the programme's own last word
+    presence.order_stop(2, BEAT["session"], "Bedtime", now=1141)
+    assert presence.beat(2, ad, now=1142) is None and presence.orders(2, BEAT["session"], now=1142)["stop"]
+    presence._stops.clear()
 
 
 def test_a_beat_needs_what_and_where():

@@ -431,13 +431,15 @@ def playlist_channel(playlist: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 def server_music_channel(c: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     vibe = c.get("kind") == "vibe"
+    # a holiday's songs (core/player/season_music.py) are beside its films
+    kind = "season" if c.get("kind") == "season" else "vibe" if vibe else "music"
     pool = []
     for row in c.get("tracks") or []:
         ident, title, artist, seconds, album_id = (list(row) + [None] * 5)[:5]
         pool.append(track_item({"id": ident, "title": title, "artist": artist, "seconds": seconds,
                                 "href": f"/player/music/album/{_js_tpl(album_id)}",
                                 "art": f"/api/library/v2/artwork/album/{_js_tpl(album_id)}?size=thumb"}))
-    add(out, {"id": c["id"], "name": c["name"], "kind": "vibe" if vibe else "music",
+    add(out, {"id": c["id"], "name": c["name"], "kind": kind,
               "blurb": f"{js_to_locale(int(c.get('count') or 0))} songs{' · by mood' if vibe else ''}",
               "music": True, "pool": pool})
     return out[0] if out else None

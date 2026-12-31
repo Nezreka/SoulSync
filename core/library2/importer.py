@@ -34,6 +34,7 @@ from core.various_artists_ids import is_various_artists_id
 from utils.logging_config import get_logger
 
 from .profile_lookup import default_quality_profile_id
+from .provider_ids import one_mbid
 from .schema import ensure_library_v2_schema
 
 logger = get_logger("library2.importer")
@@ -47,6 +48,9 @@ WALK_STAGES: Tuple[str, ...] = ("artists", "albums", "tracks")
 # The whole-library recomputations after the walks. A resume point naming this
 # stage means every walk finished, so only these idempotent steps are left.
 FINALIZE_STAGE = "finalizing"
+#: after it: every file is looked for on the disk. on a slow share that's most
+#: of an upgrade, so it has a stage and a place to go on from (#2542)
+FILES_STAGE = "files"
 _FINALIZE_STEPS = 7
 #: below this many stale tracks the snapshot pass trusts the source as is
 _RECONCILE_GUARD_MIN_STALE = 100
@@ -658,6 +662,8 @@ class _ArtistResolver:
         for source, value in (ids or {}).items():
             src = str(source).strip().lower()
             val = str(value).strip() if value not in (None, "") else ""
+            if src == "musicbrainz":
+                val = one_mbid(val)
             # "Various Artists" is a credit, never an artist's id (#2229)
             if src and val and not is_various_artists_id(val, src):
                 out[src] = val
@@ -2551,7 +2557,9 @@ def import_legacy_library(database, *, reset: bool = False, progress: ProgressCb
         # a crash in the whole-library work below resumes here instead of
         # walking the legacy tables again for nothing. The steps after this
         # point are all idempotent recomputations over the finished catalogue.
-        checkpoint(FINALIZE_STAGE, 0, _FINALIZE_STEPS, 0)
+        # a run that was already at the files keeps its place there.
+        checkpoint(FINALIZE_STAGE, 0, _FINALIZE_STEPS,
+                   None if resume is not None and resume.stage == FILES_STAGE else 0)
 
         stats.update(_reconcile_legacy_snapshot(cursor, run_id))
         conn.commit()
@@ -2703,9 +2711,30 @@ def import_legacy_library(database, *, reset: bool = False, progress: ProgressCb
             reconcile_artist_watchlist(database, profile_id=own_profile)
     except Exception as watchlist_error:  # noqa: BLE001
         logger.warning("Post-import watchlist reconcile failed: %s", watchlist_error)
-    from core.library2.path_drift import reconcile_imported_path_drift
-    stats["path_drift"] = reconcile_imported_path_drift(database)
+    stats["path_drift"] = _follow_renamed_files(database, progress, resume, run_id)
     return stats
+
+
+def _follow_renamed_files(database: Any, progress: Any, resume: Any, run_id: str) -> Dict[str, int]:
+    """the library is imported by now. a file that can't be read is no reason
+    to call the upgrade failed and hold everything back until the next try,
+    which would stop at the same file (#2542)"""
+    from core.library2.path_drift import reconcile_imported_path_drift
+
+    def report(done: int, total: int, last_id: int) -> None:
+        if not progress:
+            return
+        kwargs: Dict[str, Any] = {}
+        if getattr(progress, "lib2_resume_aware", False):
+            kwargs = {"rowid": last_id, "run_id": run_id}
+        progress(FILES_STAGE, done, total, **kwargs)
+
+    after = int(resume.rowid or 0) if resume is not None and resume.stage == FILES_STAGE else 0
+    try:
+        return reconcile_imported_path_drift(database, after=after, progress=report)
+    except Exception as exc:  # noqa: BLE001 - the scans look for these files again
+        logger.warning("Looking for renamed files after the import stopped: %s", exc, exc_info=True)
+        return {"failed": 1}
 
 
 def link_single_album_duplicates(cursor) -> int:
@@ -3060,12 +3089,15 @@ def seed_wishlist_tracks(cursor, resolver: _ArtistResolver,
             )
             album_id = cursor.lastrowid
         elif shared_intent:  # another library's wish leaves the release as it is
+            # what a provider said when the song was wished for only fills in
+            # what the release has no value for
             cursor.execute(
                 """
                 UPDATE lib2_albums
-                   SET title=COALESCE(NULLIF(?, ''), title),
+                   SET title=COALESCE(NULLIF(title, ''), ?),
                        album_type=COALESCE(?, album_type),
-                       release_date=COALESCE(?, release_date), year=COALESCE(?, year),
+                       release_date=COALESCE(NULLIF(release_date, ''), ?),
+                       year=COALESCE(NULLIF(year, 0), ?),
                        spotify_id=COALESCE(NULLIF(spotify_id, ''), ?),
                        -- new ids as the base, the stored ones patched over the
                        -- top: adopt what is missing, never overwrite what is there
@@ -3123,7 +3155,7 @@ def seed_wishlist_tracks(cursor, resolver: _ArtistResolver,
             cursor.execute(
                 """
                 UPDATE lib2_tracks
-                   SET title=?, track_number=COALESCE(track_number, ?),
+                   SET title=COALESCE(NULLIF(title, ''), ?), track_number=COALESCE(track_number, ?),
                        disc_number=COALESCE(disc_number, ?), duration=COALESCE(duration, ?),
                        quality_profile_id=?, quality_profile_explicit=1, monitored=1,
                        updated_at=CURRENT_TIMESTAMP

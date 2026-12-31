@@ -7,7 +7,8 @@
  * timestamp). The browser knows each presented frame's RTP timestamp
  * (requestVideoFrameCallback's rtpTimestamp) and when it shows
  * (expectedDisplayTime). Both ends of the measurement are on this device's
- * own clock: no clock sync, no guess about the network.
+ * own clock. A skipped callback can move a sample to a slightly later
+ * frame. The bridge reports forwarding time, not game response.
  *
  * The echo and the frame can arrive in either order (the data channel and the
  * video are separate paths), so each side waits for the other. Only input
@@ -17,12 +18,25 @@
  * compositor. It doesn't count a game's own frames of lag after it reads input.
  */
 
+// Video uses a 90 kHz RTP clock. Chrome may skip callbacks at high frame
+// rates. Allow the next displayed picture within 50 ms of media time.
+// Unsigned subtraction follows the 32-bit clock across wrap.
+const MAX_FORWARD_TICKS = 4500;
+const HALF_RANGE = 0x80000000;
+const uint32Distance = (value: number, reference: number) => (value - reference) >>> 0;
 const KEEP = 300;
+
+// Preserve the existing upper median. Tail percentiles use nearest
+// rank, as in the offline camera comparison.
+function rank(p: number, n: number) {
+  return p === 0.5 ? Math.floor(n / 2) : Math.max(0, Math.min(n - 1, Math.ceil(p * n) - 1));
+}
 
 export class InputLatencyMeter {
   private sent = new Map<number, number>();
+  private lastRtp?: number;
   private shownByRtp = new Map<number, number>();
-  private seqByRtp = new Map<number, number>();
+  private waiting = new Map<number, { sent: number; rtp: number }>();
   private samples: number[] = [];
   private readonly size: number;
 
@@ -38,35 +52,52 @@ export class InputLatencyMeter {
 
   /** the host's echo: the frame with this RTP timestamp read input up to `seq` */
   noteAck(seq: number, rtp: number) {
-    const shown = this.shownByRtp.get(rtp);
-    if (shown !== undefined) this.resolve(seq, shown);
-    else {
-      this.seqByRtp.set(rtp, seq);
-      trim(this.seqByRtp);
+    if (!this.sent.size) return;
+    let shown = this.shownByRtp.get(rtp);
+    if (
+      shown === undefined &&
+      this.lastRtp !== undefined &&
+      uint32Distance(this.lastRtp, rtp) < HALF_RANGE
+    ) {
+      // A late echo may arrive after the next frame has already appeared.
+      // Search in presentation order, never backwards from the newest frame.
+      for (const [stamp, at] of this.shownByRtp) {
+        if (uint32Distance(stamp, rtp) <= MAX_FORWARD_TICKS) {
+          shown = at;
+          break;
+        }
+      }
     }
+    for (const [s, sent] of this.sent) {
+      if (uint32Distance(seq, s) >= HALF_RANGE) continue;
+      // The first covering ACK claims the change. A later press must
+      // never absorb the wait for a missing presentation callback.
+      this.sent.delete(s);
+      if (shown !== undefined) this.record(sent, shown);
+      else this.waiting.set(s, { sent, rtp });
+    }
+    trim(this.waiting);
   }
 
-  /** a frame with this RTP timestamp is on screen at `at` */
+  /** A frame submitted to the compositor, with its scheduled display time. */
   notePresented(rtp: number, at: number) {
+    this.lastRtp = rtp;
     this.shownByRtp.set(rtp, at);
     trim(this.shownByRtp);
-    const seq = this.seqByRtp.get(rtp);
-    if (seq !== undefined) {
-      this.seqByRtp.delete(rtp);
-      this.resolve(seq, at);
+    if (!this.waiting.size) return;
+    for (const [seq, change] of this.waiting) {
+      const delta = uint32Distance(rtp, change.rtp);
+      if (delta >= HALF_RANGE && at - change.sent < 1000) continue;
+      this.waiting.delete(seq);
+      if (delta <= MAX_FORWARD_TICKS) this.record(change.sent, at);
     }
   }
 
-  private resolve(seq: number, shown: number) {
-    for (const [s, at] of this.sent) {
-      if (s > seq) continue;
-      this.sent.delete(s);
-      // a change older than a second was lost on the way (unreliable channel)
-      const ms = shown - at;
-      if (ms >= 0 && ms < 1000) {
-        this.samples.push(ms);
-        if (this.samples.length > this.size) this.samples.shift();
-      }
+  private record(sent: number, shown: number) {
+    const ms = shown - sent;
+    if (ms >= 0 && ms < 1000) {
+      this.samples.push(ms);
+      if (this.samples.length > this.size) this.samples.shift();
     }
   }
 
@@ -75,10 +106,10 @@ export class InputLatencyMeter {
   }
 
   /** the p-th percentile of the recent samples (ms, one decimal), null with none */
-  percentile(p: number): number | null {
+  percentile(p: number, recent = this.size): number | null {
     if (!this.samples.length) return null;
-    const sorted = [...this.samples].sort((a, b) => a - b);
-    const v = sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+    const sorted = this.samples.slice(-recent).sort((a, b) => a - b);
+    const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }
 }
@@ -116,7 +147,7 @@ export function intervalBufferMs(
 }
 
 /**
- * Rolling median of frame arrival -> displayed time (ms), computed from
+ * Rolling frame durations (ms). Arrival to display is computed from
  * `requestVideoFrameCallback`'s `expectedDisplayTime - receiveTime`.
  */
 export class FrameDisplayLatencyMeter {
@@ -129,7 +160,10 @@ export class FrameDisplayLatencyMeter {
 
   noteFrame(receiveTimeMs: number | undefined, expectedDisplayTimeMs: number | undefined): void {
     if (receiveTimeMs === undefined || expectedDisplayTimeMs === undefined) return;
-    const ms = expectedDisplayTimeMs - receiveTimeMs;
+    this.noteDuration(expectedDisplayTimeMs - receiveTimeMs);
+  }
+
+  noteDuration(ms: number): void {
     if (!Number.isFinite(ms) || ms < 0 || ms >= 1000) return;
     this.samples.push(ms);
     if (this.samples.length > this.size) this.samples.shift();
@@ -140,9 +174,13 @@ export class FrameDisplayLatencyMeter {
   }
 
   medianMs(): number | null {
+    return this.percentile(0.5, 60);
+  }
+
+  percentile(p: number, recent = this.size): number | null {
     if (!this.samples.length) return null;
-    const sorted = [...this.samples].sort((a, b) => a - b);
-    const v = sorted[Math.floor(sorted.length / 2)];
+    const sorted = this.samples.slice(-recent).sort((a, b) => a - b);
+    const v = sorted[rank(p, sorted.length)];
     return Math.round(v * 10) / 10;
   }
 }

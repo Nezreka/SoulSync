@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useTranslation } from '@/i18n';
+
 import styles from './status-notice.module.css';
 
 /** Progress belongs outside the document flow. All notices share one stack,
@@ -20,6 +22,7 @@ export function StatusNotice({
    *  the viewer didn't ask for, like a member's discography refresh */
   transient?: boolean;
 }) {
+  const { t } = useTranslation();
   const [host, setHost] = useState<HTMLElement | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const identity = `${tone}:${text}`;
@@ -46,7 +49,10 @@ export function StatusNotice({
       region.id = 'library-status-notices';
       region.className = styles.region;
       region.setAttribute('role', 'region');
-      region.setAttribute('aria-label', 'Background activity');
+      region.setAttribute(
+        'aria-label',
+        t('library.statusNotice.region', { defaultValue: 'Background activity' }),
+      );
       document.body.appendChild(region);
     }
     setHost(region);
@@ -77,7 +83,7 @@ export function StatusNotice({
       <button
         type="button"
         className={styles.close}
-        aria-label="Dismiss notification"
+        aria-label={t('library.statusNotice.dismiss', { defaultValue: 'Dismiss notification' })}
         onClick={() => {
           setDismissed(true);
           onDismiss?.();

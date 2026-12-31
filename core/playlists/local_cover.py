@@ -6,6 +6,8 @@ album fills the square when there are fewer), washed in a colour taken from
 the art so the name reads. A playlist with no album art in the library gets
 a gradient picked from its name. The name itself is drawn by the same
 ``add_name`` the other covers use, so every cover keeps one house style.
+That is the collage, the default; the looks that set the name as part of the
+picture are in ``cover_designs``.
 """
 
 from __future__ import annotations
@@ -106,19 +108,34 @@ def _tint(img) -> tuple:
     return (r // 3, g // 3, b // 3)
 
 
-def render(db: Any, playlist: Dict[str, Any]) -> bytes:
-    """the cover as jpeg bytes, without the name (add_name draws it)"""
-    from PIL import Image, ImageDraw, ImageOps
-
-    blobs = _art(db, _library_album_ids(db, playlist))
+def _pictures(db: Any, playlist: Dict[str, Any]) -> list:
+    """the albums' covers, most used first"""
+    from PIL import Image
     imgs = []
-    for b in blobs:
+    for b in _art(db, _library_album_ids(db, playlist)):
         try:
             im = Image.open(io.BytesIO(b))
             im.load()
             imgs.append(im.convert("RGB"))
         except Exception:  # noqa: BLE001 - a broken file just drops out
             continue
+    return imgs
+
+
+def render(db: Any, playlist: Dict[str, Any], design: str = "collage", turn: int = 0) -> bytes:
+    """the cover without its name (cover_art draws it). ``turn``: try another,
+    led by the next album"""
+    from PIL import Image, ImageDraw, ImageOps
+
+    from core.playlists import cover_designs
+    imgs = _pictures(db, playlist)
+    if cover_designs.known(design) != "collage":
+        out = io.BytesIO()
+        cover_designs.background(design, imgs, playlist.get("name") or "", turn).save(out, format="PNG")
+        return out.getvalue()
+    if imgs:
+        turn %= len(imgs)
+        imgs = imgs[turn:] + imgs[:turn]
     if len(imgs) >= 4:
         canvas = Image.new("RGB", (SIDE, SIDE))
         half = SIDE // 2

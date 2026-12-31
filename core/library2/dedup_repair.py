@@ -1018,8 +1018,6 @@ def fold_server_twins(conn: Any, *, resolve=None, commit=None, should_stop=None)
 
 
 _DASHES = re.compile(r"\s*[\u2010-\u2015\-:]\s+|\s+[\u2010-\u2015\-]\s*")
-# how far apart two rows of one song may say its length is
-_SAME_SONG_MS = 3000
 
 
 def _without_release_lead(title: Any, *leads: Any) -> str:
@@ -1046,11 +1044,11 @@ def _same_song(leftover: Any, kept: Any, album_title: Any, artist_name: Any) -> 
     two = _without_release_lead(kept["title"], album_title, artist_name)
     if not one or one != two:
         return False
+    from core.matching.recording_length import durations_compatible
     try:
-        lengths = [int(row["duration"] or 0) for row in (leftover, kept)]
-    except (TypeError, ValueError, IndexError, KeyError):
+        return durations_compatible(leftover["duration"], kept["duration"])
+    except (IndexError, KeyError):
         return True
-    return not all(lengths) or abs(lengths[0] - lengths[1]) <= _SAME_SONG_MS
 
 
 def fold_leftover_rows(conn: Any, album_ids=None, commit_each: bool = False) -> Dict[str, int]:

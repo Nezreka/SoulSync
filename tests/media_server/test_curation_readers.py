@@ -238,20 +238,20 @@ def test_plex_path_helper_survives_a_half_loaded_object():
 def test_plex_reports_ratings_halved_to_the_five_point_scale(plex):
     """Plex stores 0-10; the decision core works in 0-5, where 3 is the
     'above 2 stars' threshold."""
-    plex._all_tracks = lambda: [_plex_track("/music/a.flac", rating=8)]
+    plex._walk_tracks = lambda: [_plex_track("/music/a.flac", rating=8)]
     signals = plex.get_curation_signals()
     assert signals["Home"][0]["rating"] == 4.0
 
 
 def test_plex_skips_unrated_tracks(plex):
-    plex._all_tracks = lambda: [_plex_track("/music/a.flac"),
+    plex._walk_tracks = lambda: [_plex_track("/music/a.flac"),
                                 _plex_track("/music/b.flac", rating=6)]
     paths = [r["path"] for r in plex.get_curation_signals()["Home"]]
     assert paths == ["/music/b.flac"]
 
 
 def test_plex_marks_playlist_membership(plex):
-    plex._all_tracks = lambda: []
+    plex._walk_tracks = lambda: []
     plex.server = SimpleNamespace(
         friendlyName="Home",
         playlists=lambda: [SimpleNamespace(
@@ -265,7 +265,7 @@ def test_plex_names_the_playlists_people_made(plex):
     """a playlist's delete asks which ones hold the song. "All Music" holds
     them all and nobody put them there, so it is never named"""
     song = _plex_track("/music/c.flac")
-    plex._all_tracks = lambda: []
+    plex._walk_tracks = lambda: []
     plex.server = SimpleNamespace(friendlyName="Home", playlists=lambda: [
         SimpleNamespace(playlistType="audio", title="All Music", smart=True,
                         items=lambda: [song, _plex_track("/music/d.flac")]),
@@ -285,7 +285,7 @@ def test_navidrome_names_the_playlists(nav):
 
 
 def test_plex_ignores_video_playlists(plex):
-    plex._all_tracks = lambda: []
+    plex._walk_tracks = lambda: []
     plex.server = SimpleNamespace(
         friendlyName="Home",
         playlists=lambda: [SimpleNamespace(
@@ -298,13 +298,13 @@ def test_plex_a_failed_rating_read_returns_nothing(plex):
     def _boom():
         raise RuntimeError("plex down")
 
-    plex._all_tracks = _boom
+    plex._walk_tracks = _boom
     assert plex.get_curation_signals() == {}
 
 
 def test_plex_a_failed_playlist_read_keeps_the_ratings(plex):
     """Losing playlists must not lose the ratings already gathered."""
-    plex._all_tracks = lambda: [_plex_track("/music/a.flac", rating=10)]
+    plex._walk_tracks = lambda: [_plex_track("/music/a.flac", rating=10)]
 
     def _boom():
         raise RuntimeError("nope")

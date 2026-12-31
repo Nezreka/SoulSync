@@ -1,7 +1,7 @@
 import json
 import re
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
@@ -10,7 +10,8 @@ from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
 from core.bandcamp_client import BandcampClient, search_blocked
 from core.worker_utils import interruptible_sleep
-from core.library2.worker_support import MATCHED, honor_stored_match
+from core.library2.ours import Ours, said
+from core.library2.worker_support import MATCHED, NO_STORED_ID, honor_stored_match
 from core.item_clock import ItemClock
 
 logger = get_logger("bandcamp_worker")
@@ -31,6 +32,8 @@ class BandcampWorker:
     plus tags/label/credits in a single fetch, richer than any individual
     track page. Keyless: BandcampClient uses Bandcamp's own public search +
     release-page endpoints, no API token.
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
     """
 
     # timed, for the tasks view (core/item_clock.py)
@@ -239,27 +242,8 @@ class BandcampWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return bool(raw_q) and raw_q == raw_r
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         return similarity >= self.name_similarity_threshold
-
-    def _get_existing_url(self, entity_type: str, entity_id: int) -> Optional[str]:
-        """The Bandcamp URL already stored for this album/track, if any.
-
-        Bandcamp's canonical identity IS the release URL — there is no id-to-page
-        lookup — so it is what lands in ``external_ids['bandcamp']``, set by a
-        manual match or an earlier run.
-        """
-        conn = None
-        try:
-            from core.library2.worker_support import stored_provider_id
-
-            conn = self.db._get_connection()
-            return stored_provider_id(conn, entity_type, entity_id, 'bandcamp')
-        except Exception:
-            return None
-        finally:
-            if conn:
-                conn.close()
 
     @with_job("bandcamp", item_ident)
     def _process_item(self, item: Dict[str, Any]):
@@ -271,10 +255,8 @@ class BandcampWorker:
 
             logger.debug(f"Processing {item_type} #{item_id}: {item_name}")
 
-            if item_type == 'album':
-                self._process_album(item_id, item_name, item.get('artist', ''))
-            elif item_type == 'track':
-                self._process_track(item_id, item_name, item.get('artist', ''))
+            if item_type in _ENTITY_TYPES:
+                self._process_entity(item_type, item_id, item_name, item.get('artist', ''))
 
         except Exception as e:
             logger.error(f"Error processing {item['type']} #{item['id']}: {e}")
@@ -292,95 +274,45 @@ class BandcampWorker:
             'id': None,
             'url': release.get('url') or stored_url,
             'title': release.get('title', fallback_title),
+            'artist': release.get('artist'),
+            'duration_ms': release.get('duration_ms'),
             'tags': release.get('tags') or [],
             'label': release.get('label'),
             'release_date': release.get('release_date'),
             'total_tracks': release.get('total_tracks'),
         }
 
-    def _refresh_album_via_stored_url(self, album_id, stored_url, release):
-        """honor_stored_match callback: an album already has a bandcamp_url
-        (manual match or prior auto-match) and its release page re-fetched
-        cleanly. Refresh metadata without ever re-searching or stomping the
-        stored URL."""
-        self._update_entity('album', album_id, self._release_to_result(release, stored_url, ''))
+    def _release(self, url: str) -> Optional[Dict[str, Any]]:
+        """a release page. Bandcamp has no id to look anything up by: what is
+        stored is the url, and only that says which page it is"""
+        release = self.client.get_release_metadata(url) if url else None
+        return {**release, 'id': url} if release else None
 
-    def _refresh_track_via_stored_url(self, track_id, stored_url, release):
-        """honor_stored_match callback for tracks — same pattern as albums."""
-        self._update_entity('track', track_id, self._release_to_result(release, stored_url, ''))
-
-    def _process_album(self, album_id: int, album_name: str, artist_name: str):
-        """Process an album: honor a stored match by id-refresh, else search."""
-        # #501: if the album already has a stored bandcamp_url (manual match or
-        # prior match), refresh directly by that URL instead of re-searching —
-        # never overwriting a manual match. Bandcamp's canonical id IS the
-        # release URL (no id->page lookup exists), so it stands in for the
-        # numeric id other workers pass here.
-        _stored = honor_stored_match(
-            self.db, entity_type='album', entity_id=album_id, service='bandcamp',
-            fetch=self.client.get_release_metadata,
-            on_match=self._refresh_album_via_stored_url,
-            log_prefix='Bandcamp',
-        )
-        if _stored:
-            # L2-005: a stored ID the source could not confirm right now is
-            # NOT released to a fuzzy name search below — a transient provider
-            # failure is not evidence that the ID is wrong, and searching
-            # overwrote deliberately chosen matches with whatever came back.
-            if _stored == MATCHED:
+    def _process_entity(self, entity_type: str, entity_id: int, name: str, artist_name: str):
+        """Refresh the album or song from its stored url, or find the one that is the library's."""
+        ours = (Ours.album if entity_type == 'album' else Ours.song)(
+            self.db, entity_id, 'bandcamp', songs=lambda url: (self._release(url) or {}).get('tracks'))
+        stored = honor_stored_match(
+            self.db, entity_type=entity_type, entity_id=entity_id, service='bandcamp', fetch=self._release,
+            on_match=lambda _id, url, release: self._update_entity(
+                entity_type, entity_id, self._release_to_result(release, url, '')),
+            log_prefix='Bandcamp', ours=ours)
+        if stored != NO_STORED_ID:
+            if stored == MATCHED:
                 self.stats['matched'] += 1
             return
-        # honor_stored_match also returns False when the stored URL failed to
-        # re-fetch (transient error / rate limit). In that case DON'T fall
-        # through to a name search — it could clobber the manual match. Only
-        # search when there's genuinely no stored URL.
-        if self._get_existing_url('album', album_id):
-            logger.debug(f"Preserving Bandcamp match for album '{album_name}' despite a refresh miss")
-            return
-
-        result = self.client.search_album(artist_name, album_name)
+        search = self.client.search_album if entity_type == 'album' else self.client.search_track
+        result = search(artist_name, name)
         if not result and search_blocked():
             return   # not an answer: the item stays pending for later
-        if result and self._name_matches(album_name, result.get('title', '')):
-            self._update_entity('album', album_id, result)
+        if result and ours.pick(name, [{**result, 'id': result.get('url')}], lambda title: self._name_matches(name, title)):
+            self._update_entity(entity_type, entity_id, result)
             self.stats['matched'] += 1
-            logger.info(f"Matched album '{album_name}' -> Bandcamp URL: {result.get('url')}")
+            logger.info(f"Matched {entity_type} '{name}' -> Bandcamp URL: {result.get('url')}")
         else:
-            self._mark_status('album', album_id, 'not_found')
+            self._mark_status(entity_type, entity_id, 'not_found')
             self.stats['not_found'] += 1
-            logger.debug(f"No confident Bandcamp match for album '{album_name}'")
-
-    def _process_track(self, track_id: int, track_name: str, artist_name: str):
-        """Process a track: honor a stored match by id-refresh, else search."""
-        _stored = honor_stored_match(
-            self.db, entity_type='track', entity_id=track_id, service='bandcamp',
-            fetch=self.client.get_release_metadata,
-            on_match=self._refresh_track_via_stored_url,
-            log_prefix='Bandcamp',
-        )
-        if _stored:
-            # L2-005: a stored ID the source could not confirm right now is
-            # NOT released to a fuzzy name search below — a transient provider
-            # failure is not evidence that the ID is wrong, and searching
-            # overwrote deliberately chosen matches with whatever came back.
-            if _stored == MATCHED:
-                self.stats['matched'] += 1
-            return
-        if self._get_existing_url('track', track_id):
-            logger.debug(f"Preserving Bandcamp match for track '{track_name}' despite a refresh miss")
-            return
-
-        result = self.client.search_track(artist_name, track_name)
-        if not result and search_blocked():
-            return   # not an answer: the item stays pending for later
-        if result and self._name_matches(track_name, result.get('title', '')):
-            self._update_entity('track', track_id, result)
-            self.stats['matched'] += 1
-            logger.info(f"Matched track '{track_name}' -> Bandcamp URL: {result.get('url')}")
-        else:
-            self._mark_status('track', track_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No confident Bandcamp match for track '{track_name}'")
+            logger.debug(f"No confident Bandcamp match for {entity_type} '{name}'")
 
     def _update_entity(self, entity_type: str, entity_id: int, result: Dict[str, Any]):
         """Store Bandcamp metadata for an album or track"""
@@ -429,7 +361,8 @@ class BandcampWorker:
             write_provider_enrichment(
                 conn, entity_type=entity_type, entity_id=entity_id,
                 service='bandcamp',
-                payload={'id': bandcamp_id, 'tags': tags or None, 'label': label},
+                payload={**(said(result, bandcamp_url) if entity_type == 'track' else {}),
+                         'id': bandcamp_id, 'tags': tags or None, 'label': label},
                 provider_id=bandcamp_url,
                 backfill=backfill or None,
             )

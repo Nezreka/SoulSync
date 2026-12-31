@@ -1255,6 +1255,7 @@ class DatabaseUpdateWorker:
             consecutive_complete_albums = 0
             processed_artist_ids = set()
             total_tracks_checked = 0
+            self._other_track_ids = None  # read once, when a song asks for it
             
             for i, album in enumerate(recent_albums):
                 if self.should_stop:
@@ -1269,6 +1270,7 @@ class DatabaseUpdateWorker:
                     album_title = getattr(album, 'title', f'Album_{i}')
                     album_has_new_tracks = False
                     missing_tracks_count = 0
+                    unknown_ids = []
                     
                     # Check each individual track in this album
                     try:
@@ -1291,6 +1293,7 @@ class DatabaseUpdateWorker:
                                     track_exists = self.database.track_exists(track_id)
                                 
                                 if not track_exists:
+                                    unknown_ids.append(track_id)
                                     missing_tracks_count += 1
                                     album_has_new_tracks = True
                                     logger.debug(f"Track '{track_title}' is new - album needs processing")
@@ -1303,6 +1306,13 @@ class DatabaseUpdateWorker:
                                 missing_tracks_count += 1
                                 continue
                         
+                        # a song the server lists twice has one link, and the other
+                        # copy is no new song: it queued its artist on every run
+                        second_copies = (len(unknown_ids) == missing_tracks_count
+                                         and self._are_second_copies(unknown_ids))
+                        if second_copies:
+                            album_has_new_tracks = False
+
                         # Evaluate album completion status
                         if album_has_new_tracks:
                             albums_with_new_content += 1
@@ -1316,6 +1326,15 @@ class DatabaseUpdateWorker:
                                 consecutive_complete_albums = 0  # Reset counter
                                 logger.info(f"Album '{album_title}' has metadata changes - needs processing")
                                 album_has_new_tracks = True  # Mark for artist processing
+                            elif second_copies or self._named_differently(tracks):
+                                # nothing to read again, and no step towards the stop
+                                # either: such an album never was one. with enough of
+                                # them the scan reads every album it was given, down to
+                                # one from years ago that got a song (the song moves the
+                                # album's updatedAt, never its addedAt). how far the
+                                # scan looks is left as it was
+                                consecutive_complete_albums = 0
+                                logger.debug(f"Album '{album_title}' is named differently here or a second copy - nothing to read again")
                             else:
                                 consecutive_complete_albums += 1
                                 logger.debug(f"Album '{album_title}' is fully up-to-date (consecutive complete: {consecutive_complete_albums})")
@@ -1755,6 +1774,7 @@ class DatabaseUpdateWorker:
                                         self._touched_album_ids.add(str(album_id))
                                     
                                     # Process all tracks in this album
+                                    new_here = False
                                     for track in album_tracks:
                                         self._beat()
                                         if self.should_stop:
@@ -1776,9 +1796,14 @@ class DatabaseUpdateWorker:
                                                 # post-scan reconcile reads exactly these.
                                                 if track_success == 'inserted':
                                                     self._new_track_ids.add(str(track.ratingKey))
+                                                    new_here = True
                                                 logger.debug(f"Processed new track: {track.title}")
                                         except Exception as e:
                                             logger.warning(f"Failed to process track '{getattr(track, 'title', 'Unknown')}': {e}")
+                                    if new_here and not album_success and self._album_after_its_songs(
+                                            album, artist, artist_known=artist_success):
+                                        artist_success = True
+                                        total_processed_albums += 1
                         except Exception as e:
                             logger.warning(f"Failed to process album {album_id}: {e}")
                     
@@ -1808,7 +1833,14 @@ class DatabaseUpdateWorker:
             logger.error(f"Error in fast Jellyfin track processing: {e}")
     
     def _check_for_metadata_changes(self, media_tracks) -> bool:
-        """Check if any tracks in the list have metadata changes compared to database"""
+        """Whether the server renamed any of these tracks since the last scan.
+
+        The library keeps its own names, so a song the two spell differently
+        differs forever: compared with the library, it was a change every hour
+        and its artist was read again each time. What the server said when the
+        song was last read is kept (``seen_names``); only a song without that
+        is compared with the library, once."""
+        from core.library2.media_server_sync import seen_names
         try:
             if not self.database or not media_tracks:
                 return False
@@ -1825,14 +1857,16 @@ class DatabaseUpdateWorker:
                     if not db_track:
                         continue  # Track doesn't exist in DB, not a metadata change
                     
-                    # Compare key metadata fields that users commonly fix
-                    current_title = track.title
-                    current_artist = track.artist().title if track.artist() else "Unknown"
-                    current_album = track.album().title if track.album() else "Unknown" 
-                    
-                    if (db_track.title != current_title or 
-                        db_track.artist_name != current_artist or 
-                        db_track.album_title != current_album):
+                    now = seen_names(track)
+                    if now is None:
+                        continue
+                    current_title, current_artist, current_album = json.loads(now)
+                    seen = self.database.get_seen_track_names(track_id, self.server_type)
+                    # the server names the album's artist, or the song's own credit
+                    if (seen != now if seen is not None else
+                            db_track.title != current_title
+                            or current_artist not in (db_track.album_artist, db_track.artist_name)
+                            or db_track.album_title != current_album):
                         logger.debug(
                             "Metadata change detected for track %s: title=%r→%r artist=%r→%r album=%r→%r",
                             track_id,
@@ -1859,6 +1893,43 @@ class DatabaseUpdateWorker:
             logger.debug(f"Error checking for metadata changes: {e}")
             return False  # Assume no changes if we can't check
     
+    def _named_differently(self, media_tracks) -> bool:
+        """Whether the server names any of these tracks differently than the
+        library does: the comparison that used to mean "changed". It queues
+        nothing any more. Its other effect is kept: such an album is no step
+        towards the stop at 25 albums with nothing new."""
+        from core.library2.media_server_sync import seen_names
+        for track in media_tracks or ():
+            self._beat()
+            try:
+                db_track = self.database.get_track_by_server_id(str(track.ratingKey), self.server_type)
+                now = seen_names(track)
+                if db_track and now and [db_track.title, db_track.artist_name, db_track.album_title] != json.loads(now):
+                    return True
+            except Exception as e:
+                logger.debug(f"Error comparing names for track: {e}")
+        return False
+
+    def _are_second_copies(self, track_ids) -> bool:
+        """Whether each of these ids, linked to no song, is one a song had
+        before, and the id it is linked by now is still on the server. If that
+        one is gone, or the server can't say, the song counts as new: reading
+        its artist moves the link to the copy that is left."""
+        known_ids = getattr(self.media_client, '_known_ids', None)
+        if not track_ids or not callable(known_ids):
+            return False
+        try:
+            if self._other_track_ids is None:
+                self._other_track_ids = self.database.get_other_track_ids(self.server_type)
+            linked = {self._other_track_ids.get(i) for i in track_ids}
+            if None in linked:
+                return False
+            there = known_ids(linked)
+            return there is not None and linked <= there
+        except Exception as e:
+            logger.debug(f"Could not check for second copies: {e}")
+            return False
+
     def _library_artist_id(self, artist_id):
         # Library v2 stores the server's native id: an own library's rows are
         # told apart by the mapping's server library (media_server_sync.
@@ -2237,6 +2308,19 @@ class DatabaseUpdateWorker:
                     # Emit progress signal
                     self._emit_signal('artist_processed', artist_name, success, details, album_count, track_count)
     
+    def _album_after_its_songs(self, album, artist, *, artist_known: bool) -> bool:
+        """an album the library only just got from its songs, asked about again.
+        before them there was no row for it, so what the server says about the
+        album (its year above all) waited for the next scan (#3099)"""
+        artist_id = str(artist.ratingKey)
+        if not artist_known and self.database.insert_or_update_media_artist(
+                artist, server_source=self.server_type):
+            self._touched_artist_ids.add(self._library_artist_id(artist_id))
+        if not self.database.insert_or_update_media_album(album, artist_id, server_source=self.server_type):
+            return False
+        self._touched_album_ids.add(str(album.ratingKey))
+        return True
+
     def _process_artist_with_content(self, media_artist, skip_existing_tracks=False, seen_track_ids=None) -> tuple[bool, str, int, int]:
         """Process an artist and all their albums and tracks with optimized API usage.
 
@@ -2318,6 +2402,7 @@ class DatabaseUpdateWorker:
                                 track_batch.append((track, album_id, artist_id))
 
                             # Process track batch
+                            new_here = False
                             for track, alb_id, art_id in track_batch:
                                 try:
                                     track_id_str = str(track.ratingKey)
@@ -2338,12 +2423,17 @@ class DatabaseUpdateWorker:
                                         self._touched_artist_ids.update(credit_ids)
                                     if track_success == 'inserted':
                                         self._new_track_ids.add(track_id_str)
+                                        new_here = True
                                     if is_existing:
                                         skipped_count += 1
                                     elif track_success:
                                         track_count += 1
                                 except Exception as e:
                                     logger.warning(f"Failed to process track '{getattr(track, 'title', 'Unknown')}': {e}")
+                            if new_here and not album_success and self._album_after_its_songs(
+                                    album, media_artist, artist_known=artist_success):
+                                artist_success = True
+                                album_count += 1
 
                         except Exception as e:
                             logger.warning(f"Could not get tracks for album '{getattr(album, 'title', 'Unknown')}': {e}")

@@ -1527,7 +1527,8 @@ def starters(database, profile_id: int) -> List[Dict[str, Any]]:
                                'mix': {'library': 1.0}}})
     try:
         from core.discovery import charts as C
-        country = C.COUNTRIES.get(C.profile_region(database, profile_id), 'your country')
+        region = C.profile_region(database, profile_id)
+        country = 'the world' if region == C.WORLD else C.COUNTRIES.get(region, 'your country')
     except Exception:  # noqa: BLE001
         country = 'your country'
     out.append({'key': 'top-charts', 'line': f"What {country} plays most, kept fresh",

@@ -45,12 +45,12 @@ def deezer_says_explicit(track: Optional[dict]) -> bool:
     if track.get("explicit_lyrics") is True:
         return True
     try:
-        return int(track.get("explicit_content_lyrics")) in (1, 4)
+        return int(track.get("explicit_content_lyrics") or 0) in (1, 4)
     except (TypeError, ValueError):
         return False
 
 
-def _another_length(hit: dict, duration_ms: int) -> bool:
+def another_length(hit: dict, duration_ms: int) -> bool:
     """a version that runs much longer or shorter than the song asked for"""
     try:
         theirs, ours = float(hit.get("duration") or 0), float(duration_ms or 0) / 1000
@@ -73,7 +73,7 @@ def find_preview(deezer_client, artist_name: str, track_title: str, duration_ms:
     except Exception as e:
         logger.warning("deezer preview search failed for %s - %s: %s", artist_name, track_title, e)
         return None
-    if not hit or not hit.get("preview") or not hit.get("id") or _another_length(hit, duration_ms):
+    if not hit or not hit.get("preview") or not hit.get("id") or another_length(hit, duration_ms):
         return None
     title = hit.get("title") or track_title
     album = hit.get("album") or {}

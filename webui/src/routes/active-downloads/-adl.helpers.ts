@@ -6,6 +6,10 @@
  * than a tidier equivalent — the tests pin the exact strings.
  */
 
+import type { TFunction } from 'i18next';
+
+import { t as i18nT } from '@/i18n';
+
 import type { AdlAlbumBundle, AdlBatch, AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
 // ── Status ────────────────────────────────────────────────────────────────
@@ -46,31 +50,67 @@ export function statusClass(status: string): AdlStatusClass {
  * The label text. Three statuses prefix a spinner element, which is why the
  * caller renders a node rather than a string.
  */
-export function statusLabel(status: string): { spinner: boolean; text: string } {
+export function statusLabel(
+  status: string,
+  t: TFunction = i18nT,
+): { spinner: boolean; text: string } {
   switch (status) {
     case 'downloading':
-      return { spinner: true, text: 'Downloading' };
+      return {
+        spinner: true,
+        text: t('downloads.helpers.statusDownloading', { defaultValue: 'Downloading' }),
+      };
     case 'searching':
-      return { spinner: true, text: 'Searching' };
+      return {
+        spinner: true,
+        text: t('downloads.helpers.statusSearching', { defaultValue: 'Searching' }),
+      };
     case 'post_processing':
-      return { spinner: true, text: 'Processing' };
+      return {
+        spinner: true,
+        text: t('downloads.helpers.statusProcessing', { defaultValue: 'Processing' }),
+      };
     case 'queued':
     case 'pending':
-      return { spinner: false, text: 'Queued' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusQueued', { defaultValue: 'Queued' }),
+      };
     case 'waiting':
-      return { spinner: false, text: 'Waiting' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusWaiting', { defaultValue: 'Waiting' }),
+      };
     case 'completed':
-      return { spinner: false, text: 'Completed' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusCompleted', { defaultValue: 'Completed' }),
+      };
     case 'skipped':
-      return { spinner: false, text: 'Skipped' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusSkipped', { defaultValue: 'Skipped' }),
+      };
     case 'already_owned':
-      return { spinner: false, text: 'Owned' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusOwned', { defaultValue: 'Owned' }),
+      };
     case 'failed':
-      return { spinner: false, text: 'Failed' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusFailed', { defaultValue: 'Failed' }),
+      };
     case 'not_found':
-      return { spinner: false, text: 'Not Found' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusNotFound', { defaultValue: 'Not Found' }),
+      };
     case 'cancelled':
-      return { spinner: false, text: 'Cancelled' };
+      return {
+        spinner: false,
+        text: t('downloads.helpers.statusCancelled', { defaultValue: 'Cancelled' }),
+      };
     default:
       // The raw status, so an unmapped one is visible rather than blank.
       return { spinner: false, text: status };
@@ -78,7 +118,10 @@ export function statusLabel(status: string): { spinner: boolean; text: string } 
 }
 
 /** Older workers call every exhausted search "not found", even after a match. */
-export function downloadFailureSummary(dl: Pick<AdlDownload, 'status' | 'error'>) {
+export function downloadFailureSummary(
+  dl: Pick<AdlDownload, 'status' | 'error'>,
+  t: TFunction = i18nT,
+) {
   if (!['failed', 'not_found'].includes(dl.status) || !dl.error?.startsWith('No match found for '))
     return null;
   const diagnostics = dl.error.split('Breakdown: ')[1] || '';
@@ -88,22 +131,37 @@ export function downloadFailureSummary(dl: Pick<AdlDownload, 'status' | 'error'>
     return {
       status: 'failed',
       message: why
-        ? `Matching results found, but the download could not start: ${why}.`
-        : 'Matching results found, but the download could not start. No specific failure reason was recorded.',
+        ? t('downloads.helpers.failureCouldNotStart', {
+            defaultValue: 'Matching results found, but the download could not start: {{why}}.',
+            why,
+          })
+        : t('downloads.helpers.failureNoReason', {
+            defaultValue:
+              'Matching results found, but the download could not start. No specific failure reason was recorded.',
+          }),
     };
   }
   if (diagnostics.includes('results but none passed quality/artist filters'))
     return {
       status: dl.status,
-      message: 'Results found, but none passed the quality or artist filters.',
+      message: t('downloads.helpers.failureFilters', {
+        defaultValue: 'Results found, but none passed the quality or artist filters.',
+      }),
     };
   if (diagnostics.includes('search error'))
     return {
       status: 'failed',
-      message: 'Some searches failed. Expand details for the source errors.',
+      message: t('downloads.helpers.failureSearchError', {
+        defaultValue: 'Some searches failed. Expand details for the source errors.',
+      }),
     };
   if (diagnostics.includes('no results found'))
-    return { status: dl.status, message: 'No results found from the searched sources.' };
+    return {
+      status: dl.status,
+      message: t('downloads.helpers.failureNoResults', {
+        defaultValue: 'No results found from the searched sources.',
+      }),
+    };
   return null;
 }
 
@@ -136,11 +194,16 @@ export function formatSpeed(bytesPerSecond: unknown): string {
 }
 
 /** `45s` / `12m` / `1h 5m`. Empty for falsy, negative or non-finite. */
-export function formatDuration(sec: number): string {
+export function formatDuration(sec: number, t: TFunction = i18nT): string {
   if (!sec || sec < 0 || !Number.isFinite(sec)) return '';
-  if (sec < 60) return `${Math.round(sec)}s`;
-  if (sec < 3600) return `${Math.round(sec / 60)}m`;
-  return `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m`;
+  const unit = (key: string, one: string, n: number) => t(key, { defaultValue: one, n });
+  if (sec < 60) return unit('downloads.helpers.durSeconds', '{{n}}s', Math.round(sec));
+  if (sec < 3600) return unit('downloads.helpers.durMinutes', '{{n}}m', Math.round(sec / 60));
+  return `${unit('downloads.helpers.durHours', '{{n}}h', Math.floor(sec / 3600))} ${unit(
+    'downloads.helpers.durMinutes',
+    '{{n}}m',
+    Math.round((sec % 3600) / 60),
+  )}`;
 }
 
 // ── Album bundle (release downloads) ──────────────────────────────────────
@@ -174,41 +237,63 @@ const SOURCE_LABELS: Record<string, string> = {
   amazon: 'Amazon',
   lidarr: 'Lidarr',
   soundcloud: 'SoundCloud',
-  friend: "Friend's server",
 };
 
 /** Known source → display name; an unknown one shows raw, none shows 'Release'. */
-export function sourceLabel(source: unknown): string {
+export function sourceLabel(source: unknown, t: TFunction = i18nT): string {
   const key = String(source ?? '').toLowerCase();
-  return SOURCE_LABELS[key] || (source ? String(source) : 'Release');
-}
-
-const BUNDLE_STATE_LABELS: Record<string, string> = {
-  searching: 'searching for release',
-  downloading: 'downloading release',
-  staged: 'matching tracks',
-  failed: 'release failed',
-};
-
-/** Unknown states fall back to the raw value with underscores as spaces. */
-export function bundleStateLabel(state: unknown): string {
-  const key = String(state ?? '').toLowerCase();
+  if (key === 'friend') {
+    return t('downloads.helpers.sourceFriend', { defaultValue: "Friend's server" });
+  }
+  if (key === 'plugin') {
+    return t('downloads.helpers.sourcePlugin', { defaultValue: 'Plugin' });
+  }
   return (
-    BUNDLE_STATE_LABELS[key] || (state ? String(state).replace(/_/g, ' ') : 'downloading release')
+    SOURCE_LABELS[key] ||
+    (source ? String(source) : t('downloads.helpers.sourceRelease', { defaultValue: 'Release' }))
   );
 }
 
+/** Unknown states fall back to the raw value with underscores as spaces. */
+export function bundleStateLabel(state: unknown, t: TFunction = i18nT): string {
+  switch (String(state ?? '').toLowerCase()) {
+    case 'searching':
+      return t('downloads.helpers.stateSearching', { defaultValue: 'searching for release' });
+    case 'downloading':
+      return t('downloads.helpers.stateDownloading', { defaultValue: 'downloading release' });
+    case 'staged':
+      return t('downloads.helpers.stateStaged', { defaultValue: 'matching tracks' });
+    case 'failed':
+      return t('downloads.helpers.stateFailed', { defaultValue: 'release failed' });
+    default:
+      return state
+        ? String(state).replace(/_/g, ' ')
+        : t('downloads.helpers.stateDownloading', { defaultValue: 'downloading release' });
+  }
+}
+
 /** `Torrent downloading release 42% - Album (1.2 MB/s of 300 MB)` */
-export function bundleProgressText(bundle: AdlAlbumBundle | null | undefined): string {
+export function bundleProgressText(
+  bundle: AdlAlbumBundle | null | undefined,
+  t: TFunction = i18nT,
+): string {
   const pct = bundleProgressPercent(bundle);
-  const source = sourceLabel(bundle?.source);
-  const state = bundleStateLabel(bundle?.state);
+  const source = sourceLabel(bundle?.source, t);
+  const state = bundleStateLabel(bundle?.state, t);
   const release = bundle?.release ? ` - ${bundle.release}` : '';
   // NB: the bundle's speed/size are pre-formatted strings from the downloader,
   // not byte counts — formatSpeed/formatBytes would return '' for them.
   const speed = formatSpeed(bundle?.speed);
   const size = formatBytes(bundle?.size);
-  const detail = speed || size ? ` (${[speed, size].filter(Boolean).join(' of ')})` : '';
+  const inner =
+    speed && size
+      ? t('downloads.helpers.bundleSpeedOfSize', {
+          defaultValue: '{{speed}} of {{size}}',
+          speed,
+          size,
+        })
+      : speed || size;
+  const detail = inner ? ` (${inner})` : '';
   return `${source} ${state} ${pct}%${release}${detail}`;
 }
 
@@ -259,8 +344,10 @@ export function unverifiedKey(dl: AdlDownload): string {
  * Completed rows with a probed quality only — this is read from the file
  * itself after import, so an in-flight row has nothing truthful to show.
  */
-export function qualityChipTitle(): string {
-  return 'Audio quality of the downloaded file (read from the file itself)';
+export function qualityChipTitle(t: TFunction = i18nT): string {
+  return t('downloads.helpers.qualityChipTitle', {
+    defaultValue: 'Audio quality of the downloaded file (read from the file itself)',
+  });
 }
 
 export function showQualityChip(dl: AdlDownload): boolean {
@@ -279,38 +366,53 @@ export const ID_MATCHED_TITLE =
   'Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.';
 
 /** The ✔/⚠/⚑/🛡✔ chip. Completed rows only; null for anything else. */
-export function verificationBadge(dl: AdlDownload): VerifBadge | null {
+export function verificationBadge(dl: AdlDownload, t: TFunction = i18nT): VerifBadge | null {
   if (dl.status !== 'completed') return null;
   switch (dl.verification_status) {
     case 'force_imported':
       return {
         className: 'verif-badge verif-force',
         glyph: '⚑',
-        title:
-          'Force-imported: accepted as best available candidate after repeated mismatches (version-mismatch fallback). Library AcoustID scans report these as informational.',
+        title: t('downloads.helpers.verifyForceImported', {
+          defaultValue:
+            'Force-imported: accepted as best available candidate after repeated mismatches (version-mismatch fallback). Library AcoustID scans report these as informational.',
+        }),
       };
     case 'unverified':
       return {
         className: 'verif-badge verif-unverified',
         glyph: '⚠',
-        title:
-          'Imported but not hard-verified (AcoustID could not confirm — e.g. cross-script metadata or no fingerprint match).',
+        title: t('downloads.helpers.verifyUnverified', {
+          defaultValue:
+            'Imported but not hard-verified (AcoustID could not confirm — e.g. cross-script metadata or no fingerprint match).',
+        }),
       };
     case 'verified':
       return {
         className: 'verif-badge verif-ok',
         glyph: '✔',
-        title: 'AcoustID verified: audio fingerprint matches the expected track.',
+        title: t('downloads.helpers.verifyVerified', {
+          defaultValue: 'AcoustID verified: audio fingerprint matches the expected track.',
+        }),
       };
     case 'human_verified':
       return {
         className: 'verif-badge verif-human',
         glyph: '🛡✔',
-        title:
-          'Human verified: you confirmed this file is the right track. The AcoustID scanner skips it.',
+        title: t('downloads.helpers.verifyHumanVerified', {
+          defaultValue:
+            'Human verified: you confirmed this file is the right track. The AcoustID scanner skips it.',
+        }),
       };
     case 'id_matched':
-      return { className: 'verif-badge verif-human', glyph: '✔', title: ID_MATCHED_TITLE };
+      return {
+        className: 'verif-badge verif-human',
+        glyph: '✔',
+        title: t('downloads.helpers.idMatchedTitle', {
+          defaultValue:
+            'Matched by ID: AcoustID has no entry for this song, and its MusicBrainz ID and length match.',
+        }),
+      };
     default:
       return null;
   }
@@ -323,45 +425,79 @@ export interface ReasonBadge {
 }
 
 /** The wordy FORCE-IMPORTED / ACOUSTID UNCONFIRMED chip in the review queue. */
-export function reasonBadge(dl: AdlDownload): ReasonBadge | null {
+export function reasonBadge(dl: AdlDownload, t: TFunction = i18nT): ReasonBadge | null {
   if (dl.verification_status === 'force_imported') {
     return {
       className: 'verif-reason-badge verif-rb-force',
-      label: 'FORCE-IMPORTED',
-      title:
-        'Accepted as best candidate after the retry budget was exhausted (version-mismatch fallback)',
+      label: t('downloads.helpers.reasonForceLabel', { defaultValue: 'FORCE-IMPORTED' }),
+      title: t('downloads.helpers.reasonForceTitle', {
+        defaultValue:
+          'Accepted as best candidate after the retry budget was exhausted (version-mismatch fallback)',
+      }),
     };
   }
   if (dl.verification_status === 'unverified') {
     return {
       className: 'verif-reason-badge verif-rb-unv',
-      label: 'ACOUSTID UNCONFIRMED',
-      title:
-        'AcoustID could not hard-confirm this file (ambiguous / cross-script / no fingerprint match)',
+      label: t('downloads.helpers.reasonUnconfirmedLabel', {
+        defaultValue: 'ACOUSTID UNCONFIRMED',
+      }),
+      title: t('downloads.helpers.reasonUnconfirmedTitle', {
+        defaultValue:
+          'AcoustID could not hard-confirm this file (ambiguous / cross-script / no fingerprint match)',
+      }),
     };
   }
   return null;
 }
 
 /** Why an unverified row was flagged — the first line of its detail panel. */
-export function unverifiedReasonText(dl: AdlDownload): string {
+export function unverifiedReasonText(dl: AdlDownload, t: TFunction = i18nT): string {
   return dl.verification_status === 'force_imported'
-    ? 'Accepted as the best available candidate after the retry budget was exhausted (version-mismatch fallback). A library AcoustID scan reports these as informational.'
-    : 'AcoustID could not hard-confirm this file (ambiguous / cross-script metadata / no fingerprint match). Imported, but not verified.';
+    ? t('downloads.helpers.unverifiedForceReason', {
+        defaultValue:
+          'Accepted as the best available candidate after the retry budget was exhausted (version-mismatch fallback). A library AcoustID scan reports these as informational.',
+      })
+    : t('downloads.helpers.unverifiedReason', {
+        defaultValue:
+          'AcoustID could not hard-confirm this file (ambiguous / cross-script metadata / no fingerprint match). Imported, but not verified.',
+      });
 }
 
 // ── Quarantine ────────────────────────────────────────────────────────────
 
-const QUARANTINE_TRIGGERS: Record<string, [string, string]> = {
-  integrity: ['DURATION / INTEGRITY', 'verif-rb-int'],
-  acoustid: ['ACOUSTID MISMATCH', 'verif-rb-force'],
-  acoustid_unverified: ['ACOUSTID UNVERIFIED', 'verif-rb-unv'],
-  bit_depth: ['BIT DEPTH FILTER', 'verif-rb-int'],
-};
-
 /** Trigger → [label, class]; anything unknown reads QUARANTINED. */
-export function quarantineTrigger(trigger: string | undefined): [string, string] {
-  return QUARANTINE_TRIGGERS[String(trigger ?? '')] ?? ['QUARANTINED', 'verif-rb-unv'];
+export function quarantineTrigger(
+  trigger: string | undefined,
+  t: TFunction = i18nT,
+): [string, string] {
+  switch (String(trigger ?? '')) {
+    case 'integrity':
+      return [
+        t('downloads.helpers.quarDurationIntegrity', { defaultValue: 'DURATION / INTEGRITY' }),
+        'verif-rb-int',
+      ];
+    case 'acoustid':
+      return [
+        t('downloads.helpers.quarAcoustidMismatch', { defaultValue: 'ACOUSTID MISMATCH' }),
+        'verif-rb-force',
+      ];
+    case 'acoustid_unverified':
+      return [
+        t('downloads.helpers.quarAcoustidUnverified', { defaultValue: 'ACOUSTID UNVERIFIED' }),
+        'verif-rb-unv',
+      ];
+    case 'bit_depth':
+      return [
+        t('downloads.helpers.quarBitDepthFilter', { defaultValue: 'BIT DEPTH FILTER' }),
+        'verif-rb-int',
+      ];
+    default:
+      return [
+        t('downloads.helpers.quarQuarantined', { defaultValue: 'QUARANTINED' }),
+        'verif-rb-unv',
+      ];
+  }
 }
 
 /**
@@ -383,12 +519,13 @@ const STREAMING_SOURCES = [
   'torrent',
   'usenet',
   'friend',
+  'plugin',
 ];
 
-export function quarantineSourceLabel(entry: AdlQuarantineEntry): string {
+export function quarantineSourceLabel(entry: AdlQuarantineEntry, t: TFunction = i18nT): string {
   const username = String(entry.source_username ?? '').toLowerCase();
-  if (STREAMING_SOURCES.includes(username)) return sourceLabel(username);
-  return entry.source_username ? sourceLabel('soulseek') : '';
+  if (STREAMING_SOURCES.includes(username)) return sourceLabel(username, t);
+  return entry.source_username ? sourceLabel('soulseek', t) : '';
 }
 
 // ── Batch ETA ─────────────────────────────────────────────────────────────
@@ -429,7 +566,12 @@ export function sampleRate(samples: RateSample[], done: number, now: number): nu
  * A release download reports the downloader's own speed/size instead of a
  * track-completion estimate, because there is only one file in flight.
  */
-export function batchEta(batch: AdlBatch, samples: RateSample[], now: number): string {
+export function batchEta(
+  batch: AdlBatch,
+  samples: RateSample[],
+  now: number,
+  t: TFunction = i18nT,
+): string {
   if (batch.phase === 'album_downloading') {
     const bundle = batch.album_bundle ?? {};
     const bits: string[] = [];
@@ -444,7 +586,10 @@ export function batchEta(batch: AdlBatch, samples: RateSample[], now: number): s
   if (remaining <= 0) return '';
   const rate = sampleRate(samples, done, now);
   if (rate <= 0) return '';
-  return `~${formatDuration(remaining / rate)} left`;
+  return t('downloads.helpers.etaLeft', {
+    defaultValue: '~{{duration}} left',
+    duration: formatDuration(remaining / rate),
+  });
 }
 
 // ── Live detail (#1156) ───────────────────────────────────────────────────
@@ -456,69 +601,176 @@ export function batchEta(batch: AdlBatch, samples: RateSample[], now: number): s
  * engine attaches what it knows at that moment and this renders what arrived,
  * so a frame with nothing new collapses to an empty list (row shows no panel).
  */
-export function liveDetailLines(dl: AdlDownload): Array<[string, string]> {
+export function liveDetailLines(dl: AdlDownload, t: TFunction = i18nT): Array<[string, string]> {
   const d = dl.live_detail;
   if (!d) return [];
   const lines: Array<[string, string]> = [];
 
   if (d.source && !d.username) {
-    lines.push([dl.status === 'searching' ? 'Searching' : 'Source', d.source]);
+    lines.push([
+      dl.status === 'searching'
+        ? t('downloads.helpers.statusSearching', { defaultValue: 'Searching' })
+        : t('downloads.helpers.detailSource', { defaultValue: 'Source' }),
+      d.source,
+    ]);
   }
   if (d.query) {
     const ladder = d.query_count ? ` (${(d.query_index ?? 0) + 1}/${d.query_count})` : '';
-    lines.push(['Query', `"${d.query}"${ladder}`]);
+    lines.push([
+      t('downloads.helpers.detailQuery', { defaultValue: 'Query' }),
+      `"${d.query}"${ladder}`,
+    ]);
   }
   if (d.results != null) {
-    const peers = d.responses ? ` from ${d.responses} peer${d.responses === 1 ? '' : 's'}` : '';
-    lines.push(['Found', `${d.results} result${d.results === 1 ? '' : 's'}${peers}`]);
+    const found = t('downloads.helpers.detailResults', {
+      count: d.results,
+      defaultValue_one: '{{count}} result',
+      defaultValue_other: '{{count}} results',
+    });
+    const peers = d.responses
+      ? t('downloads.helpers.detailPeers', {
+          count: d.responses,
+          defaultValue_one: ' from {{count}} peer',
+          defaultValue_other: ' from {{count}} peers',
+        })
+      : '';
+    lines.push([t('downloads.helpers.detailFound', { defaultValue: 'Found' }), `${found}${peers}`]);
   }
   if (d.by_source && Object.keys(d.by_source).length > 0) {
     const split = Object.entries(d.by_source)
       .sort((a, b) => b[1] - a[1])
       .map(([name, count]) => `${name} ${count}`)
       .join(' · ');
-    lines.push(['By source', split]);
+    lines.push([t('downloads.helpers.detailBySource', { defaultValue: 'By source' }), split]);
   }
   if (d.username) {
     // Streaming plugins use the source name as the username, so repeating it
     // says nothing; a Soulseek row names the actual peer.
     const isPeer =
       (d.source || '') === 'Soulseek' || (d.source || '').toLowerCase().includes('soulseek');
-    lines.push(['Source', isPeer ? `Soulseek · peer ${d.username}` : d.source || d.username]);
+    lines.push([
+      t('downloads.helpers.detailSource', { defaultValue: 'Source' }),
+      isPeer
+        ? t('downloads.helpers.detailPeerName', {
+            defaultValue: 'Soulseek · peer {{peer}}',
+            peer: d.username,
+          })
+        : d.source || d.username,
+    ]);
   }
-  if (d.release_title) lines.push(['Release', d.release_title]);
-  if (d.filename) lines.push(['File', d.filename]);
+  if (d.release_title) {
+    lines.push([
+      t('downloads.helpers.detailRelease', { defaultValue: 'Release' }),
+      d.release_title,
+    ]);
+  }
+  if (d.filename) {
+    lines.push([t('downloads.helpers.detailFile', { defaultValue: 'File' }), d.filename]);
+  }
   if (d.candidate_count) {
-    lines.push(['Candidate', `${(d.candidate_index ?? 0) + 1} of ${d.candidate_count}`]);
+    lines.push([
+      t('downloads.helpers.detailCandidate', { defaultValue: 'Candidate' }),
+      t('downloads.helpers.detailCandidateOf', {
+        defaultValue: '{{current}} of {{total}}',
+        current: (d.candidate_index ?? 0) + 1,
+        total: d.candidate_count,
+      }),
+    ]);
   }
   if (d.picked) {
     const bits: string[] = [];
     if (d.picked.quality) bits.push(d.picked.quality.toUpperCase());
     if (d.picked.bitrate) bits.push(`${d.picked.bitrate} kbps`);
     if (d.picked.size) bits.push(formatBytes(d.picked.size));
-    if (d.picked.confidence != null) bits.push(`confidence ${d.picked.confidence}`);
-    if (bits.length) lines.push(['Picked', bits.join(' · ')]);
+    if (d.picked.confidence != null) {
+      bits.push(
+        t('downloads.helpers.detailConfidence', {
+          defaultValue: 'confidence {{value}}',
+          value: d.picked.confidence,
+        }),
+      );
+    }
+    if (bits.length) {
+      lines.push([
+        t('downloads.helpers.detailPicked', { defaultValue: 'Picked' }),
+        bits.join(' · '),
+      ]);
+    }
   }
   if (d.picked && (d.picked.queue_length != null || d.picked.free_upload_slots != null)) {
     // why a 'Queued, Remotely' is what it is: the peer's own queue and slots
     const bits: string[] = [];
-    if (d.picked.free_upload_slots != null) bits.push(`${d.picked.free_upload_slots} free slots`);
-    if (d.picked.queue_length != null) bits.push(`queue ${d.picked.queue_length}`);
+    if (d.picked.free_upload_slots != null) {
+      bits.push(
+        t('downloads.helpers.detailFreeSlots', {
+          defaultValue: '{{number}} free slots',
+          number: d.picked.free_upload_slots,
+        }),
+      );
+    }
+    if (d.picked.queue_length != null) {
+      bits.push(
+        t('downloads.helpers.detailQueue', {
+          defaultValue: 'queue {{number}}',
+          number: d.picked.queue_length,
+        }),
+      );
+    }
     const avg = formatSpeed(d.picked.upload_speed);
-    if (avg) bits.push(`${avg} avg`);
-    if (bits.length) lines.push(['Peer stats', bits.join(' · ')]);
+    if (avg) {
+      bits.push(
+        t('downloads.helpers.detailAvgSpeed', { defaultValue: '{{speed}} avg', speed: avg }),
+      );
+    }
+    if (bits.length) {
+      lines.push([
+        t('downloads.helpers.detailPeerStats', { defaultValue: 'Peer stats' }),
+        bits.join(' · '),
+      ]);
+    }
   }
-  if (d.slskd_state) lines.push(['Queue state', d.slskd_state]);
-  if (d.queued_seconds != null) lines.push(['Waited', `${d.queued_seconds}s in the remote queue`]);
+  if (d.slskd_state) {
+    lines.push([
+      t('downloads.helpers.detailQueueState', { defaultValue: 'Queue state' }),
+      d.slskd_state,
+    ]);
+  }
+  if (d.queued_seconds != null) {
+    lines.push([
+      t('downloads.helpers.detailWaited', { defaultValue: 'Waited' }),
+      t('downloads.helpers.detailWaitedRemote', {
+        defaultValue: '{{seconds}}s in the remote queue',
+        seconds: d.queued_seconds,
+      }),
+    ]);
+  }
   const speed = formatSpeed(d.speed);
-  if (speed) lines.push(['Speed', speed]);
+  if (speed) lines.push([t('downloads.helpers.detailSpeed', { defaultValue: 'Speed' }), speed]);
   if (d.size) {
     const done = d.bytes ? `${formatBytes(d.bytes)} / ` : '';
-    lines.push(['Size', `${done}${formatBytes(d.size)}`]);
+    lines.push([
+      t('downloads.helpers.detailSize', { defaultValue: 'Size' }),
+      `${done}${formatBytes(d.size)}`,
+    ]);
   }
-  if (d.tried_sources) lines.push(['Tried', `${d.tried_sources} peer/file pairs so far`]);
-  if (d.exhausted_sources?.length) lines.push(['Exhausted', d.exhausted_sources.join(' · ')]);
-  if (d.held_reason) lines.push(['Held', d.held_reason]);
+  if (d.tried_sources) {
+    lines.push([
+      t('downloads.helpers.detailTried', { defaultValue: 'Tried' }),
+      t('downloads.helpers.detailTriedPairs', {
+        defaultValue: '{{number}} peer/file pairs so far',
+        number: d.tried_sources,
+      }),
+    ]);
+  }
+  if (d.exhausted_sources?.length) {
+    lines.push([
+      t('downloads.helpers.detailExhausted', { defaultValue: 'Exhausted' }),
+      d.exhausted_sources.join(' · '),
+    ]);
+  }
+  if (d.held_reason) {
+    lines.push([t('downloads.helpers.detailHeld', { defaultValue: 'Held' }), d.held_reason]);
+  }
   return lines;
 }
 
@@ -542,11 +794,13 @@ function formatWord(quality: string | null | undefined): string {
  * The upgrade on one line: "MP3 320 → FLAC" once the new file is in,
  * "Replacing MP3 320" while it is still being found. null for other rows.
  */
-export function upgradeLine(dl: AdlDownload): string | null {
+export function upgradeLine(dl: AdlDownload, t: TFunction = i18nT): string | null {
   if (!isUpgradeRow(dl)) return null;
   const from = dl.upgrade_of?.label || String(dl.upgrade_of?.format || '').toUpperCase();
   const to = dl.status === 'completed' ? formatWord(dl.quality) : '';
-  return to ? `${from} → ${to}` : `Replacing ${from}`;
+  return to
+    ? `${from} → ${to}`
+    : t('downloads.helpers.upgradeReplacing', { defaultValue: 'Replacing {{from}}', from });
 }
 
 // ── Quarantine kinds ──────────────────────────────────────────────────────
@@ -559,8 +813,19 @@ export const TRIGGER_TAGS: Record<string, string> = {
   bit_depth: 'Bit depth filter',
 };
 
-export function triggerTag(trigger: string | undefined): string {
-  return TRIGGER_TAGS[String(trigger ?? '')] ?? 'Quarantined';
+export function triggerTag(trigger: string | undefined, t: TFunction = i18nT): string {
+  switch (String(trigger ?? '')) {
+    case 'integrity':
+      return t('downloads.helpers.tagIntegrity', { defaultValue: 'Failed integrity check' });
+    case 'acoustid':
+      return t('downloads.helpers.tagAcoustidMismatch', { defaultValue: 'AcoustID mismatch' });
+    case 'acoustid_unverified':
+      return t('downloads.helpers.tagNotConfirmed', { defaultValue: 'Not confirmed' });
+    case 'bit_depth':
+      return t('downloads.helpers.tagBitDepthFilter', { defaultValue: 'Bit depth filter' });
+    default:
+      return t('downloads.helpers.tagQuarantined', { defaultValue: 'Quarantined' });
+  }
 }
 
 /** One kind of quarantined file the review menu can delete at once. */
@@ -573,20 +838,41 @@ export interface QuarantineKind {
   matches: (entry: AdlQuarantineEntry) => boolean;
 }
 
+/** A trigger's kind entry: its trigger tag label and the confirm phrase for it. */
+function triggerKind(trigger: string): QuarantineKind {
+  return {
+    key: trigger,
+    get label() {
+      return triggerTag(trigger);
+    },
+    get what() {
+      return i18nT('downloads.helpers.kindTaggedWhat', {
+        defaultValue: 'tagged “{{tag}}”',
+        tag: triggerTag(trigger),
+      });
+    },
+    matches: (entry: AdlQuarantineEntry) => entry.trigger === trigger,
+  };
+}
+
+/** the one kind that isn't what a check said, but what the library has by now */
+export const IN_LIBRARY_KIND = 'in_library';
+
 /** The copies already in the library, then one kind per trigger. */
 export const QUARANTINE_KINDS: QuarantineKind[] = [
   {
-    key: 'in_library',
-    label: 'in your library',
-    what: 'whose track is already in your library',
+    key: IN_LIBRARY_KIND,
+    get label() {
+      return i18nT('downloads.helpers.kindInLibraryLabel', { defaultValue: 'in your library' });
+    },
+    get what() {
+      return i18nT('downloads.helpers.kindInLibraryWhat', {
+        defaultValue: 'whose track is already in your library',
+      });
+    },
     matches: (entry) => entry.library_status === 'present',
   },
-  ...Object.entries(TRIGGER_TAGS).map(([trigger, tag]) => ({
-    key: trigger,
-    label: tag,
-    what: `tagged “${tag}”`,
-    matches: (entry: AdlQuarantineEntry) => entry.trigger === trigger,
-  })),
+  ...Object.keys(TRIGGER_TAGS).map(triggerKind),
 ];
 
 /** The kinds these entries hold, each with its count, in menu order. */

@@ -13,6 +13,8 @@
  */
 import { useSyncExternalStore } from 'react';
 
+import { letTheMicrophoneIn } from './ios-audio';
+
 export interface AudioOutput {
   id: string;
   label: string;
@@ -216,6 +218,7 @@ export async function moreOutputs(): Promise<boolean> {
       return ok;
     }
     // nothing is recorded: the leave is what names the speakers
+    letTheMicrophoneIn(navigator);
     const stream = await media.getUserMedia({ audio: true });
     for (const track of stream.getTracks()) track.stop();
     await refreshOutputs();

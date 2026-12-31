@@ -580,6 +580,44 @@ def test_g1_token_hls_master_playlist_and_webvtt_subtitles(route, monkeypatch):
     assert "Hello Roku" in body0 and "Later cue" not in body0
 
 
+def _one_segment(client, url):
+    base = url.split("/index.m3u8", 1)[0]
+    seg = next(ln for ln in client.get(url).get_data(as_text=True).splitlines() if ln.startswith("seg/1.ts"))
+    r = client.get(f"{base}/{seg}")
+    assert r.status_code == 200, r.get_data()
+
+
+def test_safari_gets_h264_pieces_whatever_it_plays_from_a_file(route, monkeypatch):
+    """apple's hls takes only h264 in these pieces: hevc copied into them is
+    a black picture on an iphone. and no opus or flac"""
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    url = _hls_url(client)
+    _one_segment(client, url + "&mp4_codecs=hevc,h264,av1&acodecs=aac,ac3,flac")
+    plan = segs[-1][2]
+    assert plan.copy_video is False and plan.copy_audio is True
+    # one that says nothing about itself gets what every browser plays
+    _one_segment(client, url)
+    assert segs[-1][2].copy_video is False and segs[-1][2].copy_audio is False
+
+
+def test_each_tab_has_its_own_conversion(route, monkeypatch):
+    """two people on one shared link are one profile: with one conversion
+    between them, each new piece moved it to the other's place in the film"""
+    client, state, _ = route
+    _, segs, closed = _hls(monkeypatch, state)
+    url = _hls_url(client)
+    _one_segment(client, url + "&ps=tab-one-1")
+    _one_segment(client, url + "&ps=tab-two-2")
+    one, two = segs[-2][0], segs[-1][0]
+    assert one != two
+    prefix, keep = closed[-1]
+    assert keep == two and two.startswith(prefix) and not one.startswith(prefix)
+    # the copied picture didn't play: what's asked for next isn't the same one again
+    _one_segment(client, url + "&ps=tab-two-2&vcopy=0")
+    assert segs[-1][0] != two and segs[-1][0].startswith(prefix)
+
+
 def test_a_new_pick_is_a_new_session_key(route, monkeypatch):
     client, state, _ = route
     _, segs, _ = _hls(monkeypatch, state)
@@ -764,3 +802,69 @@ def test_a_paired_device_keeps_its_declaration_for_the_converter():
         g.device = {"id": 7}
         assert PS._declared_plays() is None
     PS._DECLARED.clear()
+
+
+# ── the profile's languages (core/player/track_choice) ───────────────────
+
+def _spoken(monkeypatch, verdict, pick):
+    """a film whose first track isn't the one this profile listens to"""
+    import api.player_tracks as TR
+    from core.player import transcode as T
+    P.resolve("movie", "5").verdict.update(verdict=verdict)
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda *a, **k: ("libx264", "CPU", [], ""))
+    monkeypatch.setattr(TR, "start_pick", lambda *a: dict(pick) if pick else None)
+    monkeypatch.setattr(TR, "source_tracks", lambda s: None)
+
+
+ENGLISH = {"audio": 1, "subtitle": None, "burn": None, "audio_language": "en", "subtitle_language": None}
+
+
+def test_a_file_that_plays_as_it_is_says_which_track_to_turn_to(route, monkeypatch):
+    client, _, _app = route
+    _spoken(monkeypatch, "yes", ENGLISH)
+    body = client.get("/api/player/playable/movie/5?pick=1").get_json()
+    assert (body["pick"]["audio"], body["pick"]["made"]) == (1, False)
+    assert body["url"] == "/api/player/stream/movie/5", "the device turns to it itself: nothing is converted"
+    assert "audio=1" in body["fallback_url"] and "audio=1" in body["stream_fallback_url"]
+    # nobody asked, or asked for a track themselves
+    assert "pick" not in client.get("/api/player/playable/movie/5").get_json()
+    assert client.get("/api/player/playable/movie/5?pick=1&audio=0").get_json()["pick"] is None
+
+
+def test_a_converted_film_already_has_the_track(route, monkeypatch):
+    client, _, _app = route
+    _spoken(monkeypatch, "no", {**ENGLISH, "audio": 0, "subtitle": "s2", "burn": 2})
+    body = client.get("/api/player/playable/movie/5?pick=1").get_json()
+    assert (body["pick"]["made"], body["pick"]["burned"]) == (True, True)
+    assert "burn=2" in body["url"] and "burn=2" in body["stream_url"]
+    assert "burn" not in body["transcode_url"], "the address other tracks are asked at stays plain"
+    _spoken(monkeypatch, "no", ENGLISH)
+    body = client.get("/api/player/playable/movie/5?pick=1").get_json()
+    assert "audio=1" in body["url"] and body["pick"]["burned"] is False
+    _spoken(monkeypatch, "no", None)
+    body = client.get("/api/player/playable/movie/5?pick=1").get_json()
+    assert body["pick"] is None and "audio=" not in body["url"]
+
+
+def test_a_film_that_plays_as_it_is_isnt_converted_for_a_few_lines(route, monkeypatch):
+    client, _, _app = route
+    signs = {**ENGLISH, "burn": 2, "subtitle": "s2", "forced": True}
+    _spoken(monkeypatch, "yes", signs)
+    pick = client.get("/api/player/playable/movie/5?pick=1").get_json()["pick"]
+    assert (pick["burn"], pick["subtitle"]) == (None, "s2")
+    _spoken(monkeypatch, "yes", {**signs, "by_hand": True})
+    assert client.get("/api/player/playable/movie/5?pick=1").get_json()["pick"]["burn"] == 2, "somebody wants them"
+    _spoken(monkeypatch, "no", signs)
+    assert client.get("/api/player/playable/movie/5?pick=1").get_json()["pick"]["burned"], "converted anyway"
+
+
+def test_a_cast_starts_in_the_profiles_language_too(route, monkeypatch):
+    client, _, _app = route
+    _spoken(monkeypatch, "yes", ENGLISH)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda s: (None, None, 120.0))
+    ask = {"item_type": "movie", "item_id": "5"}
+    said = client.post("/api/player/cast-token", json=ask).get_json()
+    assert "audio=1" in said["stream_path"] and said["transcoded"]
+    said = client.post("/api/player/cast-token", json={**ask, "audio": 0}).get_json()
+    assert "audio=" not in said["stream_path"]

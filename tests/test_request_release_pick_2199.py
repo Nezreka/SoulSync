@@ -49,7 +49,7 @@ class _Config:
 
 def test_every_kind_is_automatic_until_someone_changes_it():
     assert acquisition.modes(_Config()) == {'music': 'auto', 'movie': 'auto', 'tv': 'auto',
-                                            'audiobook': 'auto'}
+                                            'anime': 'auto', 'audiobook': 'auto'}
     # a junk value reads as the default, never as manual
     assert acquisition.mode_for('music', _Config({'requests': {'acquisition': {'music': 'yes'}}})) == 'auto'
 

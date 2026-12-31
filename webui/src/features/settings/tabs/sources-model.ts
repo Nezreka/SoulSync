@@ -14,6 +14,9 @@
 
 import { createStore } from 'zustand/vanilla';
 
+import { t as i18nT } from '@/i18n';
+import { sidesOffNow, startKind } from '@/platform/sides-off';
+
 import { type SettingsPayload, type SettingsStore, settingsStore } from '../settings-store';
 
 export interface SourceMeta {
@@ -28,12 +31,60 @@ export const INVERT_BRAND_MARKS = new Set(['tidal', 'qobuz', 'soundcloud']);
 
 /** the pool's groups, in order; an id in none of them goes under "Other" */
 export const DLCHAIN_GROUPS = [
-  { label: 'Peer-to-peer', ids: ['soulseek'] },
-  { label: 'Streaming services', ids: ['tidal', 'qobuz', 'deezer_dl', 'soundcloud', 'hifi'] },
-  { label: 'Public video', ids: ['youtube'] },
-  { label: 'Torrent & Usenet', ids: ['torrent', 'usenet', 'extto'] },
-  { label: 'Library manager', ids: ['lidarr'] },
-  { label: 'Friend servers', ids: ['friend'] },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.groupPeerToPeer', {
+        defaultValue: 'Peer-to-peer',
+      });
+    },
+    ids: ['soulseek'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.groupStreaming', {
+        defaultValue: 'Streaming services',
+      });
+    },
+    ids: ['tidal', 'qobuz', 'deezer_dl', 'soundcloud', 'hifi'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.groupPublicVideo', {
+        defaultValue: 'Public video',
+      });
+    },
+    ids: ['youtube'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.groupTorrentUsenet', {
+        defaultValue: 'Torrent & Usenet',
+      });
+    },
+    ids: ['torrent', 'usenet', 'extto'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.groupLibraryManager', {
+        defaultValue: 'Library manager',
+      });
+    },
+    ids: ['lidarr'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.sourceFriendServers', {
+        defaultValue: 'Friend servers',
+      });
+    },
+    ids: ['friend'],
+  },
+  {
+    get label() {
+      return i18nT('settings.common.sourcesModel.sourcePlugins', { defaultValue: 'Plugins' });
+    },
+    ids: ['plugin'],
+  },
 ];
 
 export const HYBRID_SOURCES: SourceMeta[] = [
@@ -45,15 +96,46 @@ export const HYBRID_SOURCES: SourceMeta[] = [
   { id: 'deezer_dl', name: 'Deezer', icon: '/static/img/brands/deezer.png', emoji: '🎧' },
   { id: 'lidarr', name: 'Lidarr', icon: null, emoji: '📦' },
   { id: 'soundcloud', name: 'SoundCloud', icon: '/static/img/brands/soundcloud.png', emoji: '☁️' },
-  { id: 'torrent', name: 'Torrent', icon: null, emoji: '🧲' },
+  {
+    id: 'torrent',
+    get name() {
+      return i18nT('settings.common.sourcesModel.sourceTorrent', { defaultValue: 'Torrent' });
+    },
+    icon: null,
+    emoji: '🧲',
+  },
   { id: 'usenet', name: 'Usenet', icon: null, emoji: '📰' },
-  { id: 'friend', name: 'Friend servers', icon: null, emoji: '🤝' },
+  {
+    id: 'friend',
+    get name() {
+      return i18nT('settings.common.sourcesModel.sourceFriendServers', {
+        defaultValue: 'Friend servers',
+      });
+    },
+    icon: null,
+    emoji: '🤝',
+  },
+  {
+    id: 'plugin',
+    get name() {
+      return i18nT('settings.common.sourcesModel.sourcePlugins', { defaultValue: 'Plugins' });
+    },
+    icon: null,
+    emoji: '🧩',
+  },
 ];
 
 /** Prowlarr is not a link in a chain (torrent and usenet search through it),
  *  but it is configured like a source, so it has a tile */
 export const EXTRA_SOURCE_TILES: SourceMeta[] = [
-  { id: 'prowlarr', name: 'Indexers', icon: null, emoji: '🔎' },
+  {
+    id: 'prowlarr',
+    get name() {
+      return i18nT('settings.common.sourcesModel.sourceIndexers', { defaultValue: 'Indexers' });
+    },
+    icon: null,
+    emoji: '🔎',
+  },
 ];
 
 /** sources that cannot be picked any more: amazon ran through a proxy that
@@ -77,7 +159,9 @@ export const SOURCE_CONFIG_ID_BY_SRC: Record<string, string> = {
 
 export const AUDIOBOOK_SOURCES = ['torrent', 'usenet', 'soulseek'];
 const AUDIOBOOK_SOURCE_LABEL: Record<string, string> = {
-  torrent: 'Torrent',
+  get torrent() {
+    return i18nT('settings.common.sourcesModel.sourceTorrent', { defaultValue: 'Torrent' });
+  },
   usenet: 'Usenet',
   soulseek: 'Soulseek',
 };
@@ -100,28 +184,66 @@ export interface ChainSpec {
 
 export const CHAIN_KINDS: Record<ChainKind, ChainSpec> = {
   music: {
-    label: 'Music',
-    help: 'Downloads try each source in order, top first. One source means single-source mode; two or more is hybrid.',
+    get label() {
+      return i18nT('settings.common.sourcesModel.chainMusic', { defaultValue: 'Music' });
+    },
+    get help() {
+      return i18nT('settings.common.sourcesModel.chainMusicHelp', {
+        defaultValue:
+          'Downloads try each source in order, top first. One source means single-source mode; two or more is hybrid.',
+      });
+    },
     sources: () => HYBRID_SOURCES.map((s) => s.id),
     meta: (id) =>
       HYBRID_SOURCES.find((s) => s.id === id) || { id, name: id, emoji: '🎵', icon: null },
   },
   video: {
-    label: 'Video',
-    help: "Video downloads try each source in order, top first. These settings are the video side's own and save immediately.",
+    get label() {
+      return i18nT('settings.common.sourcesModel.chainVideo', { defaultValue: 'Video' });
+    },
+    get help() {
+      return i18nT('settings.common.sourcesModel.chainVideoHelp', {
+        defaultValue:
+          "Video downloads try each source in order, top first. These settings are the video side's own and save immediately.",
+      });
+    },
     sources: () => ['soulseek', 'torrent', 'usenet', 'extto', 'friend'],
     meta: (id) =>
       ({
         soulseek: { id, name: 'Soulseek', emoji: '🎵', icon: '/static/img/brands/slskd.png' },
-        torrent: { id, name: 'Torrent', emoji: '🧲', icon: null },
+        torrent: {
+          id,
+          name: i18nT('settings.common.sourcesModel.sourceTorrent', { defaultValue: 'Torrent' }),
+          emoji: '🧲',
+          icon: null,
+        },
         usenet: { id, name: 'Usenet', emoji: '📰', icon: null },
-        extto: { id, name: 'External', emoji: '🔗', icon: null },
-        friend: { id, name: 'Friend servers', emoji: '🤝', icon: null },
+        extto: {
+          id,
+          name: i18nT('settings.common.sourcesModel.sourceExternal', { defaultValue: 'External' }),
+          emoji: '🔗',
+          icon: null,
+        },
+        friend: {
+          id,
+          name: i18nT('settings.common.sourcesModel.sourceFriendServers', {
+            defaultValue: 'Friend servers',
+          }),
+          emoji: '🤝',
+          icon: null,
+        },
       })[id] || { id, name: id, emoji: '🎬', icon: null },
   },
   audiobooks: {
-    label: 'Audiobooks',
-    help: 'Audiobooks are fetched as a whole folder, so the order decides which source is asked first, not which release wins.',
+    get label() {
+      return i18nT('settings.common.sourcesModel.chainAudiobooks', { defaultValue: 'Audiobooks' });
+    },
+    get help() {
+      return i18nT('settings.common.sourcesModel.chainAudiobooksHelp', {
+        defaultValue:
+          'Audiobooks are fetched as a whole folder, so the order decides which source is asked first, not which release wins.',
+      });
+    },
     sources: () => AUDIOBOOK_SOURCES.slice(),
     meta: (id) => ({
       id,
@@ -131,12 +253,24 @@ export const CHAIN_KINDS: Record<ChainKind, ChainSpec> = {
     }),
   },
   games: {
-    label: 'Games',
-    help: 'Games try each acquisition source in order, top first. Every grab enters the same DAT hash-verification gate. Saves at once.',
+    get label() {
+      return i18nT('settings.common.sourcesModel.chainGames', { defaultValue: 'Games' });
+    },
+    get help() {
+      return i18nT('settings.common.sourcesModel.chainGamesHelp', {
+        defaultValue:
+          'Games try each acquisition source in order, top first. Every grab enters the same DAT hash-verification gate. Saves at once.',
+      });
+    },
     sources: () => GAMES_SOURCES.slice(),
     meta: (id) =>
       ({
-        torrent: { id, name: 'Torrent', emoji: '🧲', icon: null },
+        torrent: {
+          id,
+          name: i18nT('settings.common.sourcesModel.sourceTorrent', { defaultValue: 'Torrent' }),
+          emoji: '🧲',
+          icon: null,
+        },
         usenet: { id, name: 'Usenet', emoji: '📰', icon: null },
         soulseek: { id, name: 'Soulseek', emoji: '🎵', icon: '/static/img/brands/slskd.png' },
       })[id] || { id, name: id, emoji: '🎮', icon: null },
@@ -452,7 +586,11 @@ export function createSourcesModel({
     if (model.getState().kindChosen) return;
     const sideAttr = document.body.getAttribute('data-side');
     set({
-      kind: sideAttr === 'video' ? 'video' : sideAttr === 'games' ? 'games' : 'music',
+      kind: startKind<ChainKind>(
+        ['music', 'audiobooks', 'video', 'games'],
+        sideAttr === 'video' ? 'video' : sideAttr === 'games' ? 'games' : 'music',
+        sidesOffNow(),
+      ),
     });
   }
 
@@ -533,12 +671,31 @@ export function createSourcesModel({
       if (kind === 'music') writeMusic(order);
       else if (kind === 'audiobooks') writeAudiobooks(order);
       else if (kind === 'games') {
-        writeGames(order.slice()).catch(() => toast('Could not save the download chain', 'error'));
+        writeGames(order.slice()).catch(() =>
+          toast(
+            i18nT('settings.common.sourcesModel.chainSaveFailed', {
+              defaultValue: 'Could not save the download chain',
+            }),
+            'error',
+          ),
+        );
       } else {
-        writeVideo(order.slice()).catch(() => toast('Could not save the download chain', 'error'));
+        writeVideo(order.slice()).catch(() =>
+          toast(
+            i18nT('settings.common.sourcesModel.chainSaveFailed', {
+              defaultValue: 'Could not save the download chain',
+            }),
+            'error',
+          ),
+        );
       }
     } catch {
-      toast('Could not save the download chain', 'error');
+      toast(
+        i18nT('settings.common.sourcesModel.chainSaveFailed', {
+          defaultValue: 'Could not save the download chain',
+        }),
+        'error',
+      );
     }
   }
 
@@ -551,9 +708,12 @@ export function createSourcesModel({
       good = await probe();
     } catch (error) {
       good = false;
+      const testFailed = i18nT('settings.common.sourcesModel.testFailed', {
+        defaultValue: 'Test failed',
+      });
       const msg =
-        error instanceof Error ? error.message : typeof error === 'string' ? error : 'Test failed';
-      model.setState((s) => ({ said: { ...s.said, [id]: msg || 'Test failed' } }));
+        error instanceof Error ? error.message : typeof error === 'string' ? error : testFailed;
+      model.setState((s) => ({ said: { ...s.said, [id]: msg || testFailed } }));
     }
     const state = result(id, good);
     setStatus(id, state);
@@ -654,9 +814,21 @@ export function createSourcesModel({
       }
 
       if (!silent) {
-        const parts = [`sources ${ok}✓${fail ? ' / ' + fail + '✗' : ''}`];
+        const parts = [
+          i18nT('settings.common.sourcesModel.testedSources', {
+            defaultValue: 'sources {{ok}}✓{{fail}}',
+            ok,
+            fail: fail ? ' / ' + fail + '✗' : '',
+          }),
+        ];
         if (connOk || connFail) {
-          parts.push(`connections ${connOk}✓${connFail ? ' / ' + connFail + '✗' : ''}`);
+          parts.push(
+            i18nT('settings.common.sourcesModel.testedConnections', {
+              defaultValue: 'connections {{ok}}✓{{fail}}',
+              ok: connOk,
+              fail: connFail ? ' / ' + connFail + '✗' : '',
+            }),
+          );
         }
         // a count says something broke, not what: carry the first reason (#1233)
         let detail = '';
@@ -667,7 +839,14 @@ export function createSourcesModel({
             break;
           }
         }
-        toast('Tested ' + parts.join(', ') + detail, fail || connFail ? 'error' : 'success');
+        toast(
+          i18nT('settings.common.sourcesModel.tested', {
+            defaultValue: 'Tested {{parts}}{{detail}}',
+            parts: parts.join(', '),
+            detail,
+          }),
+          fail || connFail ? 'error' : 'success',
+        );
       }
     } finally {
       if (!silent) set({ testingAll: false });
@@ -699,10 +878,10 @@ export function createSourcesModel({
       }
     },
     chains: () => [
-      { label: 'Music', order: model.getState().music },
-      { label: 'Video', order: model.getState().video || [] },
-      { label: 'Audiobooks', order: audiobookActive() },
-      { label: 'Games', order: model.getState().games || [] },
+      { label: CHAIN_KINDS.music.label, order: model.getState().music },
+      { label: CHAIN_KINDS.video.label, order: model.getState().video || [] },
+      { label: CHAIN_KINDS.audiobooks.label, order: audiobookActive() },
+      { label: CHAIN_KINDS.games.label, order: model.getState().games || [] },
     ],
     loadChain,
     switchChain(kind) {

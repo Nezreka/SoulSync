@@ -716,6 +716,24 @@ def test_an_id_enrichment_filled_in_is_not_a_change_2890(library):
     assert pa.exists() and not pb.exists()
 
 
+def test_an_id_that_says_another_recording_retires_the_review_2890(library):
+    """one copy had no MusicBrainz ID at the review. it has one now, and it
+    isn't the other's: no Fix All can ever apply that review"""
+    a, af, pa = copy(library)
+    b, _bf, pb = copy(library, album="Other")
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mbid-1' WHERE id=?", (a,))
+        conn.commit()
+    candidate = review(library)[0]
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mbid-2' WHERE id=?", (b,))
+        conn.commit()
+    result = apply(library, candidate, approved=True, keep_file_id=af)
+    assert result["success"] is False and result["stale"] is True, result
+    assert "no longer the same recording" in result["error"]
+    assert pa.exists() and pb.exists()
+
+
 def test_a_copy_no_longer_in_the_library_retires_the_review_2890(library):
     _a, af, pa = copy(library)
     _b, bf, _pb = copy(library, album="Other")
@@ -727,3 +745,62 @@ def test_a_copy_no_longer_in_the_library_retires_the_review_2890(library):
     assert result["success"] is False and result["stale"] is True
     assert "no longer in the library" in result["error"]
     assert pa.exists()
+
+
+def _saved(library, entity_type, entity_id, reason):
+    with closing(library[0]._get_connection()) as conn:
+        conn.execute("INSERT INTO lib2_metadata_overrides(entity_type,entity_id,field_name,value_json,reason) "
+                     "VALUES(?,?,'genres','[\"Rap\"]',?)", (entity_type, entity_id, reason))
+        conn.commit()
+
+
+@pytest.mark.parametrize("reason, protected", [("file tags", False), (None, True), ("edited", True)])
+def test_what_use_file_tags_saved_is_not_a_hand_edit_3038(library, reason, protected):
+    """one saved genre on the album, and Keep Best removed nothing: that was
+    2,537 of 2,975 albums"""
+    a, af, pa = copy(library)
+    b, bf, pb = copy(library, album="Other", bit_depth=24)
+    with closing(library[0]._get_connection()) as conn:
+        albums = [conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (t,)).fetchone()[0] for t in (a, b)]
+    for album in albums:
+        _saved(library, "release_group", album, reason)
+    assert all(("manual_metadata" in t["protected_reasons"]) == protected
+               for t in review(library)[0]["tracks"])
+    result = apply(library, review(library)[0], approved=True, keep_file_id=bf)
+    assert result["success"] is True and pb.exists()
+    assert pa.exists() is protected
+
+
+def test_a_pair_whose_files_moved_to_another_song_keeps_its_review_3038(library):
+    """the scan refreshed the review by its file, left it filed under the old
+    song, and then closed it as no longer found"""
+    from core.repair_jobs.base import JobContext
+    from core.repair_jobs.native_duplicate_detector import NativeDuplicateDetectorJob
+    from core.repair_worker import RepairWorker
+    from database.music_database import MusicDatabase
+
+    db, config, root, transfer = library
+    MusicDatabase(str(root.parent / "native.db"))      # the findings table
+    _a, af, _pa = copy(library)
+    _b, bf, _pb = copy(library, album="Other", bit_depth=24)
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db, worker._config_manager, worker.transfer_folder = db, config, str(transfer)
+
+    def scan():
+        NativeDuplicateDetectorJob().scan(JobContext(
+            db=db, transfer_folder=str(transfer), config_manager=config,
+            create_finding=worker._create_finding))
+        with closing(db._get_connection()) as conn:
+            return [tuple(r) for r in conn.execute(
+                "SELECT status, user_action, entity_id FROM repair_findings "
+                "WHERE finding_type='native_duplicate_tracks' ORDER BY id")]
+
+    first = scan()
+    assert len(first) == 1 and first[0][0] == "pending"
+    with closing(db._get_connection()) as conn:
+        from tests.lib2_seed import track as seed
+        new = seed(conn, "Artist", "Third", "Song", owned=False, duration=180000, isrc="CHABC1234567")
+        conn.execute("UPDATE lib2_track_files SET track_id=? WHERE id IN (?,?)", (new, af, bf))
+        conn.commit()
+    assert scan() == [("pending", None, f"lib2:{new}")]
+    assert scan() == [("pending", None, f"lib2:{new}")]

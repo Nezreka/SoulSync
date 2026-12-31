@@ -9,9 +9,10 @@ from core.matching.verification_status import (
 def test_acoustid_result_maps_to_status():
     assert status_from_acoustid_result('pass') == VERIFIED
     assert status_from_acoustid_result('skip') == UNVERIFIED
-    # disabled / error / unknown -> no claim either way
+    # the lookup failed: it is in and nothing confirmed it, so Review shows it
+    assert status_from_acoustid_result('error') == UNVERIFIED
+    # disabled / unknown -> no claim either way
     assert status_from_acoustid_result('disabled') is None
-    assert status_from_acoustid_result('error') is None
     assert status_from_acoustid_result(None) is None
 
 

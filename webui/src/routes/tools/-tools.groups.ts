@@ -10,6 +10,8 @@
  * safe, one-click type. Grouping turns "3,000 findings" into four decisions.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { RepairJob, RepairJobRun } from './-tools.types';
 
 // ── Shapes served by the backend ─────────────────────────────────────────────
@@ -36,7 +38,9 @@ export interface FindingGroup {
    *  edits" are two different requests, and the choice has to be made before
    *  the click — not after walking every finding's diff. */
   manual_conflicts?: number;
-  /** #2179: open duplicates a Keep Best all leaves for a person */
+  /** open findings a bulk run leaves for a person: duplicates Keep Best can't
+   *  settle (#2179), and what Fix all safe skips: a tag that's only different,
+   *  a guess (#3085) */
   needs_you?: number;
   /** rows per status per severity, e.g. {pending: {warning: 3, error: 1}}.
    *  what the severity filter reads: severity_max is the worst pending row
@@ -107,12 +111,32 @@ export function isAutoFixType(info: FindingTypeInfo | undefined): boolean {
 
 /** what a type's fix does, for the Fix automatically switch */
 export function fixNatureNote(info: FindingTypeInfo | undefined): string {
-  if (info?.acquires) return 'Fixing it starts downloads.';
-  if (info?.moves_files) return 'Fixing it moves or rewrites files.';
-  if (info?.writes_tags) return "Fixing it writes into the files' tags.";
-  if (info?.needs_decision) return 'This one is your call, so it always waits for you.';
-  if (info?.destructive) return 'Fixing it removes files, so it always waits for you.';
-  return "Fixing it only changes SoulSync's own data.";
+  if (info?.acquires) {
+    return i18nT('tools.groups.nature.acquires', { defaultValue: 'Fixing it starts downloads.' });
+  }
+  if (info?.moves_files) {
+    return i18nT('tools.groups.nature.movesFiles', {
+      defaultValue: 'Fixing it moves or rewrites files.',
+    });
+  }
+  if (info?.writes_tags) {
+    return i18nT('tools.groups.nature.writesTags', {
+      defaultValue: "Fixing it writes into the files' tags.",
+    });
+  }
+  if (info?.needs_decision) {
+    return i18nT('tools.groups.nature.needsDecision', {
+      defaultValue: 'This one is your call, so it always waits for you.',
+    });
+  }
+  if (info?.destructive) {
+    return i18nT('tools.groups.nature.destructive', {
+      defaultValue: 'Fixing it removes files, so it always waits for you.',
+    });
+  }
+  return i18nT('tools.groups.nature.data', {
+    defaultValue: "Fixing it only changes SoulSync's own data.",
+  });
 }
 
 // ── One line explaining every finding type ───────────────────────────────────
@@ -126,56 +150,271 @@ export function fixNatureNote(info: FindingTypeInfo | undefined): string {
  * `findingTypeBlurb` degrades to '' rather than printing a slug at the user).
  */
 export const FINDING_TYPE_BLURBS: Record<string, string> = {
-  dead_file: 'Library rows whose audio file is missing from disk.',
-  library_unreachable: 'Most of the library could not be reached at once.',
-  orphan_file: 'Audio files on disk with no matching row in the library.',
-  track_number_mismatch: "Track numbers disagree with the release's order.",
-  missing_cover_art: 'Albums or artists with no artwork stored.',
-  missing_artist_art: 'Artists with no photo, and one found to use.',
-  missing_lyrics: 'Tracks with no lyrics saved.',
-  missing_replaygain: 'No loudness tags, so playback volume jumps between tracks.',
-  replaygain_retag: 'Loudness tags written before your current target level.',
-  zero_length_mp4: "AAC that shows 0:00 and won't seek. Fixing keeps audio and tags.",
-  untagged_download: 'Downloads with no title, artist or album tag.',
-  empty_folder: 'Folders left behind with no audio inside.',
-  expired_download: 'Finished downloads older than your retention window.',
-  metadata_gap: 'Missing ISRC or MusicBrainz IDs. Fills the library, not your files.',
-  bpm_backfill: 'Tracks missing BPM that Deezer or local analysis can fill in.',
-  duplicate_tracks: 'The same track stored more than once.',
-  native_duplicate_releases: 'Choose the surviving release. Provider editions and files stay.',
-  native_duplicate_tracks: 'Review copies. Keep Best preserves protected files.',
-  single_album_redundant: 'Singles you also own inside the full album.',
-  mbid_mismatch: 'MusicBrainz recording IDs in the library that point to another song.',
-  album_mbid_mismatch: "Files carrying another MusicBrainz album ID than the library's.",
-  album_tag_inconsistency: 'Tracks in one album carrying conflicting album tags.',
-  file_tags_differ: "Takes your files' tags into SoulSync, album by album.",
-  artist_merge_made: 'Artist merges SoulSync made by itself. Approve to undo one.',
-  artist_merge_doubt: 'Two artists that look like one, left for you to decide.',
-  artist_merged_by_mistake: 'One artist whose albums are filed under two names.',
-  provider_id_mismatch: "Artists holding a provider id that belongs to someone else's name.",
-  compilation_track_origin: 'Greatest hits songs that can go back to their original albums.',
-  incomplete_album: 'Albums missing tracks you do not own yet.',
-  path_mismatch: 'Files stored outside your file-organization template.',
-  missing_lossy_copy: 'Lossless tracks with no lossy copy for portable use.',
-  unwanted_content: 'Live takes, interviews or spoken word you filter out.',
-  unknown_artist: "Filed under an unknown or blank artist, or an album folder's name.",
-  acoustid_mismatch: 'The audio fingerprint says this is a different track.',
-  quality_upgrade: 'Files below the bitrate or format your profile asks for.',
-  quality_upgrade_review: 'Below the quality target. Applying wishlists and queues the track.',
-  quality_format_not_targeted: 'Formats outside your profile. Review the profile before replacing.',
-  quality_unknown: 'Audio quality could not be measured. Inspect before replacing.',
-  missing_discography_track: 'Releases by your artists that are not in the library.',
-  library_retag: "Writes SoulSync's info into your files' tags.",
-  short_preview_track: '30-second preview clips saved in place of full tracks.',
-  corrupt_audio: 'Files that fail to decode — damaged or truncated audio.',
-  canonical_version: 'Albums with several versions and no pinned favourite.',
-  misfiled_song_repair: 'Songs whose file tags say they belong on another album you own.',
-  genre_cleanup: 'Genre tags that are junk, duplicated or wrongly cased.',
-  comma_artist_split: 'One artist row holding several comma-separated names.',
-  suspect_album_tag: 'Tracks probably filed under the wrong album due to bad tags.',
-  fake_lossless: 'FLAC upscaled from a lossy source; applying re-downloads it.',
-  album_needs_enrichment: 'Albums still waiting on a metadata enrichment pass.',
-  album_release_year_mismatch: 'Album release years that disagree with the original release.',
+  get dead_file() {
+    return i18nT('tools.groups.blurbs.deadFile', {
+      defaultValue: 'Library rows whose audio file is missing from disk.',
+    });
+  },
+  get library_unreachable() {
+    return i18nT('tools.groups.blurbs.libraryUnreachable', {
+      defaultValue: 'Most of the library could not be reached at once.',
+    });
+  },
+  get orphan_file() {
+    return i18nT('tools.groups.blurbs.orphanFile', {
+      defaultValue: 'Audio files on disk with no matching row in the library.',
+    });
+  },
+  get track_number_mismatch() {
+    return i18nT('tools.groups.blurbs.trackNumberMismatch', {
+      defaultValue: "Track numbers disagree with the release's order.",
+    });
+  },
+  get missing_cover_art() {
+    return i18nT('tools.groups.blurbs.missingCoverArt', {
+      defaultValue: 'Albums or artists with no artwork stored.',
+    });
+  },
+  get missing_artist_art() {
+    return i18nT('tools.groups.blurbs.missingArtistArt', {
+      defaultValue: 'Artists with no photo, and one found to use.',
+    });
+  },
+  get missing_lyrics() {
+    return i18nT('tools.groups.blurbs.missingLyrics', {
+      defaultValue: 'Tracks with no lyrics saved.',
+    });
+  },
+  get missing_replaygain() {
+    return i18nT('tools.groups.blurbs.missingReplaygain', {
+      defaultValue: 'No loudness tags, so playback volume jumps between tracks.',
+    });
+  },
+  get replaygain_retag() {
+    return i18nT('tools.groups.blurbs.replaygainRetag', {
+      defaultValue: 'Loudness tags written before your current target level.',
+    });
+  },
+  get zero_length_mp4() {
+    return i18nT('tools.groups.blurbs.zeroLengthMp4', {
+      defaultValue: "AAC that shows 0:00 and won't seek. Fixing keeps audio and tags.",
+    });
+  },
+  get untagged_download() {
+    return i18nT('tools.groups.blurbs.untaggedDownload', {
+      defaultValue: 'Downloads with no title, artist or album tag.',
+    });
+  },
+  get empty_folder() {
+    return i18nT('tools.groups.blurbs.emptyFolder', {
+      defaultValue: 'Folders left behind with no audio inside.',
+    });
+  },
+  get expired_download() {
+    return i18nT('tools.groups.blurbs.expiredDownload', {
+      defaultValue: 'Finished downloads older than your retention window.',
+    });
+  },
+  get metadata_gap() {
+    return i18nT('tools.groups.blurbs.metadataGap', {
+      defaultValue: 'Missing ISRC or MusicBrainz IDs. Fills the library, not your files.',
+    });
+  },
+  get bpm_backfill() {
+    return i18nT('tools.groups.blurbs.bpmBackfill', {
+      defaultValue: 'Tracks missing BPM that Deezer or local analysis can fill in.',
+    });
+  },
+  get duplicate_tracks() {
+    return i18nT('tools.groups.blurbs.duplicateTracks', {
+      defaultValue: 'The same track stored more than once.',
+    });
+  },
+  get native_duplicate_releases() {
+    return i18nT('tools.groups.blurbs.nativeDuplicateReleases', {
+      defaultValue: 'Choose the surviving release. Provider editions and files stay.',
+    });
+  },
+  get native_duplicate_tracks() {
+    return i18nT('tools.groups.blurbs.nativeDuplicateTracks', {
+      defaultValue: 'Review copies. Keep Best preserves protected files.',
+    });
+  },
+  get single_album_redundant() {
+    return i18nT('tools.groups.blurbs.singleAlbumRedundant', {
+      defaultValue: 'Singles you also own inside the full album.',
+    });
+  },
+  get mbid_mismatch() {
+    return i18nT('tools.groups.blurbs.mbidMismatch', {
+      defaultValue: 'MusicBrainz recording IDs in the library that point to another song.',
+    });
+  },
+  get album_mbid_mismatch() {
+    return i18nT('tools.groups.blurbs.albumMbidMismatch', {
+      defaultValue: "Files carrying another MusicBrainz album ID than the library's.",
+    });
+  },
+  get album_tag_inconsistency() {
+    return i18nT('tools.groups.blurbs.albumTagInconsistency', {
+      defaultValue: 'Tracks in one album carrying conflicting album tags.',
+    });
+  },
+  get file_tags_differ() {
+    return i18nT('tools.groups.blurbs.fileTagsDiffer', {
+      defaultValue: "Takes your files' tags into SoulSync, album by album.",
+    });
+  },
+  get artist_merge_made() {
+    return i18nT('tools.groups.blurbs.artistMergeMade', {
+      defaultValue: 'Artist merges SoulSync made by itself. Approve to undo one.',
+    });
+  },
+  get artist_merge_doubt() {
+    return i18nT('tools.groups.blurbs.artistMergeDoubt', {
+      defaultValue: 'Two artists that look like one, left for you to decide.',
+    });
+  },
+  get artist_merged_by_mistake() {
+    return i18nT('tools.groups.blurbs.artistMergedByMistake', {
+      defaultValue: 'One artist whose albums are filed under two names.',
+    });
+  },
+  get provider_id_mismatch() {
+    return i18nT('tools.groups.blurbs.providerIdMismatch', {
+      defaultValue: "Artists holding a provider id that belongs to someone else's name.",
+    });
+  },
+  get wrong_recording() {
+    return i18nT('tools.groups.blurbs.wrongRecording', {
+      defaultValue: "Songs matched to another recording, with that one's title or length.",
+    });
+  },
+  get changed_release_facts() {
+    return i18nT('tools.groups.blurbs.changedReleaseFacts', {
+      defaultValue: "Albums that were given another release's title or date.",
+    });
+  },
+  get mass_metadata_change() {
+    return i18nT('tools.groups.blurbs.massMetadataChange', {
+      defaultValue: 'One run that replaced a great many titles, lengths and dates.',
+    });
+  },
+  get compilation_track_origin() {
+    return i18nT('tools.groups.blurbs.compilationTrackOrigin', {
+      defaultValue: 'Greatest hits songs that can go back to their original albums.',
+    });
+  },
+  get incomplete_album() {
+    return i18nT('tools.groups.blurbs.incompleteAlbum', {
+      defaultValue: 'Albums missing tracks you do not own yet.',
+    });
+  },
+  get path_mismatch() {
+    return i18nT('tools.groups.blurbs.pathMismatch', {
+      defaultValue: 'Files stored outside your file-organization template.',
+    });
+  },
+  get missing_lossy_copy() {
+    return i18nT('tools.groups.blurbs.missingLossyCopy', {
+      defaultValue: 'Lossless tracks with no lossy copy for portable use.',
+    });
+  },
+  get unwanted_content() {
+    return i18nT('tools.groups.blurbs.unwantedContent', {
+      defaultValue: 'Live takes, interviews or spoken word you filter out.',
+    });
+  },
+  get unknown_artist() {
+    return i18nT('tools.groups.blurbs.unknownArtist', {
+      defaultValue: "Filed under an unknown or blank artist, or an album folder's name.",
+    });
+  },
+  get acoustid_mismatch() {
+    return i18nT('tools.groups.blurbs.acoustidMismatch', {
+      defaultValue: 'The audio fingerprint says this is a different track.',
+    });
+  },
+  get quality_upgrade() {
+    return i18nT('tools.groups.blurbs.qualityUpgrade', {
+      defaultValue: 'Files below the bitrate or format your profile asks for.',
+    });
+  },
+  get quality_upgrade_review() {
+    return i18nT('tools.groups.blurbs.qualityUpgradeReview', {
+      defaultValue: 'Below the quality target. Applying wishlists and queues the track.',
+    });
+  },
+  get quality_format_not_targeted() {
+    return i18nT('tools.groups.blurbs.qualityFormatNotTargeted', {
+      defaultValue: 'Formats outside your profile. Review the profile before replacing.',
+    });
+  },
+  get quality_unknown() {
+    return i18nT('tools.groups.blurbs.qualityUnknown', {
+      defaultValue: 'Audio quality could not be measured. Inspect before replacing.',
+    });
+  },
+  get missing_discography_track() {
+    return i18nT('tools.groups.blurbs.missingDiscographyTrack', {
+      defaultValue: 'Releases by your artists that are not in the library.',
+    });
+  },
+  get library_retag() {
+    return i18nT('tools.groups.blurbs.libraryRetag', {
+      defaultValue: "Writes SoulSync's info into your files' tags.",
+    });
+  },
+  get short_preview_track() {
+    return i18nT('tools.groups.blurbs.shortPreviewTrack', {
+      defaultValue: '30-second preview clips saved in place of full tracks.',
+    });
+  },
+  get corrupt_audio() {
+    return i18nT('tools.groups.blurbs.corruptAudio', {
+      defaultValue: 'Files that fail to decode — damaged or truncated audio.',
+    });
+  },
+  get canonical_version() {
+    return i18nT('tools.groups.blurbs.canonicalVersion', {
+      defaultValue: 'Albums with several versions and no pinned favourite.',
+    });
+  },
+  get misfiled_song_repair() {
+    return i18nT('tools.groups.blurbs.misfiledSongRepair', {
+      defaultValue: 'Songs whose file tags say they belong on another album you own.',
+    });
+  },
+  get genre_cleanup() {
+    return i18nT('tools.groups.blurbs.genreCleanup', {
+      defaultValue: 'Genre tags that are junk, duplicated or wrongly cased.',
+    });
+  },
+  get comma_artist_split() {
+    return i18nT('tools.groups.blurbs.commaArtistSplit', {
+      defaultValue: 'One artist row holding several comma-separated names.',
+    });
+  },
+  get suspect_album_tag() {
+    return i18nT('tools.groups.blurbs.suspectAlbumTag', {
+      defaultValue: 'Tracks probably filed under the wrong album due to bad tags.',
+    });
+  },
+  get fake_lossless() {
+    return i18nT('tools.groups.blurbs.fakeLossless', {
+      defaultValue: 'FLAC upscaled from a lossy source; applying re-downloads it.',
+    });
+  },
+  get album_needs_enrichment() {
+    return i18nT('tools.groups.blurbs.albumNeedsEnrichment', {
+      defaultValue: 'Albums still waiting on a metadata enrichment pass.',
+    });
+  },
+  get album_release_year_mismatch() {
+    return i18nT('tools.groups.blurbs.albumReleaseYearMismatch', {
+      defaultValue: 'Album release years that disagree with the original release.',
+    });
+  },
 };
 
 export function findingTypeBlurb(findingType: string, info?: FindingTypeInfo): string {
@@ -262,9 +501,13 @@ export function healthBand(score: number): HealthBand {
 }
 
 export function healthBandLabel(band: HealthBand): string {
-  if (band === 'healthy') return 'healthy';
-  if (band === 'attention') return 'needs attention';
-  return 'unhealthy';
+  if (band === 'healthy') {
+    return i18nT('tools.groups.healthBand.healthy', { defaultValue: 'healthy' });
+  }
+  if (band === 'attention') {
+    return i18nT('tools.groups.healthBand.attention', { defaultValue: 'needs attention' });
+  }
+  return i18nT('tools.groups.healthBand.unhealthy', { defaultValue: 'unhealthy' });
 }
 
 // ── The contribution bar ─────────────────────────────────────────────────────
@@ -374,6 +617,11 @@ export function visibleGroups(
   });
 }
 
+/** open findings of this type a run would take: the ones for a person stay */
+export function takenByRun(group: FindingGroup): number {
+  return Math.max(0, (group.pending || 0) - (group.needs_you || 0));
+}
+
 /**
  * How many pending findings "Fix all safe" would actually touch.
  *
@@ -388,7 +636,7 @@ export function safeFixablePending(
 ): number {
   let total = 0;
   for (const group of groups) {
-    if (isAutoFixType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
+    if (isAutoFixType(infoOf(group.finding_type))) total += takenByRun(group);
   }
   return total;
 }
@@ -409,22 +657,40 @@ export function fixAllSafePlan(
   infoOf: (findingType: string) => FindingTypeInfo | undefined,
   video = false,
 ): { total: number; message: string; confirmText: string; chosen: string[] } {
-  const rows = groups
-    .map((group) => ({ group, info: infoOf(group.finding_type) }))
-    .filter(({ group, info }) => isAutoFixType(info) && (group.pending || 0) > 0)
-    .sort((a, b) => (b.group.pending || 0) - (a.group.pending || 0));
-  const total = rows.reduce((sum, { group }) => sum + (group.pending || 0), 0);
-  const line = ({ group, info }: (typeof rows)[number]) =>
-    `${(group.pending || 0).toLocaleString()}  ${info?.label || group.finding_type.replace(/_/g, ' ')}${
-      info?.verb ? ` (${info.verb})` : ''
-    }`;
+  const own = groups
+    .map((group) => ({ group, info: infoOf(group.finding_type), count: takenByRun(group) }))
+    .filter(({ info }) => isAutoFixType(info));
+  const rows = own.filter(({ count }) => count > 0).sort((a, b) => b.count - a.count);
+  const total = rows.reduce((sum, { count }) => sum + count, 0);
+  const left = own.reduce((sum, { group, count }) => sum + (group.pending || 0) - count, 0);
+  const line = ({ group, info, count }: (typeof rows)[number]) => {
+    const label = info?.label || group.finding_type.replace(/_/g, ' ');
+    const formatted = count.toLocaleString();
+    return info?.verb
+      ? i18nT('tools.groups.plan.lineWithVerb', {
+          formatted,
+          label,
+          verb: info.verb,
+          defaultValue: '{{formatted}}  {{label}} ({{verb}})',
+        })
+      : i18nT('tools.groups.plan.line', {
+          formatted,
+          label,
+          defaultValue: '{{formatted}}  {{label}}',
+        });
+  };
   const shown = rows.slice(0, SAFE_PLAN_MAX);
   const rest = rows.slice(SAFE_PLAN_MAX);
   const lines = shown.map(line);
   if (rest.length) {
-    const restTotal = rest.reduce((sum, { group }) => sum + (group.pending || 0), 0);
+    const restTotal = rest.reduce((sum, { count }) => sum + count, 0);
     lines.push(
-      `${restTotal.toLocaleString()}  in ${rest.length} more type${rest.length === 1 ? '' : 's'}`,
+      i18nT('tools.groups.plan.moreTypes', {
+        count: rest.length,
+        formatted: restTotal.toLocaleString(),
+        defaultValue_one: '{{formatted}}  in {{count}} more type',
+        defaultValue_other: '{{formatted}}  in {{count}} more types',
+      }),
     );
   }
   const retag = rows.some(({ group }) => group.finding_type === 'library_retag');
@@ -433,29 +699,76 @@ export function fixAllSafePlan(
   const chosen = risky.map(
     ({ group, info }) => info?.label || group.finding_type.replace(/_/g, ' '),
   );
-  const does = [
-    risky.some(({ info }) => info?.acquires) ? 'starts downloads' : '',
-    risky.some(({ info }) => !info?.acquires) ? 'moves or rewrites files' : '',
-  ]
-    .filter(Boolean)
-    .join(' and ');
-  const paragraphs = [
-    `This applies the default fix to ${total.toLocaleString()} finding${total === 1 ? '' : 's'}:`,
-    lines.join('\n'),
-    video
-      ? "These only change SoulSync's own data. Nothing on disk is touched and nothing is downloaded."
-      : chosen.length
-        ? `You set ${chosen.join(', ')} to fix automatically, so this also ${does} for ${chosen.length === 1 ? 'it' : 'them'}. Nothing is deleted, and nothing that is your call is decided for you.`
-        : 'These only write tags and library data. No file is moved or deleted, nothing is downloaded, and any finding that would do that is left alone.',
-    retag
-      ? "Library Re-tag writes into each file's tags: only the fields that finding names (genre and year included), and a cover where the file has none."
+  const doesParts = [
+    risky.some(({ info }) => info?.acquires)
+      ? i18nT('tools.groups.plan.doesAcquires', { defaultValue: 'starts downloads' })
       : '',
-    'It runs in the background and you can stop it at any time.',
+    risky.some(({ info }) => !info?.acquires)
+      ? i18nT('tools.groups.plan.doesFiles', { defaultValue: 'moves or rewrites files' })
+      : '',
+  ].filter(Boolean);
+  const does =
+    doesParts.length > 1
+      ? i18nT('tools.groups.plan.doesBoth', {
+          first: doesParts[0],
+          second: doesParts[1],
+          defaultValue: '{{first}} and {{second}}',
+        })
+      : doesParts[0] || '';
+  const paragraphs = [
+    i18nT('tools.groups.plan.total', {
+      count: total,
+      formatted: total.toLocaleString(),
+      defaultValue_one: 'This applies the default fix to {{formatted}} finding:',
+      defaultValue_other: 'This applies the default fix to {{formatted}} findings:',
+    }),
+    lines.join('\n'),
+    left
+      ? i18nT('tools.groups.plan.left', {
+          count: left,
+          formatted: left.toLocaleString(),
+          defaultValue_one:
+            "{{formatted}} more stays open for you to decide: a tag that isn't blank, only different from your library, or a guess.",
+          defaultValue_other:
+            "{{formatted}} more stay open for you to decide: a tag that isn't blank, only different from your library, or a guess.",
+        })
+      : '',
+    video
+      ? i18nT('tools.groups.plan.video', {
+          defaultValue:
+            "These only change SoulSync's own data. Nothing on disk is touched and nothing is downloaded.",
+        })
+      : chosen.length
+        ? i18nT('tools.groups.plan.chosen', {
+            count: chosen.length,
+            chosen: chosen.join(', '),
+            does,
+            defaultValue_one:
+              'You set {{chosen}} to fix automatically, so this also {{does}} for it. Nothing is deleted, and nothing that is your call is decided for you.',
+            defaultValue_other:
+              'You set {{chosen}} to fix automatically, so this also {{does}} for them. Nothing is deleted, and nothing that is your call is decided for you.',
+          })
+        : i18nT('tools.groups.plan.safe', {
+            defaultValue:
+              'These only write tags and library data. No file is moved or deleted, nothing is downloaded, and any finding that would do that is left alone.',
+          }),
+    retag
+      ? i18nT('tools.groups.plan.retag', {
+          defaultValue:
+            "Library Re-tag writes into each file's tags: only the fields that finding names (genre and year included), and a cover where the file has none.",
+        })
+      : '',
+    i18nT('tools.groups.plan.footer', {
+      defaultValue: 'It runs in the background and you can stop it at any time.',
+    }),
   ];
   return {
     total,
     message: paragraphs.filter(Boolean).join('\n\n'),
-    confirmText: `Fix ${total.toLocaleString()}`,
+    confirmText: i18nT('tools.groups.plan.confirm', {
+      formatted: total.toLocaleString(),
+      defaultValue: 'Fix {{formatted}}',
+    }),
     chosen,
   };
 }

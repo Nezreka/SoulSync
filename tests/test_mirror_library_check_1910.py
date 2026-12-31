@@ -251,7 +251,7 @@ def test_its_own_miss_is_asked_again_once_stale(monkeypatch):
     assert [r["id"] for r in library_check.unchecked_rows(rows, now=now)] == [1]
 
 
-def test_a_sync_or_manual_verdict_is_never_reasked(monkeypatch):
+def test_a_sync_or_manual_verdict_is_not_reasked_for_its_age(monkeypatch):
     old = 1000
     now = old + 10 * library_check.RECHECK_MISSING_AFTER
     rows = [
@@ -263,6 +263,91 @@ def test_a_sync_or_manual_verdict_is_never_reasked(monkeypatch):
         _row(3, "Legacy", "A", {"in_library": False, "library_checked_at": old}),
     ]
     assert library_check.unchecked_rows(rows, now=now) == []
+
+
+def test_a_miss_is_asked_again_when_the_song_arrives(tmp_path, monkeypatch):
+    """#3155: the sync said "not downloaded", then its downloads came in, and
+    the playlist went on saying it while the player played them"""
+    from database.music_database import MusicDatabase
+    from tests import lib2_seed
+
+    db = MusicDatabase(str(tmp_path / "music.db"))
+    monkeypatch.setattr("core.settings.config_manager.get_active_media_server", lambda: None)
+    songs = [("Remember (with ZOHARA)", "Gryffin"), ("Somewhere Else", "Nobody Yet"), ("紅蓮華", "LiSA"),
+             ("Taken Off By Hand", "Gryffin")]
+    pk = db.mirror_playlist(source="file", source_playlist_id="nice", name="Nice", profile_id=1, tracks=[
+        {"track_name": t, "artist_name": a, "source_track_id": f"file:{n}"} for n, (t, a) in enumerate(songs)])
+
+    def rows():
+        return db.get_mirrored_playlist_tracks(pk)
+
+    def due():
+        return [r["track_name"] for r in library_check.unchecked_rows(rows(), db=db)]
+
+    import time
+    synced = int(time.time()) - 60
+    for row in rows():
+        db.update_mirrored_track_extra_data(row["id"], {
+            "in_library": False, "library_checked_at": synced,
+            "library_checked_via": "manual" if "Hand" in row["track_name"] else "sync"})
+    with db._get_connection() as conn:
+        lib2_seed.track(conn, "Somebody", "Old", "Old Song", track_number=1)
+        conn.execute("UPDATE lib2_track_files SET added_at = datetime('now', '-1 day')")
+        conn.commit()
+    assert due() == []
+
+    with db._get_connection() as conn:
+        lib2_seed.track(conn, "Gryffin", "Gravity", "Remember", track_number=1)
+        lib2_seed.track(conn, "LiSA", "LEO-NiNE", "Gurenge", track_number=1)     # another spelling
+        conn.commit()
+    assert due() == ["Remember (with ZOHARA)", "紅蓮華"]
+
+    library_check.check_mirror_tracks(db, rows(), profile_id=1, source="file")
+    assert track_status(rows()[0], set()) == IN_LIBRARY
+    assert track_status(rows()[1], set()) == MISSING
+    assert track_status(rows()[3], set()) == MISSING     # what a person said stays
+
+    # more new files than are compared: then every miss is worth a look
+    monkeypatch.setattr(library_check, "NEWEST_FILES", 2)
+    db.update_mirrored_track_extra_data(rows()[1]["id"], {"library_checked_at": synced})
+    assert "Somewhere Else" in due()
+
+
+def test_the_card_is_right_when_the_downloads_are_done(tmp_path, monkeypatch):
+    """#3155: nobody opened the playlist, the card on the sync page counts too"""
+    import time
+    import types
+
+    from core.downloads import lifecycle
+    from core.sync import post_download_sync
+    from database.music_database import MusicDatabase
+    from tests import lib2_seed
+
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music.db"))
+    db = MusicDatabase()
+    monkeypatch.setattr("core.settings.config_manager.get_active_media_server", lambda: None)
+    pk = db.mirror_playlist(source="file", source_playlist_id="nice", name="Nice", profile_id=1, tracks=[
+        {"track_name": "Remember (with ZOHARA)", "artist_name": "Gryffin", "source_track_id": "file:1"},
+        {"track_name": "Never Came", "artist_name": "Nobody", "source_track_id": "file:2"}])
+    for row in db.get_mirrored_playlist_tracks(pk):
+        db.update_mirrored_track_extra_data(row["id"], {
+            "in_library": False, "library_checked_at": int(time.time()) - 60, "library_checked_via": "sync"})
+    with db._get_connection() as conn:
+        lib2_seed.track(conn, "Gryffin", "Gravity", "Remember", track_number=1)
+        conn.commit()
+
+    def on_the_card():
+        return db.get_all_mirrored_playlist_status_counts(1)[pk]["in_library"]
+
+    assert on_the_card() == 0
+    deps = types.SimpleNamespace(config_manager=types.SimpleNamespace(get=lambda _key, default=None: default),
+                                 repair_worker=None, mb_worker=None)
+    batch = {"mirrored_playlist_id": pk, "playlist_name": "Nice", "profile_id": 1}
+    try:
+        lifecycle._run_batch_completion_side_effects("b1", batch, deps, {"successful_downloads": 1}, tag="[test]")
+    finally:
+        post_download_sync.clear_pending_playlist_syncs()
+    assert on_the_card() == 1
 
 
 def test_the_stamp_says_it_came_from_the_check(monkeypatch):

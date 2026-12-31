@@ -73,9 +73,14 @@ def test_a_cache_miss_still_streams_from_the_server(app, monkeypatch):
     """A cache problem must cost a cache miss, never a broken poster."""
     monkeypatch.setattr(poster_mod, "_cached_file", lambda url: None)
 
+    closed = []
+
     class _Resp:
         status_code = 200
         headers = {"Content-Type": "image/jpeg"}
+
+        def close(self):
+            closed.append(self.status_code)
 
         def iter_content(self, n):
             yield b"jpg"
@@ -85,6 +90,8 @@ def test_a_cache_miss_still_streams_from_the_server(app, monkeypatch):
 
     r = app.test_client().get("/api/video/poster/show/9")
     assert r.status_code == 200 and r.data == b"jpg"
+    r.close()
+    assert closed == [200]
     assert calls, "a cache miss has to fall through to the server"
 
 
@@ -94,10 +101,15 @@ def test_the_transcode_fallback_survives_the_change(app, monkeypatch):
     monkeypatch.setattr(poster_mod, "_cached_file", lambda url: None)
     seen = []
 
+    closed = []
+
     class _Resp:
         def __init__(self, code):
             self.status_code = code
             self.headers = {"Content-Type": "image/jpeg"}
+
+        def close(self):
+            closed.append(self.status_code)
 
         def iter_content(self, n):
             yield b"jpg"
@@ -110,5 +122,19 @@ def test_the_transcode_fallback_survives_the_change(app, monkeypatch):
 
     r = app.test_client().get("/api/video/poster/show/9?w=342")
     assert r.status_code == 200
+    r.close()
+    assert closed == [404, 200]
     assert len(seen) == 2, "the non-transcoded fallback was not tried"
     assert "transcode" in seen[0] and "transcode" not in seen[1]
+
+def test_head_and_upstream_misses_release_the_response_without_reading(app, monkeypatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(poster_mod, "_cached_file", lambda url: None)
+    for code in (404, 200):
+        upstream = Mock(status_code=code, headers={})
+        upstream.iter_content.return_value = iter([b"unused"])
+        monkeypatch.setattr("requests.get", lambda *a, **k: upstream)
+        with app.test_client().head("/api/video/poster/show/9") as r:
+            assert r.status_code == code
+        upstream.close.assert_called_once()

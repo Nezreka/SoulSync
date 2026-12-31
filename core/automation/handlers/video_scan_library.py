@@ -35,11 +35,36 @@ logger = get_logger("automation.video_scan_library")
 from core.automation.deps import AutomationDeps
 
 
+def _anime_counts(result: Dict[str, Any]) -> Dict[str, int]:
+    """the anime a scan counted apart (only while an anime library is
+    usable): {anime, anime_episodes}, else {}"""
+    if 'anime' not in result:
+        return {}
+    return {'anime': int(result.get('anime', 0) or 0),
+            'anime_episodes': int(result.get('anime_episodes', 0) or 0)}
+
+
+def _shows_said(shows: int, episodes: int, anime: Dict[str, int]) -> str:
+    """'94 shows, 1200 episodes', and with anime counted apart
+    '94 shows, 1200 episodes, 41 anime, 900 anime episodes'"""
+    said = f'{shows} shows, {episodes} episodes'
+    if anime:
+        said += f", {anime['anime']} anime, {anime['anime_episodes']} anime episodes"
+    return said
+
+
 def _default_server_refresh(media_type: str = "all") -> Dict[str, Any]:
     """Production wiring: nudge the media server to rescan its video sections.
     ``media_type`` scopes it to the Movie or TV section; 'all' nudges both."""
     from core.video.sources import refresh_video_server_sections
     return refresh_video_server_sections(media_type)
+
+
+def _default_linked_refresh(media_type: str, item: Any = None) -> Optional[str]:
+    """with plex and jellyfin linked: the other server looks too, unless it has the
+    download already. returns its name, None when nothing is linked."""
+    from core.video.sources import refresh_linked_server
+    return refresh_linked_server(media_type, item)
 
 
 def _default_run_video_scan(mode: str, media_type: str = "all") -> Dict[str, Any]:
@@ -142,13 +167,14 @@ def auto_video_scan_library(
         movies = int(result.get('movies', 0) or 0)
         shows = int(result.get('shows', 0) or 0)
         episodes = int(result.get('episodes', 0) or 0)
+        anime = _anime_counts(result)
         # Summary names only the scanned library so a TV scan doesn't read "0 movies".
         if media_type == 'movie':
             summary = f'Movie library scanned: {movies} movies'
         elif media_type == 'show':
-            summary = f'TV library scanned: {shows} shows, {episodes} episodes'
+            summary = f'TV library scanned: {_shows_said(shows, episodes, anime)}'
         else:
-            summary = f'Video library scanned: {movies} movies, {shows} shows, {episodes} episodes'
+            summary = f'Video library scanned: {movies} movies, {_shows_said(shows, episodes, anime)}'
         deps.update_progress(
             automation_id,
             status='finished',
@@ -163,6 +189,7 @@ def auto_video_scan_library(
             'movies': movies,
             'shows': shows,
             'episodes': episodes,
+            **anime,
         }
 
     except Exception as e:  # noqa: BLE001 — automation handlers must never raise into the engine
@@ -280,6 +307,7 @@ def auto_video_scan_server(
     scan_status: Optional[Callable[..., Any]] = None,
     latest_completed: Optional[Callable[[str], Any]] = None,
     server_has_item: Optional[Callable[[str, Any], bool]] = None,
+    linked_refresh: Optional[Callable[..., Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Stage 1: get the server to index our new downloads, then fire
     'video_library_scan_completed' so the DB-update twin reads the fresh state.
@@ -289,7 +317,12 @@ def auto_video_scan_server(
     already has the NEWEST grab of that type (from download history) — if it does, it
     already picked everything up, and we skip that library's crawl. Only libraries the
     server is missing get the (expensive) rescan + poll-until-idle. We always emit so
-    stage 2 still READS the new items into video.db. (Video twin of music's scan_library.)"""
+    stage 2 still READS the new items into video.db. (Video twin of music's scan_library.)
+
+    a skipped library is only skipped on the video server: a second server that is
+    linked to it is still told, unless it has the download too (#3177)."""
+    if linked_refresh is None:      # a test that stands in for the server stands in for both
+        linked_refresh = _default_linked_refresh if server_refresh is None else (lambda *_a: None)
     server_refresh = server_refresh or _default_server_refresh
     sleep = sleep or time.sleep
     emit = emit or deps.engine.emit
@@ -340,6 +373,11 @@ def auto_video_scan_server(
                     deps.update_progress(
                         automation_id, log_line=f'{_LIB[sc]} library: server already has the newest grab — skipping its scan',
                         log_type='info')
+                    linked = linked_refresh(sc, dict(candidates).get(sc))
+                    if linked:
+                        deps.update_progress(
+                            automation_id, log_type='info',
+                            log_line=f'{_LIB[sc]} library: {linked.capitalize()} looks for it too')
         to_scan = [sc for sc in scopes if sc not in present]
 
         waited, server_name = 0, ''
@@ -353,6 +391,9 @@ def auto_video_scan_server(
                 deps.update_progress(automation_id,
                                      log_line='Server scan trigger unavailable: ' + str(refresh.get('error') or 'unknown'),
                                      log_type='warning')
+            if refresh.get('linked'):
+                deps.update_progress(automation_id, log_type='info',
+                                     log_line=f"{str(refresh['linked']).capitalize()} looks for it too")
             server_name = refresh.get('server') or ''
             deps.update_progress(automation_id, phase='Waiting for the server to finish indexing…', progress=55)
             waited = wait_for_server_scan(lambda: scan_status(scan_scope), sleep,
@@ -413,22 +454,23 @@ def auto_video_update_database(
         movies = int(result.get('movies', 0) or 0)
         shows = int(result.get('shows', 0) or 0)
         episodes = int(result.get('episodes', 0) or 0)
+        anime = _anime_counts(result)
         if media_type == 'movie':
             summary = f'Video database updated: {movies} movies'
         elif media_type == 'show':
-            summary = f'Video database updated: {shows} shows, {episodes} episodes'
+            summary = f'Video database updated: {_shows_said(shows, episodes, anime)}'
         else:
-            summary = f'Video database updated: {movies} movies, {shows} shows, {episodes} episodes'
+            summary = f'Video database updated: {movies} movies, {_shows_said(shows, episodes, anime)}'
         deps.update_progress(automation_id, status='finished', progress=100, phase='Complete',
                              log_line=summary, log_type='success')
         try:      # 'Video Database Updated' event trigger (chain: → overlays/collections)
             deps.engine.emit('video_database_update_completed',
                              {'media_type': media_type, 'mode': mode,
-                              'movies': movies, 'shows': shows, 'episodes': episodes})
+                              'movies': movies, 'shows': shows, 'episodes': episodes, **anime})
         except Exception:   # noqa: BLE001 - the event is a nicety
             logger.exception('video update-completed emit failed')
         return {'status': 'completed', '_manages_own_progress': True,
-                'movies': movies, 'shows': shows, 'episodes': episodes}
+                'movies': movies, 'shows': shows, 'episodes': episodes, **anime}
     except Exception as e:  # noqa: BLE001
         deps.update_progress(automation_id, status='error', phase='Error', log_line=str(e), log_type='error')
         return {'status': 'error', 'error': str(e), '_manages_own_progress': True}

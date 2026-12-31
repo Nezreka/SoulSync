@@ -145,6 +145,12 @@ class FakeSubsonic:
         return {'searchResult3': {'song': [self._song(sid) for sid, s in self.songs.items()
                                            if self.albums[s[1]][2] in libs]}}
 
+    def ep_getSong(self, user, params):
+        sid = params['id']
+        if sid not in self.songs or self.albums[self.songs[sid][1]][2] not in self._libs(user, {}):
+            raise _ApiError(70, 'Song not found')
+        return {'song': self._song(sid)}
+
     def ep_getScanStatus(self, user, params):
         return {'scanStatus': {'scanning': False, 'count': 7}}
 
@@ -451,12 +457,14 @@ def test_the_post_scan_repair_reads_the_whole_server_as_the_app_account(shared_c
     it would see one library and call every house song gone."""
     import core.library.navidrome_identity as ident
     view = shared_client.as_user('friend', 'fpw', music_folder_id='2')
-    monkeypatch.setattr(ident, 'has_same_path_duplicates', lambda _db: True)
+    # a pair whose second id the server no longer has
+    monkeypatch.setattr(ident, 'same_path_pairs', lambda _db: {'/f': ['s-house', 'gone']})
     seen = {}
     monkeypatch.setattr(ident, 'repair_rekeyed_tracks', lambda _db, songs: seen.update(songs) or 0)
     assert view.post_scan(db) is True
     assert set(seen) == {'s-house', 's-friend'}
     assert {u for e, u, _p in server.calls if e == 'search3'} == {'admin'}
+    assert {u for e, u, _p in server.calls if e == 'getSong'} == {'admin'}
 
 
 # ── downloads land in their folder ──────────────────────────────────────────

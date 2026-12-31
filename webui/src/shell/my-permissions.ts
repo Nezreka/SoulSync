@@ -33,6 +33,8 @@ import {
   requestLimit,
 } from '@/platform/shell/my-permissions-core';
 
+import { whenPageReady } from './when-page-ready';
+
 export const PERMS_CHANGED_EVENT = 'ss:perms-changed';
 const PROFILE_CONTEXT_CHANGED_EVENT = 'ss:webui-profile-context-changed';
 const URL = '/api/profiles/me/permissions';
@@ -193,11 +195,7 @@ export function installMyPermissions(): void {
     set(columnsAnswer());
     void loadMyPermissions();
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
-  }
+  whenPageReady(start);
 }
 
 /** tests only */

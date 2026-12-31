@@ -119,6 +119,80 @@ def test_a_song_on_a_compilation_is_looked_up_under_its_artist(service):
     assert ask(service, OWN, artist="Various Artists", singer="Various Artists")[1] == []
 
 
+# --- the ones that went by the names alone until now ---
+
+def _by_name_only(service, *found):
+    """(what a service's client answers, the runtime it is found in)"""
+    one = found[0] if found else None
+    if service == "audiodb":
+        client = SimpleNamespace(search_track=lambda *_a: one and {
+            "idTrack": one[0], "strTrack": one[4] if len(one) > 4 else "1998", "strArtist": one[1],
+            "intDuration": str(one[2] * 1000), "strMusicBrainzID": f"mb-{one[0]}"})
+    elif service == "genius":
+        client = SimpleNamespace(search=lambda *_a, **_k: [{"type": "song", "result": {
+            "id": int(each[0]), "title": each[4] if len(each) > 4 else "1998", "url": f"https://genius.com/{each[0]}",
+            "primary_artist": {"id": 9, "name": each[1]}}} for each in found])
+    elif service == "jiosaavn":
+        client = SimpleNamespace(
+            search_tracks=lambda *_a: [SimpleNamespace(id=each[0], name=each[4] if len(each) > 4 else "1998",
+                                                       artists=[each[1]], duration_ms=each[2] * 1000) for each in found],
+            get_track_details=lambda _id: {})
+    elif service == "bandcamp":
+        client = SimpleNamespace(search_album=lambda *_a: None, search_track=lambda *_a: one and {
+            "url": f"https://x.bandcamp.com/{one[0]}", "title": one[4] if len(one) > 4 else "1998", "artist": one[1],
+            "duration_ms": one[2] * 1000, "tags": ["trance"], "label": None})
+    else:
+        records = [{"id": each[0], "title": each[4] if len(each) > 4 else "1998", "duration": each[2], "isrc": each[3],
+                    "artist": {"id": f"a{each[0]}", "name": each[1]}} for each in found]
+        client = SimpleNamespace(tracks_by_isrc=lambda _code: [], get_track_details=lambda _id: None,
+                                 search_track=lambda _artist, _title, pick: pick(records))
+    return SimpleNamespace(**{f"{service}_worker": SimpleNamespace(client=client)})
+
+
+TAG = {"audiodb": "AUDIODB_TRACK_ID", "genius": "GENIUS_TRACK_ID", "jiosaavn": "JIOSAAVN_TRACK_ID",
+       "deezer": "DEEZER_TRACK_ID"}
+
+
+@pytest.fixture(params=[*TAG, "bandcamp"])
+def by_name(request, monkeypatch):
+    monkeypatch.setattr("core.metadata.registry.is_jiosaavn_enabled", lambda: True)
+    monkeypatch.setattr("core.metadata.registry.is_source_enabled", lambda _source=None: True)
+    monkeypatch.setattr("core.genius_client._rate_limit_until", 0)
+
+    def ask(*found):
+        pp = {**S._blank_post_process_state(), "_file_probe": (None, 260000)}
+        getattr(S, f"_process_{request.param}_source")(
+            pp, {"artist": "iamalex"}, {}, _by_name_only(request.param, *found), "1998", "iamalex")
+        return pp, (pp["bandcamp_url"] or "").rpartition("/")[2] if request.param == "bandcamp" \
+            else pp["id_tags"].get(TAG[request.param], "")
+    return SimpleNamespace(service=request.param, ask=ask)
+
+
+def test_the_song_itself_is_taken(by_name):
+    assert by_name.ask(OWN)[1] == "2"
+
+
+@pytest.mark.parametrize("wrong", [STRANGERS, ("2", "iamalex", 260, ISRC, "1998 (Live)"), ("2", "iamalex", 421, ISRC)])
+def test_nothing_of_another_recording_goes_into_the_file(by_name, wrong):
+    """AudioDB brought a MusicBrainz id along, Deezer an isrc: the next one to
+    look the file up went by those"""
+    if by_name.service == "genius" and wrong[2] == 421:
+        pytest.skip("Genius knows no lengths")
+    pp, its_id = by_name.ask(wrong)
+    blank = S._blank_post_process_state()
+    assert not its_id and {key for key, value in pp.items() if value != blank.get(key)} == {"_file_probe"}
+
+
+def test_deezer_is_asked_by_the_files_isrc_first():
+    song = {"id": "2", "title": "1998", "duration": 260, "isrc": ISRC, "artist": {"id": "a2", "name": "iamalex"}}
+    client = SimpleNamespace(tracks_by_isrc=lambda code: [song] if code == ISRC else [],
+                             search_track=lambda *_a: pytest.fail("no need to search"), get_track_details=lambda _id: None)
+    pp = {**S._blank_post_process_state(), "_file_probe": (ISRC, 260000)}
+    S._process_deezer_source(pp, {"artist": "iamalex"}, {}, SimpleNamespace(deezer_worker=SimpleNamespace(client=client)),
+                             "1998", "iamalex")
+    assert pp["id_tags"]["DEEZER_TRACK_ID"] == "2"
+
+
 def test_tidal_is_asked_by_the_files_isrc_first():
     pp, asked = ask("tidal", STRANGERS, by_isrc={ISRC: [OWN]}, isrc=ISRC)
     assert asked == [(ISRC,)] and pp["id_tags"]["TIDAL_TRACK_ID"] == "2"

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Iterable, List
 
@@ -135,6 +136,20 @@ def _apply_publish_mode(path: Path, dest_dir: Path) -> None:
         logger.debug("could not widen permissions on %s: %s", path, e)
 
 
+def _drop_dead_temps(folder) -> None:
+    """work files a killed import left in this folder. hidden and marked as
+    ours, so nothing else ever cleans them up. a day old: a live one is
+    minutes old at most."""
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if (entry.name.startswith(".") and ".ssync-tmp" in entry.name
+                        and time.time() - entry.stat().st_mtime > 86400):
+                    os.remove(entry.path)
+    except OSError as e:
+        logger.debug("could not look for old work files in %s: %s", folder, e)
+
+
 def _atomic_cross_device_move(src: Path, dst: Path) -> None:
     """Move ``src`` to ``dst`` across filesystems WITHOUT ever exposing a partial file at
     the final path.
@@ -146,6 +161,7 @@ def _atomic_cross_device_move(src: Path, dst: Path) -> None:
     null/incomplete metadata (tracks landing with no disc). Cleans up the temp on failure.
     """
     src, dst = Path(src), Path(dst)
+    _drop_dead_temps(dst.parent)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{dst.name}.", suffix=".ssync-tmp", dir=dst.parent,
     )
@@ -656,16 +672,19 @@ def get_audio_quality_string(file_path, *, claimed_format=None, claimed_bitrate=
         return ""
 
 
-def probe_audio_quality(file_path: str):
+def probe_audio_quality(file_path: str, *, ext: str = ""):
     """Read the actual file and return an AudioQuality with real measured values.
 
     Uses mutagen to extract sample_rate, bit_depth, and bitrate from the
     downloaded file — these are ground-truth values, not estimates.
     Returns None when the file cannot be read.
+
+    ``ext``: the real extension of a file that sits under another one (a
+    quarantined file).
     """
     from core.quality.model import AudioQuality
     try:
-        ext = os.path.splitext(file_path)[1].lower().lstrip('.')
+        ext = (ext or os.path.splitext(file_path)[1]).lower().lstrip('.')
 
         if ext == 'flac':
             from mutagen.flac import FLAC
@@ -829,6 +848,7 @@ def dot_temp_path(path) -> str:
     The finished file is renamed onto ``path`` in one step."""
     folder, name = os.path.split(str(path))
     stem, ext = os.path.splitext(name)
+    _drop_dead_temps(folder or ".")
     return os.path.join(folder, f".{stem}.ssync-tmp{ext}")
 
 

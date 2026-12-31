@@ -1,52 +1,50 @@
 """Socket.IO CORS allow-list resolution + rejection logging.
 
-Three concerns lifted out of `web_server.py`:
+What is in here:
 
 - :func:`resolve_cors_origins` — read the user's
   ``security.cors_origins`` config setting (string, list, or unset) and
-  return what to hand to Flask-SocketIO's ``cors_allowed_origins``
-  parameter: ``None`` (engineio same-origin default — the secure
-  default), the literal ``'*'`` (wildcard, opt-in), or a list of
-  explicit origin URLs.
+  return ``None`` (same origin only — the secure default), the literal
+  ``'*'`` (wildcard, opt-in), or a list of explicit origin URLs.
 
-- :func:`will_reject` — predict whether engineio's CORS check will
-  reject a request, given the resolved allow-list, the request's
-  ``Origin`` header, and the request's ``Host`` header. Used to log a
-  helpful warning *before* engineio silently 403s a WebSocket upgrade.
-  (Without this, the user just sees a half-broken UI with no live
-  updates and nothing in the logs explaining why.)
+- :func:`will_reject` — the rule: is this origin refused, given the
+  resolved allow-list and the request's ``Origin``, ``Host`` and
+  ``X-Forwarded-*`` headers.
+
+- :func:`origin_check` — that rule in the shape engineio asks it in. It
+  used to be engineio's own, with ours a copy for the log, and the copies
+  went apart (#3025). Now there is one, and the refusal is logged where it
+  happens. (Without the log the user just sees a half-broken UI with no
+  live updates and nothing explaining why.)
 
 - :class:`RejectionLogger` — threadsafe dedup wrapper around the warning
   emitter. Each unique origin is logged once per process so a malicious
   site repeatedly hammering the WS endpoint can't spam logs.
 
-Pure logic, no Flask app dependency. Web_server.py imports these and
-wires them into the SocketIO init + a Flask ``before_request`` hook.
+Pure logic, no Flask app dependency. Web_server.py hands the check to
+the SocketIO init.
 """
 
 from __future__ import annotations
 
 import threading
-from typing import Any, List, Optional, Set, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Union
 
 
-# What ``cors_allowed_origins`` accepts and what we hand to Flask-SocketIO:
+# What the setting comes down to:
 #
-# - ``None`` → engineio's same-origin default. engineio computes the
-#   allowed origin list from the request itself: ``scheme://HTTP_HOST``
-#   plus ``X-Forwarded-Proto://X-Forwarded-Host`` when those headers are
-#   present. Reverse proxies that set X-Forwarded-Host (Nginx with
-#   ``proxy_set_header X-Forwarded-Host`` — and Caddy/Traefik by default)
-#   work transparently. THE SECURE DEFAULT.
+# - ``None`` → the page's own address only: ``scheme://Host``, plus
+#   ``X-Forwarded-Proto://X-Forwarded-Host`` when a reverse proxy sends those
+#   (Caddy and Traefik do by default). THE SECURE DEFAULT.
 #
 # - ``'*'`` → allow any origin. Insecure; opt-in only.
 #
-# - ``[origin, ...]`` → explicit allow-list. For setups whose Origin
-#   matches neither the backend's Host nor any forwarded header.
+# - ``[origin, ...]`` → these as well. For setups whose Origin matches neither
+#   the backend's Host nor any forwarded header.
 #
-# IMPORTANT: do NOT use ``[]``. In engineio that means "disable CORS
-# handling entirely" (server.py:202: ``if cors_allowed_origins != []:``)
-# which is identical to the ``'*'`` wildcard from a security standpoint.
+# IMPORTANT: never hand engineio ``[]``. It means "disable CORS handling
+# entirely" there, which is identical to the ``'*'`` wildcard from a security
+# standpoint.
 ResolvedOrigins = Union[List[str], str, None]
 
 
@@ -56,9 +54,9 @@ def resolve_cors_origins(config_manager: Any) -> ResolvedOrigins:
     Reads ``security.cors_origins`` from ``config_manager`` and normalizes
     whatever shape the user typed (or didn't) into one of three values:
 
-    - ``None`` (the secure default). Hand to Flask-SocketIO and engineio
-      enforces same-origin, with automatic support for X-Forwarded-Host
-      so reverse-proxy users don't need to configure anything.
+    - ``None`` (the secure default): same origin only, with automatic
+      support for X-Forwarded-Host so reverse-proxy users don't need to
+      configure anything.
     - ``'*'`` — literal wildcard. Allows any origin. Insecure; opt-in.
     - ``[origin, ...]`` — list of explicit origin URLs. For users behind
       a proxy that doesn't send the forwarded headers OR for custom
@@ -97,51 +95,32 @@ def will_reject(
     forwarded_host: str = '',
     forwarded_proto: str = '',
 ) -> bool:
-    """Predict whether engineio's CORS check will reject this request.
+    """Is this origin refused?
 
-    Mirrors engineio's allow-list / same-origin logic so callers can log
-    a helpful warning *before* the rejection happens. Returns ``True``
-    when the request will be rejected.
+    The page's own address is always fine: the full ``{scheme}://{host}`` of
+    the request, plus a second one from the forwarded headers when EITHER
+    ``X-Forwarded-Proto`` OR ``X-Forwarded-Host`` is present (the request's
+    own value stands in for the missing one). Through two proxies each header
+    is a list, the first entry is the one the browser used. Comparing scheme
+    matters: a TLS-terminating proxy can leave the backend seeing
+    ``http://soulsync.foo`` while the browser's Origin is
+    ``https://soulsync.foo``.
 
-    Same-origin check: engineio builds full ``{scheme}://{host}`` strings
-    from the request URL — and adds a second candidate from the
-    forwarded headers when EITHER ``X-Forwarded-Proto`` OR
-    ``X-Forwarded-Host`` is present (engineio falls back to the request
-    Host / scheme for whichever forwarded header is missing). We mirror
-    that exactly. Comparing scheme matters: a TLS-terminating proxy can
-    leave the backend seeing ``http://soulsync.foo`` while the browser's
-    Origin is ``https://soulsync.foo`` — engineio treats those as
-    different strings and rejects, so we should too.
-
-    Defensive against ``None`` / empty origin: returns ``False`` (allow),
-    matching engineio's actual behavior (server.py:207: ``if origin:``
-    skips the validation block entirely when no Origin header is sent).
-    Browsers always send Origin for WebSocket upgrades, so this only
-    matters for non-browser clients like ``curl`` — which engineio
-    intentionally permits.
-
-    ``request_scheme`` is required for an accurate same-origin match —
-    engineio compares full ``{scheme}://{host}`` strings, so callers
-    that omit it default to ``'http'``. Production wires Flask's
-    ``request.scheme`` here, which WSGI guarantees to be non-empty.
+    No origin is no refusal: browsers always send one for what this guards,
+    so that is ``curl`` and the like, which engineio lets in as well.
     """
     if allowed == '*':
         return False
     if not origin:
-        return False  # Engineio skips CORS validation when no Origin header
+        return False
     if isinstance(allowed, list) and origin in allowed:
         return False
 
-    # Engineio's same-origin check builds full {scheme}://{host} strings.
-    # Build the candidate set from the request + any forwarded headers.
     candidates = []
     if host:
         scheme = request_scheme or 'http'
         candidates.append(f"{scheme}://{host}")
     if forwarded_host or forwarded_proto:
-        # Mirror engineio: when EITHER forwarded header is present, build
-        # a candidate from both, falling back to the request value for
-        # whichever is missing. (engineio/base_server.py:_cors_allowed_origins.)
         f_host = forwarded_host.split(',')[0].strip() if forwarded_host else host
         if f_host:
             f_scheme = (forwarded_proto.split(',')[0].strip()
@@ -151,14 +130,36 @@ def will_reject(
     return origin not in candidates
 
 
+def origin_check(allowed: ResolvedOrigins,
+                 rejections: Optional['RejectionLogger'] = None) -> Union[str, Callable[..., bool]]:
+    """What to hand Flask-SocketIO as ``cors_allowed_origins``.
+
+    our own rule, not ``None`` or the list: python-engineio 4.16 stopped
+    reading the forwarded headers unless told to, and every install behind an
+    https proxy refused its own page (#3025). and with a list engineio checks
+    only the list, so adding a second address locked out the first."""
+    if allowed == '*':
+        return '*'
+
+    def accepts(origin: Optional[str], environ: Dict[str, Any]) -> bool:
+        asked = (allowed, origin, environ.get('HTTP_HOST', ''), environ.get('wsgi.url_scheme', ''),
+                 environ.get('HTTP_X_FORWARDED_HOST', ''), environ.get('HTTP_X_FORWARDED_PROTO', ''))
+        if not will_reject(*asked):
+            return True
+        if rejections is not None:
+            rejections.maybe_log(*asked)
+        return False
+
+    return accepts
+
+
 class RejectionLogger:
     """Threadsafe dedup wrapper that logs each rejected origin only once.
 
-    Engineio silently 403s WebSocket upgrades from disallowed origins.
-    Without a log line the user sees a half-broken UI (no live progress,
-    no toasts) and has no idea what's wrong. This class watches incoming
-    requests via :meth:`maybe_log` and emits a clear warning the first
-    time each unique origin appears, telling the user where to add it.
+    Engineio's own word on it goes to a log nobody has. Without a line in ours
+    the user sees a half-broken UI (no live progress, no toasts) and has no
+    idea what's wrong. :meth:`maybe_log` emits a clear warning the first time
+    each unique origin is refused, telling the user where to add it.
 
     The dedup set is capped (default 100 unique origins) so a hostile
     actor opening connections from many distinct fake origins can't grow
@@ -190,11 +191,8 @@ class RejectionLogger:
     ) -> bool:
         """Log a rejection warning if applicable, deduped.
 
-        Returns ``True`` if a warning was emitted this call. Designed to
-        be safe to call from a Flask ``before_request`` hook on every
-        Socket.IO request — it short-circuits early on requests that
-        won't be rejected (no Origin header, allowed origin, same-origin
-        match against Host / X-Forwarded-Host with proper scheme).
+        Returns ``True`` if a warning was emitted this call. Quiet for a
+        request that isn't refused.
         """
         if not will_reject(allowed, origin, host, request_scheme,
                            forwarded_host, forwarded_proto):
@@ -222,8 +220,8 @@ class RejectionLogger:
             else:
                 self._seen.add(origin)
                 msg = (
-                    f"[Socket.IO] Rejecting WebSocket connection from origin "
-                    f"'{origin}' (request Host='{host}'). If this is your "
+                    f"[Socket.IO] Rejecting live updates (WebSocket and polling) from "
+                    f"origin '{origin}' (request Host='{host}'). If this is your "
                     f"reverse-proxy or custom domain, add it to "
                     f"Settings → Security → Allowed WebSocket Origins."
                 )

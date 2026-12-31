@@ -526,7 +526,10 @@ describe('the wiring', () => {
     );
     // anywhere but a title page's own ⋯ (that page has Rate with its main buttons)
     expect(menu).toMatch(/const rate = social && !target\.page \? rateFor\(target, info\) : null;/);
-    expect(shell).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
+    // the menu's own windows are one group: the manager's Social page has them too
+    const windows = (await import('../menu-hosts.tsx?raw')).default;
+    expect(windows).toMatch(/^\s*<RateSheetHost \/>\s*$/m);
+    expect(shell).toMatch(/^\s*<MenuHosts \/>\s*$/m);
     expect(shell).toMatch(/^\s*<RatePromptHost \/>\s*$/m);
   });
 });
@@ -570,6 +573,19 @@ describe('arrow keys on the stars', () => {
     expect(ownsArrow(document.createElement('input'), 'down')).toBe(false);
     expect(ownsArrow(document.createElement('button'), 'left')).toBe(false);
     expect(ownsArrow(null, 'left')).toBe(false);
+  });
+
+  it('a dial has left and right, a dot that goes everywhere has all four', () => {
+    const at = document.createElement('div');
+    at.dataset.ownArrows = 'sideways';
+    expect(['left', 'right', 'up', 'down'].map((d) => ownsArrow(at, d))).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ]);
+    at.dataset.ownArrows = '';
+    expect(['left', 'right', 'up', 'down'].every((d) => ownsArrow(at, d))).toBe(true);
   });
 
   it('the remote navigation asks before taking an arrow', async () => {

@@ -159,8 +159,8 @@ describe('fading scrollbar — CSS contract', () => {
   });
 });
 
-// measured in chromium: scroll 0 -> l 0 r 32, 10px -> l 10, end -> l 32 r 0,
-// a rail that fits -> 0 / 0. jsdom can't run scroll timelines, so pin the text.
+// measured in chromium: scroll 0 -> l 0 r 28, 10px -> l 10, end -> l 28 r 0,
+// a rail that fits -> no mask. jsdom can't run scroll timelines, so pin the text.
 describe('rail edge fade — only on the side with hidden content', () => {
   const section3 = CSS.slice(CSS.indexOf('/* ── 3.'), SECTION4_AT);
 
@@ -170,16 +170,26 @@ describe('rail edge fade — only on the side with hidden content', () => {
     expect(section3).not.toContain('#000 var(--hscroll-fade-size)');
   });
 
-  it('the left edge starts clear, the fallback fades the right only', () => {
-    expect(section3).toMatch(
-      /--hscroll-fade-l: 0px;\s*--hscroll-fade-r: var\(--hscroll-fade-size\);/,
-    );
+  it('the mask only exists while the row scrolls: it lives in the animation', () => {
+    const rule = section3.slice(0, section3.indexOf('@supports not'));
+    expect(rule).toContain('hscroll-fade-mask linear both');
+    expect(rule).not.toContain('mask-image');
+  });
+
+  it.each([
+    'discover/-ui/discover-nav.tsx dsc-nav-chips',
+    'discover/-ui/stations-row.tsx discover-stations-row',
+    'discover/-ui/deezer-editorial-shelf.tsx discover-grid',
+    'podcasts/-ui/podcast-category-pills.tsx pgf-pills',
+  ])('the rows from the report are on the list and still named that: %s (#3046)', (row) => {
+    const [file, name] = row.split(' ');
+    expect(readFileSync(resolve(process.cwd(), 'src/routes', file!), 'utf8')).toContain(name);
+    expect(section3).toContain(`.${name},`);
   });
 
   it('a scroll timeline ramps each edge over its fade-size', () => {
     const supports = section3.slice(section3.indexOf('@supports (animation-timeline: scroll())'));
-    expect(supports).toContain('--hscroll-fade-r: 0px;');
-    expect(supports).toContain('animation-timeline: scroll(self inline), scroll(self inline);');
+    expect(supports).toContain('animation-timeline: scroll(self inline);');
     expect(supports).toMatch(
       /0px var\(--hscroll-fade-size\),\s*calc\(100% - var\(--hscroll-fade-size\)\) 100%;/,
     );

@@ -1,21 +1,60 @@
-/** one-time share links: making, listing and ending them (api/share_links.py) */
+/** share links: making, listing and ending them (api/share_links.py).
+ * most are one-time; a playlist's is standing, and turns instead of ending */
 
 import { queryOptions } from '@tanstack/react-query';
 
-import { apiClient } from '@/app/api-client';
+import { apiClient, readJson } from '@/app/api-client';
+
+import { withRules } from './rules';
 
 export const SHARE_LINKS_PERMISSION = 'share.links';
+/** letting whoever opens a music link save its files */
+export const SHARE_FILES_PERMISSION = 'share.files';
 
-export type ShareLinkKind = 'movie' | 'show' | 'season' | 'episode' | 'album' | 'track';
+export type ShareLinkKind =
+  | 'movie'
+  | 'show'
+  | 'season'
+  | 'episode'
+  | 'album'
+  | 'track'
+  | 'playlist'
+  | 'party';
+
+/** a playlist link's kind: the list of songs only, or playing from here */
+export type ShareLinkMode = 'mirror' | 'stream';
 
 /** what a link is to: a season is its show's id and its number */
 export interface ShareLinkAsk {
   kind: ShareLinkKind;
   id: string;
   season?: number;
+  /** playlist links only; mirror unless said */
+  mode?: ShareLinkMode;
+  /** music only: its files may be downloaded */
+  files?: boolean;
   title: string;
   subtitle?: string | null;
   artwork?: string | null;
+}
+
+/** this playlist link's place in the MetaSync catalog: whether it is
+ * published there, and what the last push ran into. not published with a
+ * last_error: it may still be listed, and is being taken out */
+export interface ShareLinkCatalog {
+  published: boolean;
+  last_error: string | null;
+  /** the maker's own tags for the catalog: lowercased, at most 8 */
+  user_tags: string[];
+}
+
+/** the one server that may follow a playlist link. its page still opens for
+ * anyone who has it */
+export interface ShareLinkClaim {
+  /** that server's fingerprint, the short form people compare */
+  fingerprint: string;
+  /** seconds since 1970 */
+  at: number;
 }
 
 export interface ShareLink {
@@ -24,7 +63,7 @@ export interface ShareLink {
   title: string;
   subtitle: string;
   count: number;
-  state: 'waiting' | 'open' | 'ended';
+  state: 'waiting' | 'open' | 'live' | 'ended';
   created_at: number;
   /** seconds since 1970, like every time here */
   open_by: number;
@@ -33,6 +72,20 @@ export interface ShareLink {
   art: string | null;
   /** what's on over there right now */
   playing: string | null;
+  /** a playlist link's kind; null for a one-time link */
+  mode: ShareLinkMode | null;
+  /** a standing link: it stands until it's ended or turned */
+  persistent: boolean;
+  /** may its files be downloaded. null: it has none to give */
+  files?: boolean | null;
+  /** a listening party's: the four digits its guests type, null without */
+  pin?: string | null;
+  /** null: any server may follow it */
+  claim?: ShareLinkClaim | null;
+  /** this playlist link's place in the MetaSync catalog, playlist links only */
+  catalog?: ShareLinkCatalog | null;
+  /** what the link is to (a playlist's id, for a playlist link) */
+  ref_id?: number;
   /** whose it is: an admin sees everyone's */
   by?: string;
 }
@@ -58,10 +111,49 @@ export const shareLinksQuery = () =>
 
 export const createShareLink = async (ask: ShareLinkAsk) =>
   apiClient
-    .post('share-links', { json: { kind: ask.kind, id: ask.id, season: ask.season } })
+    .post('share-links', {
+      json: {
+        kind: ask.kind,
+        id: ask.id,
+        season: ask.season,
+        mode: ask.kind === 'playlist' ? ask.mode : undefined,
+        files: ask.files || undefined,
+      },
+    })
     .json<NewShareLink>();
 
 export const endShareLink = async (id: number) => apiClient.delete(`share-links/${id}`).json();
+
+/** whoever opens a music link may save its files, or may not any more */
+export const setShareFiles = async (id: number, on: boolean) =>
+  readJson(apiClient.post<{ link: ShareLink }>(`share-links/${id}/files`, { json: { on } }));
+
+/** a listening party's guests type a PIN too. on again: another one */
+export const setPartyPin = async (id: number, on: boolean) =>
+  apiClient.post(`share-links/${id}/pin`, { json: { on } }).json<{ link: ShareLink }>();
+
+/** a standing link's new address: the old one and its visits die */
+export const rotateShareLink = async (id: number) =>
+  apiClient.post(`share-links/${id}/rotate`).json<NewShareLink>();
+
+/** publish (or unpublish) a playlist in the MetaSync catalog */
+export const setCatalogPublished = async (playlistId: number, published: boolean) =>
+  withRules(() =>
+    apiClient
+      .post('playlist-catalog/publish', { json: { playlist_id: playlistId, published } })
+      .json<{ catalog: ShareLinkCatalog }>(),
+  ).then((d) => d.catalog);
+
+/** save the maker's own catalog tags for a playlist, published or not */
+export const setCatalogUserTags = async (playlistId: number, userTags: string[]) =>
+  apiClient
+    .post('playlist-catalog/publish', { json: { playlist_id: playlistId, user_tags: userTags } })
+    .json<{ catalog: ShareLinkCatalog }>()
+    .then((d) => d.catalog);
+
+/** any server may follow it again, until one asks to be the only one */
+export const clearShareClaim = async (id: number) =>
+  apiClient.post(`share-links/${id}/clear-claim`).json();
 
 const KINDS = new Set<string>(['movie', 'show', 'season', 'episode', 'album', 'track']);
 

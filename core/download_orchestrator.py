@@ -164,11 +164,16 @@ class DownloadOrchestrator:
         logger.info(f"Download Orchestrator settings reloaded - Mode: {self.mode}")
 
     def refresh_friends(self):
-        """friends' servers join the order, or leave it (place_friends)"""
-        self.mode, self.hybrid_order = place_friends(
+        """friends' servers, and plugins that download, join the order or leave
+        it (place_friends)"""
+        mode, order = place_friends(
             config_manager.get('download_source.mode', 'soulseek'),
             config_manager.get('download_source.hybrid_order', ['hifi', 'youtube', 'soulseek']),
             self.searches_friends(), primary=self.hybrid_primary, secondary=self.hybrid_secondary)
+        plugins = self.client('plugin')
+        self.mode, self.hybrid_order = place_friends(
+            mode, order, plugins is not None and plugins.is_configured(), primary=self.hybrid_primary,
+            secondary=self.hybrid_secondary, name='plugin')
 
     def searches_friends(self) -> bool:
         friends = self.client('friend')
@@ -423,7 +428,7 @@ class DownloadOrchestrator:
         # 2. Filter and validate results. Score each source family with its
         # own checker — a Soulseek peer first must not force Tidal/YouTube
         # through the P2P path (and vice versa).
-        _streaming_sources = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend')
+        _streaming_sources = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin')
         streaming = [t for t in tracks if getattr(t, 'username', None) in _streaming_sources]
         p2p = [t for t in tracks if getattr(t, 'username', None) not in _streaming_sources]
 

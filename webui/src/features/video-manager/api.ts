@@ -218,7 +218,7 @@ export interface LegacyItem {
 }
 
 export async function fetchLegacyLibrary(
-  kind: 'movies' | 'shows' | 'channels',
+  kind: Side | 'channels',
   search: string,
   sort: string,
   page: number,
@@ -227,6 +227,34 @@ export async function fetchLegacyLibrary(
   const params = new URLSearchParams({ kind, sort, page: String(page), limit: String(limit) });
   if (search) params.set('search', search);
   return send(`/api/video/library?${params}`);
+}
+
+/** the library tabs this profile can use: movies and shows by its access,
+ *  anime while an anime library is usable and anime is part of the profile,
+ *  channels while a YouTube library folder is set and channels are part of
+ *  it. null from a server that doesn't say (every tab is drawn, as before) */
+export interface UsableSides {
+  movies: boolean;
+  shows: boolean;
+  anime: boolean;
+  channels: boolean;
+}
+
+/** what the library names any profile can read say about the tabs: whether
+ *  there is an anime side, and which tabs this profile can use */
+export async function fetchSides(): Promise<{ animeSide: boolean; sides: UsableSides | null }> {
+  const data = await send<{ anime_side?: boolean; sides?: Partial<UsableSides> }>(
+    '/api/video/library/video-libraries',
+  );
+  const sides = data.sides
+    ? {
+        movies: data.sides.movies === true,
+        shows: data.sides.shows === true,
+        anime: data.sides.anime === true,
+        channels: data.sides.channels === true,
+      }
+    : null;
+  return { animeSide: Boolean(data.anime_side), sides };
 }
 
 export interface TitleDetail {
@@ -495,6 +523,42 @@ export function applyRenumber(
       start_episode: startEpisode,
       apply: true,
     }),
+  });
+}
+
+/** files that sit under their pack's own numbers, and where the order the
+ * show's packs follow puts each (#3036) */
+export interface OrderPlan {
+  order: string;
+  /** how many go when it is applied to the same ticks */
+  files: number;
+  moves: {
+    file_id: number;
+    filename: string;
+    from: string;
+    to: string;
+    title: string;
+    /** known to be the pack's number; the rest only the person can tell */
+    sure: boolean;
+  }[];
+  blocked: { file_id: number; filename: string; from: string; to: string; why: string }[];
+}
+
+/** without ``fileIds``: every sure one */
+export function planByOrder(showId: number, fileIds?: number[]): Promise<OrderPlan> {
+  return send<OrderPlan>(`/api/video/manager/renumber/${showId}`, {
+    method: 'POST',
+    body: JSON.stringify({ by_order: true, ...(fileIds ? { file_ids: fileIds } : {}) }),
+  });
+}
+
+export function applyByOrder(
+  showId: number,
+  fileIds: number[],
+): Promise<{ moved: number; not_renamed: number; batch: string | null }> {
+  return send(`/api/video/manager/renumber/${showId}`, {
+    method: 'POST',
+    body: JSON.stringify({ by_order: true, file_ids: fileIds, apply: true }),
   });
 }
 

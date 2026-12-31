@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { ArtistDetailResponse, DiscographyRelease } from './-artist-detail.types';
 
 /**
@@ -157,7 +159,10 @@ export function isReleaseClickable(_release: DiscographyRelease): boolean {
 }
 
 export function stillCheckingMessage(release: DiscographyRelease): string {
-  return `Still checking ownership for ${release.title ?? ''}...`;
+  return i18nT('artist.openRelease.stillChecking', {
+    defaultValue: 'Still checking ownership for {{title}}...',
+    title: release.title ?? '',
+  });
 }
 
 /**

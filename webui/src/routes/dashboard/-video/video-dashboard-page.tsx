@@ -15,6 +15,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect } from 'react';
 
+import { withVideoScripts } from '@/platform/shell/video-scripts';
+
 import { AttentionBand } from '../-ui/attention-band';
 import { AutomationsCard, DashboardFooter } from '../-ui/automations-card';
 import { calendarQueryOptions } from '../../calendar/-calendar.api';
@@ -61,8 +63,10 @@ export function VideoDashboardPage({
   // workers' status (#2196)
   useEffect(() => {
     if (!isAdmin) return;
-    window.videoWorkerOrbs?.refresh();
-    window.videoEnrichmentPrime?.();
+    withVideoScripts(() => {
+      window.videoWorkerOrbs?.refresh();
+      window.videoEnrichmentPrime?.();
+    });
   }, [isAdmin]);
 
   const autoOn = week.data?.automations?.airing?.enabled ?? true;

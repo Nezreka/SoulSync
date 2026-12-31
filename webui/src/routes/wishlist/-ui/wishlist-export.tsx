@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import {
   copyRecordText,
   jsonHighlightTokens,
@@ -10,23 +11,36 @@ import { LibraryToolDialog } from '@/routes/library/-ui/tool-dialog';
 /**
  * Export the wishlist (c5pie): JSON or CSV, everything or one slice of it,
  * previewed before it is copied or downloaded. One dialog for both sides:
- * music slices by albums / singles, video by movies / TV shows.
+ * music slices by albums / singles, video by movies / TV shows (and anime,
+ * while an anime library is usable: TV then leaves it out).
  */
 export type WishlistExportSide = 'music' | 'video';
 type ExportFormat = 'json' | 'csv';
 
-const SCOPES: Record<WishlistExportSide, [string, string][]> = {
-  music: [
-    ['all', 'Everything'],
-    ['albums', 'Albums & EPs'],
-    ['singles', 'Singles'],
-  ],
-  video: [
-    ['all', 'Everything'],
-    ['movie', 'Movies'],
-    ['show', 'TV shows'],
-  ],
+const SCOPES: Record<WishlistExportSide, string[]> = {
+  music: ['all', 'albums', 'singles'],
+  video: ['all', 'movie', 'show', 'anime'],
 };
+
+/** a slice's name, in the page's language */
+function scopeLabel(scope: string): string {
+  switch (scope) {
+    case 'all':
+      return i18nT('wishlist.export.scopeEverything', { defaultValue: 'Everything' });
+    case 'albums':
+      return i18nT('wishlist.export.scopeAlbums', { defaultValue: 'Albums & EPs' });
+    case 'singles':
+      return i18nT('wishlist.common.singles', { defaultValue: 'Singles' });
+    case 'movie':
+      return i18nT('wishlist.common.movies', { defaultValue: 'Movies' });
+    case 'show':
+      return i18nT('wishlist.export.scopeTvShows', { defaultValue: 'TV shows' });
+    case 'anime':
+      return i18nT('wishlist.common.anime', { defaultValue: 'Anime' });
+    default:
+      return scope;
+  }
+}
 
 /** the endpoint for one side, slice and format */
 export function wishlistExportUrl(
@@ -52,14 +66,19 @@ export function wishlistExportFileName(
 export function WishlistExportDialog({
   side,
   initialScope = 'all',
+  animeSide = false,
   onClose,
 }: {
   side: WishlistExportSide;
   initialScope?: string;
+  /** an anime library is usable: the video side offers Anime as a slice */
+  animeSide?: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
+  const scopes = SCOPES[side].filter((key) => key !== 'anime' || animeSide);
   const [scope, setScope] = useState(
-    SCOPES[side].some(([key]) => key === initialScope) ? initialScope : 'all',
+    scopes.some((key) => key === initialScope) ? initialScope : 'all',
   );
   const [format, setFormat] = useState<ExportFormat>('csv');
   const [state, setState] = useState<
@@ -100,25 +119,39 @@ export function WishlistExportDialog({
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    window.showToast?.(`Saved ${name}`, 'success');
+    window.showToast?.(
+      t('wishlist.export.savedToast', { defaultValue: 'Saved {{name}}', name }),
+      'success',
+    );
   };
 
   return (
     <LibraryToolDialog
-      title="Export wishlist"
-      description="Pick what to export and the format, then copy or download it."
+      title={t('wishlist.export.title', { defaultValue: 'Export wishlist' })}
+      description={t('wishlist.export.description', {
+        defaultValue: 'Pick what to export and the format, then copy or download it.',
+      })}
       onClose={onClose}
       footer={
         state.kind === 'loaded' ? (
           <span className={styles.previewQuiet}>
-            <b>{state.count}</b> {state.count === '1' ? 'item' : 'items'} · {format.toUpperCase()}
+            <b>{state.count}</b>{' '}
+            {t('wishlist.export.itemWord', {
+              count: Number(state.count),
+              defaultValue_one: 'item',
+              defaultValue_other: 'items',
+            })}{' '}
+            · {format.toUpperCase()}
           </span>
         ) : null
       }
     >
       <div className={styles.previewToolbar}>
-        <div className="arec-tabs" aria-label="What to export">
-          {SCOPES[side].map(([key, label]) => (
+        <div
+          className="arec-tabs"
+          aria-label={t('wishlist.export.whatToExportAria', { defaultValue: 'What to export' })}
+        >
+          {scopes.map((key) => (
             <button
               className={`arec-tab${scope === key ? ' active' : ''}`}
               aria-pressed={scope === key}
@@ -126,11 +159,14 @@ export function WishlistExportDialog({
               key={key}
               onClick={() => setScope(key)}
             >
-              {label}
+              {scopeLabel(key)}
             </button>
           ))}
         </div>
-        <div className="arec-tabs" aria-label="Format">
+        <div
+          className="arec-tabs"
+          aria-label={t('wishlist.export.formatAria', { defaultValue: 'Format' })}
+        >
           {(
             [
               ['csv', 'CSV'],
@@ -155,11 +191,14 @@ export function WishlistExportDialog({
             type="button"
             onClick={() => {
               void copyRecordText(content).then(() =>
-                window.showToast?.('Export copied', 'success'),
+                window.showToast?.(
+                  t('wishlist.export.copiedToast', { defaultValue: 'Export copied' }),
+                  'success',
+                ),
               );
             }}
           >
-            Copy
+            {t('wishlist.export.copy', { defaultValue: 'Copy' })}
           </button>
           <button
             className={styles.btnGhost}
@@ -167,15 +206,22 @@ export function WishlistExportDialog({
             type="button"
             onClick={download}
           >
-            Download
+            {t('common.action.download', { defaultValue: 'Download' })}
           </button>
         </div>
       </div>
       <div className={`arec-body ${styles.exportPreview}`}>
         {state.kind === 'loading' ? (
-          <div className="arec-loading">Building export…</div>
+          <div className="arec-loading">
+            {t('wishlist.export.building', { defaultValue: 'Building export…' })}
+          </div>
         ) : state.kind === 'error' ? (
-          <div className="arec-error">Export failed: {state.message}</div>
+          <div className="arec-error">
+            {t('wishlist.export.failed', {
+              defaultValue: 'Export failed: {{message}}',
+              message: state.message,
+            })}
+          </div>
         ) : format === 'json' ? (
           <pre className="arec-code">
             {jsonHighlightTokens(safeParse(state.content)).map((token, index) =>
@@ -189,7 +235,9 @@ export function WishlistExportDialog({
             )}
           </pre>
         ) : (
-          <pre className="arec-code">{state.content || '(empty)'}</pre>
+          <pre className="arec-code">
+            {state.content || t('wishlist.export.empty', { defaultValue: '(empty)' })}
+          </pre>
         )}
       </div>
     </LibraryToolDialog>

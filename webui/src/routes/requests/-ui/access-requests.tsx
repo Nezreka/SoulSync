@@ -10,6 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { Button } from '@/components/form';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import styles from './requests-page.module.css';
 
@@ -38,23 +39,35 @@ async function answer(id: number, yes: boolean): Promise<void> {
     body: '{}',
   });
   const data = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string };
-  if (!res.ok || !data.success) throw new Error(data.error || 'Could not answer that request');
+  if (!res.ok || !data.success)
+    throw new Error(
+      data.error ||
+        i18nT('requests.access.error.answerFailed', {
+          defaultValue: 'Could not answer that request',
+        }),
+    );
 }
 
 export function AccessRequests() {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const list = useQuery({ queryKey: KEY, queryFn: fetchAccessRequests, staleTime: 30_000 });
   const act = useMutation({
     mutationFn: ({ id, yes }: { id: number; yes: boolean }) => answer(id, yes),
     onSuccess: (_d, { yes }) =>
-      window.showToast?.(yes ? 'Switched on for them' : 'Declined', yes ? 'success' : 'info'),
+      window.showToast?.(
+        yes
+          ? i18nT('requests.access.toast.switchedOn', { defaultValue: 'Switched on for them' })
+          : i18nT('requests.access.toast.declined', { defaultValue: 'Declined' }),
+        yes ? 'success' : 'info',
+      ),
     onError: (e: Error) => window.showToast?.(e.message, 'error'),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: KEY }),
   });
   const rows = list.data ?? [];
   if (!rows.length) return null;
   return (
-    <section aria-label="Access requests">
+    <section aria-label={t('requests.access.sectionLabel', { defaultValue: 'Access requests' })}>
       <ul className={styles.list}>
         {rows.map((r) => (
           <li key={r.id} className={styles.row} data-status="pending">
@@ -64,10 +77,16 @@ export function AccessRequests() {
             <div className={styles.main}>
               <div className={styles.titleLine}>
                 <span className={styles.rowTitle}>{r.label}</span>
-                <span className={styles.kind}>Access</span>
+                <span className={styles.kind}>
+                  {t('requests.access.kind', { defaultValue: 'Access' })}
+                </span>
               </div>
               <div className={styles.who}>
-                {r.requester_name || 'Someone'} asked for this to be switched on for them
+                {t('requests.access.askedLine', {
+                  defaultValue: '{{name}} asked for this to be switched on for them',
+                  name:
+                    r.requester_name || t('requests.access.someone', { defaultValue: 'Someone' }),
+                })}
               </div>
             </div>
             <div className={styles.side}>
@@ -75,19 +94,27 @@ export function AccessRequests() {
                 variant="primary"
                 size="sm"
                 disabled={act.isPending}
-                aria-label={`Switch on ${r.label} for ${r.requester_name || 'them'}`}
+                aria-label={t('requests.access.switchOnAria', {
+                  defaultValue: 'Switch on {{label}} for {{name}}',
+                  label: r.label,
+                  name: r.requester_name || t('requests.access.them', { defaultValue: 'them' }),
+                })}
                 onClick={() => act.mutate({ id: r.id, yes: true })}
               >
-                Approve
+                {t('requests.access.approve', { defaultValue: 'Approve' })}
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
                 disabled={act.isPending}
-                aria-label={`Decline ${r.label} for ${r.requester_name || 'them'}`}
+                aria-label={t('requests.access.declineAria', {
+                  defaultValue: 'Decline {{label}} for {{name}}',
+                  label: r.label,
+                  name: r.requester_name || t('requests.access.them', { defaultValue: 'them' }),
+                })}
                 onClick={() => act.mutate({ id: r.id, yes: false })}
               >
-                Decline
+                {t('requests.access.decline', { defaultValue: 'Decline' })}
               </Button>
             </div>
           </li>

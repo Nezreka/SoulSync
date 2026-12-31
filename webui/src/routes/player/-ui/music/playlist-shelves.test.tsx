@@ -114,6 +114,8 @@ describe('the shelves on the playlists page', () => {
       'Sounds of your library',
       'People here',
       'Mirrored',
+      'Shared',
+      'Catalog',
       'ListenBrainz',
     ]);
     for (const name of ['Daily Mix 1', 'Warm', 'What Sam plays', 'Weekly Jams'])

@@ -3,7 +3,7 @@
 import logging
 import re
 import threading
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 
 logger = logging.getLogger(__name__)
 
@@ -25,13 +25,29 @@ def normalize_artist_name(name: str) -> str:
     return name
 
 
+def bare_name(name: str) -> str:
+    """a name the way the workers compare it: small letters, no punctuation,
+    without what stands in brackets or behind " - ".
+
+    [square] brackets too: "Steel Haze (...) [Synthwave Arrangement]" and
+    "Majula (...) [Synthwave Arrangement]" were 0.80 alike for the part they
+    share, and one song got the other's id (#3026). a name that is all square
+    brackets keeps its words ("[Alexandros]")"""
+    name = re.sub(r'\s*\(.*?\)\s*', ' ', (name or '').lower().strip())
+    without = re.sub(r'\s*\[.*?\]\s*', ' ', name)
+    name = without if without.strip() else name
+    name = re.sub(r'\s+[-–—]\s+.*$', '', name)
+    name = re.sub(r'[^\w\s]', '', name)
+    return re.sub(r'\s+', ' ', name).strip()
+
+
 def artist_name_matches(query: str, result: str,
                         threshold: float = ARTIST_NAME_MATCH_THRESHOLD) -> bool:
     """True if two artist names match at/above ``threshold`` after normalization."""
     nq, nr = normalize_artist_name(query), normalize_artist_name(result)
     if not nq or not nr:
         return False
-    return SequenceMatcher(None, nq, nr).ratio() >= threshold
+    return sequence_ratio(nq, nr) >= threshold
 
 
 # --- Same-name artist disambiguation by owned-catalog overlap -------------
@@ -52,60 +68,20 @@ def normalize_release_title(title: str) -> str:
     return t
 
 
-def catalog_overlap_score(owned_titles, candidate_titles, threshold: float = 0.85) -> int:
-    """How many OWNED album titles appear in the candidate's catalog (fuzzy,
-    edition-insensitive). The disambiguation signal — higher = better match."""
-    owned = {normalize_release_title(t) for t in (owned_titles or []) if t}
-    owned.discard('')
-    cand = {normalize_release_title(t) for t in (candidate_titles or []) if t}
-    cand.discard('')
-    if not owned or not cand:
-        return 0
-    score = 0
-    for o in owned:
-        if o in cand or any(SequenceMatcher(None, o, c).ratio() >= threshold for c in cand):
-            score += 1
-    return score
-
-
-def pick_artist_by_catalog(candidates, owned_titles, fetch_titles) -> tuple:
-    """Choose, among same-name candidates, the one whose catalog best overlaps the
-    OWNED albums. Returns ``(chosen, overlap_score)``.
-
-    ``candidates``   — artist objects already past the name gate (order = the
-                       worker's existing best-by-name order; candidates[0] is the
-                       current behavior's pick).
-    ``owned_titles`` — the library artist's owned album titles.
-    ``fetch_titles(candidate) -> list[str]`` — that candidate's album titles;
-                       called ONLY when disambiguation is actually needed (2+
-                       candidates and we have owned albums), so the common
-                       single-candidate path costs no extra API calls.
-
-    Falls back to candidates[0] (unchanged behavior) when there's nothing to
-    disambiguate or no candidate overlaps the owned catalog.
-    """
-    candidates = list(candidates or [])
-    if not candidates:
-        return None, 0
-    if len(candidates) == 1:
-        return candidates[0], 0
-    owned = [t for t in (owned_titles or []) if t]
-    if not owned:
-        return candidates[0], 0
-
-    best, best_score = None, 0
-    for cand in candidates:
-        try:
-            titles = fetch_titles(cand) or []
-        except Exception as exc:
-            logger.debug("catalog disambiguation: fetch_titles failed: %s", exc)
-            titles = []
-        score = catalog_overlap_score(owned, titles)
-        if score > best_score:
-            best, best_score = cand, score
-    if best is not None and best_score > 0:
-        return best, best_score
-    return candidates[0], 0  # no overlap signal → keep the best-by-name pick
+def shared_releases(owned_titles, candidate_titles, threshold: float = 0.85) -> set:
+    """the OWNED album titles that are in the candidate's catalog, normalized
+    (fuzzy, edition-insensitive; another number is another release)"""
+    from core.text.title_match import bounded_ratio
+    owned = {normalize_release_title(t) for t in (owned_titles or []) if t} - {''}
+    cand = {normalize_release_title(t) for t in (candidate_titles or []) if t} - {''}
+    found = owned & cand
+    alike = bounded_ratio(threshold)
+    for title in owned - found:
+        for other in cand:
+            if alike(other, title) >= threshold and not _numbers_name_another_release(title, other):
+                found.add(title)
+                break
+    return found
 
 
 def release_titles(albums) -> list:
@@ -136,7 +112,7 @@ def _numbers_name_another_release(a: str, b: str) -> bool:
     return bool(bare(a) - _title_numbers(b) or bare(b) - _title_numbers(a))
 
 
-def pick_album_match(title, albums, score, threshold, name_of=None, current_id=None):
+def pick_album_match(title, albums, score, threshold, name_of=None, holds_the_songs=None):
     """the best of an artist's releases for one library album title (#2391).
 
     the album batches took the first release scoring over ``threshold``, and
@@ -146,14 +122,15 @@ def pick_album_match(title, albums, score, threshold, name_of=None, current_id=N
     number the other doesn't have ('Vessels 2.0') is another release, never
     a match. ``score(title, name) -> float``; returns the album or None.
 
-    ``current_id`` is the id the library album already carries for this
-    source (the release it was synced from): between releases of the same
-    title, that one wins over whichever the list names first (#2475).
+    '(TV Ver.)' is not '(YUC'e Remix)' either (#3026): another version of the
+    name only counts when ``holds_the_songs(album)`` says the songs on disk are
+    on it. that asks the source, so two of them at most.
     """
     from core.text.fold import fold_title
+    from core.text.title_match import another_version
     name_of = name_of or (lambda album: getattr(album, 'name', None) or '')
     want = fold_title(title or '', drop_brackets=False)
-    best, best_key = None, None
+    fits = []
     for album in albums or []:
         name = name_of(album) or ''
         if _numbers_name_another_release(title or '', name):
@@ -162,11 +139,18 @@ def pick_album_match(title, albums, score, threshold, name_of=None, current_id=N
         if value < threshold:
             continue
         have = fold_title(name, drop_brackets=False)
-        own = current_id is not None and str(getattr(album, 'id', '')) == str(current_id)
-        key = (bool(want) and have == want, own, value, SequenceMatcher(None, want, have).ratio())
-        if best_key is None or key > best_key:
-            best, best_key = album, key
-    return best
+        fits.append(((bool(want) and have == want, value, sequence_ratio(want, have)),
+                     another_version(title or '', name), album))
+    asked = 0
+    # the first listed goes first among equals
+    for _key, other, album in sorted(fits, key=lambda fit: fit[0], reverse=True):
+        if not other:
+            return album
+        if holds_the_songs is not None and asked < 2:
+            asked += 1
+            if holds_the_songs(album):
+                return album
+    return None
 
 
 def album_current_id(db, album_id, service):

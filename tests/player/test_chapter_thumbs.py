@@ -253,7 +253,7 @@ def test_a_library_switched_off_is_skipped(vdb):
     movies = next(lib for lib in L.list_libraries(vdb, "movie") if lib["is_default"])
     assert movies["options"]["chapter_thumbs"] is True
     L.update_library(vdb, movies["id"], {"chapter_thumbs": False})
-    assert C.candidates(vdb) == []
+    assert list(C.candidates(vdb)) == []
 
 
 def test_the_worker_skips_done_files_and_resumes(vdb):
@@ -275,6 +275,72 @@ def test_the_worker_waits_while_busy(vdb):
     w = _worker(vdb, busy=lambda: "someone is watching", done=done)
     assert w.run_pass() is False and done == []
     assert w.status["waiting_for"] == "someone is watching"
+
+
+def test_a_busy_server_is_not_listed_again_every_minute(vdb, monkeypatch):
+    """someone watches a film for two hours: nothing is read for it, and
+    afterwards it goes on where it was"""
+    for i in range(1, 5):
+        _movie(vdb, i, 100 + i, f"/m/{i}.mkv", size=1000 + i)
+    listed, looked = [], []
+    whole, read = C.candidates, C.read_manifest
+    monkeypatch.setattr(C, "candidates", lambda db: listed.append(1) or whole(db))
+    monkeypatch.setattr(C, "read_manifest", lambda key: looked.append(key) or read(key))
+    state, done = {"busy": "someone is watching"}, []
+    w = _worker(vdb, busy=lambda: state["busy"], done=done)
+    for _minute in range(5):
+        assert w.run_pass() is False
+    assert not listed and not looked
+    state["busy"] = None
+    assert w.run_pass(limit=2) is False
+    state["busy"] = "someone is watching"
+    assert w.run_pass() is False and w.run_pass() is False
+    state["busy"] = None
+    assert w.run_pass() is True and len(done) == 4
+    assert len(listed) == 1
+    # after the end it looks for new files, and only asks folders that exist
+    looked.clear()
+    _movie(vdb, 9, 109, "/m/9.mkv", size=1009)
+    assert w.run_pass() is True and len(done) == 5 and len(listed) == 2
+
+
+def test_the_walk_remembers_ids_and_reads_each_file_at_its_turn(vdb):
+    """it kept every file's row for the whole walk, 117,000 of them (#2936).
+    a file renamed or deleted since is done, or left out, as it is now"""
+    for i in range(1, 5):
+        _movie(vdb, i, 100 + i, f"/m/{i}.mkv", size=1000 + i)
+    done = []
+    w = _worker(vdb, done=done)
+    assert w.run_pass(limit=1) is False
+    assert list(w._left) == [3, 2, 1] and w.status["files"] == 4
+    conn = vdb._get_connection()
+    conn.execute("DELETE FROM media_files WHERE id = 3")
+    conn.execute("UPDATE media_files SET relative_path = '/m/2-new.mkv' WHERE id = 2")
+    conn.commit()
+    conn.close()
+    assert w.run_pass() is True
+    assert done == ["/m/4.mkv", "/m/2-new.mkv", "/m/1.mkv"]
+
+
+def test_a_new_file_goes_first_after_a_while(vdb, monkeypatch):
+    for i in range(1, 4):
+        _movie(vdb, i, 100 + i, f"/m/{i}.mkv", size=1000 + i)
+    done = []
+    w = _worker(vdb, done=done)
+    assert w.run_pass(limit=1) is False
+    _movie(vdb, 9, 109, "/m/tonight.mkv", size=1009, added="2099-01-01 00:00:00")
+    w._listed_at -= w.PASS_WAIT + 1
+    assert w.run_pass(limit=1) is False
+    assert done[1] == "/m/tonight.mkv"
+
+
+def test_a_file_that_cannot_be_reached_does_not_hold_the_rest(vdb):
+    for i in range(1, 4):
+        _movie(vdb, i, 100 + i, f"/m/{i}.mkv", size=1000 + i)
+    done = []
+    w = _worker(vdb, done=done)
+    w._resolve = lambda db, f: None if f["file_id"] == 2 else f["path"]
+    assert w.run_pass() is True and len(done) == 2
 
 
 def test_a_scan_starting_mid_file_stops_it_and_the_next_pass_finishes(vdb):

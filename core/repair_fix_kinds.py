@@ -47,6 +47,32 @@ ON_BY_DEFAULT = frozenset({DATA, TAGS})
 
 AUTO_FIX_CONFIG_KEY = 'repair.auto_fix_types'
 
+# open findings of a type that fixes itself which a run still leaves for a
+# person, as sql over repair_findings. the run, the count on its button and the
+# index behind that count all read these: the button said 356 and the run took
+# 48 (#3085). json_valid first and instr instead of LIKE, so an index can hold it
+#
+# a tag scan's re-tag where no tag is blank, only different: a run fills and
+# doesn't replace. one a job made has a reviewed diff or its options
+RETAG_ONLY_DIFFERS_SQL = (
+    "(finding_type = 'library_retag' AND json_valid(COALESCE(details_json, ''))"
+    " AND json_extract(details_json, '$.retag_options') IS NULL"
+    " AND json_extract(details_json, '$.diff') IS NULL"
+    " AND json_extract(details_json, '$.validation.checks') IS NOT NULL"
+    " AND instr(json_extract(details_json, '$.validation.checks'), '\"missing\"') = 0)")
+# a guess is never applied by a run nobody looks at: a photo found by name
+# alone can be a namesake's (#2888), and a split release whose artist only the
+# files' majority names is filed under them as a whole (#2072; a finding from
+# before that was marked counts as one)
+IS_A_GUESS_SQL = (
+    "(finding_type IN ('missing_artist_art', 'album_tag_inconsistency')"
+    " AND json_valid(COALESCE(details_json, ''))"
+    " AND CASE finding_type WHEN 'missing_artist_art'"
+    " THEN COALESCE(json_extract(details_json, '$.by_name_only'), 0)"
+    " ELSE COALESCE(json_extract(details_json, '$.guessed_owner'),"
+    " json_extract(details_json, '$.folder_split'), 0) END = 1)")
+LEFT_FOR_YOU_SQL = f"({RETAG_ONLY_DIFFERS_SQL} OR {IS_A_GUESS_SQL})"
+
 # two types that fix the same thing in opposite directions. Library Re-tag
 # writes SoulSync's info into the files; File Tags Differ takes the files'
 # tags into SoulSync. both fixing themselves would undo each other on every
@@ -74,6 +100,8 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'genre_cleanup': DATA,                # a stored genre list
     'genre_enrichment': DATA,             # adds genres, deletes none
     'stale_index_path': DATA,             # repoints an index row at a file already there
+    'wrong_recording': DATA,              # takes another recording's match, title and length off the row
+    'changed_release_facts': DATA,        # an album's title or date back from the history
     'comma_artist_split': DATA,           # confirmed splits only; Re-tag and Reorganize act by their own settings
     # tags: written into the files, nothing moves
     'missing_cover_art': TAGS,            # embeds + cover.jpg
@@ -106,6 +134,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'artist_merge_made': DECISION,        # undoes a merge
     'artist_merged_by_mistake': DECISION,
     'provider_id_mismatch': DECISION,     # moves or drops an artist's provider id (#2786)
+    'mass_metadata_change': DECISION,     # takes a whole run's replaced values back
     'canonical_version': DECISION,        # pins an edition
     'file_tags_differ': DECISION,         # the library takes what the files say
     'compilation_track_origin': DECISION, # refiles compilation songs
@@ -129,6 +158,64 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'quality_upgrade': DESTRUCTIVE,       # 'delete' variant removes the below-profile file
     'acoustid_mismatch': DESTRUCTIVE,     # 'delete'/'relocate' both touch files
 }
+
+# the answers a fix takes as ``fix_action``, for the types that ask something.
+# a type that isn't here has one way to be fixed. <...> is filled in from the
+# finding's details
+FIX_CHOICES: Dict[str, Dict[str, str]] = {
+    'orphan_file': {'staging': 'move the file to the import folder',
+                    'index': 'add it to the library where it is, by its own tags',
+                    'delete': 'delete the file'},
+    'dead_file': {'redownload': 'want the song again (the default)',
+                  'remove': 'forget the missing file',
+                  'use_live_file': 'point the song at the copy that is on disk'},
+    'acoustid_mismatch': {'retag': 'the fingerprint is right: write its title and artist',
+                          'retag:<n>': 'the same with candidate n of an ambiguous fingerprint, from 0',
+                          'relocate': 'the same, and send the file through the import again',
+                          'redownload': 'remove the file and want the song again',
+                          'delete': 'remove the file'},
+    'fake_lossless': {'redownload': 'set the file aside and want a real one (the default)',
+                      'delete': 'set the file aside and want nothing'},
+    'quality_upgrade': {'delete': 'remove the file instead of looking for a better one'},
+    'native_duplicate_tracks': {'keep_best': 'keep the best copy, set the others aside',
+                                'keep_best:confirmed': 'the same, once a person said they are one recording',
+                                'file-<file id>': 'keep this copy'},
+    'native_duplicate_releases': {'merge-<album id>': 'keep this album and merge the others into it'},
+    'artist_merge_doubt': {'keep:<artist id>': 'merge into this artist'},
+    'genre_enrichment': {'genre:<name>': 'add this one of the genres it could mean', 'keep': 'change nothing'},
+    'comma_artist_split': {'keep_whole': 'the whole name is one artist',
+                           'split:<name>; <name>': 'split it like this'},
+    'missing_cover_art': {'album': "the album's cover (the default)", 'artist': "the artist's picture",
+                          'both': 'both'},
+    'library_retag': {'use_file_tags': 'the file is right: take its tags into SoulSync'},
+    'path_mismatch': {'cross_library': 'move it although it goes to another library folder'},
+}
+
+
+# the destructive types that can be fixed with every music file left on disk:
+# by which answers, or by all of them (None)
+KEEPS_THE_FILE: Dict[str, Optional[frozenset]] = {
+    'dead_file': None,                    # there is none any more
+    'library_unreachable': None,
+    'empty_folder': None,
+    'native_duplicate_releases': None,    # albums merge in the library, the files stay
+    'orphan_file': frozenset({'staging', 'index'}),
+    'acoustid_mismatch': frozenset({'retag', 'relocate'}),
+    'quality_upgrade': frozenset({''}),
+}
+
+
+def takes_a_file(finding_type: str, answer: Optional[str] = None) -> bool:
+    """whether this fix can remove a music file, answered like this. a
+    destructive type nobody listed does"""
+    if finding_type == 'missing_lossy_copy':
+        return True    # when the quality profile says to delete the original
+    if music_nature(finding_type) != DESTRUCTIVE:
+        return False
+    if finding_type not in KEEPS_THE_FILE:
+        return True
+    answers = KEEPS_THE_FILE[finding_type]
+    return answers is not None and str(answer or '').partition(':')[0] not in answers
 
 
 def music_nature(finding_type: str) -> str:

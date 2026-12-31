@@ -11,6 +11,8 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import { helpFirstLine, helpRest } from '../tabs/parts';
 import { Btn, FieldNote } from './parts';
 import s from './settings.module.css';
@@ -226,7 +228,9 @@ export function SheetField({
             className={s.helpBtn}
             aria-expanded={open}
             aria-controls={moreId}
-            aria-label="More about this setting"
+            aria-label={i18nT('ui.parts.moreAboutSetting', {
+              defaultValue: 'More about this setting',
+            })}
             onClick={() => setOpen((o) => !o)}
           >
             i

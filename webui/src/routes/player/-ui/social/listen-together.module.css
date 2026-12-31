@@ -100,7 +100,30 @@
 
 .suggestions {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: calc(var(--u) * 0.6);
+}
+
+/* the bar leaves skipping to the sheet on a phone, so here they stay */
+.steer {
+  margin-top: calc(var(--u) * 1);
+}
+
+.steer.steer button {
+  display: grid;
+  place-items: center;
+}
+
+.here {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.6) calc(var(--u) * 0.9);
+  margin-top: calc(var(--u) * 0.9);
+}
+
+.here .how {
+  margin: 0;
 }
 
 .no {
@@ -125,6 +148,45 @@
   margin: calc(var(--u) * 0.9) 0 0;
   color: var(--pl-text-3);
   font-size: calc(var(--u) * 0.82);
+}
+
+.guest {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: calc(var(--u) * 1.1);
+  align-items: center;
+  margin-top: calc(var(--u) * 0.8);
+}
+
+.code {
+  display: block;
+  width: calc(var(--u) * 9);
+  border-radius: var(--radius-md);
+}
+
+.guestText {
+  min-width: 0;
+}
+
+.pin {
+  display: block;
+  margin-top: calc(var(--u) * 0.5);
+  color: var(--pl-text-2);
+}
+
+.pin b {
+  margin-left: calc(var(--u) * 0.4);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1.5);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.12em;
+}
+
+.guestActs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.6);
+  margin-top: calc(var(--u) * 0.8);
 }
 
 .chat {

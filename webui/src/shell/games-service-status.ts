@@ -10,6 +10,7 @@
  */
 
 import { toast } from './html';
+import { managerRests, whenManagerIsBack } from './manager-rest';
 import { _ssDownloadInfo, ssChain } from './service-switch';
 
 type Tab = 'metadata' | 'host' | 'download';
@@ -116,7 +117,7 @@ async function read(): Promise<GamesServiceStatus | null> {
 
 /** the section is the admin's (#2155) and the games side's: nobody else asks */
 async function refresh(): Promise<void> {
-  if (document.body.dataset.side !== 'games' || document.hidden) return;
+  if (document.body.dataset.side !== 'games' || managerRests()) return;
   if (window.getCurrentProfileContext?.()?.isAdmin === false) return;
   const s = await read();
   if (!s) return;
@@ -279,6 +280,7 @@ export function startGamesServiceStatus(): void {
     attributeFilter: ['data-side'],
   });
   document.addEventListener('visibilitychange', () => void refresh());
+  whenManagerIsBack(() => void refresh());
   window.setInterval(() => void refresh(), MINUTE);
   void refresh();
 }

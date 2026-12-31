@@ -24,8 +24,8 @@ from pathlib import Path
 import pytest
 
 from core.repair_fix_kinds import (
-    ACQUIRES, AUTO_FIX_CONFIG_KEY, DATA, DECISION, DESTRUCTIVE, FILES, MUSIC_FIX_NATURE,
-    TAGS, auto_fix_on, can_switch, clean_auto_fix_choices, is_safe_flags, nature_flags,
+    ACQUIRES, AUTO_FIX_CONFIG_KEY, DATA, DECISION, DESTRUCTIVE, FILES, FIX_CHOICES, KEEPS_THE_FILE, MUSIC_FIX_NATURE,
+    TAGS, auto_fix_on, can_switch, clean_auto_fix_choices, is_safe_flags, nature_flags, takes_a_file,
 )
 from core.video.repair.catalog import VIDEO_FINDING_TYPE_META, is_safe_type
 
@@ -97,6 +97,19 @@ def test_destructive_types_are_still_the_ones_the_worker_kept_out():
         'unwanted_content', 'short_preview_track', 'expired_download', 'empty_folder',
         'duplicate_tracks', 'native_duplicate_tracks', 'native_duplicate_releases',
         'single_album_redundant', 'quality_upgrade', 'acoustid_mismatch'})
+
+
+def test_which_fixes_can_take_a_file_away():
+    """a new destructive type does until somebody says which answers keep it"""
+    can = {t for t in MUSIC_FIX_NATURE if takes_a_file(t, 'delete')}
+    destructive = {t for t, nature in MUSIC_FIX_NATURE.items() if nature == DESTRUCTIVE}
+    assert can - destructive == {'missing_lossy_copy'}
+    assert destructive - can == {'dead_file', 'library_unreachable', 'empty_folder', 'native_duplicate_releases'}
+    for t, answers in KEEPS_THE_FILE.items():
+        assert MUSIC_FIX_NATURE[t] == DESTRUCTIVE
+        assert answers is None or answers <= {a.partition(':')[0] for a in FIX_CHOICES[t]} | {''}, t
+    assert takes_a_file('acoustid_mismatch', 'redownload') and not takes_a_file('acoustid_mismatch', 'retag:2')
+    assert takes_a_file('orphan_file') and takes_a_file('orphan_file', 'delete_confirmed')
 
 
 def test_defaults_are_on_for_data_and_tags_only():
@@ -439,6 +452,23 @@ def test_a_split_that_fixes_itself_never_queues_reorganize(monkeypatch):
     assert w._fix_comma_artist_split('artist', 'lib2:5', None, dict(details))['success']
     assert [kw['reorganize'] for kw in asked] == [False, True]
     assert all(kw['retag'] for kw in asked)
+
+
+def test_only_a_type_with_a_fix_names_choices():
+    from core.repair_fix_kinds import FIX_CHOICES
+    rows = {r['type']: r for r in _worker(None).get_finding_type_catalog()}
+    assert {t for t, r in rows.items() if r.get('choices')} == set(FIX_CHOICES)
+
+
+def test_a_bulk_fix_nobody_watches_leaves_the_guesses():
+    w, seen = _worker(None), []
+    _add(w, *EVERY_KIND)
+    w.db._conn.execute("UPDATE repair_findings SET details_json='{\"by_name_only\": true}'"
+                       " WHERE finding_type='missing_artist_art'")
+    w.fix_finding = lambda fid, fix_action=None, unattended=False: seen.append((fid, unattended)) or {'success': True}
+    w.bulk_fix_findings(unattended=True)
+    assert all(unattended for _, unattended in seen)
+    assert _types(w, [fid for fid, _ in seen]) == set(EVERY_KIND) - {'missing_artist_art'}
 
 
 if __name__ == '__main__':

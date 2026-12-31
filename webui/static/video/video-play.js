@@ -74,7 +74,8 @@
     function mayWatch(kind) {
         var perms = window.SoulSyncPerms;
         if (!perms || typeof perms.on !== 'function') return true;   // the server decides
-        try { return !!perms.on(kind === 'movie' ? 'movies.access' : 'tv.access'); } catch (e) { return true; }
+        // a show: tv or anime opens it; the server's check holds each title to its own kind
+        try { return kind === 'movie' ? !!perms.on('movies.access') : !!(perms.on('tv.access') || perms.on('anime.access')); } catch (e) { return true; }
     }
 
     /** a card's Play: owned movies and shows only, hidden until checked */

@@ -24,7 +24,7 @@ from typing import Optional
 
 from core.library.path_resolver import resolve_library_file_path
 from core.repair_jobs import register_job
-from core.repair_jobs.base import JobContext, JobResult, RepairJob, scoped_file_subjects
+from core.repair_jobs.base import JobContext, JobResult, RepairJob, RunFiles
 from utils.logging_config import get_logger
 
 logger = get_logger("repair_jobs.streamed_aac_repair")
@@ -86,35 +86,25 @@ class StreamedAacRepairJob(RepairJob):
             return result
         from core.downloads.mp4_remux import reads_zero_length
 
-        rows = []
-        native_subjects = {}
-        try:
-            from core.library2.maintenance_subjects import active_file_subjects
-
-            for subject in scoped_file_subjects(context, active_file_subjects(
-                context.db, context.config_manager,
-            )):
-                file_path = str(subject["path"])
-                if os.path.splitext(file_path)[1].lower() not in _MP4_EXTS:
-                    continue
-                native_subjects[file_path] = subject
-                rows.append((f"lib2:{subject['track_id']}", subject["title"],
-                             subject["artist_name"], file_path))
-        except Exception as e:
-            logger.warning("[Zero-Length AAC] subject enumeration failed: %s", e)
+        from core.library2.maintenance_subjects import active_file_subjects, subject_details
         from core.repair_jobs.filesystem_subjects import filesystem_audio_files
 
-        for file_path in filesystem_audio_files(context):
-            if os.path.splitext(file_path)[1].lower() in _MP4_EXTS:
-                rows.append((None, os.path.splitext(os.path.basename(file_path))[0], None, file_path))
+        files = RunFiles(context, active_file_subjects, extensions=_MP4_EXTS)
+        loose = filesystem_audio_files(context, extensions=_MP4_EXTS)
 
-        total = len(rows)
+        def everything():
+            for subject in files:
+                yield subject, subject["title"], subject["artist_name"], str(subject["path"])
+            for path in loose:
+                yield None, os.path.splitext(os.path.basename(path))[0], None, path
+
+        total = files.total + len(loose)
         if context.update_progress:
             context.update_progress(0, total)
         if context.report_progress:
             context.report_progress(phase=f'Checking the length of {total} AAC files...', total=total)
 
-        for i, (track_id, title, artist_name, file_path) in enumerate(rows):
+        for i, (subject, title, artist_name, file_path) in enumerate(everything()):
             if context.check_stop():
                 return result
             if i % 10 == 0 and context.wait_if_paused():
@@ -134,19 +124,17 @@ class StreamedAacRepairJob(RepairJob):
                                         log_type='info')
             if context.create_finding:
                 try:
+                    track_id = f"lib2:{subject['track_id']}" if subject else None
                     details = {'track_id': track_id, 'track_title': title,
                                'artist': artist_name, 'file_path': resolved}
-                    subject = native_subjects.get(str(file_path))
                     if subject:
-                        from core.library2.maintenance_subjects import subject_details
-
                         details.update(subject_details(subject))
                     inserted = context.create_finding(
                         job_id=self.job_id,
                         finding_type='zero_length_mp4',
                         severity='warning',
                         entity_type='track' if subject else 'file',
-                        entity_id=str(track_id) if track_id is not None else None,
+                        entity_id=track_id,
                         file_path=file_path,
                         title=f'Shows 0:00: {title or "Unknown"}',
                         description=(f'"{title}" by {artist_name or "Unknown"} plays but reads no '
@@ -163,6 +151,9 @@ class StreamedAacRepairJob(RepairJob):
             if context.update_progress and (i + 1) % 10 == 0:
                 context.update_progress(i + 1, total)
 
+        if files.failed is not None:
+            logger.warning("[Zero-Length AAC] subject enumeration failed: %s", files.failed)
+            result.errors += 1
         if context.update_progress:
             context.update_progress(total, total)
         logger.info("[Zero-Length AAC] %d AAC files checked, %d read no length, %d skipped",

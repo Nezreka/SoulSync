@@ -941,6 +941,17 @@ class Library:
     def find_tracks(self, wanted: Sequence[Tuple[str, str, str]]) -> List[Optional[int]]:
         """find_track for many (title, artist, album) at once: a few batched
         lookups instead of one per song (a 1,500-song playlist took seconds)"""
+        if not wanted:
+            return []
+        from functools import lru_cache
+        from core.playlists.user_playlists import track_key
+
+        # A title often has the same artist, album artist and requested
+        # artist. Share normalization only within this playlist read.
+        @lru_cache(maxsize=4096)
+        def key(title, artist):
+            return track_key({"track_name": title, "artist_name": artist})
+
         titles = sorted({_sql_lower((t or "").strip()) for t, _, _ in wanted if (t or "").strip()})
         by_title: Dict[str, List[Any]] = {}
         for i in range(0, len(titles), 400):
@@ -951,20 +962,20 @@ class Library:
                     f"al.title AS album FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
                     f"LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
                     f"WHERE LOWER(t.title) IN ({marks}) AND {owned_track_sql('t')}{self._hidden()}",
-                    chunk).fetchall():
-                by_title.setdefault(_sql_lower(r["title"] or ""), []).append(r)
-        return [self._pick(by_title.get(_sql_lower((t or "").strip()), [])[:50], t, a, al) if (t or "").strip()
-                else None for t, a, al in wanted]
+                    chunk):
+                candidates = by_title.setdefault(_sql_lower(r["title"] or ""), [])
+                if len(candidates) < 50:
+                    candidates.append(r)
+        return [self._pick(by_title.get(_sql_lower((t or "").strip()), []), t, a, al, key)
+                if (t or "").strip() else None for t, a, al in wanted]
 
     @staticmethod
-    def _pick(rows: Sequence[Any], title: str, artist: str, album: str) -> Optional[int]:
-        from core.playlists.user_playlists import track_key
-        want = track_key({"track_name": title, "artist_name": artist})
+    def _pick(rows: Sequence[Any], title: str, artist: str, album: str, key) -> Optional[int]:
+        want = key(title, artist)
         best = None
         for r in rows:
-            keys = {track_key({"track_name": r["title"], "artist_name": r["artist"] or ""}),
-                    track_key({"track_name": r["title"], "artist_name": r["album_artist"] or ""})}
-            if want in keys or not artist:
+            if (not artist or want == key(r["title"], r["artist"] or "")
+                    or want == key(r["title"], r["album_artist"] or "")):
                 if album and (r["album"] or "").strip().lower() == album.strip().lower():
                     return int(r["id"])
                 best = best or int(r["id"])

@@ -19,18 +19,18 @@ the rest — so a check that read only one of them would let the smear through
 exactly where it hurts most. Both are searched, and only within the one service:
 numeric ids repeat across catalogues, and treating Deezer 12345 as Discogs 12345
 would reject good matches for a collision that is not one.
+
+The rules are in docs/library-v2-data-flow.md, "Is this really it?".
 """
 
 from __future__ import annotations
 
 from contextlib import closing
-from typing import Any, Callable, List, Optional
+from functools import cache
+from typing import Any, Callable, List, Optional, Tuple
 
 from core.library2.provider_ids import (
     external_id_sql, normalize_provider_name, parse_external_ids,
-)
-from core.worker_utils import (
-    ARTIST_NAME_MATCH_THRESHOLD, artist_name_matches, normalize_artist_name,
 )
 from utils.logging_config import get_logger
 
@@ -63,9 +63,9 @@ def _ids(row: Any, service: str) -> Optional[str]:
     return None
 
 
-def provider_id_conflict(conn, service: str, provider_id: Any, artist_id: Any,
-                         artist_name: str) -> Optional[str]:
-    """Name of a differently-named lib2 artist already holding ``provider_id``.
+def held_by_another(conn, service: str, provider_id: Any, artist_id: Any,
+                    artist_name: str) -> Optional[Tuple[int, str]]:
+    """(id, name) of a differently-named lib2 artist already holding ``provider_id``.
 
     A same-named holder is not a conflict: the same artist reached through two
     provider identities legitimately shares an id, and rejecting that would block
@@ -103,56 +103,14 @@ def provider_id_conflict(conn, service: str, provider_id: Any, artist_id: Any,
             "SELECT id, name, spotify_id, musicbrainz_id, external_ids "
             f"FROM lib2_artists WHERE id <> ? AND ({holds})", params).fetchall()
     except Exception as exc:
-        logger.debug("provider_id_conflict(%s=%s) failed: %s", service, wanted, exc)
+        logger.debug("held_by_another(%s=%s) failed: %s", service, wanted, exc)
         return None
-    for row in rows:
-        if _ids(row, service) != wanted:
-            continue
-        other = row["name"]
-        if normalize_artist_name(artist_name) != normalize_artist_name(other):
-            return other
-    return None
+    from core.library2.artist_id_names import names_agree
+    return next(((int(row["id"]), row["name"]) for row in rows if _ids(row, service) == wanted
+                 and not names_agree(row["name"], artist_name, conn)), None)
 
 
-def accept_artist_match(conn, service: str, provider_id: Any, artist_id: Any,
-                        query_name: str, result_name: str,
-                        threshold: float = ARTIST_NAME_MATCH_THRESHOLD) -> tuple:
-    """Whether to store ``provider_id`` on this artist — ``(ok, reason)``.
-
-    The single gate every worker's artist match passes through. Accepts only when
-    the provider's name matches the library artist at or above ``threshold`` and
-    the id is not already claimed by a differently-named artist. ``reason``
-    explains a rejection, for the worker's debug log.
-    """
-    if not artist_name_matches(query_name, result_name, threshold):
-        return False, (
-            f"name mismatch '{query_name}' vs '{result_name}' (< {threshold})")
-    conflict = provider_id_conflict(conn, service, provider_id, artist_id, query_name)
-    if conflict:
-        return False, (
-            f"{service} id {provider_id} already claimed by '{conflict}' — "
-            f"skipping to avoid a shared/duplicate id")
-    return True, ""
-
-
-def parent_artist_id(conn, entity_type: str, entity_id: Any) -> Optional[int]:
-    """The lib2 artist that owns an album or track.
-
-    A track's artist is two joins away in lib2 — track → album → primary artist —
-    where legacy carried ``tracks.artist_id`` on the row itself.
-    """
-    sql = {
-        "album": "SELECT primary_artist_id FROM lib2_albums WHERE id=?",
-        "track": ("SELECT al.primary_artist_id FROM lib2_tracks t "
-                  "JOIN lib2_albums al ON al.id=t.album_id WHERE t.id=?"),
-    }.get(entity_type)
-    if not sql:
-        return None
-    row = conn.execute(sql, (entity_id,)).fetchone()
-    return row[0] if row else None
-
-
-def owned_album_titles(conn, artist_id: Any) -> List[str]:
+def owned_album_titles(conn, artist_id: Any, *, guest: bool = True) -> List[str]:
     """Album titles the library actually has for this artist.
 
     The ground truth that separates two artists sharing a name. Two differences
@@ -160,24 +118,24 @@ def owned_album_titles(conn, artist_id: Any) -> List[str]:
     did: provider-only discography rows are excluded, because an album the user has
     no files for is not evidence of anything; and featured credits count, because
     lib2 records a compilation appearance through ``lib2_album_artists`` rather
-    than ``primary_artist_id``.
+    than ``primary_artist_id``. ``guest`` False leaves those out.
     """
+    featured = "UNION SELECT album_id FROM lib2_album_artists WHERE artist_id = ?" if guest else ""
     try:
         rows = conn.execute(
-            """
+            f"""
             SELECT DISTINCT al.title
               FROM lib2_albums al
              -- the artist's albums as two indexed lookups: an OR across the
              -- LEFT JOIN walked every album (1.6s per artist, per worker)
-             WHERE al.id IN (SELECT id FROM lib2_albums WHERE primary_artist_id = ?
-                             UNION SELECT album_id FROM lib2_album_artists WHERE artist_id = ?)
+             WHERE al.id IN (SELECT id FROM lib2_albums WHERE primary_artist_id = ? {featured})
                AND EXISTS (SELECT 1 FROM lib2_tracks t
                             JOIN lib2_track_files f ON f.track_id=t.id
                            WHERE t.album_id=al.id AND f.path IS NOT NULL
                              AND TRIM(f.path)<>''
                              AND COALESCE(f.file_state,'active')='active')
             """,
-            (artist_id, artist_id),
+            (artist_id, artist_id) if guest else (artist_id,),
         ).fetchall()
     except Exception as exc:
         logger.debug("owned_album_titles(%s) failed: %s", artist_id, exc)
@@ -246,20 +204,31 @@ def set_expected_track_count(
                        album_id, exc)
 
 
+def stored_provider_ids(conn, entity_type: str, entity_id: Any) -> Callable[[str], Optional[str]]:
+    """``stored_provider_id`` for a caller that asks about several services of
+    one entity: its row is read once, with the first question."""
+    entity = _entity(entity_type)
+
+    @cache
+    def row() -> Any:
+        try:
+            return conn.execute(
+                f"SELECT * FROM {_TABLES[entity]} WHERE id=?", (entity_id,)).fetchone()
+        except Exception as exc:
+            logger.debug("stored_provider_id(%s #%s) failed: %s", entity, entity_id, exc)
+            return None
+
+    def stored(service: str) -> Optional[str]:
+        key = normalize_provider_name(service)
+        return _ids(row(), key) if entity and key and row() is not None else None
+
+    return stored
+
+
 def stored_provider_id(conn, entity_type: str, entity_id: Any,
                        service: str) -> Optional[str]:
     """The id already stored for this entity and service, or None."""
-    entity = _entity(entity_type)
-    key = normalize_provider_name(service)
-    if not entity or not key:
-        return None
-    try:
-        row = conn.execute(
-            f"SELECT * FROM {_TABLES[entity]} WHERE id=?", (entity_id,)).fetchone()
-    except Exception as exc:
-        logger.debug("stored_provider_id(%s #%s) failed: %s", entity, entity_id, exc)
-        return None
-    return _ids(row, key) if row is not None else None
+    return stored_provider_ids(conn, entity_type, entity_id)(service)
 
 
 MATCHED = "matched"
@@ -312,6 +281,109 @@ def song_on_its_album(db, ours: Any, title: str, fits: Callable[[str], bool]) ->
             from core.library2.hand_back import hand_back
             hand_back(db, "album", album_id, ours.service)
     return song
+
+
+def look_again(worker: Any, service: str, *, not_found: bool = False) -> None:
+    """a new key was saved: what a missing or refused one left is asked now, not
+    in a month (#3185, ``provider_attempts.ask_again``)"""
+    from core.library2.provider_attempts import ask_again
+    from core.library2.worker_queue import invalidate_pending_cache
+    with closing(worker.db._get_connection()) as conn:
+        released = ask_again(conn, service, not_found=not_found)
+    if released:
+        invalidate_pending_cache()
+        logger.info("[%s] a new key: %d items are looked up again", service, released)
+
+
+def match_artist(worker: Any, service: str, artist_id: Any, name: str, *, read: Callable[[str], Any],
+                 search: Callable[[str], Any], client: Any = None, whole: bool = False,
+                 answers: Optional[Callable[[str, Any], str]] = None) -> None:
+    """The artist step of every worker: find the page that is theirs
+    (``artist_page_search.settle``) and store what is on it.
+
+    ``read(id)``: a page the way ``worker._update_artist`` takes it, ``whole``
+    says a search hit is one already. The rest is ``settle``'s."""
+    from core.library2.artist_page_search import settle
+    with closing(worker.db._get_connection()) as conn:
+        found = settle(conn, artist_id, service, client, search, answers)
+    if found.id:
+        _store_artist(worker, service, artist_id, name, found.id, read, hit=found.hit, whole=whole,
+                      known=found.known)
+        return
+    worker._mark_status("artist", artist_id, "not_found")
+    worker.stats["not_found"] += 1
+    logger.debug("[%s] no page of '%s' is theirs for sure", service, name)
+
+
+def _store_artist(worker: Any, service: str, artist_id: Any, name: str, page_id: str, read: Callable[[str], Any], *,
+                  hit: Any = None, whole: bool = False, known: bool = False) -> None:
+    """what the source says on the artist's page. an id that was there already
+    stays whether the source answers or not: the albums of an artist wait for
+    them to be matched (#3027). a page that couldn't be read is asked for again
+    later (``artist_page_reads``)"""
+    try:
+        data = hit if whole and hit is not None else read(page_id)
+    except Exception as exc:  # noqa: BLE001 - the id is all it needs
+        if not known:
+            raise
+        logger.debug("artist '%s' not read by the stored id %s: %s", name, page_id, exc)
+        data = None
+    if data is None and isinstance(hit, dict):
+        data = hit
+    if data:
+        # a source can answer with another id for the same artist
+        worker._update_artist(artist_id, {**data, "id": page_id} if isinstance(data, dict) else data)
+        worker.stats["matched"] += 1
+        _note_page(worker, service, artist_id, page_id, True)
+    elif known:
+        worker._mark_status("artist", artist_id, "matched")
+        _note_page(worker, service, artist_id, page_id, False)
+    else:
+        worker._mark_status("artist", artist_id, "error")
+        worker.stats["errors"] += 1
+
+
+def _note_page(worker: Any, service: str, artist_id: Any, page_id: str, read: bool) -> None:
+    from core.library2.artist_page_reads import note
+    try:
+        with closing(worker.db._get_connection()) as conn:
+            note(conn, artist_id, service, page_id, read)
+            conn.commit()
+    except Exception as exc:  # noqa: BLE001 - the artist is stored, this is for the next time
+        logger.debug("[%s] not noted that the page of artist #%s was asked for: %s", service, artist_id, exc)
+
+
+#: all songs of an artist are read to weigh a page, 2.5 s for 2600 of them, and
+#: that is while a worker writes. an artist with more than this many waits for
+#: Metadata Check, which does the same without holding anybody up
+WEIGHED_AT_ONCE = 300
+
+
+def heard_of_artist(conn, track_id: Any, service: str, artists: Any) -> None:
+    """A song of ours was matched, and the source says by whom it is. One song
+    doesn't decide which page is an artist's, the last one matched used to: when
+    all of them together say something new, the artist is asked for again."""
+    from core.library2 import whose_artist
+    from core.library2.artist_id_names import names_agree
+    for artist_id, name in conn.execute(
+            "SELECT ar.id, ar.name FROM lib2_artists ar WHERE ar.id IN ("
+            "  SELECT artist_id FROM lib2_track_artists WHERE track_id=? UNION SELECT al.primary_artist_id"
+            "    FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id WHERE t.id=?)",
+            (track_id, track_id)).fetchall():
+        stored = stored_provider_id(conn, "artist", artist_id, service)
+        if any(str(one["id"]) != stored and names_agree(one["name"], name) for one in artists):
+            if conn.execute("SELECT 1 FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                            " WHERE al.primary_artist_id=? LIMIT 1 OFFSET ?", (artist_id, WEIGHED_AT_ONCE)).fetchone():
+                continue
+            held = whose_artist.held_artist(conn, artist_id, service)
+            if held is not None and whose_artist.rivals(held):
+                ask_again(conn, "artist", artist_id, service)
+
+
+def ask_again(conn, entity_type: str, entity_id: Any, service: str) -> None:
+    """back into the worker's queue, as if it had never been asked. does not commit"""
+    conn.execute("DELETE FROM lib2_provider_attempts WHERE entity_type=? AND entity_id=? AND service=?",
+                 (_entity(entity_type), int(entity_id), normalize_provider_name(service)))
 
 
 def honor_stored_match(db, *, entity_type: str, entity_id: Any, service: str,
@@ -391,10 +463,12 @@ __all__ = [
     "MATCHED",
     "NO_STORED_ID",
     "UNAVAILABLE",
-    "accept_artist_match",
+    "ask_again",
+    "heard_of_artist",
     "honor_stored_match",
+    "match_artist",
     "owned_album_titles",
-    "provider_id_conflict",
+    "held_by_another",
     "set_expected_track_count",
     "stored_provider_id",
 ]

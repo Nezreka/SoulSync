@@ -69,9 +69,11 @@ def why_paused(gov: Any, cost: str) -> str:
 def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[float] = None,
         input: Optional[bytes] = None, stdout: Any = subprocess.PIPE,  # noqa: A002 - subprocess's name
         stderr: Any = subprocess.PIPE, capture_output: bool = False, check: bool = False,
-        governor: Any = None,
+        governor: Any = None, stdin_file: Any = None,
         cancel: Optional[Callable[[], bool]] = None,
         max_suspended: float = MAX_SUSPENDED) -> subprocess.CompletedProcess:
+    if stdin_file is not None and input is not None:
+        raise ValueError("supply input or stdin_file, not both")
     if capture_output:
         stdout = stderr = subprocess.PIPE
     gov = governor or get_governor()
@@ -80,7 +82,10 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
     extra: dict = {}
     if os.name == "nt":  # windows has no nice: its idle priority class instead
         extra["creationflags"] = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)
-    proc = subprocess.Popen(list(cmd), stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,  # noqa: S603 - our own argv
+    stdin = subprocess.PIPE if input is not None else subprocess.DEVNULL
+    if stdin_file is not None:
+        stdin = stdin_file  # caller-owned pipe, e.g. ffmpeg feeding fpcalc
+    proc = subprocess.Popen(list(cmd), stdin=stdin,  # noqa: S603 - our own argv
                             stdout=stdout, stderr=stderr, env=child_processes.env(), **extra)
     child_processes.goes_first(proc.pid)
     gov.register(job, proc.pid, cost)

@@ -218,3 +218,34 @@ def test_precache_tag_cache_unresolvable_path_is_skipped(legacy_db, monkeypatch)
     counts = precache_tag_cache(database, None)
 
     assert counts == {"scanned": 2, "updated": 0}
+
+
+def test_precache_pages_past_unreachable_files_and_stops_at_original_end(legacy_db_factory, monkeypatch):
+    from core.library2 import tag_cache
+
+    database = _database(legacy_db_factory(n_albums=7))
+    monkeypatch.setattr(tag_cache, "_TAG_PAGE_SIZE", 2)
+    seen, pages, progress = [], [], []
+    original = tag_cache.as_completed
+
+    def completed(futures):
+        pages.append(len(futures))
+        yield from original(futures)
+
+    def resolve(path):
+        seen.append(path)
+        if path == "/m/0.flac":
+            with closing(database._get_connection()) as conn:
+                conn.execute("INSERT INTO lib2_track_files(path) VALUES('/m/later.flac')")
+                conn.commit()
+            return None
+        return path
+
+    monkeypatch.setattr(tag_cache, "as_completed", completed)
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path", resolve)
+    monkeypatch.setattr(tag_cache, "read_tag_snapshot", lambda p: {"title": p})
+    counts = precache_tag_cache(database, None, progress=lambda *args: progress.append(args))
+    assert pages == [2, 2, 2, 1]
+    assert sorted(seen) == [f"/m/{i}.flac" for i in range(7)]
+    assert counts == {"scanned": 7, "updated": 6}
+    assert progress[0] == ("tags", 0, 7) and progress[-1] == ("tags", 7, 7)

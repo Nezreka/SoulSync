@@ -62,6 +62,24 @@ def test_import_sanitizes_junk(tmp_path):
     assert full["window_start"] is None and full["collection_mode"] is None
 
 
+def test_import_leaves_behind_what_was_about_the_other_server(tmp_path):
+    # one that was given a rule in place keeps its server's poster, and to a
+    # library there. neither means anything on another server (#2966)
+    client, db = _make_client(tmp_path)
+    db.upsert_movie("plex", {"server_id": "m1", "title": "M", "tmdb_id": 1})
+    db.set_library_names("movie", "plex", {"Films": ["m1"]})
+
+    def row(name, library):
+        return {"name": name, "kind": "list", "media_type": "movie",
+                "definition": {"source": "tmdb_list", "list_id": 5, "rank_order": True,
+                               "keep_server_art": True, "server_library": library}}
+    r = client.post("/api/video/collections/import",
+                    json={"collections": [row("Away", "4K Movies"), row("Here", "Films")]}).get_json()
+    away, here = (db.get_collection_definition(i["id"])["definition"] for i in r["imported"])
+    assert away == {"source": "tmdb_list", "list_id": 5, "rank_order": True}
+    assert here == {**away, "server_library": "Films"}
+
+
 # ── custom member order ──────────────────────────────────────────────────────
 def test_ordered_server_ids_maps_and_appends_rest():
     owned = [{"server_id": "s1", "tmdb_id": 11}, {"server_id": "s2", "tmdb_id": 22},

@@ -7,10 +7,13 @@ import {
   type KeyboardEvent,
 } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
 
 import { mentionMatches, mentionQuery, shortcodeQuery } from '../-chat.logic';
 import { parseSlash, slashMatches, type SlashCommand } from '../-chat.slash';
+import { Avatar } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollComposer } from './chat-poll';
 import {
@@ -44,6 +47,8 @@ export interface ChatComposerProps {
    *  envelope), and the box says who can read it, as chat.js's did */
   plain?: boolean;
   users: readonly string[];
+  /** who wears which avatar, for the mention list */
+  avatars?: Readonly<Record<string, number>>;
   selfName: string;
   replyTo: { u: string; x: string } | null;
   editing: { key: string; text: string } | null;
@@ -128,6 +133,7 @@ export const ChatComposer = forwardRef<
   ChatComposerHandle,
   ChatComposerProps & { draftKey: string }
 >(function ChatComposer(p, ref) {
+  const { t } = useTranslation();
   const input = useRef<HTMLTextAreaElement>(null);
   const [value, setValue] = useState(() => drafts.get(p.draftKey) ?? '');
   // one suggestion list: @names, or :shortcode: emoji (same keys, same look)
@@ -391,13 +397,13 @@ export const ChatComposer = forwardRef<
       {p.replyTo ? (
         <div className="chat-reply-bar">
           <span className="chat-reply-bar-label">
-            ↩ Replying to <b>{p.replyTo.u}</b>{' '}
+            {t('chat.composer.replyingTo', { defaultValue: '↩ Replying to' })} <b>{p.replyTo.u}</b>{' '}
             <span className="chat-reply-bar-x">{p.replyTo.x}</span>
           </span>
           <button
             type="button"
             className="chat-reply-bar-close"
-            aria-label="Cancel reply"
+            aria-label={t('chat.composer.cancelReplyAria', { defaultValue: 'Cancel reply' })}
             onClick={p.onCancelReply}
           >
             ×
@@ -406,11 +412,15 @@ export const ChatComposer = forwardRef<
       ) : null}
       {p.editing ? (
         <div className="chat-reply-bar">
-          <span className="chat-reply-bar-label">✏ Editing your message (Esc to cancel)</span>
+          <span className="chat-reply-bar-label">
+            {t('chat.composer.editingHint', {
+              defaultValue: '✏ Editing your message (Esc to cancel)',
+            })}
+          </span>
           <button
             type="button"
             className="chat-reply-bar-close"
-            aria-label="Cancel edit"
+            aria-label={t('chat.composer.cancelEditAria', { defaultValue: 'Cancel edit' })}
             onClick={() => {
               p.onCancelEdit();
               setValue('');
@@ -426,7 +436,11 @@ export const ChatComposer = forwardRef<
             className={styles.mentionPop}
             role="listbox"
             aria-label={
-              pop.kind === 'emoji' ? 'Emoji' : pop.kind === 'slash' ? 'Commands' : 'Mention someone'
+              pop.kind === 'emoji'
+                ? t('chat.composer.ariaEmoji', { defaultValue: 'Emoji' })
+                : pop.kind === 'slash'
+                  ? t('chat.composer.ariaCommands', { defaultValue: 'Commands' })
+                  : t('chat.composer.ariaMention', { defaultValue: 'Mention someone' })
             }
           >
             {pop.names.map((n, i) => (
@@ -446,7 +460,10 @@ export const ChatComposer = forwardRef<
                 ) : pop.kind === 'slash' ? (
                   <SlashSuggestion cmd={p.slash?.find((c) => c.c === n)} />
                 ) : (
-                  `@${n}`
+                  <>
+                    <Avatar user={n} av={p.avatars?.[n]} className={styles.mentionFace} />
+                    {`@${n}`}
+                  </>
                 )}
               </button>
             ))}
@@ -510,7 +527,9 @@ export const ChatComposer = forwardRef<
               !p.canSend
                 ? p.disabledReason
                 : p.isRoom && p.plain
-                  ? 'Plain message: everyone in the room can read this…'
+                  ? t('chat.composer.plainPlaceholder', {
+                      defaultValue: 'Plain message: everyone in the room can read this…',
+                    })
                   : `${p.placeholder}…`
             }
             aria-label={p.placeholder}
@@ -530,8 +549,12 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side chat-tbtn--np"
-              title="Share what you're playing (/np)"
-              aria-label="Share what you're playing"
+              title={t('chat.composer.nowPlayingTitle', {
+                defaultValue: "Share what you're playing (/np)",
+              })}
+              aria-label={t('chat.composer.nowPlayingAria', {
+                defaultValue: "Share what you're playing",
+              })}
               onClick={p.onNowPlaying}
             >
               <svg
@@ -553,8 +576,10 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side chat-tbtn--want"
-              title="In Search Of: post a Wanted card (/want)"
-              aria-label="Post a Wanted card"
+              title={t('chat.composer.wantedTitle', {
+                defaultValue: 'In Search Of: post a Wanted card (/want)',
+              })}
+              aria-label={t('chat.composer.wantedAria', { defaultValue: 'Post a Wanted card' })}
               onClick={p.onWanted}
             >
               <svg
@@ -579,8 +604,8 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side"
-              title="Emoji"
-              aria-label="Emoji"
+              title={t('chat.composer.emoji', { defaultValue: 'Emoji' })}
+              aria-label={t('chat.composer.emoji', { defaultValue: 'Emoji' })}
               aria-expanded={panel === 'emoji'}
               onClick={() => setPanel(panel === 'emoji' ? null : 'emoji')}
             >
@@ -604,8 +629,10 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side"
-              title="Share a file (filepost.dev)"
-              aria-label="Share a file"
+              title={t('chat.composer.attachTitle', {
+                defaultValue: 'Share a file (filepost.dev)',
+              })}
+              aria-label={t('chat.composer.attachAria', { defaultValue: 'Share a file' })}
               aria-expanded={panel === 'attach'}
               onClick={() => setPanel(panel === 'attach' ? null : 'attach')}
             >
@@ -626,8 +653,8 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side"
-              title="Start a room poll"
-              aria-label="Start a room poll"
+              title={t('chat.composer.poll', { defaultValue: 'Start a room poll' })}
+              aria-label={t('chat.composer.poll', { defaultValue: 'Start a room poll' })}
               aria-expanded={panel === 'poll'}
               onClick={() => setPanel(panel === 'poll' ? null : 'poll')}
             >
@@ -649,8 +676,8 @@ export const ChatComposer = forwardRef<
             <button
               type="button"
               className="chat-tbtn chat-tbtn--side chat-gif-btn"
-              title="Send a GIF"
-              aria-label="Send a GIF"
+              title={t('chat.composer.gif', { defaultValue: 'Send a GIF' })}
+              aria-label={t('chat.composer.gif', { defaultValue: 'Send a GIF' })}
               aria-expanded={panel === 'gif'}
               onClick={() => setPanel(panel === 'gif' ? null : 'gif')}
             >
@@ -660,8 +687,16 @@ export const ChatComposer = forwardRef<
           <button
             type="submit"
             className="chat-send-fab"
-            title={p.editing ? 'Save' : 'Send'}
-            aria-label={p.editing ? 'Save' : 'Send'}
+            title={
+              p.editing
+                ? t('common.action.save', { defaultValue: 'Save' })
+                : t('chat.composer.send', { defaultValue: 'Send' })
+            }
+            aria-label={
+              p.editing
+                ? t('common.action.save', { defaultValue: 'Save' })
+                : t('chat.composer.send', { defaultValue: 'Send' })
+            }
             disabled={!p.canSend || !value.trim()}
           >
             <svg
@@ -681,9 +716,13 @@ export const ChatComposer = forwardRef<
         {/* shown only in plain mode: the default needs no explaining, the exception does */}
         {p.canSend && p.isRoom && p.plain ? (
           <div className="chat-modehint">
-            <b>Plain text.</b> You're showing all messages, so you're sending in plain text: every
-            Soulseek client in the room can read it. No formatting, replies or attachments. Switch
-            to <b>SoulSync only</b> for those.
+            <b>{t('chat.composer.plainTitle', { defaultValue: 'Plain text.' })}</b>{' '}
+            {t('chat.composer.plainBody', {
+              defaultValue:
+                "You're showing all messages, so you're sending in plain text: every Soulseek client in the room can read it. No formatting, replies or attachments. Switch to",
+            })}{' '}
+            <b>{t('chat.composer.plainSwitch', { defaultValue: 'SoulSync only' })}</b>{' '}
+            {t('chat.composer.plainTail', { defaultValue: 'for those.' })}
           </div>
         ) : null}
       </div>

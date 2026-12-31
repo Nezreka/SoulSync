@@ -31,9 +31,57 @@ OPTED_IN = {
     # an admin's phone or tv copies a friend's title here (admin checked inside)
     "friend_copies.friend_copying": A.PLAYBACK,
     "friend_copies.friend_copy": A.PLAYBACK,
+    # the social page on a phone or a tv: always the profile the device picked,
+    # an admin's too. deleting your own page stays on the web
+    "social.overview": A.PLAYBACK,
+    "social.view": A.PLAYBACK,
+    "social.search": A.PLAYBACK,
+    "social.friends_request": A.PLAYBACK,
+    "social.friends_respond": A.PLAYBACK,
+    "social.friends_remove": A.PLAYBACK,
+    "social.friends_block": A.PLAYBACK,
+    # the rules, once, and telling metasync about somebody. google wants both in the app
+    "social.rules_shown": A.PLAYBACK,
+    "social.rules_accept": A.PLAYBACK,
+    "social.report": A.PLAYBACK,
+    "social.blend": A.PLAYBACK,
+    "social.profile_save": A.PLAYBACK,
+    "social.profile_rotate_code": A.PLAYBACK,
+    # messages with friends: the picked profile's own, whoever's phone it is
+    "social_messages.conversations": A.PLAYBACK,
+    "social_messages.unread": A.PLAYBACK,
+    "social_messages.conversation": A.PLAYBACK,
+    "social_messages.send": A.PLAYBACK,
+    "social_messages.again": A.PLAYBACK,
+    "social_messages.read": A.PLAYBACK,
+    "social_messages.clear": A.PLAYBACK,
+    "social_messages.settings": A.PLAYBACK,
+    "social_messages.report": A.PLAYBACK,
+    # public playlists: looking, and keeping one here. publishing is the web's
+    "playlist_catalog.search": A.PLAYBACK,
+    "playlist_catalog.entry_songs": A.PLAYBACK,
+    "playlist_catalog.report": A.PLAYBACK,
+    "playlist_follows.preview_follow": A.PLAYBACK,
+    "playlist_follows.create_follow": A.PLAYBACK,
+    "playlist_follows.copy_list": A.PLAYBACK,
+    "playlist_follows.sync_follow": A.PLAYBACK,
+    "playlist_follows.remove_follow": A.PLAYBACK,
     "friend_place.my_friends": A.PLAYBACK,
     "friend_place.visit": A.PLAYBACK,
     "friend_place.shared_here": A.PLAYBACK,
+    "friend_place.shared_songs": A.PLAYBACK,
+    "lib2_friend_album": A.PLAYBACK,
+    # what plugins add to the player, for the person the device is signed in as (api/plugins.py)
+    "plugins.my_plugins": A.PLAYBACK,
+    "plugins.plugin_rows": A.PLAYBACK,
+    "plugins.plugin_search": A.PLAYBACK,
+    "plugins.plugin_page": A.PLAYBACK,
+    "plugins.plugin_groups": A.PLAYBACK,
+    "plugins.plugin_suggest": A.PLAYBACK,
+    "plugins.plugin_action": A.PLAYBACK,
+    "plugins.my_plugin_settings": A.PLAYBACK,
+    "lib2_friend_artist": A.PLAYBACK,
+    "lib2_artist_at_friends": A.PLAYBACK,
     # the apps' screensaver web view (its static files: /static/dist and
     # /static/screensaver only, see test_the_screensaver_page_loads_whole)
     "screensaver_embed": A.PLAYBACK,
@@ -51,6 +99,8 @@ OPTED_IN = {
     # the player's playback (core/player/playable.py): a music app plays
     # tracks through these, as its profile
     "player_stream.playable": A.PLAYBACK,
+    # what this server can do, by name (api/bootstrap.py)
+    "bootstrap_contract.get_health_bootstrap": A.PLAYBACK,
     # the tv home's hero preview: which clip a resting card plays
     "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
     "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
@@ -152,16 +202,34 @@ OPTED_IN = {
     # pinned playlists and the profile's own order of them
     "player.player_pin_playlist": A.PLAYBACK,
     "player.player_order_playlists": A.PLAYBACK,
+    "player.player_music_favorite_ids": A.PLAYBACK,
+    "player.player_music_favorite_songs": A.PLAYBACK,
+    "player.player_music_favorites": A.PLAYBACK,
+    "player.player_playlist_folders": A.PLAYBACK,
+    "player.player_playlist_into_folder": A.PLAYBACK,
     "user_playlists.add_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.remove_matching_user_playlist_tracks": A.PLAYBACK,
     "user_playlists.like_songs": A.PLAYBACK,
+    # its own playlists: made, renamed, put in another order, songs moved or taken out (and put back), gone
+    "user_playlists.create_user_playlist": A.PLAYBACK,
+    "user_playlists.update_user_playlist": A.PLAYBACK,
+    "user_playlists.delete_user_playlist": A.PLAYBACK,
+    "user_playlists.reorder_user_playlist": A.PLAYBACK,
+    "user_playlists.edit_user_playlist_songs": A.PLAYBACK,
+    "user_playlists.undo_user_playlist_edit": A.PLAYBACK,
+    # read only: songs that would fit in a playlist of yours, and the order its songs flow in
+    "user_playlists.user_playlist_suggestions": A.PLAYBACK,
+    "mirrored_playlists.mirrored_playlist_flow_order": A.PLAYBACK,
     "user_playlists.get_user_playlist_cover": A.PLAYBACK,
     "sidebar_weather.get_weather": A.PLAYBACK,
     "sidebar_weather.get_weather_here": A.PLAYBACK,
     "user_playlists.unlike_songs": A.PLAYBACK,
     "player.player_discover_playlists": A.PLAYBACK,
     "player.player_discover_playlist": A.PLAYBACK,
+    "player.player_explore": A.PLAYBACK,
+    "player.player_explore_seen": A.PLAYBACK,
     "player.artist_top_tracks": A.PLAYBACK,
+    "player.artist_on_playlists": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
     # and from an album, an artist or a playlist
@@ -175,12 +243,24 @@ OPTED_IN = {
     # songs of a queue that aren't in the library (api/player_missing.py)
     "player_missing.find_missing_song": A.PLAYBACK,
     "player_missing.missing_song_audio": A.PLAYBACK,
+    # one a playlist keeps out of the library goes into it, by its own profile
+    "player.player_keep_apart": A.PLAYBACK,
     # don't learn my taste from this: the profile's own list
     "discover_routes.list_left_out": A.PLAYBACK,
     "discover_routes.add_left_out": A.PLAYBACK,
     "discover_routes.remove_left_out": A.PLAYBACK,
     "player.get_player_settings": A.PLAYBACK,
     "player.put_player_settings": A.PLAYBACK,
+    # its own equalizer curves
+    "player.list_eq_curves": A.PLAYBACK,
+    "player.change_eq_curve": A.PLAYBACK,
+    "player.find_headphones": A.PLAYBACK,
+    # looks for Now Playing people here share: everyone's to see, one's own to share
+    "player.list_shared_skins": A.PLAYBACK,
+    "player.change_shared_skin": A.PLAYBACK,
+    # its own year in listening, and the playlist made of it
+    "player.year_in_listening": A.PLAYBACK,
+    "player.save_year_playlist": A.PLAYBACK,
     "player.presence_beat": A.PLAYBACK,
     "player.presence_stop": A.PLAYBACK,
     "player.presence_list": A.PLAYBACK,
@@ -218,6 +298,23 @@ OPTED_IN = {
     "share_links.list_links": A.PLAYBACK,
     "share_links.create_link": A.PLAYBACK,
     "share_links.end_link": A.PLAYBACK,
+    # a standing playlist link's turn: a new address, the old one dead
+    "share_links.rotate_link": A.PLAYBACK,
+    "share_links.link_pin": A.PLAYBACK,
+    # letting a link give its files, or not any more: on the one who shares it
+    "share_links.link_files": A.PLAYBACK,
+    # letting a server's claim on a playlist link go: the owner's own list
+    "share_links.clear_claim": A.PLAYBACK,
+    # playlists followed on another server: a device lists and plays them.
+    # following and letting go stay off this list: a playback token doesn't
+    # get to send this server to an address, or sign anything as it
+    "playlist_follows.list_follows": A.PLAYBACK,
+    "playlist_follows.follow_songs": A.PLAYBACK,
+    "playlist_follows.follow_song": A.PLAYBACK,
+    "playlist_follows.follow_sound": A.PLAYBACK,
+    "playlist_follows.cover": A.PLAYBACK,
+    # the same for your own playlist in the catalog. anybody may see it
+    "share_links.link_cover": A.PLAYBACK,
     "player.guide_people": A.PLAYBACK,
     "player.guide_person": A.PLAYBACK,
     "player.guide_reminders": A.PLAYBACK,
@@ -267,6 +364,8 @@ OPTED_IN = {
     "lib2_list_albums": A.PLAYBACK,
     "lib2_list_songs": A.PLAYBACK,
     "lib2_shuffle_songs": A.PLAYBACK,
+    "lib2_folders": A.PLAYBACK,
+    "lib2_folder_songs": A.PLAYBACK,
     "player_remote.remote_targets": A.PLAYBACK,
     "player_remote.remote_inbox": A.PLAYBACK,
     "player_remote.remote_command": A.PLAYBACK,
@@ -385,15 +484,19 @@ OPTED_IN = {
     "devices.device_sign_out": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
+    "player.invite_to_watch_party": A.PLAYBACK,
     "player.create_watch_party": A.PLAYBACK,
     "player.get_watch_party": A.PLAYBACK,
     "player.join_watch_party": A.PLAYBACK,
+    "player.watch_party_events": A.PLAYBACK,
     "player.leave_watch_party": A.PLAYBACK,
     "player.update_watch_party_state": A.PLAYBACK,
     "player.post_watch_party_chat": A.PLAYBACK,
     "player.delete_watch_party": A.PLAYBACK,
     "player_listening.add_party_songs": A.PLAYBACK,
     "player_listening.change_party_song": A.PLAYBACK,
+    # a phone's host asks someone who came by their link to go
+    "player_listening.put_party_guest_out": A.PLAYBACK,
     "player.collection_poster": A.PLAYBACK,
     # an admin's phone or tv switches a collection's home row and channel (admin checked inside)
     "player.collection_placement": A.PLAYBACK,
@@ -410,6 +513,7 @@ OPTED_IN = {
     "player.player_issues_delete": A.PLAYBACK,
     "video_api.video_img_proxy": A.PLAYBACK,
     "player_tracks.subtitle_delay": A.PLAYBACK,
+    "player_tracks.track_pick": A.PLAYBACK,
     "lib2_list_song_ids": A.PLAYBACK,
     "video_api.subtitles_ai_jobs": A.PLAYBACK,
     "video_api.subtitles_ai_enqueue": A.PLAYBACK,
@@ -428,6 +532,12 @@ OPTED_IN = {
     "hls_vod_api.hls_start": A.PLAYBACK,
     "hls_vod_api.hls_serve_file": A.PLAYBACK,
     "hls_vod_api.hls_stop": A.PLAYBACK,
+    # Hear: the app streams a capture to its own server to be identified
+    "hear_routes.start_session": A.PLAYBACK,
+    "hear_routes.add_chunk": A.PLAYBACK,
+    "hear_routes.get_session": A.PLAYBACK,
+    "hear_routes.like_heard": A.PLAYBACK,
+    "hear_routes.wish_for_heard": A.PLAYBACK,
     "media_analysis_api.get_track_analysis": A.PLAYBACK,
     "media_analysis_api.get_similar_tracks": A.PLAYBACK,
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,
@@ -436,6 +546,7 @@ OPTED_IN = {
     "media_analysis_api.get_tracks_analysis_batch_route": A.PLAYBACK,
     "media_analysis_api.automix_plan_route": A.PLAYBACK,
     "media_analysis_api.automix_flow_route": A.PLAYBACK,
+    "media_analysis_api.song_blend": A.PLAYBACK,
     "subtitle_tools_api.subtitle_capabilities": A.PLAYBACK,
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,

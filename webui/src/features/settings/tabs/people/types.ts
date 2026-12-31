@@ -47,7 +47,7 @@ export interface CatalogueRow {
   also_in: string[];
   needs: string[];
   set_row: string | null;
-  media: 'music' | 'movie' | 'tv' | null;
+  media: 'music' | 'movie' | 'tv' | 'anime' | null;
   presentation: boolean;
   stored: boolean;
 }
@@ -75,6 +75,8 @@ export interface QualityOptions {
   music: QualityOption[];
   movies: QualityOption[];
   tv: QualityOption[];
+  /** anime picks from the show profiles; read as tv's when it's missing */
+  anime?: QualityOption[];
 }
 
 export interface Person {

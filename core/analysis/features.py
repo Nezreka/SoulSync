@@ -30,7 +30,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from core import acceleration
+
 FEATURE_VERSION = 3
+# the fingerprint vector's length at this version, by construction in
+# fingerprint() below: 3x20 MFCC stats (mean, std, delta mean) + 2x7
+# spectral-contrast stats + 16 mel-band shares + 10 spectral scalars
+# + 24 rhythm bins + 8 summary scalars + 12 tonal values = 144.
+# consumers stack these vectors (core/analysis/sonic.py builds one
+# matrix out of every stored blob), so the length is part of the
+# version's contract: a vector of any other length is not a version-3
+# fingerprint, wherever it was computed.
+FEATURE_DIM = 144
 # where the measures a person can hear sit in the fingerprint (fingerprint()
 # below lists them in this order): what a sound mix is named after. onsets a
 # second (124) isn't one: the detector is scale free, a steady hum "had" 14
@@ -123,24 +134,30 @@ def _decode(path: str, *, sr: int = SR, start: float = 0.0, length: Optional[flo
     out = res.stdout or b""
     if res.returncode != 0 and not out:
         raise RuntimeError((res.stderr or b"").decode("utf-8", "replace")[-300:] or "ffmpeg failed")
-    return np.frombuffer(out[: len(out) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
+    pcm = np.frombuffer(out, dtype="<i2", count=len(out) // 2)
+    return np.multiply(pcm, 1.0 / 32768.0, dtype=np.float32)
 
 
 def _read_wav(path: str, sr: int, start: float, length: Optional[float]) -> Optional[np.ndarray]:
     """a plain wav needs no ffmpeg"""
     try:
         import soundfile as sf
-        info = sf.info(path)
-        first = int(start * info.samplerate)
-        frames = -1 if length is None else int(length * info.samplerate)
-        y, native = sf.read(path, start=first, frames=frames, dtype="float32", always_2d=True)
+        from core.sample.analyze import read_mono_frames
+        with sf.SoundFile(path) as audio:
+            native = audio.samplerate
+            first = min(len(audio), int(start * native))
+            if first:
+                audio.seek(first)
+            frames = len(audio) - first
+            if length is not None:
+                frames = min(frames, int(length * native))
+            y = read_mono_frames(audio, frames)
     except Exception:  # noqa: BLE001 - not one soundfile reads: ffmpeg's turn
         return None
-    y = y.mean(axis=1)
     if native != sr:
         import librosa
         y = librosa.resample(y, orig_sr=native, target_sr=sr)
-    return y.astype(np.float32)
+    return y.astype(np.float32, copy=False)
 
 
 def _governed(cmd: Sequence[str], timeout: float):
@@ -169,8 +186,15 @@ def envelope(y: np.ndarray, sr: int, buckets: int = WAVEFORM_BUCKETS) -> Dict[st
     frame = max(1, sr // 10)  # 100 ms
     usable = n // frame * frame
     frames = y[:usable].reshape(-1, frame) if usable else y.reshape(1, -1)
-    rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
-    peak = float(np.max(np.abs(y))) or 1e-6
+    # Square a few seconds of complete frames at a time. A 15-minute
+    # decode would otherwise need another 151 MiB just for float64 squares.
+    rms = np.empty(len(frames), dtype=np.float64)
+    batch = 256
+    for start in range(0, len(frames), batch):
+        block = frames[start:start + batch]
+        rms[start:start + len(block)] = np.sqrt(np.mean(np.square(block, dtype=np.float64), axis=1))
+    # Include the trailing partial frame in the peak, as before.
+    peak = max(abs(float(y.min())), abs(float(y.max()))) or 1e-6
     silence, mix_thr = 0.008, max(0.03, peak * 0.14)
     loud = np.nonzero(rms >= silence)[0]
     lead = int(loud[0]) if loud.size else len(rms)
@@ -210,16 +234,19 @@ def tempo(y: np.ndarray, sr: int) -> Tuple[Optional[float], float]:
     if ac[0] <= 0:
         return None, 0.0
     ac = ac / ac[0]
-    lags = np.arange(ac.size, dtype=np.float64)
-    with np.errstate(divide="ignore"):
-        bpms = 60.0 * fps / lags
-    ok = (bpms >= 50) & (bpms <= 220)
-    # a gentle prior: most music sits near 120, a little either way
-    prior = np.exp(-0.5 * (np.log2(np.where(ok, bpms, 120.0) / 120.0) / 1.0) ** 2)
-    score = np.where(ok, ac * prior, -np.inf)
-    lag = int(np.argmax(score))
-    if not np.isfinite(score[lag]) or ac[lag] <= 0:
-        return None, 0.0
+    rank = getattr(acceleration.native, "tempo_lag", None)
+    lag = rank(ac.tolist(), fps) if rank is not None else None
+    if lag is None:
+        lags = np.arange(ac.size, dtype=np.float64)
+        with np.errstate(divide="ignore"):
+            bpms = 60.0 * fps / lags
+        ok = (bpms >= 50) & (bpms <= 220)
+        # a gentle prior: most music sits near 120, a little either way
+        prior = np.exp(-0.5 * (np.log2(np.where(ok, bpms, 120.0) / 120.0) / 1.0) ** 2)
+        score = np.where(ok, ac * prior, -np.inf)
+        lag = int(np.argmax(score))
+        if not np.isfinite(score[lag]) or ac[lag] <= 0:
+            return None, 0.0
     # refine between frames (parabola through the peak)
     if 1 <= lag < ac.size - 1:
         a, b, c = ac[lag - 1], ac[lag], ac[lag + 1]
@@ -259,6 +286,11 @@ def chroma_of(slices: List[np.ndarray], sr: int) -> np.ndarray:
 
 def key_of(chroma: np.ndarray) -> Tuple[str, float]:
     """(key like 'F#m', confidence 0..1)"""
+    if isinstance(chroma, np.ndarray) and chroma.dtype in (np.float32, np.float64):
+        result = acceleration.key_scores(chroma, (_KK_MAJ, _KK_MIN, _TKP_MAJ, _TKP_MIN))
+        if result is not None:
+            index, confidence = result
+            return _NOTES[index // 2] + ("m" if index % 2 else ""), confidence
     scores = []
     for root in range(12):
         rot = np.roll(chroma, -root)
@@ -304,6 +336,17 @@ def _rhythm_pattern(onset: np.ndarray, fps: float) -> np.ndarray:
     return np.interp(lags, np.arange(ac.size), ac, right=0.0)
 
 
+def _hpss(S: np.ndarray, width: int) -> Tuple[np.ndarray, np.ndarray]:
+    """what holds on (harmony) and what hits (drums): librosa.decompose.hpss,
+    whose module loads all of scikit-learn for something else"""
+    from librosa.util import softmask
+    from scipy.ndimage import median_filter
+    along = median_filter(S, size=(1, width), mode="reflect")
+    across = median_filter(S, size=(width, 1), mode="reflect")
+    return (S * softmask(along, across, power=2.0, split_zeros=True),
+            S * softmask(across, along, power=2.0, split_zeros=True))
+
+
 def fingerprint(slices: List[np.ndarray], sr: int, bpm: Optional[float], conf: float,
                 chroma: np.ndarray, key: str) -> List[float]:
     import librosa
@@ -313,25 +356,29 @@ def fingerprint(slices: List[np.ndarray], sr: int, bpm: Optional[float], conf: f
     S = np.abs(librosa.stft(y, n_fft=2048, hop_length=512))
     power = S ** 2
     mel = librosa.feature.melspectrogram(S=power, sr=sr, n_mels=64)
+    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+    sub = power[freqs < 80].sum() / max(power.sum(), 1e-9)
+    del power  # drop the power spectrum before contrast and bandwidth allocate
     mel_db = librosa.power_to_db(mel)
     mfcc = librosa.feature.mfcc(S=mel_db, n_mfcc=20)
     delta = librosa.feature.delta(mfcc)
     contrast = librosa.feature.spectral_contrast(S=S, sr=sr)
-    centroid = librosa.feature.spectral_centroid(S=S, sr=sr)[0] / (sr / 2)
+    centroid_hz = librosa.feature.spectral_centroid(S=S, sr=sr)
+    centroid = centroid_hz[0] / (sr / 2)
     rolloff = librosa.feature.spectral_rolloff(S=S, sr=sr)[0] / (sr / 2)
     flat = librosa.feature.spectral_flatness(S=S)[0]
-    bw = librosa.feature.spectral_bandwidth(S=S, sr=sr)[0] / (sr / 2)
+    bw = librosa.feature.spectral_bandwidth(S=S, sr=sr, centroid=centroid_hz)[0] / (sr / 2)
     zcr = librosa.feature.zero_crossing_rate(y, hop_length=512)[0]
     rms = librosa.feature.rms(S=S)[0]
+    del S
     # the spectrum's shape: 16 mel bands' share of the energy
     bands = np.array_split(mel, 16, axis=0)
     band_e = np.array([b.sum() for b in bands])
     band_share = np.log10(band_e / max(band_e.sum(), 1e-9) + 1e-6)
-    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
-    sub = power[freqs < 80].sum() / max(power.sum(), 1e-9)
     # drums against everything else
-    harm, perc = librosa.decompose.hpss(mel, kernel_size=17)  # on 64 bands: 16x cheaper
-    perc_share = float((perc ** 2).sum() / max((harm ** 2).sum() + (perc ** 2).sum(), 1e-9))
+    harm, perc = _hpss(mel, 17)  # on 64 bands: 16x cheaper
+    perc_energy = (perc ** 2).sum()
+    perc_share = float(perc_energy / max((harm ** 2).sum() + perc_energy, 1e-9))
     onset = librosa.onset.onset_strength(S=mel_db, sr=sr)
     fps = sr / 512.0
     rhythm = _rhythm_pattern(onset, fps)
@@ -366,8 +413,8 @@ def analyze(path: str, *, duration: Optional[float] = None, runner=None) -> Dict
     long_file = y.size >= SR * (LONG_S - 1)
     if long_file:
         # a long file: the envelope from a coarse full decode, the rest from excerpts
-        coarse = _decode(path, sr=ENVELOPE_SR, runner=run, timeout=1800)
-        env = envelope(coarse, ENVELOPE_SR)
+        del y  # the initial 15 minutes are no longer needed
+        env = envelope(_decode(path, sr=ENVELOPE_SR, runner=run, timeout=1800), ENVELOPE_SR)
         total = env["duration_s"] or duration or LONG_S
         slices = [_decode(path, start=total * f, length=EXCERPT_S, runner=run) for f in (0.2, 0.5, 0.8)]
         body = slices[1]

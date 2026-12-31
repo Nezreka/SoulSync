@@ -415,8 +415,9 @@ def _fallback_similar_artist_names(artist_name: str,
                                    searched_source_ids: Dict[str, Optional[str]]) -> List[str]:
     """Similar artists from the providers' own lists, for an artist MusicMap
     has no page for (smaller and newer acts: "Gizmo & Mac" is a 404 there).
-    Last.fm's similar artists when a key is set up, then Deezer's related
-    artists, which need no key."""
+    The taste map on this server first, which asks nobody, then Last.fm's
+    similar artists when a key is set up and Deezer's related artists, which
+    need no key."""
     names: List[str] = []
     seen: set = set()
 
@@ -425,6 +426,12 @@ def _fallback_similar_artist_names(artist_name: str,
         if key and key not in seen and key != _normalize_artist_name(artist_name):
             seen.add(key)
             names.append(str(name))
+
+    from core.discovery import taste_map
+    for name in taste_map.like(artist_name, 30, mbid=searched_source_ids.get('musicbrainz')):
+        add(name)
+    if len(names) >= 20:
+        return names
 
     try:
         from core.settings import config_manager

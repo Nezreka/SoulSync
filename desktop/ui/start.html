@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SoulSync</title>
+    <link rel="stylesheet" href="start.css" />
+  </head>
+  <body>
+    <main>
+      <img class="logo" src="logo.png" alt="" width="84" height="84" />
+      <h1>SoulSync</h1>
+
+      <section id="choose" hidden>
+        <p class="lede">Your music, films and shows, from your own server.</p>
+        <ul id="servers"></ul>
+        <form id="find">
+          <label for="address" id="address-label">Open the SoulSync you have</label>
+          <div class="field">
+            <input id="address" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.1.20:8008 or music.example.com" />
+            <button type="submit">Open</button>
+          </div>
+          <p id="answer" role="status"></p>
+        </form>
+        <div class="or" id="or"><span>or</span></div>
+        <button id="here" class="card" type="button">
+          <span class="title" id="here-title">Run SoulSync on this computer</span>
+          <span class="sub" id="here-sub"></span>
+        </button>
+      </section>
+
+      <section id="busy" hidden>
+        <p class="words" id="busy-words" role="status"></p>
+        <div class="bar" id="bar"><i></i></div>
+        <p class="sub" id="busy-detail"></p>
+        <button class="quiet" data-do="back" type="button">Cancel</button>
+      </section>
+
+      <section id="failed" hidden>
+        <p class="words" id="failed-words" role="alert"></p>
+        <p class="sub" id="print"></p>
+        <pre id="failed-detail"></pre>
+        <div class="row">
+          <button id="again" data-do="again" type="button">Try again</button>
+          <button id="trust" type="button" hidden>Trust it</button>
+          <button class="quiet" data-do="back" type="button">Other server</button>
+          <button class="quiet" id="log" type="button" hidden>Open the log</button>
+        </div>
+      </section>
+    </main>
+    <script src="start.js"></script>
+  </body>
+</html>

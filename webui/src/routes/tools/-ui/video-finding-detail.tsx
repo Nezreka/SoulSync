@@ -14,16 +14,28 @@
 
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { RepairFinding } from '../-tools.types';
 
 type Details = Record<string, any>;
 
 const GAP_LABELS: Record<string, string> = {
-  unmatched: 'not TMDB-matched',
-  overview: 'no summary',
-  genres: 'no genres',
-  poster: 'no poster',
-  backdrop: 'no backdrop',
+  get unmatched() {
+    return i18nT('tools.videoFinding.gap.unmatched', { defaultValue: 'not TMDB-matched' });
+  },
+  get overview() {
+    return i18nT('tools.videoFinding.gap.overview', { defaultValue: 'no summary' });
+  },
+  get genres() {
+    return i18nT('tools.videoFinding.gap.genres', { defaultValue: 'no genres' });
+  },
+  get poster() {
+    return i18nT('tools.videoFinding.gap.poster', { defaultValue: 'no poster' });
+  },
+  get backdrop() {
+    return i18nT('tools.videoFinding.gap.backdrop', { defaultValue: 'no backdrop' });
+  },
 };
 
 const LAZY_TYPES = new Set(['missing_episodes', 'quality_upgrade', 'broken_file', 'metadata_gap']);
@@ -48,7 +60,10 @@ function tmdbImg(path: string | null | undefined): string {
 }
 
 function gb(bytes: unknown): string {
-  return `${((Number(bytes) || 0) / 1073741824).toFixed(1)} GB`;
+  return i18nT('tools.videoFinding.sizeUnit', {
+    size: ((Number(bytes) || 0) / 1073741824).toFixed(1),
+    defaultValue: '{{size}} GB',
+  });
 }
 
 function episodeCode(
@@ -114,21 +129,33 @@ function Hint({ children }: { children: React.ReactNode }) {
 // ── per type ─────────────────────────────────────────────────────────────────
 
 function CollectionDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const missing: Details[] = d.missing || [];
   const owned: Details[] = d.owned || [];
   return (
     <>
       <div className="vrf-chips">
-        <span className="vrf-chip vrf-chip--miss">{d.count || missing.length} missing</span>
+        <span className="vrf-chip vrf-chip--miss">
+          {t('tools.videoFinding.missingCount', {
+            count: d.count || missing.length,
+            defaultValue: '{{count}} missing',
+          })}
+        </span>
         <span className="vrf-chip">
-          {owned.length} / {d.total || '?'} owned
+          {t('tools.videoFinding.ownedCount', {
+            owned: owned.length,
+            total: d.total || '?',
+            defaultValue: '{{owned}} / {{total}} owned',
+          })}
         </span>
       </div>
       <div className="vrf-rail">
         {missing.map((m, index) => (
           <div className="vrf-mini vrf-mini--want" key={`m${index}`}>
             <Poster src={tmdbImg(m.poster_url)} className="vrf-mini-poster" fallback="🎬" />
-            <span className="vrf-mini-chip">missing</span>
+            <span className="vrf-mini-chip">
+              {t('tools.videoFinding.missingChip', { defaultValue: 'missing' })}
+            </span>
             <div className="vrf-mini-title" title={m.title || '?'}>
               {m.title || '?'}
             </div>
@@ -151,13 +178,17 @@ function CollectionDetail({ d }: { d: Details }) {
         ))}
       </div>
       <Hint>
-        Approving sends the missing films to the wishlist. The auto-downloader takes it from there.
+        {t('tools.videoFinding.collectionHint', {
+          defaultValue:
+            'Approving sends the missing films to the wishlist. The auto-downloader takes it from there.',
+        })}
       </Hint>
     </>
   );
 }
 
 function DuplicateDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   if (d.kind === 'rows') {
     return (
       <>
@@ -165,11 +196,18 @@ function DuplicateDetail({ d }: { d: Details }) {
           {(d.rows || []).map((row: Details) => (
             <div className="vrf-file" key={row.id}>
               <div className="vrf-file-head">
-                Library entry #{row.id}
+                {t('tools.videoFinding.libraryEntry', {
+                  id: row.id,
+                  defaultValue: 'Library entry #{{id}}',
+                })}
                 {row.server_source ? ` · ${row.server_source}` : ''}
               </div>
               {row.path ? <div className="vrf-file-path">{row.path}</div> : null}
-              <ViewButton kind="movie" id={row.id} label="View entry" />
+              <ViewButton
+                kind="movie"
+                id={row.id}
+                label={t('tools.videoFinding.viewEntry', { defaultValue: 'View entry' })}
+              />
             </div>
           ))}
         </div>
@@ -183,13 +221,20 @@ function DuplicateDetail({ d }: { d: Details }) {
       {episode ? (
         <div className="vrf-chips">
           <span className="vrf-chip">
-            {d.show_title || 'Show'} {episodeCode(d.season_number, d.episode_number)}
+            {d.show_title || t('tools.videoFinding.showFallback', { defaultValue: 'Show' })}{' '}
+            {episodeCode(d.season_number, d.episode_number)}
           </span>
-          {d.spans_drives ? <span className="vrf-chip vrf-chip--miss">on two drives</span> : null}
+          {d.spans_drives ? (
+            <span className="vrf-chip vrf-chip--miss">
+              {t('tools.videoFinding.onTwoDrives', { defaultValue: 'on two drives' })}
+            </span>
+          ) : null}
         </div>
       ) : d.spans_drives ? (
         <div className="vrf-chips">
-          <span className="vrf-chip vrf-chip--miss">on two drives</span>
+          <span className="vrf-chip vrf-chip--miss">
+            {t('tools.videoFinding.onTwoDrives', { defaultValue: 'on two drives' })}
+          </span>
         </div>
       ) : null}
       <div className="vrf-files">
@@ -203,9 +248,17 @@ function DuplicateDetail({ d }: { d: Details }) {
           </div>
         ))}
         {episode ? (
-          <ViewButton kind="show" id={d.show_id} label="View show" />
+          <ViewButton
+            kind="show"
+            id={d.show_id}
+            label={t('tools.videoFinding.viewShow', { defaultValue: 'View show' })}
+          />
         ) : (
-          <ViewButton kind="movie" id={d.movie_id} label="View movie" />
+          <ViewButton
+            kind="movie"
+            id={d.movie_id}
+            label={t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })}
+          />
         )}
       </div>
       <DuplicateHint />
@@ -214,33 +267,49 @@ function DuplicateDetail({ d }: { d: Details }) {
 }
 
 function DuplicateHint() {
+  const { t } = useTranslation();
   return (
     <Hint>
-      Report-only. Nothing is deleted from here. Dismiss the copies you keep on purpose; they
-      won&rsquo;t come back.
+      {t('tools.videoFinding.duplicateHint', {
+        defaultValue:
+          'Report-only. Nothing is deleted from here. Dismiss the copies you keep on purpose; they won’t come back.',
+      })}
     </Hint>
   );
 }
 
 function StaleWishlistDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   return (
     <div className="vrf-show">
       <Poster src={tmdbImg(d.poster_url)} className="vrf-poster" fallback="🧹" />
       <div className="vrf-show-info">
         <div className="vrf-show-title">{d.title || '?'}</div>
         <div className="vrf-chips">
-          <span className="vrf-chip vrf-chip--got">✓ already owned</span>
+          <span className="vrf-chip vrf-chip--got">
+            {t('tools.videoFinding.staleWishlist.owned', { defaultValue: '✓ already owned' })}
+          </span>
           <span className="vrf-chip">{d.kind || 'movie'}</span>
         </div>
         <p className="vrf-show-overview">
-          The download engine never re-grabs owned items, so this wishlist row will sit forever.
-          Approving removes the row only. Files are untouched.
+          {t('tools.videoFinding.staleWishlist.body', {
+            defaultValue:
+              'The download engine never re-grabs owned items, so this wishlist row will sit forever. Approving removes the row only. Files are untouched.',
+          })}
         </p>
         <div className="vrf-actions">
           {d.kind === 'episode' ? (
-            <ViewButton kind="show" id={d.library_id} label="View show" />
+            <ViewButton
+              kind="show"
+              id={d.library_id}
+              label={t('tools.videoFinding.viewShow', { defaultValue: 'View show' })}
+            />
           ) : (
-            <ViewButton kind="movie" id={d.library_id} label="View movie" />
+            <ViewButton
+              kind="movie"
+              id={d.library_id}
+              label={t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })}
+            />
           )}
         </div>
       </div>
@@ -255,33 +324,44 @@ function GhostDetail({
   finding: RepairFinding;
   onFixAction?: (finding: RepairFinding, action: string) => void;
 }) {
+  const { t } = useTranslation();
   const d: Details = finding.details || {};
+  const path =
+    d.dest_path || t('tools.videoFinding.ghost.noPath', { defaultValue: 'no path recorded' });
   return (
     <div className="vrf-show">
       <Poster src={String(d.thumb_url || '')} className="vrf-poster" fallback="👻" />
       <div className="vrf-show-info">
         <div className="vrf-show-title">{d.title || '?'}</div>
         <div className="vrf-chips">
-          <span className="vrf-chip vrf-chip--miss">file missing</span>
+          <span className="vrf-chip vrf-chip--miss">
+            {t('tools.videoFinding.ghost.missing', { defaultValue: 'file missing' })}
+          </span>
           {d.channel ? <span className="vrf-chip">{d.channel}</span> : null}
           {d.published_at ? (
             <span className="vrf-chip">{String(d.published_at).slice(0, 10)}</span>
           ) : null}
         </div>
         <p className="vrf-show-overview">
-          SoulSync downloaded this video but the file is gone ({d.dest_path || 'no path recorded'}).
-          Approving marks it deleted: the badge clears and it will NOT be downloaded again. Files
-          are never touched.
+          {t('tools.videoFinding.ghost.body', {
+            path,
+            defaultValue:
+              'SoulSync downloaded this video but the file is gone ({{path}}). Approving marks it deleted: the badge clears and it will NOT be downloaded again. Files are never touched.',
+          })}
         </p>
         <div className="vrf-actions">
           {finding.status === 'pending' && onFixAction ? (
             <button
               type="button"
               className="vrf-btn"
-              title="Wipe the download memory so it can be downloaded again"
+              title={t('tools.videoFinding.ghost.forgetTitle', {
+                defaultValue: 'Wipe the download memory so it can be downloaded again',
+              })}
               onClick={() => onFixAction(finding, 'forget')}
             >
-              Forget (allow re-download)
+              {t('tools.videoFinding.ghost.forget', {
+                defaultValue: 'Forget (allow re-download)',
+              })}
             </button>
           ) : null}
           {d.channel_id ? (
@@ -290,7 +370,7 @@ function GhostDetail({
               className="vrf-btn"
               onClick={() => openVideoDetail('channel', String(d.channel_id))}
             >
-              View channel →
+              {t('tools.videoFinding.viewChannel', { defaultValue: 'View channel →' })}
             </button>
           ) : null}
         </div>
@@ -300,22 +380,25 @@ function GhostDetail({
 }
 
 function MassMissingDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const sample: Details[] = d.sample || [];
   const more = (d.missing_count || 0) - sample.length;
   return (
     <>
       <div className="vrf-chips">
         <span className="vrf-chip vrf-chip--miss">
-          {d.missing_count || 0} of {d.checked || 0} missing
+          {t('tools.videoFinding.massMissing.counts', {
+            missing: d.missing_count || 0,
+            checked: d.checked || 0,
+            defaultValue: '{{missing}} of {{checked}} missing',
+          })}
         </span>
       </div>
       <p className="vrf-show-overview">
-        This many files gone at once usually means a drive or share is unreachable, so nothing was
-        flagged automatically. If it IS real (you deleted the files, or moved to a new drive),
-        approve this: each video gets its own finding to review, where you choose Mark Deleted (no
-        re-download) or Forget (download again). Nothing is marked by the approve itself, and files
-        are never touched. If a drive is down, fix the mount and re-run the scan instead. This
-        notice retires on its own.
+        {t('tools.videoFinding.massMissing.body', {
+          defaultValue:
+            'This many files gone at once usually means a drive or share is unreachable, so nothing was flagged automatically. If it IS real (you deleted the files, or moved to a new drive), approve this: each video gets its own finding to review, where you choose Mark Deleted (no re-download) or Forget (download again). Nothing is marked by the approve itself, and files are never touched. If a drive is down, fix the mount and re-run the scan instead. This notice retires on its own.',
+        })}
       </p>
       <div className="vrf-eps">
         {sample.map((s, index) => (
@@ -334,7 +417,12 @@ function MassMissingDetail({ d }: { d: Details }) {
           <div className="vrf-ep">
             <div className="vrf-ep-body">
               <div className="vrf-ep-head">
-                <span className="vrf-ep-title">…and {more} more</span>
+                <span className="vrf-ep-title">
+                  {t('tools.videoFinding.massMissing.more', {
+                    count: more,
+                    defaultValue: '…and {{count}} more',
+                  })}
+                </span>
               </div>
             </div>
           </div>
@@ -345,6 +433,7 @@ function MassMissingDetail({ d }: { d: Details }) {
 }
 
 function WatchedDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   return (
     <div className="vrf-show">
       <Poster
@@ -361,12 +450,22 @@ function WatchedDetail({ d }: { d: Details }) {
           {Array.isArray(d.viewers) ? null : (
             <span className={`vrf-chip${d.watched ? ' vrf-chip--got' : ''}`}>
               {d.watched
-                ? `✓ watched ${d.play_count > 1 ? `${d.play_count}×` : 'once'}`
-                : 'never watched'}
+                ? d.play_count > 1
+                  ? t('tools.videoFinding.watched.watchedTimes', {
+                      count: d.play_count,
+                      defaultValue: '✓ watched {{count}}×',
+                    })
+                  : t('tools.videoFinding.watched.watchedOnce', { defaultValue: '✓ watched once' })
+                : t('tools.videoFinding.watched.never', { defaultValue: 'never watched' })}
             </span>
           )}
           {d.last_viewed_at ? (
-            <span className="vrf-chip">last: {String(d.last_viewed_at).slice(0, 10)}</span>
+            <span className="vrf-chip">
+              {t('tools.videoFinding.watched.last', {
+                date: String(d.last_viewed_at).slice(0, 10),
+                defaultValue: 'last: {{date}}',
+              })}
+            </span>
           ) : null}
           <span className="vrf-chip">{gb(d.size_bytes)}</span>
         </div>
@@ -379,26 +478,55 @@ function WatchedDetail({ d }: { d: Details }) {
                 title={
                   v.counted
                     ? undefined
-                    : `Not counted: nothing watched in the last ${d.active_days ?? 90} days`
+                    : t('tools.videoFinding.watched.notCountedTitle', {
+                        count: d.active_days ?? 90,
+                        defaultValue: 'Not counted: nothing watched in the last {{count}} days',
+                      })
                 }
               >
                 {v.counted
                   ? v.watched
-                    ? `✓ ${v.name}${v.last_viewed_at ? ` · ${String(v.last_viewed_at).slice(0, 10)}` : ''}`
-                    : `${v.name} · not watched`
-                  : `${v.name} · not counted${v.last_active ? ` (last active ${String(v.last_active).slice(0, 10)})` : ''}`}
+                    ? v.last_viewed_at
+                      ? t('tools.videoFinding.watched.viewerWithDate', {
+                          name: v.name,
+                          date: String(v.last_viewed_at).slice(0, 10),
+                          defaultValue: '✓ {{name}} · {{date}}',
+                        })
+                      : t('tools.videoFinding.watched.viewer', {
+                          name: v.name,
+                          defaultValue: '✓ {{name}}',
+                        })
+                    : t('tools.videoFinding.watched.viewerNotWatched', {
+                        name: v.name,
+                        defaultValue: '{{name}} · not watched',
+                      })
+                  : v.last_active
+                    ? t('tools.videoFinding.watched.viewerNotCountedActive', {
+                        name: v.name,
+                        date: String(v.last_active).slice(0, 10),
+                        defaultValue: '{{name}} · not counted (last active {{date}})',
+                      })
+                    : t('tools.videoFinding.watched.viewerNotCounted', {
+                        name: v.name,
+                        defaultValue: '{{name}} · not counted',
+                      })}
               </span>
             ))}
           </div>
         ) : null}
         <p className="vrf-show-overview">
-          Approving moves the file into the recycle bin (Settings → Library Organization sets where
-          and for how long). Nothing is erased outright. The weekly deep scan tidies the server view
-          afterwards.
+          {t('tools.videoFinding.watched.body', {
+            defaultValue:
+              'Approving moves the file into the recycle bin (Settings → Library Organization sets where and for how long). Nothing is erased outright. The weekly deep scan tidies the server view afterwards.',
+          })}
         </p>
         {d.relative_path ? <p className="vrf-show-overview">{d.relative_path}</p> : null}
         <div className="vrf-actions">
-          <ViewButton kind="movie" id={d.movie_id} label="View movie" />
+          <ViewButton
+            kind="movie"
+            id={d.movie_id}
+            label={t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })}
+          />
         </div>
       </div>
     </div>
@@ -406,12 +534,32 @@ function WatchedDetail({ d }: { d: Details }) {
 }
 
 /** Shelf Life's signals, in the order the score weighs them. */
-const SHELF_LIFE_SIGNALS: [string, string][] = [
-  ['watch', 'Watching'],
-  ['replaceability', 'Hard to replace'],
-  ['cultural', 'Cultural value'],
-  ['size', 'Size for its runtime'],
-  ['requests', 'Requests'],
+const SHELF_LIFE_SIGNALS: [string, () => string][] = [
+  [
+    'watch',
+    () => i18nT('tools.videoFinding.shelfLife.signals.watch', { defaultValue: 'Watching' }),
+  ],
+  [
+    'replaceability',
+    () =>
+      i18nT('tools.videoFinding.shelfLife.signals.replaceability', {
+        defaultValue: 'Hard to replace',
+      }),
+  ],
+  [
+    'cultural',
+    () =>
+      i18nT('tools.videoFinding.shelfLife.signals.cultural', { defaultValue: 'Cultural value' }),
+  ],
+  [
+    'size',
+    () =>
+      i18nT('tools.videoFinding.shelfLife.signals.size', { defaultValue: 'Size for its runtime' }),
+  ],
+  [
+    'requests',
+    () => i18nT('tools.videoFinding.shelfLife.signals.requests', { defaultValue: 'Requests' }),
+  ],
 ];
 
 /** Same reading as the score: red argues for cutting, green for keeping. A
@@ -425,9 +573,13 @@ export function shelfLifeSignalTone(value: unknown): '' | 'low' | 'mid' | 'high'
 }
 
 function ShelfLifeDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const isShow = d.kind === 'show';
   const signals: Details = d.signals || {};
   const reasons: Details[] = Array.isArray(d.reasons) ? d.reasons : [];
+  const kindWord = isShow
+    ? t('tools.videoFinding.shelfLife.kindShow', { defaultValue: 'show' })
+    : t('tools.videoFinding.shelfLife.kindMovie', { defaultValue: 'movie' });
   return (
     <div className="vrf-show">
       <Poster
@@ -441,7 +593,12 @@ function ShelfLifeDetail({ d }: { d: Details }) {
           {d.year ? ` (${d.year})` : ''}
         </div>
         <div className="vrf-chips">
-          <span className="vrf-chip">Shelf Life {d.score ?? '?'}</span>
+          <span className="vrf-chip">
+            {t('tools.videoFinding.shelfLife.score', {
+              score: d.score ?? '?',
+              defaultValue: 'Shelf Life {{score}}',
+            })}
+          </span>
           <span className="vrf-chip">{gb(d.size_bytes)}</span>
         </div>
         {reasons.length ? (
@@ -454,27 +611,47 @@ function ShelfLifeDetail({ d }: { d: Details }) {
         <div className="vrf-chips">
           {SHELF_LIFE_SIGNALS.map(([key, label]) => {
             const tone = shelfLifeSignalTone(signals[key]);
+            const value =
+              signals[key] == null
+                ? t('tools.videoFinding.shelfLife.noData', { defaultValue: 'no data' })
+                : String(Math.round(Number(signals[key])));
             return (
               <span
                 key={key}
                 className={`vrf-chip${tone ? ` vrf-chip--sl-${tone}` : ''}`}
-                title={signals[key] == null ? 'No data, counted as neutral (50)' : undefined}
+                title={
+                  signals[key] == null
+                    ? t('tools.videoFinding.shelfLife.neutralTitle', {
+                        defaultValue: 'No data, counted as neutral (50)',
+                      })
+                    : undefined
+                }
               >
-                {label}: {signals[key] == null ? 'no data' : Math.round(Number(signals[key]))}
+                {t('tools.videoFinding.shelfLife.signalValue', {
+                  label: label(),
+                  value,
+                  defaultValue: '{{label}}: {{value}}',
+                })}
               </span>
             );
           })}
         </div>
         <p className="vrf-show-overview">
-          Approving deletes the whole {isShow ? 'show' : 'movie'} the way Delete Title does: no
-          profile gets it again, the folder goes to the recycle bin, and it is hidden from Discover.
-          You type the title to confirm.
+          {t('tools.videoFinding.shelfLife.body', {
+            kind: kindWord,
+            defaultValue:
+              'Approving deletes the whole {{kind}} the way Delete Title does: no profile gets it again, the folder goes to the recycle bin, and it is hidden from Discover. You type the title to confirm.',
+          })}
         </p>
         <div className="vrf-actions">
           <ViewButton
             kind={isShow ? 'show' : 'movie'}
             id={d.item_id}
-            label={isShow ? 'View show' : 'View movie'}
+            label={
+              isShow
+                ? t('tools.videoFinding.viewShow', { defaultValue: 'View show' })
+                : t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })
+            }
           />
         </div>
       </div>
@@ -483,6 +660,7 @@ function ShelfLifeDetail({ d }: { d: Details }) {
 }
 
 function NamingDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className="vrf-chips">
@@ -490,57 +668,88 @@ function NamingDetail({ d }: { d: Details }) {
         {d.size_bytes ? <span className="vrf-chip">{gb(d.size_bytes)}</span> : null}
       </div>
       <p className="vrf-show-overview">
-        <strong>Now:</strong> {d.current_path || ''}
+        <strong>{t('tools.videoFinding.naming.now', { defaultValue: 'Now:' })}</strong>{' '}
+        {d.current_path || ''}
       </p>
       <p className="vrf-show-overview">
-        <strong>Becomes:</strong> {d.expected_path || ''}
+        <strong>{t('tools.videoFinding.naming.becomes', { defaultValue: 'Becomes:' })}</strong>{' '}
+        {d.expected_path || ''}
       </p>
       <p className="vrf-show-overview">
-        Approving renames the file (sidecars and subtitles come along). The server picks the new
-        name up on its next scan. Nothing is ever overwritten.
+        {t('tools.videoFinding.naming.body', {
+          defaultValue:
+            'Approving renames the file (sidecars and subtitles come along). The server picks the new name up on its next scan. Nothing is ever overwritten.',
+        })}
       </p>
     </>
   );
 }
 
 const ID_NAMES: Record<string, string> = {
-  imdbid: 'IMDb id',
-  tmdbid: 'TMDB id',
-  tvdbid: 'TVDB id',
+  get imdbid() {
+    return i18nT('tools.videoFinding.idNames.imdb', { defaultValue: 'IMDb id' });
+  },
+  get tmdbid() {
+    return i18nT('tools.videoFinding.idNames.tmdb', { defaultValue: 'TMDB id' });
+  },
+  get tvdbid() {
+    return i18nT('tools.videoFinding.idNames.tvdb', { defaultValue: 'TVDB id' });
+  },
 };
 
 /** a title whose files wait on an id their name uses (one finding per title). */
 function NamingIdMissingDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const kind = d.kind === 'movie' ? 'movie' : 'show';
   const missing: string[] = Array.isArray(d.missing) ? d.missing : [];
   const files = Number(d.files) || 0;
+  const sources =
+    kind === 'show'
+      ? t('tools.videoFinding.namingId.sourcesBoth', { defaultValue: 'TMDB and TVDB' })
+      : 'TMDB';
   return (
     <>
       <div className="vrf-chips">
         {missing.map((m) => (
           <span key={m} className="vrf-chip">
-            no {ID_NAMES[m] || m}
+            {t('tools.videoFinding.namingId.missingId', {
+              id: ID_NAMES[m] || m,
+              defaultValue: 'no {{id}}',
+            })}
           </span>
         ))}
         <span className="vrf-chip">
-          {files} file{files === 1 ? '' : 's'} held
+          {t('tools.videoFinding.namingId.filesHeld', {
+            count: files,
+            defaultValue_one: '{{count}} file held',
+            defaultValue_other: '{{count}} files held',
+          })}
         </span>
       </div>
       {d.example_path ? (
         <p className="vrf-show-overview">
-          <strong>For example:</strong> {d.example_path}
+          <strong>
+            {t('tools.videoFinding.namingId.example', { defaultValue: 'For example:' })}
+          </strong>{' '}
+          {d.example_path}
         </p>
       ) : null}
       <p className="vrf-show-overview">
-        These files keep their names until the id is stored, so the id their names may carry is
-        never stripped. Approving asks {kind === 'show' ? 'TMDB and TVDB' : 'TMDB'} for it again. If
-        no source has it, set it on the title's Manage panel, under Matches.
+        {t('tools.videoFinding.namingId.body', {
+          sources,
+          defaultValue:
+            "These files keep their names until the id is stored, so the id their names may carry is never stripped. Approving asks {{sources}} for it again. If no source has it, set it on the title's Manage panel, under Matches.",
+        })}
       </p>
       <div className="vrf-actions">
         <ViewButton
           kind={kind}
           id={d.title_id}
-          label={kind === 'show' ? 'View show' : 'View movie'}
+          label={
+            kind === 'show'
+              ? t('tools.videoFinding.viewShow', { defaultValue: 'View show' })
+              : t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })
+          }
         />
       </div>
     </>
@@ -550,12 +759,13 @@ function NamingIdMissingDetail({ d }: { d: Details }) {
 function subLabel(missing: Array<string | boolean | null>): string {
   return (
     (missing[0] ? String(missing[0]) : '?').toUpperCase() +
-    (missing[1] ? ' HI' : '') +
-    (missing[2] ? ' forced' : '')
+    (missing[1] ? i18nT('tools.videoFinding.subs.hi', { defaultValue: ' HI' }) : '') +
+    (missing[2] ? i18nT('tools.videoFinding.subs.forced', { defaultValue: ' forced' }) : '')
   );
 }
 
 function SubtitlesDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const isShow = d.kind === 'show';
   const items: Details[] = d.items || [];
   const chips = (missing: Array<Array<string | boolean | null>> | undefined) =>
@@ -583,15 +793,20 @@ function SubtitlesDetail({ d }: { d: Details }) {
           </div>
           {isShow ? null : <div className="vrf-chips">{chips(items[0]?.missing)}</div>}
           <p className="vrf-show-overview">
-            No subtitle file next to the video and no embedded track in these languages. Approving
-            queues them: the subtitle worker fetches them within your daily quota. Nothing is
-            downloaded from here.
+            {t('tools.videoFinding.subs.body', {
+              defaultValue:
+                'No subtitle file next to the video and no embedded track in these languages. Approving queues them: the subtitle worker fetches them within your daily quota. Nothing is downloaded from here.',
+            })}
           </p>
           <div className="vrf-actions">
             <ViewButton
               kind={isShow ? 'show' : 'movie'}
               id={d.library_id}
-              label={isShow ? 'View show' : 'View movie'}
+              label={
+                isShow
+                  ? t('tools.videoFinding.viewShow', { defaultValue: 'View show' })
+                  : t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })
+              }
             />
           </div>
         </div>
@@ -607,7 +822,12 @@ function SubtitlesDetail({ d }: { d: Details }) {
             ))}
           </div>
           {items.length > shown.length ? (
-            <Hint>+{items.length - shown.length} more episodes</Hint>
+            <Hint>
+              {t('tools.videoFinding.subs.moreEpisodes', {
+                count: items.length - shown.length,
+                defaultValue: '+{{count}} more episodes',
+              })}
+            </Hint>
           ) : null}
         </>
       ) : null}
@@ -616,6 +836,7 @@ function SubtitlesDetail({ d }: { d: Details }) {
 }
 
 function SimpleEpisodeList({ d }: { d: Details }) {
+  const { t } = useTranslation();
   return (
     <>
       <div className="repair-ep-list">
@@ -627,7 +848,12 @@ function SimpleEpisodeList({ d }: { d: Details }) {
           </div>
         ))}
       </div>
-      <Hint>Approving sends these to the wishlist. The auto-downloader takes it from there.</Hint>
+      <Hint>
+        {t('tools.videoFinding.episodesHint', {
+          defaultValue:
+            'Approving sends these to the wishlist. The auto-downloader takes it from there.',
+        })}
+      </Hint>
     </>
   );
 }
@@ -662,9 +888,12 @@ function useLiveTitle(kind: 'movie' | 'show' | null, id: number | string | null 
 }
 
 function WrongMatchDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const kind = d.kind === 'show' ? 'show' : 'movie';
   const reasons: string[] = Array.isArray(d.reasons) ? d.reasons : [];
   const wrong = d.wrong_title ? `${d.wrong_title}${d.wrong_year ? ` (${d.wrong_year})` : ''}` : '?';
+  const foundBy =
+    d.found_by || t('tools.videoFinding.wrongMatch.foundByFallback', { defaultValue: 'details' });
   return (
     <>
       <div className="vrf-show-title">
@@ -672,8 +901,20 @@ function WrongMatchDetail({ d }: { d: Details }) {
         {d.year ? <span className="vrf-show-year"> ({d.year})</span> : null}
       </div>
       <div className="vrf-chips">
-        <span className="vrf-chip vrf-chip--miss">matched to {wrong}</span>
-        {d.imdb_id ? <span className="vrf-chip">your IMDb id {d.imdb_id}</span> : null}
+        <span className="vrf-chip vrf-chip--miss">
+          {t('tools.videoFinding.wrongMatch.matchedTo', {
+            wrong,
+            defaultValue: 'matched to {{wrong}}',
+          })}
+        </span>
+        {d.imdb_id ? (
+          <span className="vrf-chip">
+            {t('tools.videoFinding.wrongMatch.yourImdbId', {
+              id: d.imdb_id,
+              defaultValue: 'your IMDb id {{id}}',
+            })}
+          </span>
+        ) : null}
         {reasons.map((r) => (
           <span key={r} className="vrf-chip">
             {r}
@@ -682,14 +923,26 @@ function WrongMatchDetail({ d }: { d: Details }) {
       </div>
       <p className="vrf-show-overview">
         {d.right_tmdb_id != null
-          ? `Approving points it at TMDB ${d.right_tmdb_id}, found by its ${d.found_by || 'details'}, the same as Fix match.`
-          : 'No sure match was found. Approving clears the wrong one so it reads unmatched, then Fix match on its page picks the right title.'}
+          ? t('tools.videoFinding.wrongMatch.pointsAt', {
+              tmdbId: d.right_tmdb_id,
+              foundBy,
+              defaultValue:
+                'Approving points it at TMDB {{tmdbId}}, found by its {{foundBy}}, the same as Fix match.',
+            })
+          : t('tools.videoFinding.wrongMatch.noSureMatch', {
+              defaultValue:
+                'No sure match was found. Approving clears the wrong one so it reads unmatched, then Fix match on its page picks the right title.',
+            })}
       </p>
       <div className="vrf-actions">
         <ViewButton
           kind={kind}
           id={d.item_id}
-          label={kind === 'show' ? 'View show' : 'View movie'}
+          label={
+            kind === 'show'
+              ? t('tools.videoFinding.viewShow', { defaultValue: 'View show' })
+              : t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })
+          }
         />
       </div>
     </>
@@ -701,8 +954,15 @@ function RawDetails({ d }: { d: Details }) {
 }
 
 function MissingEpisodesDetail({ d }: { d: Details }) {
+  const { t } = useTranslation();
   const { loading, data: show } = useLiveTitle(d.show_id != null ? 'show' : null, d.show_id);
-  if (loading) return <div className="repair-loading">Loading details…</div>;
+  if (loading) {
+    return (
+      <div className="repair-loading">
+        {t('tools.videoFinding.loading', { defaultValue: 'Loading details…' })}
+      </div>
+    );
+  }
   if (!show) return <SimpleEpisodeList d={d} />;
 
   const missing = new Set(
@@ -738,11 +998,18 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
           {sub.length ? <div className="vrf-show-sub">{sub.join(' · ')}</div> : null}
           <div className="vrf-chips">
             <span className="vrf-chip vrf-chip--miss">
-              {d.count || (d.episodes || []).length} missing
+              {t('tools.videoFinding.missingCount', {
+                count: d.count || (d.episodes || []).length,
+                defaultValue: '{{count}} missing',
+              })}
             </span>
             {show.episode_total ? (
               <span className="vrf-chip">
-                {show.episode_owned || 0} / {show.episode_total} owned
+                {t('tools.videoFinding.ownedCount', {
+                  owned: show.episode_owned || 0,
+                  total: show.episode_total,
+                  defaultValue: '{{owned}} / {{total}} owned',
+                })}
               </span>
             ) : null}
             {show.first_air_date ? (
@@ -754,7 +1021,11 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
           </div>
           {show.overview ? <p className="vrf-show-overview">{show.overview}</p> : null}
           <div className="vrf-actions">
-            <ViewButton kind="show" id={show.id} label="View show" />
+            <ViewButton
+              kind="show"
+              id={show.id}
+              label={t('tools.videoFinding.viewShow', { defaultValue: 'View show' })}
+            />
           </div>
         </div>
       </div>
@@ -773,7 +1044,11 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
               />
               <span className="vrf-season-name">{season.title}</span>
               <span className="vrf-season-count">
-                {eps.length} missing of {season.episode_total || eps.length}
+                {t('tools.videoFinding.missingSeasonCount', {
+                  missing: eps.length,
+                  total: season.episode_total || eps.length,
+                  defaultValue: '{{missing}} missing of {{total}}',
+                })}
               </span>
             </div>
             <div className="vrf-eps">
@@ -792,10 +1067,16 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
                         {episodeCode(season.season_number, e.episode_number)}
                       </span>
                       <span className="vrf-ep-title">
-                        {e.title || `Episode ${e.episode_number}`}
+                        {e.title ||
+                          t('tools.videoFinding.episodeFallback', {
+                            number: e.episode_number,
+                            defaultValue: 'Episode {{number}}',
+                          })}
                       </span>
                       {e.owned ? (
-                        <span className="vrf-chip vrf-chip--got">✓ got it since</span>
+                        <span className="vrf-chip vrf-chip--got">
+                          {t('tools.videoFinding.gotItSince', { defaultValue: '✓ got it since' })}
+                        </span>
                       ) : null}
                       <span className="vrf-ep-date">{e.air_date || ''}</span>
                     </div>
@@ -808,13 +1089,17 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
         ))
       ) : (
         <Hint>
-          These episodes are no longer in the library listing. Re-run the job to refresh this
-          finding.
+          {t('tools.videoFinding.missingStaleHint', {
+            defaultValue:
+              'These episodes are no longer in the library listing. Re-run the job to refresh this finding.',
+          })}
         </Hint>
       )}
       <Hint>
-        Approving sends every listed episode to the wishlist. The auto-downloader takes it from
-        there.
+        {t('tools.videoFinding.missingWishlistHint', {
+          defaultValue:
+            'Approving sends every listed episode to the wishlist. The auto-downloader takes it from there.',
+        })}
       </Hint>
     </>
   );
@@ -823,6 +1108,7 @@ function MissingEpisodesDetail({ d }: { d: Details }) {
 /** an episode-level finding (quality or broken). the vanilla called a panel
  *  function here that was never defined, so these rows threw on open. */
 function EpisodeQualityPanel({ d, quality = true }: { d: Details; quality?: boolean }) {
+  const { t } = useTranslation();
   const file: Details = d.file || {};
   return (
     <>
@@ -839,16 +1125,32 @@ function EpisodeQualityPanel({ d, quality = true }: { d: Details; quality?: bool
           {d.episode_title ? <div className="vrf-show-sub">{d.episode_title}</div> : null}
           {quality ? (
             <div className="vrf-chips">
-              <span className="vrf-chip vrf-chip--miss">now: {file.resolution || '?'}</span>
-              <span className="vrf-chip">cutoff: {d.cutoff || '?'}</span>
+              <span className="vrf-chip vrf-chip--miss">
+                {t('tools.videoFinding.now', {
+                  resolution: file.resolution || '?',
+                  defaultValue: 'now: {{resolution}}',
+                })}
+              </span>
+              <span className="vrf-chip">
+                {t('tools.videoFinding.cutoff', {
+                  cutoff: d.cutoff || '?',
+                  defaultValue: 'cutoff: {{cutoff}}',
+                })}
+              </span>
             </div>
           ) : (
             <div className="vrf-chips">
-              <span className="vrf-chip vrf-chip--miss">{d.reason || 'suspect'}</span>
+              <span className="vrf-chip vrf-chip--miss">
+                {d.reason || t('tools.videoFinding.suspect', { defaultValue: 'suspect' })}
+              </span>
             </div>
           )}
           <div className="vrf-actions">
-            <ViewButton kind="show" id={d.show_id} label="View show" />
+            <ViewButton
+              kind="show"
+              id={d.show_id}
+              label={t('tools.videoFinding.viewShow', { defaultValue: 'View show' })}
+            />
           </div>
         </div>
       </div>
@@ -858,6 +1160,7 @@ function EpisodeQualityPanel({ d, quality = true }: { d: Details; quality?: bool
 }
 
 function MoviePanel({ finding, d }: { finding: RepairFinding; d: Details }) {
+  const { t } = useTranslation();
   const { loading, data: movie } = useLiveTitle(d.movie_id != null ? 'movie' : null, d.movie_id);
   if (d.movie_id == null) {
     if (finding.finding_type === 'quality_upgrade' && d.kind === 'episode') {
@@ -873,13 +1176,24 @@ function MoviePanel({ finding, d }: { finding: RepairFinding; d: Details }) {
     }
     return <RawDetails d={d} />;
   }
-  if (loading) return <div className="repair-loading">Loading details…</div>;
+  if (loading) {
+    return (
+      <div className="repair-loading">
+        {t('tools.videoFinding.loading', { defaultValue: 'Loading details…' })}
+      </div>
+    );
+  }
   if (!movie) return <RawDetails d={d} />;
 
   const sub = [
     movie.studio,
     movie.content_rating,
-    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    movie.runtime_minutes
+      ? t('tools.videoFinding.runtimeMinutes', {
+          minutes: movie.runtime_minutes,
+          defaultValue: '{{minutes}} min',
+        })
+      : null,
   ].filter(Boolean);
   const chips: React.ReactNode[] = [];
   let body: React.ReactNode = null;
@@ -887,17 +1201,23 @@ function MoviePanel({ finding, d }: { finding: RepairFinding; d: Details }) {
     const file: Details = d.file || {};
     chips.push(
       <span className="vrf-chip vrf-chip--miss" key="now">
-        now: {file.resolution || '?'}
+        {t('tools.videoFinding.now', {
+          resolution: file.resolution || '?',
+          defaultValue: 'now: {{resolution}}',
+        })}
       </span>,
       <span className="vrf-chip" key="cut">
-        cutoff: {d.cutoff || '?'}
+        {t('tools.videoFinding.cutoff', {
+          cutoff: d.cutoff || '?',
+          defaultValue: 'cutoff: {{cutoff}}',
+        })}
       </span>,
     );
     body = <FileCard file={file} />;
   } else if (finding.finding_type === 'broken_file') {
     chips.push(
       <span className="vrf-chip vrf-chip--miss" key="why">
-        {d.reason || 'suspect'}
+        {d.reason || t('tools.videoFinding.suspect', { defaultValue: 'suspect' })}
       </span>,
     );
     body = <BrokenBody d={d} />;
@@ -927,7 +1247,11 @@ function MoviePanel({ finding, d }: { finding: RepairFinding; d: Details }) {
           <div className="vrf-chips">{chips}</div>
           {movie.overview ? <p className="vrf-show-overview">{movie.overview}</p> : null}
           <div className="vrf-actions">
-            <ViewButton kind="movie" id={movie.id} label="View movie" />
+            <ViewButton
+              kind="movie"
+              id={movie.id}
+              label={t('tools.videoFinding.viewMovie', { defaultValue: 'View movie' })}
+            />
           </div>
         </div>
       </div>
@@ -937,6 +1261,7 @@ function MoviePanel({ finding, d }: { finding: RepairFinding; d: Details }) {
 }
 
 function BrokenBody({ d }: { d: Details }) {
+  const { t } = useTranslation();
   if (!d.expected_seconds) return <FileCard file={d.file} />;
   const pct = Math.min(100, Math.round((100 * (d.actual_seconds || 0)) / d.expected_seconds));
   return (
@@ -945,8 +1270,11 @@ function BrokenBody({ d }: { d: Details }) {
         <div className="vrf-runtime-fill" style={{ width: `${pct}%` }} />
       </div>
       <div className="vrf-runtime-label">
-        file runs {Math.round((d.actual_seconds || 0) / 60)} of{' '}
-        {Math.round(d.expected_seconds / 60)} minutes
+        {t('tools.videoFinding.brokenRuntime', {
+          actual: Math.round((d.actual_seconds || 0) / 60),
+          expected: Math.round(d.expected_seconds / 60),
+          defaultValue: 'file runs {{actual}} of {{expected}} minutes',
+        })}
       </div>
       <FileCard file={d.file} />
     </>

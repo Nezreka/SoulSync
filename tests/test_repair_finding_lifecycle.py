@@ -729,3 +729,17 @@ def test_an_acoustid_mismatch_comes_back_for_a_replaced_file_or_another_expected
     replacement.write_bytes(b"new audio")
     os.replace(replacement, song)
     assert _acoustid(worker, song, track='t2') is True
+
+
+def test_a_review_closed_as_out_of_date_is_filed_again_at_once(worker):
+    """#3038: closed as obsolete is not fixed. it waited out the 7 days a
+    fixed one waits, with the problem still there"""
+    file = lambda: worker._create_finding(  # noqa: E731
+        'album_edition_review', 'album_edition_review', 'info', 'album', 'lib2:1', None, 'T', 'D', {'a': 1})
+    assert file() is True
+    conn = worker.db._get_connection()
+    now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
+    conn.execute("UPDATE repair_findings SET status='resolved', user_action='obsolete', resolved_at=?", (now,))
+    assert file() is True
+    conn.execute("UPDATE repair_findings SET status='resolved', user_action='pinned', resolved_at=?", (now,))
+    assert file() is False

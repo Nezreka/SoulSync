@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { SourceDownload } from '../-artist-detail.manage-actions';
 
 import {
   blacklistSourceRequest,
   fetchTrackSourceInfo,
-  SOURCE_SERVICES,
   sourceInfoRows,
+  sourceService,
 } from '../-artist-detail.manage-actions';
 
 /**
@@ -42,6 +44,7 @@ function anchoredPosition(anchor: HTMLElement): { left: number; top: number } {
 }
 
 export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Props) {
+  const { t } = useTranslation();
   const [state, setState] = useState<State>({ kind: 'loading' });
   const [blacklisted, setBlacklisted] = useState(false);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -86,30 +89,53 @@ export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Prop
 
   const dl = state.kind === 'loaded' ? state.downloads[0] : null;
   const displayFile = dl?.source_filename
-    ? dl.source_filename.replace(/\\/g, '/').split('/').pop() || 'Unknown'
-    : 'Unknown';
+    ? dl.source_filename.replace(/\\/g, '/').split('/').pop() ||
+      t('artist.sourceInfo.unknown', { defaultValue: 'Unknown' })
+    : t('artist.sourceInfo.unknown', { defaultValue: 'Unknown' });
+
+  const originalLabel = t('artist.sourceInfo.originalFile', {
+    defaultValue: 'Original File',
+  });
 
   const blacklist = async () => {
     if (!dl) return;
-    const svcLabel = SOURCE_SERVICES[dl.source_service || '']?.label || dl.source_service;
+    const svcLabel = sourceService(dl.source_service || '').label || dl.source_service;
     const from = dl.source_service === 'soulseek' ? dl.source_username : svcLabel;
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Blacklist Source',
-      message: `Blacklist "${displayFile}" from ${from}? This source will be skipped in future downloads.`,
-      confirmText: 'Blacklist',
+      title: t('artist.sourceInfo.blacklistTitle', { defaultValue: 'Blacklist Source' }),
+      message: t('artist.sourceInfo.blacklistMessage', {
+        defaultValue:
+          'Blacklist "{{file}}" from {{from}}? This source will be skipped in future downloads.',
+        file: displayFile,
+        from,
+      }),
+      confirmText: t('artist.sourceInfo.blacklistConfirm', { defaultValue: 'Blacklist' }),
       destructive: true,
     });
     if (!confirmed) return;
     try {
       const result = await blacklistSourceRequest(dl, trackTitle);
       if (result.success) {
-        window.showToast?.('Source blacklisted', 'success');
+        window.showToast?.(
+          t('artist.sourceInfo.blacklistedToast', { defaultValue: 'Source blacklisted' }),
+          'success',
+        );
         setBlacklisted(true);
       } else {
-        window.showToast?.(result.error || 'Failed to blacklist', 'error');
+        window.showToast?.(
+          result.error ||
+            t('artist.sourceInfo.blacklistFailed', { defaultValue: 'Failed to blacklist' }),
+          'error',
+        );
       }
     } catch (e) {
-      window.showToast?.('Error: ' + (e as Error).message, 'error');
+      window.showToast?.(
+        t('artist.sourceInfo.toastError', {
+          defaultValue: 'Error: {{error}}',
+          error: (e as Error).message,
+        }),
+        'error',
+      );
     }
   };
 
@@ -121,7 +147,9 @@ export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Prop
       ref={popRef}
     >
       <div className="source-info-header">
-        <span className="source-info-title">Source Info</span>
+        <span className="source-info-title">
+          {t('artist.sourceInfo.title', { defaultValue: 'Source Info' })}
+        </span>
         <button className="source-info-close" type="button" onClick={onClose}>
           ×
         </button>
@@ -129,14 +157,21 @@ export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Prop
       {state.kind === 'loading' ? (
         <div className="source-info-loading">
           <div className="server-search-spinner" />
-          Loading source info...
+          {t('artist.sourceInfo.loading', { defaultValue: 'Loading source info...' })}
         </div>
       ) : state.kind === 'error' ? (
-        <div className="source-info-empty">Error loading source info: {state.message}</div>
+        <div className="source-info-empty">
+          {t('artist.sourceInfo.loadError', {
+            defaultValue: 'Error loading source info: {{error}}',
+            error: state.message,
+          })}
+        </div>
       ) : state.kind === 'empty' ? (
         <div className="source-info-empty">
-          No download source data available for this track. Source tracking starts with new
-          downloads.
+          {t('artist.sourceInfo.empty', {
+            defaultValue:
+              'No download source data available for this track. Source tracking starts with new downloads.',
+          })}
         </div>
       ) : dl ? (
         <>
@@ -148,10 +183,10 @@ export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Prop
                   className={
                     'source-info-value' +
                     (row.mono ? ' source-info-mono' : '') +
-                    (row.label === 'Original File' ? ' source-info-ellipsis' : '')
+                    (row.label === originalLabel ? ' source-info-ellipsis' : '')
                   }
                   style={row.tone === 'error' ? { color: '#ef5350' } : undefined}
-                  title={row.label === 'Original File' ? dl.source_filename || '' : undefined}
+                  title={row.label === originalLabel ? dl.source_filename || '' : undefined}
                 >
                   {row.value}
                 </span>
@@ -166,13 +201,21 @@ export function SourceInfoPopover({ trackId, trackTitle, anchor, onClose }: Prop
                 disabled={blacklisted}
                 onClick={blacklist}
               >
-                {blacklisted ? '⛔ Blacklisted' : '⛔ Blacklist This Source'}
+                {blacklisted
+                  ? t('artist.sourceInfo.blacklistedBadge', { defaultValue: '⛔ Blacklisted' })
+                  : t('artist.sourceInfo.blacklistThis', {
+                      defaultValue: '⛔ Blacklist This Source',
+                    })}
               </button>
             </div>
           ) : null}
           {state.downloads.length > 1 ? (
             <div className="source-info-history">
-              {state.downloads.length} download records for this track
+              {t('artist.sourceInfo.historyCount', {
+                count: state.downloads.length,
+                defaultValue_one: '{{count}} download record for this track',
+                defaultValue_other: '{{count}} download records for this track',
+              })}
             </div>
           ) : null}
         </>

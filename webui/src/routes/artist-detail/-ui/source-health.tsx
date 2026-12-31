@@ -1,3 +1,5 @@
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { ActionMenu } from './action-menu';
 import { ExternalIcon, SearchIcon, RefreshIcon } from './lib-icons';
 
@@ -61,7 +63,11 @@ export function monogram(service: string, fallback: string): string {
 /** "3 of 9 matched" for the row's trailing summary. */
 export function matchedSummary(entries: { status: string }[]): string {
   const matched = entries.filter((e) => sourceState(e.status) === 'matched').length;
-  return `${matched} of ${entries.length} matched`;
+  return i18nT('artist.sourceHealth.matchedSummary', {
+    defaultValue: '{{matched}} of {{total}} matched',
+    matched,
+    total: entries.length,
+  });
 }
 
 interface Props {
@@ -82,10 +88,14 @@ interface Props {
  * styling hooks and the existing tests still find them.
  */
 export function SourceHealth({ entries, onRematch, label = 'Sources', className }: Props) {
+  const { t } = useTranslation();
   if (entries.length === 0) return null;
+  const labelText =
+    label === 'Sources' ? t('artist.sourceHealth.sources', { defaultValue: 'Sources' }) : label;
+  const lastPrefix = t('artist.meta.chipLast', { defaultValue: 'Last: {{when}}', when: '' }).trim();
   return (
     <div className={`lib-sources${className ? ` ${className}` : ''}`}>
-      {label ? <span className="lib-sources-label">{label}</span> : null}
+      {labelText ? <span className="lib-sources-label">{labelText}</span> : null}
       <div className="lib-sources-dots" role="list">
         {entries.map((entry) => {
           const state = sourceState(entry.status);
@@ -100,7 +110,7 @@ export function SourceHealth({ entries, onRematch, label = 'Sources', className 
             const url = entry.url;
             items.push({
               key: 'open',
-              label: `Open on ${name}`,
+              label: t('artist.sourceHealth.openOn', { defaultValue: 'Open on {{name}}', name }),
               icon: <ExternalIcon />,
               onSelect: () => window.open(url, '_blank', 'noopener,noreferrer'),
             });
@@ -108,14 +118,38 @@ export function SourceHealth({ entries, onRematch, label = 'Sources', className 
           if (onRematch) {
             items.push({
               key: 'match',
-              label: state === 'matched' ? `Rematch on ${name}…` : `Find on ${name}…`,
+              label:
+                state === 'matched'
+                  ? t('artist.sourceHealth.rematchOn', {
+                      defaultValue: 'Rematch on {{name}}…',
+                      name,
+                    })
+                  : t('artist.sourceHealth.findOn', {
+                      defaultValue: 'Find on {{name}}…',
+                      name,
+                    }),
               icon: state === 'matched' ? <RefreshIcon /> : <SearchIcon />,
               onSelect: () => onRematch(entry.service),
             });
           }
           const stateWord =
-            state === 'matched' ? 'matched' : state === 'not-found' ? 'no match' : 'not tried';
-          const tip = `${name} · ${stateWord}${entry.title ? ` · ${entry.title}` : ''}`;
+            state === 'matched'
+              ? t('artist.sourceHealth.stateMatched', { defaultValue: 'matched' })
+              : state === 'not-found'
+                ? t('artist.sourceHealth.stateNotFound', { defaultValue: 'no match' })
+                : t('artist.sourceHealth.statePending', { defaultValue: 'not tried' });
+          const tip = entry.title
+            ? t('artist.sourceHealth.tipDetail', {
+                defaultValue: '{{name}} · {{state}} · {{detail}}',
+                name,
+                state: stateWord,
+                detail: entry.title,
+              })
+            : t('artist.sourceHealth.tip', {
+                defaultValue: '{{name}} · {{state}}',
+                name,
+                state: stateWord,
+              });
           const dot = (props: Record<string, unknown> = {}) => (
             <button
               type="button"
@@ -145,13 +179,13 @@ export function SourceHealth({ entries, onRematch, label = 'Sources', className 
                 <>
                   <strong>{name}</strong>
                   <span className={`lib-menu-state ${state}`}>{stateWord}</span>
-                  {entry.title.startsWith('Last:') ? (
+                  {entry.title.startsWith(lastPrefix) ? (
                     <span className="lib-menu-sub">{entry.title.split(' · ')[0]}</span>
                   ) : null}
                 </>
               }
               items={items}
-              trigger={(t) => dot(t)}
+              trigger={(triggerProps) => dot(triggerProps)}
             />
           );
         })}
@@ -174,15 +208,27 @@ interface MeterProps {
  * enhanced-track-match-chip class as a hook.
  */
 export function SourceMeter({ entries, onMatch }: MeterProps) {
+  const { t } = useTranslation();
   const matched = entries.filter((e) => e.matched).length;
   const ratio = entries.length ? matched / entries.length : 0;
   const tone = ratio >= 0.66 ? 'good' : ratio > 0 ? 'partial' : 'none';
-  const summary = `${matched} of ${entries.length} sources matched`;
+  const summary = t('artist.sourceHealth.sourcesSummary', {
+    defaultValue: '{{matched}} of {{total}} sources matched',
+    matched,
+    total: entries.length,
+  });
   const pill = (props: Record<string, unknown> = {}) => (
     <button
       type="button"
       className={`lib-meter ${tone}${onMatch ? ' clickable' : ''}`}
-      title={onMatch ? `${summary} · click to see or rematch` : summary}
+      title={
+        onMatch
+          ? t('artist.sourceHealth.summaryTip', {
+              defaultValue: '{{summary}} · click to see or rematch',
+              summary,
+            })
+          : summary
+      }
       aria-label={summary}
       {...props}
     >
@@ -220,13 +266,17 @@ export function SourceMeter({ entries, onMatch }: MeterProps) {
           label: (
             <>
               {serviceName(entry.service, entry.label)}
-              <span className="lib-menu-hint">{entry.matched ? 'rematch' : 'find match'}</span>
+              <span className="lib-menu-hint">
+                {entry.matched
+                  ? t('artist.sourceHealth.hintRematch', { defaultValue: 'rematch' })
+                  : t('artist.sourceHealth.hintFind', { defaultValue: 'find match' })}
+              </span>
             </>
           ),
           title: entry.title,
           onSelect: () => onMatch(entry.service),
         }))}
-        trigger={(t) => pill(t)}
+        trigger={(triggerProps) => pill(triggerProps)}
       />
     </div>
   );

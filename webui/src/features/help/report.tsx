@@ -13,6 +13,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { putOnClipboard } from '@/platform/copy-text';
+
 import type { Bundle, BundlePart } from './api';
 import type { ViewProps } from './view-props';
 
@@ -222,7 +224,7 @@ export function ReportView({ isAdmin, page }: ViewProps) {
       setSent({ tone: 'err', text: "Couldn't build the summary. Nothing was copied." });
       return;
     }
-    if (await copyText(bundle.discord)) {
+    if (await putOnClipboard(bundle.discord)) {
       setSent({
         tone: 'ok',
         text: 'Copied. It fits one Discord message; if someone asks for more, send the bundle file.',
@@ -489,29 +491,4 @@ function Preview({ text }: { text: string }) {
       })}
     </pre>
   );
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    /* fall through to the old way */
-  }
-  try {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.left = '-9999px';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
 }

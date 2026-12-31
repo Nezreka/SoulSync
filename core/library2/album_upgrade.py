@@ -544,6 +544,7 @@ class SwapItem:
     backup: str = ""
     quality: Any = None
     size: int = 0
+    old_size: int = 0
 
 
 def _swap_basename(stored: str, basename: str) -> str:
@@ -585,12 +586,19 @@ def plan_swap(unit: AlbumUnit, pairs: Dict[int, Dict[str, Any]],
 def _write_journal(path: str, album_id: int, phase: str, items: List[SwapItem]) -> None:
     data = {"album_id": album_id, "phase": phase, "items": [{
         "old": i.old_local, "new": i.new_local, "temp": i.temp, "backup": i.backup,
-        "file_id": i.file_id, "new_stored": i.new_stored,
+        "file_id": i.file_id, "new_stored": i.new_stored, "size": i.size, "old_size": i.old_size,
     } for i in items]}
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
     os.replace(tmp, path)
+
+
+def _drop(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
 
 
 def _undo(done: List[SwapItem]) -> List[str]:
@@ -677,7 +685,15 @@ def swap_album(items: List[SwapItem], *, journal_dir: str, album_id: int,
         floor = 0.0
     if free is not None and free < need + floor:
         return False, f"not enough free space in the album folder ({free:.1f} GB free)", []
-    # 1. copy every new file next to its old one under a temporary name
+    # 1. copy every new file next to its old one under a temporary name. the
+    # journal goes first: a power cut in here left whole copies beside the
+    # album that nothing ever looked at again (#3142)
+    try:
+        for item in items:
+            item.size, item.old_size = os.path.getsize(item.staged), os.path.getsize(item.old_local)
+        _write_journal(journal, album_id, "copying", items)
+    except OSError as exc:
+        return False, f"could not write the swap journal ({exc})", []
     try:
         for item in items:
             copy(item.staged, item.temp)
@@ -686,11 +702,13 @@ def swap_album(items: List[SwapItem], *, journal_dir: str, album_id: int,
                 raise OSError(f"copy of {os.path.basename(item.staged)} is incomplete")
     except Exception as exc:  # noqa: BLE001 - nothing of the album was touched yet
         _clean_temps(items)
+        _drop(journal)
         return False, f"could not copy the new files into the album folder ({exc})", []
     try:
         _write_journal(journal, album_id, "swapping", items)
     except OSError as exc:
         _clean_temps(items)
+        _drop(journal)
         return False, f"could not write the swap journal ({exc})", []
     # 2. set every old file aside and rename the new one in
     done: List[SwapItem] = []
@@ -778,17 +796,31 @@ def db_applier(database) -> Callable[[List[SwapItem]], None]:
 
 
 def _library_already_moved(database, items: List[Dict[str, Any]]) -> bool:
-    """Did the library rows reach the new files before the process died?"""
+    """Did the library rows reach the new files before the process died?
+
+    A FLAC for a FLAC keeps its name, so there the path says nothing: it read
+    as "moved" before a single file was, and the restart threw half of the old
+    album into the deleted files (#3142). The size tells those apart."""
     if database is None or not items:
         return False
     conn = database._get_connection()
+    told = False
     try:
         for item in items:
-            row = conn.execute("SELECT path FROM lib2_track_files WHERE id=?",
+            row = conn.execute("SELECT path, size FROM lib2_track_files WHERE id=?",
                                (int(item.get("file_id") or 0),)).fetchone()
             if row is None or row[0] != item.get("new_stored"):
                 return False
-        return True
+            if os.path.normcase(str(item.get("old"))) != os.path.normcase(str(item.get("new"))):
+                told = True
+                continue
+            size = item.get("size")
+            if not size or size == item.get("old_size"):
+                continue
+            if row[1] != size:
+                return False
+            told = True
+        return told
     except Exception:  # noqa: BLE001 - cannot tell: the files go back
         return False
     finally:
@@ -818,7 +850,9 @@ def recover_interrupted_swaps(library_roots: Iterable[str], database=None) -> in
                         data = json.load(handle)
                     items = [SwapItem(0, 0, "", i["old"], i["new"], "", "", i["temp"], i["backup"])
                              for i in data.get("items") or []]
-                    if data.get("phase") == "committed" or _library_already_moved(
+                    if data.get("phase") == "copying":
+                        _clean_temps(items)      # not one old file was touched yet
+                    elif data.get("phase") == "committed" or _library_already_moved(
                             database, data.get("items") or []):
                         for item in items:
                             if os.path.exists(item.backup):
@@ -1199,6 +1233,13 @@ def _try_candidate(database, unit, candidate, staging, *, read, check, validate,
         # a journal left behind means some file could not be put back
         stuck = os.path.exists(os.path.join(staging, JOURNAL_NAME))
         return _Verdict(False, reason, stop=stuck)
+    on_imported = getattr(fetched, "on_imported", None)
+    if callable(on_imported):
+        try:
+            on_imported()
+        except Exception as exc:  # noqa: BLE001 - client cleanup never fails a completed swap
+            logger.warning("[Album upgrade] post-swap client cleanup failed for %s: %s",
+                           unit.name, exc)
     return _Verdict(True, warnings=warnings)
 
 

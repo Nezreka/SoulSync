@@ -88,6 +88,15 @@ function showReactHost(pageId) {
 }
 
 function activateLegacyPath(pathname) {
+    // a video page's own url (/video-search): the video side shows it. the
+    // root route sends a video landing here, and _getPageFromPath below
+    // would read any of these as the music dashboard
+    const videoPage = window.SoulSyncVideo?.pageOfPath?.(pathname);
+    if (videoPage) {
+        window.SoulSyncVideo.openPage(videoPage, 'restore');
+        return;
+    }
+
     const router = getWebRouter();
     const targetPage = router?.resolvePageId?.(pathname) || _getPageFromPath(pathname);
     if (!targetPage) return;
@@ -95,7 +104,7 @@ function activateLegacyPath(pathname) {
     if (!isPageAllowed(targetPage)) {
         const home = getProfileHomePage();
         if (home !== targetPage) {
-            navigateToPage(home, { replace: true });
+            openProfileHomePage(home, { replace: true });
         }
         return;
     }
@@ -116,8 +125,8 @@ function activateLegacyPath(pathname) {
     // The host goes dark and nothing replaces it — React is still mounted, just
     // hidden, which is why navigating elsewhere and back "fixes" it.
     //
-    // This is reachable from the VIDEO side: its URLs (/video-dashboard) match
-    // no React route, so the catch-all route ($.tsx -> LegacyRouteController)
+    // This is reachable from the VIDEO side: its detail URLs (/video-detail/...)
+    // match no React route, so the catch-all route ($.tsx -> LegacyRouteController)
     // calls in here, and _getPageFromPath maps any unknown path to 'dashboard'
     // (init.js 2961). Switching back to music then leaves a blank page.
     //
@@ -143,7 +152,7 @@ function syncActivePageFromLocation() {
     if (!isPageAccessAllowed(targetPage, window.location.search)) {
         const home = getProfileHomePage();
         if (home !== targetPage) {
-            navigateToPage(home, { replace: true });
+            openProfileHomePage(home, { replace: true });
         }
         return;
     }

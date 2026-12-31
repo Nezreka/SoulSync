@@ -353,7 +353,7 @@ opened from Add) ---------- */
 }
 .menuSep {
   height: 1px;
-  background: var(--elev-a08);
+  background: var(--line-a08);
   margin: 6px 8px;
 }
 .menuScrim {
@@ -425,6 +425,7 @@ opened from Add) ---------- */
   color: var(--text-2);
 }
 .shelf {
+  composes: hscroll-fade from global;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(168px, 188px);
@@ -843,7 +844,7 @@ opened from Add) ---------- */
   cursor: pointer;
 }
 .sb:hover {
-  background: var(--elev-a90);
+  background: color-mix(in srgb, var(--bg-primary) 14%, transparent);
 }
 .sb:disabled {
   color: var(--text-3);
@@ -1039,7 +1040,7 @@ select.field {
   position: absolute;
   inset: 0;
   border-radius: var(--radius-pill);
-  background: var(--elev-a20);
+  background: var(--line-a20);
   transition: background 0.15s;
 }
 .switch span::after {

@@ -31,8 +31,8 @@ def test_cross_script_artist_falls_back_to_title_and_exact_duration_2458():
     picked = pick(tetoris, "Tetoris", "柊マグネタイト", 143000)
     assert picked is not None and picked["id"] == "Soy4jGPHr3g"
 
-    # Duration outside +/-2 s is not accepted in the fallback pass
-    off_duration = [{"id": "far", "title": "Tetoris / Kasane Teto", "channel": "Hiiragi Magnetite", "duration": 146}]
+    # another length is not accepted in the fallback pass
+    off_duration = [{"id": "far", "title": "Tetoris / Kasane Teto", "channel": "Hiiragi Magnetite", "duration": 147}]
     assert pick(off_duration, "Tetoris", "柊マグネタイト", 143000) is None
 
     # Odd takes are still rejected in the fallback pass

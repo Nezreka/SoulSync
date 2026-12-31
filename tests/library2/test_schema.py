@@ -20,7 +20,7 @@ _EXPECTED_TABLES = {
     # #2046: reviewed and locked albums and artists
     "lib2_entity_locks", "lib2_lock_skips",
     "lib2_release_editions", "lib2_recordings", "lib2_release_tracks",
-    "lib2_recording_review", "lib2_wanted_tracks", "lib2_external_id_history",
+    "lib2_recording_review", "lib2_wanted_tracks", "lib2_external_id_history", "lib2_field_history",
     "lib2_entity_history", "lib2_metadata_overrides",
     "lib2_file_delete_operations", "lib2_file_delete_items",
     "lib2_ui_preferences", "lib2_maintenance_events", "lib2_bootstrap_state",
@@ -34,6 +34,9 @@ _EXPECTED_TABLES = {
     # Provider credit snapshots, linked when a guest artist joins (A04).
     "lib2_provider_credits",
     "lib2_credit_checks",
+    # which page of a source is the artist's, weighed once
+    "lib2_artist_page_reads",
+    "lib2_artist_pages",
     "lib2_catalogue_redirects", "lib2_catalogue_provider_aliases",
     # The Songs tab's search index (upstream #1906 speed): the FTS5 table with
     # its shadow tables, the dirty queue and the build/count state.

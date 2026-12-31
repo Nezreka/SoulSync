@@ -531,6 +531,70 @@ def _title_heal_events(conn, track_ids: Sequence[int], limit: int) -> List[Dict[
     } for h in heals]
 
 
+_FIELD_WORDS = {"title": "Title", "name": "Name", "duration": "Length", "year": "Year", "release_date": "Release date",
+                "album_type": "Type", "track_number": "Track", "disc_number": "Disc", "track_artist": "Artist",
+                "image_url": "Cover", "original_release_date": "Original date", "album_id": "Album",
+                "primary_artist_id": "Album artist", "upc": "UPC", "bpm": "BPM"}
+#: told by their value; of the rest only that they changed
+_FIELDS_WITH_VALUE = frozenset(_FIELD_WORDS) - {"image_url", "album_id", "primary_artist_id"}
+
+
+def _field_words(change: Dict[str, Any]) -> str:
+    field = change["field"]
+    word = _FIELD_WORDS.get(field) or field.replace("_", " ").capitalize()
+    if field not in _FIELDS_WITH_VALUE:
+        return word
+    from core.downloads.decisions import format_duration
+    def said(value):  # noqa: E306
+        return format_duration(value) if field == "duration" and value else value or "nothing"
+    return f"{word}: {said(change['old_value'])} \u2192 {said(change['new_value'])}"
+
+
+def _metadata_events(conn, limit: int, **ids: Sequence[int]) -> List[Dict[str, Any]]:
+    """what was replaced in the catalogue (``field_history``): one event for
+    what one writer changed about one row at once, with the change ids its undo
+    takes. a first value for an empty field is no news here, and a title the
+    scan took from the file has an event of its own"""
+    from core.library2.field_history import RELATIONS, changes
+    events: List[Dict[str, Any]] = []
+    for kind, of_kind in ids.items():
+        if not of_kind:
+            continue
+        together: Dict[Any, List[Dict[str, Any]]] = {}
+        for change in changes(conn, entity_type=kind, entity_ids=of_kind, limit=limit * 10):
+            if change["old_value"] in (None, "", "[]") or change["field"] in ("genres_source", "date_source"):
+                continue
+            if change["field"] == "title" and str(change["trail"] or "").startswith("core.library2.title_heals"):
+                continue
+            together.setdefault((change["entity_id"], change["change_id"] or change["id"]), []).append(change)
+        table = {"track": "SELECT t.title, al.id, al.title FROM lib2_tracks t JOIN lib2_albums al ON al.id=t.album_id"
+                          " WHERE t.id=?",
+                 "album": "SELECT NULL, id, title FROM lib2_albums WHERE id=?"}[kind]
+        for (entity_id, _), group in list(together.items())[:limit]:
+            first = group[0]
+            names = conn.execute(table, (entity_id,)).fetchone() or (None, None, None)
+            writer = str(first["writer"] or "")
+            source = f" \u00b7 from {first['source']}" if first["source"] else ""
+            back = all(change["reverts"] is not None for change in group)
+            undone = all(change["reverted"] for change in group)
+            events.append({
+                "date": _iso_utc(first["occurred_at"]),
+                "event_type": "metadata_changed",
+                "category": "maintenance",
+                "title": ("Metadata put back" if back else "Metadata changed") + (" (undone)" if undone else ""),
+                "detail": " \u00b7 ".join(_field_words(change) for change in group) + source,
+                "source": writer.rsplit(".", 1)[-1].replace("_", " ") or "unknown",
+                "job_id": writer.split(":", 1)[1] if writer.startswith("repair:") else None,
+                "track_id": entity_id if kind == "track" else None,
+                "track_title": names[0], "album_id": names[1], "album_title": names[2],
+                "changed_fields": [change["field"] for change in group],
+                "run_id": first["run_id"],
+                "change_ids": [change["id"] for change in group if change["field"] not in RELATIONS],
+                "undone": undone,
+            })
+    return events
+
+
 def _maintenance_events(
     conn,
     *,
@@ -876,6 +940,7 @@ def scoped_history(
         )
         events += _manual_skip_events(conn, track_ids, limit)
         events += _title_heal_events(conn, track_ids, limit)
+        events += _metadata_events(conn, limit, album=album_ids, track=track_ids)
         events += _maintenance_events(
             conn, artist_ids=artist_ids, album_ids=album_ids,
             track_ids=track_ids, limit=limit,
@@ -896,6 +961,7 @@ def scoped_history(
         events += _file_delete_events(conn, album_ids=album_ids, limit=limit)
         events += _manual_skip_events(conn, track_ids, limit)
         events += _title_heal_events(conn, track_ids, limit)
+        events += _metadata_events(conn, limit, album=album_ids, track=track_ids)
         events += _maintenance_events(
             conn, album_ids=album_ids, track_ids=track_ids, limit=limit,
         )
@@ -911,6 +977,7 @@ def scoped_history(
         events += _track_file_delete_events(conn, track_ids, limit)
         events += _manual_skip_events(conn, track_ids, limit)
         events += _title_heal_events(conn, track_ids, limit)
+        events += _metadata_events(conn, limit, track=track_ids)
         events += _maintenance_events(conn, track_ids=track_ids, limit=limit)
         # The legacy track_downloads feed and the richer acquisition pipeline
         # both journal "a download finished" independently — for a track the

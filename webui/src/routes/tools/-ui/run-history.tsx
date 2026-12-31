@@ -22,6 +22,8 @@
 
 import { useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { RepairJobRun } from '../-tools.types';
 
 import { formatCacheAge } from '../-tools.core';
@@ -98,11 +100,23 @@ function OutcomeMark({ outcome }: { outcome: RunOutcome }) {
 }
 
 const OUTCOME_WORDS: Record<RunOutcome, string> = {
-  success: 'Found or fixed something',
-  quiet: 'Nothing to do',
-  failed: 'Failed',
-  stopped: 'Stopped early',
-  running: 'Running',
+  get success() {
+    return i18nT('tools.runHistory.outcome.success', {
+      defaultValue: 'Found or fixed something',
+    });
+  },
+  get quiet() {
+    return i18nT('tools.runHistory.outcome.quiet', { defaultValue: 'Nothing to do' });
+  },
+  get failed() {
+    return i18nT('tools.runHistory.outcome.failed', { defaultValue: 'Failed' });
+  },
+  get stopped() {
+    return i18nT('tools.runHistory.outcome.stopped', { defaultValue: 'Stopped early' });
+  },
+  get running() {
+    return i18nT('tools.runHistory.outcome.running', { defaultValue: 'Running' });
+  },
 };
 
 const count = (value: number | null | undefined) => (value ? value.toLocaleString() : '–');
@@ -112,6 +126,7 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
   const [failuresOnly, setFailuresOnly] = useState(false);
   const [openRun, setOpenRun] = useState<string>('');
   const [view, setView] = useState<'runs' | 'jobs'>('runs');
+  const { t } = useTranslation();
 
   const all = useMemo(
     () =>
@@ -133,11 +148,27 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
     [all],
   );
 
-  if (error) return <div className="repair-empty">Error loading history</div>;
-  if (runs === null) return <div className="repair-loading">Loading history...</div>;
+  if (error) {
+    return (
+      <div className="repair-empty">
+        {t('tools.runHistory.error', { defaultValue: 'Error loading history' })}
+      </div>
+    );
+  }
+  if (runs === null) {
+    return (
+      <div className="repair-loading">
+        {t('tools.runHistory.loading', { defaultValue: 'Loading history...' })}
+      </div>
+    );
+  }
 
   const tallest = Math.max(1, ...bars.map((bar) => bar.ok + bar.failed));
   const since = totals.since ? formatCacheAge(totals.since) : '';
+  const sinceIsAge =
+    Boolean(since) &&
+    since !== i18nT('tools.core.age.now', { defaultValue: 'now' }) &&
+    since !== '—';
 
   return (
     <div className="repair-runs">
@@ -147,38 +178,78 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
             <div className="repair-runs-figure">
               <span className="repair-runs-figure-value">{totals.runs.toLocaleString()}</span>
               <span className="repair-runs-figure-label">
-                run{totals.runs === 1 ? '' : 's'}
-                {since && since !== 'now' && since !== '—' ? ` in the last ${since}` : ''}
+                {sinceIsAge
+                  ? t('tools.runHistory.runsInWindow', {
+                      count: totals.runs,
+                      since,
+                      defaultValue_one: 'run in the last {{since}}',
+                      defaultValue_other: 'runs in the last {{since}}',
+                    })
+                  : t('tools.runHistory.runs', {
+                      count: totals.runs,
+                      defaultValue_one: 'run',
+                      defaultValue_other: 'runs',
+                    })}
               </span>
             </div>
             <div className={`repair-runs-figure${totals.failed ? ' bad' : ''}`}>
               <span className="repair-runs-figure-value">{totals.failed.toLocaleString()}</span>
-              <span className="repair-runs-figure-label">failed</span>
+              <span className="repair-runs-figure-label">
+                {t('tools.runHistory.figureFailed', {
+                  count: totals.failed,
+                  defaultValue: 'failed',
+                })}
+              </span>
             </div>
             <div className="repair-runs-figure">
               <span className="repair-runs-figure-value">{totals.found.toLocaleString()}</span>
-              <span className="repair-runs-figure-label">findings raised</span>
+              <span className="repair-runs-figure-label">
+                {t('tools.runHistory.figureFindings', { defaultValue: 'findings raised' })}
+              </span>
             </div>
             <div className="repair-runs-figure">
               <span className="repair-runs-figure-value">{totals.fixed.toLocaleString()}</span>
-              <span className="repair-runs-figure-label">fixed automatically</span>
+              <span className="repair-runs-figure-label">
+                {t('tools.runHistory.figureFixed', { defaultValue: 'fixed automatically' })}
+              </span>
             </div>
             <div className="repair-runs-figure">
               <span className="repair-runs-figure-value">{formatSpan(totals.seconds)}</span>
-              <span className="repair-runs-figure-label">spent working</span>
+              <span className="repair-runs-figure-label">
+                {t('tools.runHistory.figureWorking', { defaultValue: 'spent working' })}
+              </span>
             </div>
           </div>
 
-          <div className="repair-runs-days" role="img" aria-label="Runs per day, last 14 days">
+          <div
+            className="repair-runs-days"
+            role="img"
+            aria-label={t('tools.runHistory.chartAria', {
+              defaultValue: 'Runs per day, last 14 days',
+            })}
+          >
             {bars.map((bar) => {
               const total = bar.ok + bar.failed;
               return (
                 <div
                   className="repair-runs-daybar"
                   key={bar.key}
-                  title={`${bar.label}: ${total} run${total === 1 ? '' : 's'}${
-                    bar.failed ? `, ${bar.failed} failed` : ''
-                  }`}
+                  title={
+                    bar.failed
+                      ? t('tools.runHistory.dayBarTitleFailed', {
+                          count: total,
+                          label: bar.label,
+                          failed: bar.failed,
+                          defaultValue_one: '{{label}}: {{count}} run, {{failed}} failed',
+                          defaultValue_other: '{{label}}: {{count}} runs, {{failed}} failed',
+                        })
+                      : t('tools.runHistory.dayBarTitle', {
+                          count: total,
+                          label: bar.label,
+                          defaultValue_one: '{{label}}: {{count}} run',
+                          defaultValue_other: '{{label}}: {{count}} runs',
+                        })
+                  }
                 >
                   <span className="repair-runs-daybar-stack">
                     {bar.failed ? (
@@ -209,7 +280,7 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
             className={`repair-runs-chip${jobId === '' ? ' active' : ''}`}
             onClick={() => setJobId('')}
           >
-            All jobs
+            {t('tools.runHistory.allJobs', { defaultValue: 'All jobs' })}
             <span className="repair-runs-chip-count">{all.length}</span>
           </button>
           {chips.map((chip) => (
@@ -220,7 +291,14 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
                 chip.hasFailure ? ' has-failure' : ''
               }`}
               onClick={() => setJobId((current) => (current === chip.jobId ? '' : chip.jobId))}
-              title={chip.hasFailure ? `${chip.label} — has a failed run` : chip.label}
+              title={
+                chip.hasFailure
+                  ? t('tools.runHistory.chipHasFailure', {
+                      label: chip.label,
+                      defaultValue: '{{label}} — has a failed run',
+                    })
+                  : chip.label
+              }
             >
               {chip.label}
               <span className="repair-runs-chip-count">{chip.count}</span>
@@ -233,26 +311,32 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
               type="button"
               className={`repair-runs-toggle${failuresOnly ? ' active' : ''}`}
               onClick={() => setFailuresOnly((current) => !current)}
-              title="Show only runs that failed"
+              title={t('tools.runHistory.failuresOnlyTitle', {
+                defaultValue: 'Show only runs that failed',
+              })}
             >
-              Failures only
+              {t('tools.runHistory.failuresOnly', { defaultValue: 'Failures only' })}
               <span className="repair-runs-chip-count">{failureCount}</span>
             </button>
           ) : null}
-          <div className="repair-view-switch" role="group" aria-label="Show history as">
+          <div
+            className="repair-view-switch"
+            role="group"
+            aria-label={t('tools.runHistory.viewSwitchAria', { defaultValue: 'Show history as' })}
+          >
             <button type="button" aria-pressed={view === 'runs'} onClick={() => setView('runs')}>
-              Runs
+              {t('tools.runHistory.viewRuns', { defaultValue: 'Runs' })}
             </button>
             <button type="button" aria-pressed={view === 'jobs'} onClick={() => setView('jobs')}>
-              By job
+              {t('tools.runHistory.viewByJob', { defaultValue: 'By job' })}
             </button>
           </div>
           <button
             type="button"
             className="repair-runs-refresh"
             onClick={onRefresh}
-            title="Reload the run history"
-            aria-label="Reload the run history"
+            title={t('tools.runHistory.refresh', { defaultValue: 'Reload the run history' })}
+            aria-label={t('tools.runHistory.refresh', { defaultValue: 'Reload the run history' })}
           >
             <svg
               width="16"
@@ -274,24 +358,49 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
       {shown.length === 0 ? (
         <div className="repair-empty-state">
           <div className="repair-empty-title">
-            {all.length === 0 ? 'No runs yet' : 'Nothing matches'}
+            {all.length === 0
+              ? t('tools.runHistory.emptyNone', { defaultValue: 'No runs yet' })
+              : t('tools.runHistory.emptyFiltered', { defaultValue: 'Nothing matches' })}
           </div>
           <div className="repair-empty-text">
             {all.length === 0
-              ? 'Maintenance jobs record every run here once they have scanned for the first time.'
-              : 'No runs match these filters.'}
+              ? t('tools.runHistory.emptyNoneText', {
+                  defaultValue:
+                    'Maintenance jobs record every run here once they have scanned for the first time.',
+                })
+              : t('tools.runHistory.emptyFilteredText', {
+                  defaultValue: 'No runs match these filters.',
+                })}
           </div>
         </div>
       ) : view === 'jobs' ? (
-        <div className="repair-runs-table jobs" role="table" aria-label="History by job">
+        <div
+          className="repair-runs-table jobs"
+          role="table"
+          aria-label={t('tools.runHistory.tableByJobAria', { defaultValue: 'History by job' })}
+        >
           <div className="repair-runs-cols" role="row">
-            <span role="columnheader">Job</span>
-            <span role="columnheader">Last run</span>
-            <span role="columnheader">Runs</span>
-            <span role="columnheader">Failed</span>
-            <span role="columnheader">Usually takes</span>
-            <span role="columnheader">Found</span>
-            <span role="columnheader">Fixed</span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnJob', { defaultValue: 'Job' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnLastRun', { defaultValue: 'Last run' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnRuns', { defaultValue: 'Runs' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnFailed', { defaultValue: 'Failed' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnUsuallyTakes', { defaultValue: 'Usually takes' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnFound', { defaultValue: 'Found' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnFixed', { defaultValue: 'Fixed' })}
+            </span>
           </div>
           {jobs.map((job) => (
             <button
@@ -299,7 +408,10 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
               className={`repair-runs-job ${job.lastOutcome}`}
               role="row"
               key={job.jobId}
-              title={`Show only ${job.label}'s runs`}
+              title={t('tools.runHistory.jobRowTitle', {
+                label: job.label,
+                defaultValue: "Show only {{label}}'s runs",
+              })}
               onClick={() => {
                 setJobId(job.jobId);
                 setView('runs');
@@ -310,7 +422,12 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
                 {job.label}
               </span>
               <span role="cell">
-                {job.lastStarted ? `${formatCacheAge(job.lastStarted)} ago` : '–'}
+                {job.lastStarted
+                  ? t('tools.runHistory.ago', {
+                      age: formatCacheAge(job.lastStarted),
+                      defaultValue: '{{age}} ago',
+                    })
+                  : '–'}
               </span>
               <span role="cell">{job.runs.toLocaleString()}</span>
               <span role="cell" className={job.failed ? 'bad' : ''}>
@@ -323,14 +440,30 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
           ))}
         </div>
       ) : (
-        <div className="repair-runs-table" role="table" aria-label="Runs">
+        <div
+          className="repair-runs-table"
+          role="table"
+          aria-label={t('tools.runHistory.tableRunsAria', { defaultValue: 'Runs' })}
+        >
           <div className="repair-runs-cols" role="row">
-            <span role="columnheader">Job</span>
-            <span role="columnheader">Started</span>
-            <span role="columnheader">Took</span>
-            <span role="columnheader">Checked</span>
-            <span role="columnheader">Found</span>
-            <span role="columnheader">Fixed</span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnJob', { defaultValue: 'Job' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnStarted', { defaultValue: 'Started' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnTook', { defaultValue: 'Took' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnChecked', { defaultValue: 'Checked' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnFound', { defaultValue: 'Found' })}
+            </span>
+            <span role="columnheader">
+              {t('tools.runHistory.columnFixed', { defaultValue: 'Fixed' })}
+            </span>
             <span aria-hidden="true" />
           </div>
           {days.map((day) => {
@@ -340,8 +473,18 @@ export function RunHistory({ runs, error, onShowFindings, onRefresh, jobNames }:
                 <div className="repair-runs-day-head">
                   <span className="repair-runs-day-label">{day.label}</span>
                   <span className="repair-runs-day-count">
-                    {day.runs.length} run{day.runs.length === 1 ? '' : 's'}
-                    {failed ? ` · ${failed} failed` : ''}
+                    {failed
+                      ? t('tools.runHistory.dayCountWithFailed', {
+                          count: day.runs.length,
+                          failed,
+                          defaultValue_one: '{{count}} run · {{failed}} failed',
+                          defaultValue_other: '{{count}} runs · {{failed}} failed',
+                        })
+                      : t('tools.runHistory.dayCount', {
+                          count: day.runs.length,
+                          defaultValue_one: '{{count}} run',
+                          defaultValue_other: '{{count}} runs',
+                        })}
                   </span>
                 </div>
                 {day.runs.map((run, index) => (
@@ -379,6 +522,7 @@ function RunRow({
     labelOrOptions?: string | { severity?: string; findingType?: string },
   ) => void;
 }) {
+  const { t } = useTranslation();
   const outcome = runOutcome(run);
   const label = run.display_name || (run.job_id || '').replace(/_/g, ' ');
   const toggle = () => onToggle(open ? '' : rowKey);
@@ -409,10 +553,17 @@ function RunRow({
         </span>
         <span className="repair-run-clock" title={runFullStamp(run.started_at)}>
           {runClock(run.started_at)}
-          <span className="repair-run-age">{formatCacheAge(run.started_at)} ago</span>
+          <span className="repair-run-age">
+            {t('tools.runHistory.ago', {
+              age: formatCacheAge(run.started_at),
+              defaultValue: '{{age}} ago',
+            })}
+          </span>
         </span>
         <span className="repair-run-cell">
-          {outcome === 'running' ? 'running' : formatDuration(run.duration_seconds)}
+          {outcome === 'running'
+            ? t('tools.runHistory.runningCell', { defaultValue: 'running' })
+            : formatDuration(run.duration_seconds)}
         </span>
         <span className="repair-run-cell">{count(run.items_scanned)}</span>
         <span className={`repair-run-cell${run.findings_created ? ' strong' : ''}`}>
@@ -451,25 +602,40 @@ function RunRow({
           {run.error_text ? (
             <div className="repair-run-error">
               <div className="repair-run-error-title">
-                {outcome === 'stopped' ? 'Why it stopped early' : 'Why it failed'}
+                {outcome === 'stopped'
+                  ? t('tools.runHistory.whyStopped', { defaultValue: 'Why it stopped early' })
+                  : t('tools.runHistory.whyFailed', { defaultValue: 'Why it failed' })}
               </div>
               <pre className="repair-run-error-text">{run.error_text}</pre>
             </div>
           ) : outcome === 'failed' ? (
             <div className="repair-run-error">
-              <div className="repair-run-error-title">Why it failed</div>
+              <div className="repair-run-error-title">
+                {t('tools.runHistory.whyFailed', { defaultValue: 'Why it failed' })}
+              </div>
               {/* Runs recorded before phase 1 have no reason stored, and
                   saying so beats an empty panel that looks broken. */}
               <div className="repair-run-error-text muted">
-                No reason was recorded for this run. Newer runs capture the error.
+                {t('tools.runHistory.noReasonRecorded', {
+                  defaultValue:
+                    'No reason was recorded for this run. Newer runs capture the error.',
+                })}
               </div>
             </div>
           ) : null}
 
           <div className="repair-run-foot">
             <span className="repair-run-stamps">
-              {runFullStamp(run.started_at)}
-              {run.finished_at ? ` → ${runFullStamp(run.finished_at)}` : ' → still running'}
+              {run.finished_at
+                ? t('tools.runHistory.stampRange', {
+                    start: runFullStamp(run.started_at),
+                    finished: runFullStamp(run.finished_at),
+                    defaultValue: '{{start}} → {{finished}}',
+                  })
+                : t('tools.runHistory.stampRunning', {
+                    start: runFullStamp(run.started_at),
+                    defaultValue: '{{start}} → still running',
+                  })}
             </span>
             {run.job_id ? (
               <button
@@ -477,7 +643,9 @@ function RunRow({
                 className="repair-run-link"
                 onClick={() => onShowFindings(run.job_id as string, label)}
               >
-                See this job&rsquo;s findings &rsaquo;
+                {t('tools.runHistory.seeJobFindings', {
+                  defaultValue: 'See this job’s findings ›',
+                })}
               </button>
             ) : null}
           </div>

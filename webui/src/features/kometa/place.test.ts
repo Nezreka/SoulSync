@@ -88,7 +88,8 @@ it('grows the same review: bulk files find their places, and bring their own nee
   // and a file aimed at a folder goes in it, whatever it's called
   const third = extend(second.sources, [file('holiday.yml')], want(second, 'config/TV Shows'));
   expect(of(third.report)['config/TV Shows']).toBe('found');
-  expect(third.report.entries.map((e) => e.name).sort()).toEqual(['A', 'B', 'B', 'Mine']);
+  const own = third.report.entries.filter((e) => !e.builtin);
+  expect(own.map((e) => e.name).sort()).toEqual(['A', 'B', 'B', 'Mine']);
 });
 
 it('files that read each other end, and each is asked for once', () => {
@@ -146,7 +147,7 @@ it('calls a definition ready only when nothing in it would be lost', () => {
     file('config.yml', 'libraries: {M: {collection_files: [{file: a.yml}]}}'),
     file(
       'a.yml',
-      'collections:\n  All: {tmdb_collection: 1, summary: s}\n  Some: {trakt_list: x, filters: {year: 1}, schedule: daily}\n  Rules: {plex_search: {all: {}}}\n  Two: {trakt_list: x, imdb_list: y}',
+      'collections:\n  All: {tmdb_collection: 1, summary: s, schedule: daily}\n  Some: {imdb_list: ls1, filters: {year: 1}, schedule: range(12/1-12/31)}\n  Rules: {plex_search: {all: {country: France}}}\n  Two: {imdb_list: ls1, tmdb_list: 2}\n  Own: {smart_filter: {all: {genre: War}}}',
     ),
   ]);
   expect(entries.map((e) => [e.name, e.move, e.lost.join()])).toEqual([
@@ -154,5 +155,9 @@ it('calls a definition ready only when nothing in it would be lost', () => {
     ['Some', 'partly', 'filters,schedule'],
     ['Rules', 'none', ''],
     ['Two', 'none', ''],
+    ['Own', 'plex', ''],
   ]);
+  // and says why it's no more than that
+  expect(entries[2].why).toBe('SoulSync’s rules have nothing like “country: France”');
+  expect(entries[3].why).toMatch(/several lists/);
 });

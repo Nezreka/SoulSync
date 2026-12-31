@@ -261,6 +261,7 @@ class TestEnrichStatsItems:
 
         track_by_name = {t["name"]: t for t in cache["top_tracks"]}
         assert track_by_name["Alpha"]["id"] == _ids["t1"]
+        assert track_by_name["Alpha"]["album_id"] == _ids["al1"]
         assert track_by_name["Bravo"]["id"] == _ids["t2"]
         assert track_by_name["Alpha"]["artist_id"] == _ids["a1"]
 
@@ -313,6 +314,7 @@ class TestEnrichStatsItems:
         assert cache["top_albums"][1]["id"] == _ids["al1"]
         assert cache["top_tracks"][0]["id"] == _ids["t1"]
         assert cache["top_tracks"][1]["id"] == _ids["t1"]
+        assert cache["top_tracks"][1]["album_id"] == _ids["al1"]
 
     def test_unknown_entries_left_untouched(self, db, worker):
         _insert_track(db, "t1", "Real", "a1", "Real Band", "al1", "Real Album")
@@ -353,3 +355,28 @@ class TestEnrichStatsItems:
 
         # 3 batched queries total (artists + albums + tracks), not 60.
         assert counter["n"] == 3
+
+
+def test_clock_batch_matches_separate_windows(db):
+    from core.listening_scope import STATS_CACHE_RANGES
+    with db._get_connection() as conn:
+        conn.executemany("INSERT INTO listening_history(title, played_at) VALUES (?,datetime('now',?))",
+                         [(str(i), f"-{i} days") for i in (0, 6, 7, 29, 30, 40, 380, 800)])
+        conn.execute("INSERT INTO listening_history(title, played_at) VALUES ('bad','invalid')")
+    result = db.get_listening_clocks()
+    assert result["all"]["total"] == 8
+    for period in STATS_CACHE_RANGES:
+        assert result[period] == db.get_listening_clock(period)
+
+
+def test_stats_publish_is_atomic_and_skips_equal_values(db, worker):
+    import sqlite3
+    worker._publish_stats([("sample1", "a"), ("sample2", "b")])
+    with db._get_connection() as conn:
+        conn.execute("""CREATE TRIGGER reject BEFORE INSERT ON metadata
+                        WHEN NEW.key = 'sample2' BEGIN SELECT RAISE(ABORT, 'rewrite'); END""")
+    worker._publish_stats([("sample1", "c"), ("sample2", "b")])
+    with pytest.raises(sqlite3.IntegrityError, match="rewrite"):
+        worker._publish_stats([("sample1", "d"), ("sample2", "e")])
+    assert db.get_metadata("sample1") == "c"
+    assert db.get_metadata("sample2") == "b"

@@ -387,6 +387,15 @@ class AlbumChanges:
         self._wanted = wanted & keep
         self.narrowed = True
 
+    def leave_out(self, album_ids: Iterable[Any]) -> None:
+        """these albums could not be judged (a service never answered for
+        them): this pass ends without them, and as they are not remembered
+        the next run judges them"""
+        ids = {int(a) for a in album_ids if a is not None}
+        if not ids or not self._signatures:
+            return
+        self._wanted = (set(self._signatures) if self._wanted is None else self._wanted) - ids
+
     def left(self) -> "AlbumChanges":
         """this same pass without the albums it already went through: the next
         turn of a run that stopped halfway, with no signatures to read again"""

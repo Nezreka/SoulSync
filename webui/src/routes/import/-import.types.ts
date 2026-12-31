@@ -169,6 +169,9 @@ export interface ImportStagingFile {
   /** the user declined a catalogue match: import from the file's own tags,
    * with no further automatic lookup on the server (#1772) */
   from_own_tags?: boolean;
+  /** with from_own_tags: how many files of one album are coming, so the server
+   * files them as that album and not as singles (#3183) */
+  album_files?: number;
 }
 
 /** While a large staging folder is still being scanned in the background (#947), the
@@ -571,4 +574,48 @@ export interface ImportFingerprintPayload {
   recognised?: number;
   artist?: string | null;
   title?: string | null;
+}
+
+export interface FinishedQuality {
+  format: string;
+  bitrate?: number | null;
+  sample_rate?: number | null;
+  bit_depth?: number | null;
+}
+
+/** a song a finished import left in the import folder (#3159) */
+export interface FinishedFile {
+  file: string;
+  name: string;
+  size: number;
+  /** the library has it: it can go */
+  clear: boolean;
+  /** why it stays, when it does */
+  why: string | null;
+  quality?: FinishedQuality | null;
+  library?: {
+    title?: string;
+    album?: string;
+    path: string;
+    quality?: FinishedQuality | null;
+  } | null;
+}
+
+export interface FinishedFolder {
+  name: string;
+  path: string;
+  artist: string;
+  album: string;
+  history_id: number;
+  imported_at?: string | null;
+  files: FinishedFile[];
+}
+
+export interface FinishedClearPayload {
+  success: boolean;
+  error?: string;
+  cleared: number;
+  bytes: number;
+  folders: number;
+  kept: { folder: string; name: string; why: string | null }[];
 }

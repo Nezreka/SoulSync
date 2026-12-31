@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 import { Badge } from '@/components/primitives';
+import { MovedBefore } from '@/features/collection-move/move-history';
+import { many } from '@/features/collection-move/move-job';
 import { appURL } from '@/platform/url-base';
 
 import type { Entry, PlexCollection, Report, SourceNeed, SourceStatus, Wanted } from './analysis';
@@ -12,17 +14,23 @@ import type { Extended } from './place';
 import type { Job } from './review.worker';
 
 import { KOMETA_VERSION } from './builtins';
-import { match, NONE, type Group, type Match } from './match';
+import { type Comparison, moving as standing, type Row, useComparison } from './compare';
+import { Libraries } from './libraries';
+import { NONE, type Group } from './match';
+import { Move } from './move';
+import { packNote } from './packs';
 import styles from './review.module.css';
+import { after, before, type Step, Steps } from './steps';
 
 const pageSize = 40;
 const MAX_LINK = 2 * 1024 * 1024;
 const label = (s: string) => s.replaceAll('_', ' ');
 const MOVES: [Entry['move'], string, string][] = [
-  ['ready', 'Ready', 'Collection Studio has the same list, and nothing would be lost'],
-  ['partly', 'Partly', 'The list would come over, some of its settings wouldn’t'],
+  ['ready', 'Ready', 'SoulSync can follow the same list or rules, and nothing is lost'],
+  ['partly', 'Partly', 'The list or rules come along, some of its settings don’t'],
   ['check', 'To check', 'Its templates decide what it’s made of, and that takes a Kometa run'],
-  ['none', 'Kometa only', 'Rules, dynamic sets, overlays and playlists. Listed here, not moved'],
+  ['plex', 'Plex’s own', 'Smart collections and headings. They go on without Kometa'],
+  ['none', 'Kometa only', 'SoulSync has nothing like it yet. Open one to see why'],
 ];
 /** what the comparison found, and what each one does and doesn't say */
 const GROUPS: [Group, string, string][] = [
@@ -37,7 +45,6 @@ const GROUPS: [Group, string, string][] = [
   ['title', 'Title not known', 'Not compared: Kometa puts the title together when it runs'],
   ['unmapped', 'No section', 'Not compared: its library has no Plex section here'],
 ];
-type Row = Entry & Match & { key: string; section: string; picked?: string };
 const STATUS: Record<SourceStatus, [string, 'success' | 'warning' | 'info' | 'neutral']> = {
   found: ['Found', 'success'],
   builtin: ['Built in', 'success'],
@@ -58,55 +65,25 @@ const DONE: SourceStatus[] = ['found', 'builtin'];
 // these no file can settle: they're explained, and don't hold the review up
 const EXPLAINED: SourceStatus[] = ['unknown', 'unsupported'];
 
-/** what's in it: every definition, what SoulSync could do with it, and what's in Plex */
-function Preview({ report, open }: { report: Report; open: number }) {
-  const [plex, setPlex] = useState<PlexCollection[] | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failure, setFailure] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  const [mapping, setMapping] = useState(new Map<string, string>());
+/** every definition of the configuration: what SoulSync could do with it, or,
+ *  matching, which collection in Plex it is */
+function Preview({
+  report,
+  open,
+  comparison,
+  matching,
+}: {
+  report: Report;
+  open: number;
+  comparison: Comparison;
+  matching?: boolean;
+}) {
+  const { plex, loading, failure, compare, rows, answer } = comparison;
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('');
   const [kind, setKind] = useState('');
   const [move, setMove] = useState<'' | Entry['move']>('');
   const [limit, setLimit] = useState(pageSize);
-  const libraries = [...new Set(report.entries.map((e) => e.library).filter(Boolean))];
-  const sections = useMemo(
-    () => [...new Set(plex?.map((c) => c.section).filter(Boolean))].sort(),
-    [plex],
-  );
-  // answers are kept by definition, so another uploaded file doesn't shift them
-  const [answers, setAnswers] = useState(new Map<string, string>());
-  const answer = (given: [string, string | undefined][]) => {
-    const next = new Map(answers);
-    for (const [key, id] of given)
-      if (id === undefined) next.delete(key);
-      else next.set(key, id);
-    setAnswers(next);
-  };
-  const rows = useMemo(() => {
-    const claims = new Map<string, number>();
-    const seen = new Map<string, number>();
-    const results = report.entries.map((entry): Row => {
-      const section =
-        mapping.get(entry.library) ??
-        (plex && !sections.includes(entry.library) ? '' : entry.library);
-      const name = JSON.stringify([entry.file, entry.library, entry.kind, entry.name]);
-      const nth = (seen.get(name) ?? 0) + 1;
-      seen.set(name, nth);
-      const key = name + nth;
-      const picked = answers.get(key);
-      return { ...entry, key, section, picked, ...match(entry, plex, section, picked) };
-    });
-    for (const { hit } of results)
-      if (hit) claims.set(hit.server_id, (claims.get(hit.server_id) ?? 0) + 1);
-    return results.map((row) =>
-      row.hit && claims.get(row.hit.server_id)! > 1
-        ? { ...row, status: 'Multiple definitions', group: 'several' as const, hit: undefined }
-        : row,
-    );
-  }, [answers, mapping, plex, report, sections]);
   const bySection = useMemo(() => {
     const out = new Map<string, PlexCollection[]>();
     for (const c of plex ?? []) out.set(c.section, [...(out.get(c.section) ?? []), c]);
@@ -115,40 +92,20 @@ function Preview({ report, open }: { report: Report; open: number }) {
   }, [plex]);
   const referenced = rows.filter((r) => r.state === 'Referenced');
   const compared = rows.filter((r) => r.group);
-  const visible = rows.filter(
+  const waiting = compared.filter((r) => r.group === 'check');
+  const visible = (matching ? compared : rows).filter(
     (r) =>
       (!kind || r.kind === kind) &&
       (!move || (r.move === move && r.state === 'Referenced')) &&
-      (!filter || r.group === filter || r.status === filter || r.state === filter) &&
+      (!filter || r.group === filter || r.state === filter) &&
       [r.name, r.library, r.file, ...r.keys, ...r.unknown]
         .join(' ')
         .toLowerCase()
         .includes(search.toLowerCase().trim()),
   );
   const toConfirm = visible.filter((r) => r.group === 'check');
+  const problems = report.issues.filter((i) => i.level === 'problem').length;
 
-  async function compare() {
-    setLoading(true);
-    setFailure(false);
-    setPlex(null);
-    setMapping(new Map());
-    setFilter('');
-    const controller = new AbortController();
-    request.current = controller;
-    try {
-      const response = await fetch(appURL('/api/video/collections/server'), {
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error();
-      const body = await response.json();
-      if (!body.ok || body.server !== 'plex' || !Array.isArray(body.collections)) throw new Error();
-      setPlex(body.collections);
-    } catch {
-      if (!controller.signal.aborted) setFailure(true);
-    } finally {
-      setLoading(false);
-    }
-  }
   function download() {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(
@@ -157,7 +114,8 @@ function Preview({ report, open }: { report: Report; open: number }) {
           JSON.stringify(
             {
               ...report,
-              entries: rows.map(({ key: _key, hit, ...row }) => ({
+              // a rule holds a person's own lists: this file is for passing on
+              entries: rows.map(({ key: _key, rule: _rule, hit, ...row }) => ({
                 ...row,
                 ...(hit ? { id: hit.server_id, count: hit.count, managed: hit.managed } : {}),
               })),
@@ -174,50 +132,65 @@ function Preview({ report, open }: { report: Report; open: number }) {
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
+  if (matching && !plex)
+    return (
+      <div className={styles.start}>
+        <b>Which of them are in Plex?</b>
+        <p>
+          SoulSync asks Plex for the names of its collections and puts each beside the one your
+          configuration calls the same. It only reads them.
+        </p>
+        <button
+          type="button"
+          className={styles.primary}
+          disabled={loading}
+          onClick={() => void compare()}
+        >
+          {loading ? 'Reading Plex…' : 'Compare with Plex'}
+        </button>
+        {failure && (
+          <p role="alert">
+            Could not read Plex collections. Check the active video server and try again.
+          </p>
+        )}
+      </div>
+    );
   return (
     <>
-      <div className={styles.moves} role="group" aria-label="What SoulSync could take over">
-        {MOVES.map(([key, title, text]) => (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={move === key}
-            onClick={() => {
-              setMove(move === key ? '' : key);
-              setLimit(pageSize);
-            }}
-          >
-            <strong>{referenced.filter((r) => r.move === key).length}</strong>
-            <b>{title}</b>
-            <span>{text}</span>
-          </button>
-        ))}
-      </div>
-      <p className={styles.note}>
-        <b>This is a review, not a migration.</b> Nothing has changed in Plex, Kometa or SoulSync,
-        and SoulSync doesn’t run Kometa files. A migration would recreate the ready lists as
-        Collection Studio collections. It wouldn’t bring over rules, schedules, posters, overlays or
-        operations: each of those is its own step.
-        {open > 0
-          ? ` ${open} ${open === 1 ? 'source is' : 'sources are'} still open, so more may turn up.`
-          : ''}
-      </p>
-      <div className={styles.actions}>
-        <button type="button" onClick={() => void compare()} disabled={loading}>
-          {loading ? 'Reading Plex…' : plex ? 'Refresh Plex comparison' : 'Compare with Plex'}
-        </button>
-        <button type="button" onClick={download}>
-          Download full report
-        </button>
-      </div>
-      {failure && (
-        <p role="alert">
-          Could not read Plex collections. Check the active video server and try again. Your
-          inventory is still available.
-        </p>
-      )}
-      {plex && (
+      {matching ? (
         <>
+          {waiting.length > 0 && (
+            <section className={styles.box} aria-label="Waiting for your yes">
+              <b>
+                {many(waiting.length)} {waiting.length === 1 ? 'has' : 'have'} the right title. Is
+                that the one?
+              </b>
+              <p className={styles.note}>
+                {waiting.length === 1 ? 'Its title comes' : 'Their titles come'} from a template, so
+                please confirm. That changes nothing in Plex.{' '}
+                {waiting
+                  .slice(0, 12)
+                  .map((r) => r.name)
+                  .join(' · ')}
+                {waiting.length > 12 ? ` · and ${waiting.length - 12} more` : ''}
+              </p>
+              <div className={styles.actions}>
+                <button
+                  type="button"
+                  className={styles.primary}
+                  onClick={() => answer(waiting.map((r) => [r.key, r.hit!.server_id]))}
+                >
+                  {waiting.length === 1 ? 'Yes, that’s it' : `Yes, all ${waiting.length}`}
+                </button>
+                {waiting.length > 1 && (
+                  <button type="button" onClick={() => setFilter('check')}>
+                    Look at them one by one
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+          <Libraries plex={comparison} />
           <div className={styles.found} role="group" aria-label="Compared with Plex">
             {GROUPS.map(([key, title, text]) => {
               const n = compared.filter((r) => r.group === key).length;
@@ -239,12 +212,12 @@ function Preview({ report, open }: { report: Report; open: number }) {
           </div>
           <p className={styles.note}>
             {compared.length} {compared.length === 1 ? 'collection' : 'collections'} in this
-            configuration against {plex.length} in Plex. Titles have to be the same, in the same
+            configuration against {plex!.length} in Plex. Titles have to be the same, in the same
             section.{' '}
             {GROUPS.find(([key]) => key === filter)?.[2] ??
-              'Open a row to confirm a match or choose it yourself. It stays in this review: nothing is adopted or changed.'}
+              'Open a row to confirm a match or choose it yourself.'}
           </p>
-          {toConfirm.length > 1 && filter === 'check' && (
+          {toConfirm.length > 1 && toConfirm.length < waiting.length && filter === 'check' && (
             <div className={styles.actions}>
               <button
                 type="button"
@@ -254,32 +227,54 @@ function Preview({ report, open }: { report: Report; open: number }) {
               </button>
             </div>
           )}
-          <details className={styles.box} open={libraries.some((l) => !sections.includes(l))}>
-            <summary>
-              Library mapping · {libraries.length}{' '}
-              {libraries.length === 1 ? 'library' : 'libraries'}
-            </summary>
-            {libraries.map((l) => (
-              <label key={l} className={styles.actions}>
-                {l}
-                <select
-                  aria-label={'Plex section for ' + l}
-                  value={mapping.get(l) ?? (sections.includes(l) ? l : '')}
-                  onChange={(e) => {
-                    setMapping(new Map(mapping).set(l, e.target.value));
-                    setFilter('');
-                  }}
-                >
-                  <option value="">Unmapped</option>
-                  {sections.map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
+        </>
+      ) : (
+        <>
+          <div className={styles.moves} role="group" aria-label="What SoulSync could take over">
+            {MOVES.map(([key, title, text]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={move === key}
+                onClick={() => {
+                  setMove(move === key ? '' : key);
+                  setLimit(pageSize);
+                }}
+              >
+                <strong>{referenced.filter((r) => r.move === key).length}</strong>
+                <b>{title}</b>
+                <span>{text}</span>
+              </button>
             ))}
-          </details>
+          </div>
+          <p className={styles.note}>
+            Overlays, playlists, metadata and operations stay with Kometa.
+            {open > 0
+              ? ` ${open} ${open === 1 ? 'source is' : 'sources are'} still open, so more may turn up.`
+              : ''}
+          </p>
+          {report.issues.length > 0 && (
+            <details className={styles.group}>
+              <summary>
+                {report.issues.length} {report.issues.length === 1 ? 'note' : 'notes'} on the
+                configuration
+                {problems > 0 ? ` · ${problems} worth fixing` : ''}
+              </summary>
+              <Notes report={report} />
+            </details>
+          )}
         </>
       )}
+      <div className={styles.actions}>
+        {matching && (
+          <button type="button" onClick={() => void compare()} disabled={loading}>
+            {loading ? 'Reading Plex…' : 'Read Plex again'}
+          </button>
+        )}
+        <button type="button" onClick={download}>
+          Download full report
+        </button>
+      </div>
       <div className={styles.actions}>
         <input
           aria-label="Search definitions"
@@ -291,39 +286,38 @@ function Preview({ report, open }: { report: Report; open: number }) {
             setLimit(pageSize);
           }}
         />
-        <select
-          aria-label="Definition type"
-          value={kind}
-          onChange={(e) => {
-            setKind(e.target.value);
-            setLimit(pageSize);
-          }}
-        >
-          <option value="">All types</option>
-          {[...new Set(rows.map((r) => r.kind))].map((k) => (
-            <option value={k} key={k}>
-              {label(k)}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Reference or match status"
-          value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setLimit(pageSize);
-          }}
-        >
-          <option value="">All statuses</option>
-          {GROUPS.filter(([key]) => compared.some((r) => r.group === key)).map(([key, title]) => (
-            <option value={key} key={key}>
-              {title}
-            </option>
-          ))}
-          {[...new Set(rows.flatMap((r) => [r.state, r.status]))].map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
+        {!matching && (
+          <>
+            <select
+              aria-label="Definition type"
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value);
+                setLimit(pageSize);
+              }}
+            >
+              <option value="">All types</option>
+              {[...new Set(rows.map((r) => r.kind))].map((k) => (
+                <option value={k} key={k}>
+                  {label(k)}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Whether it’s used"
+              value={filter}
+              onChange={(e) => {
+                setFilter(e.target.value);
+                setLimit(pageSize);
+              }}
+            >
+              <option value="">Used or not</option>
+              {[...new Set(rows.map((r) => r.state))].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+          </>
+        )}
       </div>
       <p className={styles.note} role="status">
         Showing {Math.min(limit, visible.length)} of {visible.length} results
@@ -333,7 +327,7 @@ function Preview({ report, open }: { report: Report; open: number }) {
           <Definition
             row={r}
             key={r.key}
-            choices={bySection.get(r.section)}
+            choices={matching ? bySection.get(r.section) : undefined}
             answer={(id) => answer([[r.key, id]])}
           />
         ))}
@@ -347,7 +341,7 @@ function Preview({ report, open }: { report: Report; open: number }) {
   );
 }
 
-const MOVE = { ready: 'Ready', partly: 'Partly', check: 'To check' };
+const MOVE = { ready: 'Ready', partly: 'Partly', check: 'To check', plex: 'Plex’s own' };
 
 /** one definition, and once compared, which Plex collection it is */
 function Definition({
@@ -417,7 +411,8 @@ function Definition({
           </select>
         </div>
       )}
-      {r.lost.length > 0 && <p>Wouldn’t carry over · {r.lost.join(', ')}</p>}
+      {r.why && <p>{r.why}.</p>}
+      {r.lost.length > 0 && <p>Doesn’t come along · {r.lost.join(', ')}</p>}
       <p>Recognized keys · {r.keys.join(', ') || 'None'}</p>
       {r.unsure.length > 0 && <p>Settled when Kometa runs · {r.unsure.join(', ')}</p>}
       {r.unused.length > 0 && <p>In its template but not used here · {r.unused.join(', ')}</p>}
@@ -446,6 +441,7 @@ function SourceRow({
   fetchLink: (links: Wanted[]) => void;
 }) {
   const [word, tone] = STATUS[source.status];
+  const makes = source.status === 'builtin' && packNote(source.label, source.overlay ?? false);
   const name = want?.url ?? (source.label === '[redacted]' && want ? want.target : source.label);
   const open = want && !DONE.includes(source.status) && !EXPLAINED.includes(source.status);
   return (
@@ -463,6 +459,7 @@ function SourceRow({
           )}
         </small>
         {WHY[source.status] && <small>{WHY[source.status]}</small>}
+        {makes && <small>{makes}</small>}
         {source.similar && (
           <small>Collection Studio’s Easy setup has a similar pack: {source.similar}.</small>
         )}
@@ -520,7 +517,7 @@ function Sources({
     ],
     [
       'Built into Kometa',
-      `Shipped with Kometa ${KOMETA_VERSION}. There is nothing to upload, and what they make isn’t listed one by one.`,
+      `Shipped with Kometa ${KOMETA_VERSION}. There is nothing to upload.`,
       sources.filter((s) => s.status === 'builtin'),
       false,
     ],
@@ -635,17 +632,21 @@ function Notes({ report }: { report: Report }) {
   });
 }
 
-type Tab = 'sources' | 'preview' | 'notes';
-
 export function Review({ close }: { close: () => void }) {
+  const top = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [data, setData] = useState<Extended | null>(null);
-  const [tab, setTab] = useState<Tab>('sources');
+  const [step, setStep] = useState<Step>('sources');
+  /** opened once, the move stays: it can be halfway */
+  const [moving, setMoving] = useState(false);
+  /** some were moved just now: on to what's left */
+  const [moved, setMoved] = useState(false);
   const [path, setPath] = useState('');
   const [drag, setDrag] = useState(false);
+  const comparison = useComparison(data);
   const stop = useRef<() => void>(() => {});
   /** what the open file window is for: one source, or whichever fit */
   const into = useRef<Wanted | undefined>(undefined);
@@ -758,15 +759,24 @@ export function Review({ close }: { close: () => void }) {
   const counted = sources.filter((s) => !EXPLAINED.includes(s.status));
   const done = counted.filter((s) => DONE.includes(s.status)).length;
   const open = counted.length - done;
-  const problems = data?.report.issues.filter((i) => i.level === 'problem').length ?? 0;
-  const tabs: [Tab, string, number][] = data
-    ? [
-        ['sources', 'Sources', open],
-        ['preview', 'What’s in it', data.report.entries.length],
-        ['notes', 'Notes', data.report.issues.length],
-      ]
-    : [];
   const idle = busy === '';
+  const { plex, rows, loading } = comparison;
+  const all = useMemo(() => (plex ? standing(rows, plex) : null), [plex, rows]);
+  const said = {
+    sources: open ? `${open} to go` : '✓',
+    what: `${rows.filter((r) => r.kind === 'collections' && r.state === 'Referenced').length} collections`,
+    match: !all ? '' : all.confirm.length ? `${all.confirm.length} to confirm` : '✓',
+    move: !all ? '' : all.items.length ? `${all.items.length} to look at` : '✓',
+    left: all?.done.length ? `${all.done.length} moved` : '',
+  };
+  function show(next: Step) {
+    setStep(next);
+    if (next === 'move' || next === 'left') setMoving(true);
+    // a long list is left at its end, and the next step begins at its top
+    top.current?.scrollIntoView?.({ block: 'start' });
+  }
+  const next = after(step);
+  const back = before(step);
   return (
     <DialogFrame
       open
@@ -775,11 +785,10 @@ export function Review({ close }: { close: () => void }) {
       }}
       id="kometa-review"
     >
-      <DialogHeader title="Review Kometa configuration">
-        <Badge tone="info">Read only</Badge>
-      </DialogHeader>
+      <DialogHeader title="Review Kometa configuration" />
       <DialogBody>
         <div
+          ref={top}
           className={clsx(styles.content, drag && styles.dropping)}
           onDragOver={(e) => {
             e.preventDefault();
@@ -820,8 +829,8 @@ export function Review({ close }: { close: () => void }) {
                 <b>Start with config.yml</b>
                 <p className={styles.note}>
                   That one file is enough. SoulSync lists every file it reads and asks for just the
-                  ones it’s missing, so there is no need to pack up your artwork. Everything is read
-                  in this browser.
+                  ones it’s missing, so there is no need to pack up your artwork. It’s read in this
+                  browser, and reading changes nothing.
                 </p>
                 <button
                   type="button"
@@ -868,61 +877,61 @@ export function Review({ close }: { close: () => void }) {
                   </div>
                 </form>
               </div>
+              <MovedBefore />
             </>
           ) : (
             <>
-              <div className={styles.progress}>
-                <div>
-                  <b role="status">
-                    {counted.length
-                      ? `${done} of ${counted.length} sources resolved`
-                      : 'No other sources'}
-                  </b>
-                  <span className={styles.note}>
-                    {data.report.config} · {data.report.files} YAML{' '}
-                    {data.report.files === 1 ? 'file' : 'files'}
-                  </span>
-                </div>
-                <progress
-                  max={counted.length || 1}
-                  value={counted.length ? done : 1}
-                  aria-label="Sources resolved"
-                />
-              </div>
-              <div className={styles.tabs} role="tablist" aria-label="Review">
-                {tabs.map(([key, title, n]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === key}
-                    onClick={() => setTab(key)}
-                  >
-                    {title}
-                    {key === 'sources' ? (n ? ` · ${n} to go` : ' · done') : ` · ${n}`}
-                    {key === 'notes' && problems > 0 && <i aria-label={`${problems} problems`} />}
-                  </button>
-                ))}
-              </div>
-              {tab === 'sources' && (
-                <Sources
-                  data={data}
-                  busy={!idle}
-                  pick={pick}
-                  upload={(w) => pick('files', w)}
-                  fetchLinks={(l) => void fetchLinks(l)}
+              <Steps now={step} open={said} go={show} />
+              {step === 'sources' && (
+                <>
+                  <div className={styles.progress}>
+                    <div>
+                      <b role="status">
+                        {counted.length
+                          ? `${done} of ${counted.length} sources resolved`
+                          : 'No other sources'}
+                      </b>
+                      <span className={styles.note}>
+                        {data.report.config} · {data.report.files} YAML{' '}
+                        {data.report.files === 1 ? 'file' : 'files'}
+                      </span>
+                    </div>
+                    <progress
+                      max={counted.length || 1}
+                      value={counted.length ? done : 1}
+                      aria-label="Sources resolved"
+                    />
+                  </div>
+                  <Sources
+                    data={data}
+                    busy={!idle}
+                    pick={pick}
+                    upload={(w) => pick('files', w)}
+                    fetchLinks={(l) => void fetchLinks(l)}
+                  />
+                </>
+              )}
+              {(step === 'what' || step === 'match') && (
+                <Preview
+                  key={step}
+                  matching={step === 'match'}
+                  report={data.report}
+                  open={open}
+                  comparison={comparison}
                 />
               )}
-              {/* kept while hidden: a Plex comparison and its mapping outlive a look at the sources */}
-              <div hidden={tab !== 'preview'} className={styles.panel}>
-                <Preview report={data.report} open={open} />
-              </div>
-              {tab === 'notes' &&
-                (data.report.issues.length ? (
-                  <Notes report={data.report} />
-                ) : (
-                  <p className={styles.note}>Nothing to point out.</p>
-                ))}
+              {/* it can be halfway: that goes on while another step is looked at */}
+              {moving && (
+                <div hidden={step !== 'move' && step !== 'left'} className={styles.panel}>
+                  <Move
+                    report={data.report}
+                    comparison={comparison}
+                    step={step}
+                    go={show}
+                    ended={setMoved}
+                  />
+                </div>
+              )}
             </>
           )}
         </div>
@@ -931,33 +940,52 @@ export function Review({ close }: { close: () => void }) {
         <span className={styles.busy} role="status">
           {busy}
         </span>
-        {data && (
-          <button
-            className={styles.close}
-            type="button"
-            disabled={!idle}
-            onClick={() => {
-              setData(null);
-              setError('');
-              setTab('sources');
-            }}
-          >
-            Start over
-          </button>
-        )}
-        {data && tab === 'sources' ? (
-          <button
-            className={clsx(styles.close, styles.primary)}
-            type="button"
-            onClick={() => setTab('preview')}
-          >
-            Continue review
-          </button>
-        ) : (
-          <button className={styles.close} type="button" onClick={close}>
-            Done
-          </button>
-        )}
+        <div className={styles.closers}>
+          {data && back && (
+            <button className={styles.close} type="button" onClick={() => show(back[0])}>
+              Back
+            </button>
+          )}
+          {data && !back && (
+            <button
+              className={styles.close}
+              type="button"
+              disabled={!idle}
+              onClick={() => {
+                setData(null);
+                setError('');
+                setMoving(false);
+                setMoved(false);
+                comparison.reset();
+              }}
+            >
+              Start over
+            </button>
+          )}
+          {data && next ? (
+            <button
+              // where the step has a button of its own to press, that's the one to see
+              className={clsx(
+                styles.close,
+                (step === 'move' ? moved : step !== 'match' || said.match === '✓') &&
+                  styles.primary,
+              )}
+              type="button"
+              disabled={step === 'match' && (!plex || loading)}
+              onClick={() => show(next[0])}
+            >
+              Next: {next[1][0].toLowerCase() + next[1].slice(1)}
+            </button>
+          ) : (
+            <button
+              className={clsx(styles.close, data && styles.primary)}
+              type="button"
+              onClick={close}
+            >
+              Done
+            </button>
+          )}
+        </div>
       </DialogFooter>
     </DialogFrame>
   );

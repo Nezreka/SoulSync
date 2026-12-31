@@ -54,7 +54,9 @@ def register_routes(bp):
         except Exception:
             srv = None
         results = []
-        for plural, kind in (("movies", "movie"), ("shows", "show")):
+        # anime is a side of its own while an anime library is usable (shows
+        # then leaves it out); its rows are still shows
+        for plural, kind in (("movies", "movie"), ("shows", "show"), ("anime", "show")):
             try:
                 # include_size=False: this runs per debounced KEYSTROKE, and
                 # the library-wide size aggregate it doesn't need costs
@@ -67,7 +69,8 @@ def register_routes(bp):
                 continue
             items = [it for it in (page.get("items") or []) if it.get("tmdb_id")]
             from .kids import filter_library_items, video_cap
-            items = filter_library_items(db, items, video_cap(), kind)
+            # the anime side is held to the anime rows
+            items = filter_library_items(db, items, video_cap(), "anime" if plural == "anime" else kind)
             posters = {}
             if items:
                 try:
@@ -283,7 +286,9 @@ def register_routes(bp):
             finally:
                 up.close()
 
-        return Response(stream_with_context(_relay()), status=up.status_code, headers=passthru)
+        response = Response(stream_with_context(_relay()), status=up.status_code, headers=passthru)
+        response.call_on_close(up.close)  # disconnected before iteration
+        return response
 
     @bp.route("/watch/grab", methods=["POST"])
     def video_watch_grab():
@@ -302,9 +307,13 @@ def register_routes(bp):
         if cap is not None and not tmdb_title_allowed(
                 get_video_db(), "movie" if kd == "m" else "show", tmdb_id, cap):
             return restricted_response("movie" if kd == "m" else "show")
-        # the quality (#2168): this profile's usual one for the kind
-        from .access import member_quality
-        quality, refused = member_quality(get_video_db(), "movie" if kd == "m" else "show")
+        # the quality (#2168): this profile's usual one for the kind (an
+        # anime show: anime's, its default the anime library's)
+        from . import access
+        kind = "movie" if kd == "m" else "show"
+        if kind == "show" and not access.is_admin():
+            kind = access.place_show(get_video_db(), tmdb_id)
+        quality, refused = access.member_quality(get_video_db(), kind, tmdb_id=tmdb_id)
         if refused:
             return refused
         # Bus-carried fallbacks (already length-capped by the protocol layer).

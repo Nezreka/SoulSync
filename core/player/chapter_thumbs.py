@@ -39,8 +39,9 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from utils.logging_config import get_logger
 
@@ -98,6 +99,21 @@ def file_key(name: Any, size: Any) -> Optional[str]:
 
 def folder(key: str) -> Path:
     return root() / key[:2] / key
+
+
+def made_folders() -> set:
+    """the keys that have a folder"""
+    out: set = set()
+    try:
+        shards = [shard.path for shard in os.scandir(root()) if len(shard.name) == 2 and shard.is_dir()]
+    except OSError:
+        return out
+    for shard in shards:
+        try:
+            out.update(item.name for item in os.scandir(shard))
+        except OSError:
+            continue
+    return out
 
 
 def read_manifest(key: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -453,27 +469,36 @@ ORDER BY (mf.added_at >= datetime('now', '-7 days')) DESC, title_plays DESC, mf.
 """
 
 
-def candidates(db: Any) -> List[Dict[str, Any]]:
+def candidates(db: Any) -> Iterator[Dict[str, Any]]:
     """every movie and episode file, in the order they're done: added this
     week first (tonight's episode), then the most watched titles, then the
-    newest. a file in a library with chapter pictures off is left out"""
+    newest. a file in a library with chapter pictures off is left out. one at
+    a time: a list of them all was 60 MB on 117,000 files (#2936)"""
     from core.video import libraries as L
     libs = L.list_libraries(db)
     off = {lib["id"] for lib in libs if (lib.get("options") or {}).get("chapter_thumbs") is False}
     default = {lib["kind"]: lib["id"] for lib in libs if lib.get("is_default")}
     conn = db._get_connection()
     try:
-        rows = conn.execute(CANDIDATES_SQL).fetchall()
+        for r in conn.execute(CANDIDATES_SQL):
+            lib = r[6] if r[6] is not None else default.get(r[5])
+            if lib not in off:
+                yield {"file_id": r[0], "path": r[1], "size": r[2], "dynamic_range": r[3],
+                       "kind": r[5], "library_id": lib, "key": file_key(r[1], r[2])}
     finally:
         conn.close()
-    out = []
-    for r in rows:
-        lib = r[6] if r[6] is not None else default.get(r[5])
-        if lib in off:
-            continue
-        out.append({"file_id": r[0], "path": r[1], "size": r[2], "dynamic_range": r[3],
-                    "kind": r[5], "library_id": lib, "key": file_key(r[1], r[2])})
-    return out
+
+
+def _file(db: Any, file_id: int) -> Optional[Dict[str, Any]]:
+    """what the worker needs of one file, read when it's that file's turn"""
+    conn = db._get_connection()
+    try:
+        r = conn.execute("SELECT relative_path, size_bytes, dynamic_range FROM media_files WHERE id = ?",
+                         (file_id,)).fetchone()
+    finally:
+        conn.close()
+    key = file_key(r[0], r[1]) if r else None
+    return {"file_id": file_id, "path": r[0], "size": r[1], "dynamic_range": r[2], "key": key} if key else None
 
 
 def _scan_or_sync() -> Optional[str]:
@@ -538,6 +563,8 @@ class ChapterThumbWorker:
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._unreachable: set = set()
+        self._left: Optional[deque] = None      # what this walk still has to do
+        self._listed_at = 0.0
         self.paused = False
         self.status: Dict[str, Any] = {"state": "idle", "made": 0, "files": 0, "waiting_for": None,
                                        "current": None, "last_pass_at": None}
@@ -582,6 +609,20 @@ class ChapterThumbWorker:
                 finished = False
             self._stop.wait(self.PASS_WAIT if finished else self.IDLE_WAIT)
 
+    def _to_do(self, db: Any) -> deque:
+        """the ids of the files without pictures yet, in their order. the
+        folders are listed once: a file without one needs no look inside"""
+        there = made_folders()
+        total, listed = 0, []       # with the key only where there's a folder to look in
+        for f in candidates(db):
+            total += 1
+            if f["key"] and f["key"] not in self._unreachable:
+                listed.append((f["file_id"], f["key"]) if f["key"] in there else f["file_id"])
+        self.status["files"] = total
+        # after the library is read: a look at each folder takes a while
+        return deque(f if isinstance(f, int) else f[0] for f in listed
+                     if isinstance(f, int) or not is_done(read_manifest(f[1])))
+
     def run_pass(self, limit: Optional[int] = None) -> bool:
         """one walk over the library. True when it got to the end (nothing
         left to do), False when it stopped for something more important"""
@@ -590,15 +631,23 @@ class ChapterThumbWorker:
             # nobody uses video and an admin paused it (#2523)
             self.status.update(state="paused", waiting_for=None)
             return False
+        why = self._busy()
+        if why:
+            # asked before the library is listed: a film playing for two
+            # hours had every file of it listed again each minute
+            self.status.update(state="waiting", waiting_for=why)
+            return False
         ffmpeg = self._ffmpeg()
         if not ffmpeg:
             self.status.update(state="no ffmpeg")
             return True
         db = self.db_provider()
-        files = candidates(db)
-        self.status.update(state="running", files=len(files), waiting_for=None)
+        if self._left is None or time.monotonic() - self._listed_at > self.PASS_WAIT:
+            self._left = self._to_do(db)    # again now and then: tonight's episode goes first
+            self._listed_at = time.monotonic()
+        self.status.update(state="running", waiting_for=None)
         done_now = 0
-        for f in files:
+        while self._left:
             if self.paused or self._stop.is_set():
                 self.status.update(state="paused" if self.paused else "stopped")
                 return False
@@ -606,13 +655,16 @@ class ChapterThumbWorker:
             if why:
                 self.status.update(state="waiting", waiting_for=why)
                 return False
-            key = f["key"]
-            if not key or key in self._unreachable or is_done(read_manifest(key)):
+            f = _file(db, self._left[0])
+            if f is None:
+                self._left.popleft()        # gone from the library meanwhile
                 continue
+            key = f["key"]
             path = self._resolve(db, f)
             if not path:
                 # relayed from the media server, or the drive's asleep: not this run
                 self._unreachable.add(key)
+                self._left.popleft()
                 continue
             self.status["current"] = os.path.basename(path)
             try:
@@ -628,33 +680,36 @@ class ChapterThumbWorker:
             except Exception as exc:  # noqa: BLE001 - one bad file never stops the rest
                 logger.warning("chapter thumbnails for %s failed: %s", os.path.basename(path), exc)
                 record_failure(key, os.path.basename(path), str(exc))
+                self._left.popleft()
                 continue
             finally:
                 self.status["current"] = None
             if manifest is None:
                 self.status.update(state="waiting", waiting_for=self._busy() or "paused")
-                return False
+                return False    # it stays first: what's made of it is kept
+            self._left.popleft()
             if manifest.get("chapters"):
                 self.status["made"] += 1
             done_now += 1
             if limit is not None and done_now >= limit:
                 return False
+        self._left = None
         try:
-            prune([f["key"] for f in candidates_all(db) if f["key"]])
+            prune(all_keys(db))
         except Exception:  # noqa: BLE001
             logger.debug("chapter thumbnails: prune failed", exc_info=True)
         self.status.update(state="idle", last_pass_at=int(time.time()))
         return True
 
 
-def candidates_all(db: Any) -> List[Dict[str, Any]]:
+def all_keys(db: Any) -> set:
     """every file's key, libraries switched off too (their pictures stay)"""
     conn = db._get_connection()
     try:
-        rows = conn.execute("SELECT relative_path, size_bytes FROM media_files").fetchall()
+        return {k for k in (file_key(r[0], r[1]) for r in conn.execute(
+            "SELECT relative_path, size_bytes FROM media_files")) if k}
     finally:
         conn.close()
-    return [{"key": file_key(r[0], r[1])} for r in rows]
 
 
 def _default_ffmpeg() -> Optional[str]:

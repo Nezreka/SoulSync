@@ -17,14 +17,20 @@ import { SelectionBar } from '@/features/playlists/selection-bar';
 import { PinIcon } from '@/features/playlists/shelf-drag';
 import { SourceProblemNote } from '@/features/playlists/source-problem';
 import { songIds, useSongSelection } from '@/features/playlists/use-song-selection';
-import { addedLabel } from '@/features/playlists/user-playlists';
+import {
+  addedLabel,
+  fetchFlowOrder,
+  type FlowOrder,
+  undoOrder,
+} from '@/features/playlists/user-playlists';
 import { currentPlace } from '@/platform/place';
-import { useMyPermissions, usePermMode } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermMode, usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlaylistDetail, PlaylistSong } from '../-player.api';
 
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
+import { friendAlbumHref } from '../-lib/merged-friends';
 import { usePlaysMissing } from '../-lib/missing-songs';
 import {
   playlistItems,
@@ -36,22 +42,38 @@ import {
   type SongSort,
 } from '../-lib/playlists';
 import { sharePageLink } from '../-lib/share';
+import { SHARE_LINKS_PERMISSION } from '../-lib/share-links';
 import { playlistEdits, playlistQuery } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
-import { CopyIcon, PencilIcon, PlusIcon, SearchIcon, ShuffleIcon, TrashIcon } from '../-ui/icons';
+import {
+  CopyIcon,
+  LinkIcon,
+  PencilIcon,
+  PlusIcon,
+  SearchIcon,
+  ShuffleIcon,
+  TrashIcon,
+} from '../-ui/icons';
 import { Empty, PlayButton, styles as k } from '../-ui/kit';
 import { openAddToPlaylist } from '../-ui/music/add-to-playlist';
+import { CoverSheet } from '../-ui/music/cover-sheet';
+import c from '../-ui/music/cover-sheet.module.css';
 import { getSong } from '../-ui/music/get-song';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCover } from '../-ui/music/playlist-cover';
 import { usePlaylistOrder } from '../-ui/music/playlist-order';
+import { PlaylistSuggestions } from '../-ui/music/playlist-suggestions';
 import { RadioButton } from '../-ui/music/sonic-adventure';
 import { TrackList, type TrackRow } from '../-ui/music/track-list';
+import { useKeepApart } from '../-ui/music/use-keep-apart';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { notify } from '../-ui/notice';
 import { QueueIcon } from '../-ui/playback/icons';
 import { getEngine, playItems, usePlayer } from '../-ui/playback/use-player';
+import { PluginButton, PluginRows } from '../-ui/plugins/sections';
+import { usePluginSongActions } from '../-ui/plugins/song-actions';
 import { useSections } from '../-ui/sections';
+import { openShareLink } from '../-ui/share-link';
 import { ConfirmSheet, Sheet } from '../-ui/sheet';
 import sh from '../-ui/sheet.module.css';
 
@@ -59,7 +81,17 @@ export const Route = createFileRoute('/player/music/playlist/$playlistId')({
   component: PlaylistPage,
 });
 
-type Dialog = 'edit' | 'delete' | 'copy' | null;
+type Dialog = 'edit' | 'cover' | 'delete' | 'copy' | null;
+
+/** what the order by sound went by, in the main app's words */
+function flowLine(flow: FlowOrder | undefined): string {
+  if (!flow) return 'Couldn’t work out an order. Try again in a moment';
+  if (flow.too_long) return 'This playlist is too long to order by sound';
+  if (!flow.order.length) return 'SoulSync hasn’t listened to enough of these songs yet';
+  return flow.analysed >= flow.total
+    ? 'Each song leads into the next, by sound, key and tempo'
+    : `Ordered by ${flow.analysed} of ${flow.total} songs, the rest aren’t in your library or haven’t been listened to yet`;
+}
 
 function EditPlaylist({ playlist, onClose }: { playlist: PlaylistDetail; onClose: () => void }) {
   const queryClient = useQueryClient();
@@ -206,18 +238,28 @@ function PlaylistPage() {
   const [order, setOrder] = useState<number[] | null>(null);
   const [sort, setSort] = useState<SongSort>('order');
   // something playing: the songs can go next or at the end of its queue
-  const playing = !!usePlayer().item;
+  const playing = !!usePlayer('now-playing').item;
   const plays = usePlaysMissing();
   const mayGet = usePermMode('music') !== 'none' && currentPlace() === null;
+  const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
 
   const p = detail.data;
+  const { asked, keep } = useKeepApart(p);
   const songs = useMemo(() => {
     if (!p) return [];
     if (!order || order.length !== p.songs.length) return p.songs;
     return order.map((i) => p.songs[i]);
   }, [p, order]);
   const ids = useMemo(() => songIds(p?.songs ?? [], (x) => x.key), [p]);
-  const sorted = useMemo(() => sortSongs(songs, sort), [songs, sort]);
+  // under the playlist's own key: an edit asks for it again
+  const flow = useQuery({
+    queryKey: ['player', 'playlist', id, 'flow'],
+    queryFn: () => fetchFlowOrder(id),
+    enabled: sort === 'sound' && !!p,
+    retry: false,
+  });
+  const flowed = flow.data?.order.length ? flow.data.order : null;
+  const sorted = useMemo(() => sortSongs(songs, sort, flowed), [songs, sort, flowed]);
   const { isAdmin } = useMyPermissions();
   const needle = find.trim().toLowerCase();
   const shown = useMemo(
@@ -245,36 +287,56 @@ function PlaylistPage() {
           artist: x.artist,
           artistHref: x.artist_id ? `/player/music/artist/${x.artist_id}` : undefined,
           album: x.album,
-          albumHref: x.album_id ? `/player/music/album/${x.album_id}` : undefined,
+          albumHref: x.album_id
+            ? `/player/music/album/${x.album_id}`
+            : x.friend
+              ? friendAlbumHref(x.friend.id, x.friend.album_id)
+              : undefined,
           art: albumArtwork(x.album_id) ?? remoteImage(x.image_url),
           duration: x.duration_ms ? x.duration_ms / 1000 : null,
           end: addedLabel(x.added_at) || undefined,
           why:
             x.unplayable === 'explicit'
               ? 'Explicit, hidden for this profile'
-              : 'Not in your library',
+              : x.apart
+                ? 'Kept out of your library'
+                : undefined,
+          from: x.friend?.name,
           song: songFromRow(x),
           missing,
-          ...(missing && mayGet ? { onRequest: () => void getSong(missing) } : {}),
+          ...(x.apart && mayGet
+            ? {
+                onMissingAction: () => void keep([x.apart!], x.title),
+                missingActionLabel: asked.has(x.apart) ? 'Adding…' : 'Add to library',
+                missingActionBusy: asked.has(x.apart),
+                requestLabel: 'Add to library',
+              }
+            : missing && mayGet
+              ? { onRequest: () => void getSong(missing) }
+              : {}),
         };
       }),
-    [shown, ids, sort, needle, p, plays, mayGet],
+    [shown, ids, sort, needle, p, plays, mayGet, asked, keep],
   );
   const selection = useSongSelection(
     useMemo(() => rows.map((r) => r.key), [rows]),
     useMemo(() => [...ids.values()], [ids]),
   );
-  // what you see is what plays: sorted, it plays in that order. all of this is
-  // kept between renders: while music plays there's one for every second of it
+  // What you see is what plays, including the current sort.
   const queue = useMemo(
     () => (p ? playlistItems({ ...p, songs: sorted }, undefined, plays) : []),
     [p, sorted, plays],
   );
+  const fromPlugins = usePluginSongActions();
   const picked = useMemo(
     () => sorted.filter((x) => selection.picked.has(ids.get(x) ?? '')),
     [sorted, ids, selection.picked],
   );
 
+  const hidden = useMemo(
+    () => p?.songs.filter((x) => x.unplayable === 'explicit').length ?? 0,
+    [p],
+  );
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
   if (detail.isLoading)
     return <div className={k.skeleton} style={{ height: '50vh', marginTop: '2rem' }} />;
@@ -288,8 +350,8 @@ function PlaylistPage() {
   // on a friend's server nothing here is yours to change or keep
   const visiting = currentPlace() !== null;
   const canEdit = yours && role !== 'viewer' && !visiting;
-  const hidden = p.songs.filter((x) => x.unplayable === 'explicit').length;
-  const missing = p.songs.length - p.playable_count - hidden;
+  const apart = p.songs.flatMap((x) => (x.apart ? [x.apart] : []));
+  const missing = p.songs.length - p.playable_count - hidden - apart.length;
   const from = sourceName(p.source);
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['player', 'playlist', id] });
@@ -336,7 +398,8 @@ function PlaylistPage() {
   };
 
   const move = async (from: number, to: number) => {
-    const next = songs.map((x) => p.songs.indexOf(x));
+    // songs is already in this order. Copy its indices, including repeated tracks.
+    const next = order && order.length === p.songs.length ? [...order] : p.songs.map((_, i) => i);
     const [picked] = next.splice(from, 1);
     next.splice(to, 0, picked);
     setOrder(next);
@@ -352,6 +415,26 @@ function PlaylistPage() {
       setNote('The playlist changed somewhere else. It has been reloaded.');
       await refresh();
     }
+  };
+
+  const keepOrder = async () => {
+    const next = sorted.map((x) => x.position);
+    const save = async (positions: number[]) => {
+      try {
+        await playlistEdits.reorder(p.id, positions);
+      } catch {
+        setNote('The playlist changed somewhere else. It has been reloaded.');
+      }
+      await refresh();
+    };
+    setBusy(true);
+    await save(next);
+    setSort('order');
+    setBusy(false);
+    notify("Kept as the playlist's order", 'info', {
+      label: 'Undo',
+      run: () => void save(undoOrder(next)),
+    });
   };
 
   const pickedItems = playlistItems({ ...p, songs: picked }, undefined, plays);
@@ -372,7 +455,23 @@ function PlaylistPage() {
         <div className={m.plBackdrop} aria-hidden="true">
           <PlaylistCover playlist={p} size="hero" />
         </div>
-        <PlaylistCover playlist={p} size="hero" />
+        {(owned || !yours) && !p.liked && !visiting ? (
+          <button
+            type="button"
+            className={c.change}
+            aria-label={`Change the cover of ${p.name}`}
+            onClick={() => setDialog('cover')}
+            data-nav
+          >
+            <PlaylistCover playlist={p} size="hero" />
+            <span className={c.changeHint} aria-hidden="true">
+              <PencilIcon />
+              Change cover
+            </span>
+          </button>
+        ) : (
+          <PlaylistCover playlist={p} size="hero" />
+        )}
         <div className={m.plText}>
           <span className={m.plKicker}>
             {owned
@@ -392,6 +491,13 @@ function PlaylistPage() {
             <span>{songCount(p.songs.length)}</span>
             {p.duration_ms ? <span>{runtime(p.duration_ms / 1000)}</span> : null}
             {missing ? <span>{missing.toLocaleString()} not in your library</span> : null}
+            {p.kept_apart || apart.length ? (
+              <span title="What this playlist downloads stays out of your library until you add it or like it. A song that leaves the playlist is deleted a day later.">
+                {apart.length
+                  ? `${apart.length.toLocaleString()} kept out of your library`
+                  : 'Kept out of your library'}
+              </span>
+            ) : null}
             {hidden ? (
               <span title="This profile hides explicit music. An admin can change that in its permissions.">
                 {hidden.toLocaleString()} explicit, hidden for this profile
@@ -424,6 +530,7 @@ function PlaylistPage() {
             {p.playable_count ? (
               <RadioButton from={{ kind: 'playlist', id: String(p.id) }} title={p.name} />
             ) : null}
+            <PluginButton kind="playlist" id={p.id} title={p.name} />
             <button
               type="button"
               className={k.btn}
@@ -436,6 +543,25 @@ function PlaylistPage() {
             >
               Share
             </button>
+            {canShareLinks && !visiting && (owned || !yours) ? (
+              <button
+                type="button"
+                className={k.btn}
+                onClick={() =>
+                  openShareLink({
+                    kind: 'playlist',
+                    id: String(p.id),
+                    title: p.name,
+                    subtitle: songCount(p.songs.length),
+                    artwork: p.image_url ?? null,
+                  })
+                }
+                data-nav
+              >
+                <LinkIcon />
+                Share a link
+              </button>
+            ) : null}
             {queue.length && playing ? (
               <>
                 <button
@@ -479,6 +605,19 @@ function PlaylistPage() {
                       : 'None of these songs are in your library yet, so there is nothing to download.'
                 }
               />
+            ) : null}
+            {apart.length && mayGet ? (
+              <button
+                type="button"
+                className={k.btn}
+                disabled={apart.every((n) => asked.has(n))}
+                onClick={() => void keep(apart)}
+                title="Bring the songs this playlist keeps apart into your library"
+                data-nav
+              >
+                <PlusIcon />
+                Add all to library
+              </button>
             ) : null}
             {p.playable_count ? (
               <button
@@ -600,8 +739,21 @@ function PlaylistPage() {
               <option value="artist">Artist</option>
               <option value="album">Album</option>
               <option value="length">Length</option>
+              {visiting ? null : <option value="sound">By sound</option>}
             </select>
           </label>
+          {canEdit && sort !== 'order' && !needle && (sort !== 'sound' || flowed) ? (
+            <button
+              type="button"
+              className={k.btn}
+              disabled={busy}
+              title="Make this the playlist's own order"
+              onClick={() => void keepOrder()}
+              data-nav
+            >
+              Keep this order
+            </button>
+          ) : null}
           <button
             type="button"
             className={k.btn}
@@ -613,6 +765,12 @@ function PlaylistPage() {
             Select
           </button>
         </div>
+      ) : null}
+
+      {sort === 'sound' ? (
+        <p className={m.plFlow} role="status">
+          {flow.isLoading ? 'Working out an order…' : flowLine(flow.data)}
+        </p>
       ) : null}
 
       {p.songs.length ? (
@@ -640,6 +798,9 @@ function PlaylistPage() {
             : 'Its source has no songs right now.'}
         </Empty>
       )}
+
+      {canEdit && !needle ? <PlaylistSuggestions playlistId={p.id} /> : null}
+      {needle ? null : <PluginRows place="playlist" id={p.id} />}
 
       {selection.picking ? (
         <div className={m.plSelecting}>
@@ -676,6 +837,10 @@ function PlaylistPage() {
                     { label: 'Remove', danger: true, run: () => void edit('remove', picked) },
                   ]
                 : []),
+              ...fromPlugins(
+                picked.flatMap((x) => x.track_id ?? []),
+                selection.clear,
+              ),
             ]}
           />
         </div>
@@ -697,6 +862,16 @@ function PlaylistPage() {
         />
       ) : null}
       {dialog === 'edit' ? <EditPlaylist playlist={p} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'cover' ? (
+        <CoverSheet
+          playlist={p}
+          onClose={() => setDialog(null)}
+          onChanged={() => {
+            void refresh();
+            notify('Cover changed');
+          }}
+        />
+      ) : null}
       {dialog === 'delete' ? (
         <DeletePlaylist
           playlist={p}

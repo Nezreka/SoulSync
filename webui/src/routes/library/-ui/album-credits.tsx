@@ -7,6 +7,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   type ConnectedPerson,
   personPath,
@@ -25,13 +27,20 @@ interface CreditGroup {
   people: CreditedPerson[];
 }
 
-const GROUP_TITLES: Record<string, string> = {
-  performers: 'Performers',
-  writers: 'Writing',
-  production: 'Production',
-  engineering: 'Engineering',
-  artwork: 'Artwork',
-};
+function groupTitle(group: string): string {
+  if (group === 'performers')
+    return i18nT('library.albumCredits.groupPerformers', { defaultValue: 'Performers' });
+  if (group === 'writers')
+    return i18nT('library.albumCredits.groupWriting', { defaultValue: 'Writing' });
+  if (group === 'production')
+    return i18nT('library.albumCredits.groupProduction', { defaultValue: 'Production' });
+  if (group === 'engineering')
+    return i18nT('library.albumCredits.groupEngineering', { defaultValue: 'Engineering' });
+  if (group === 'artwork')
+    return i18nT('library.albumCredits.groupArtwork', { defaultValue: 'Artwork' });
+  return rolesLabel([group]);
+}
+
 const FIRST = 8;
 const NAMED_TRACKS = 5;
 
@@ -47,16 +56,27 @@ async function fetchCredits(albumId: number, signal: AbortSignal): Promise<Credi
 /** "Track 3", "Tracks 1, 2, 5", "9 tracks" */
 export function tracksLabel(tracks: string[] | null): string {
   if (!tracks?.length) return '';
-  if (tracks.length > NAMED_TRACKS) return `${tracks.length} tracks`;
-  return `${tracks.length === 1 ? 'Track' : 'Tracks'} ${tracks.join(', ')}`;
+  if (tracks.length > NAMED_TRACKS)
+    return i18nT('library.albumCredits.trackCount', {
+      count: tracks.length,
+      defaultValue_one: '{{count}} track',
+      defaultValue_other: '{{count}} tracks',
+    });
+  return i18nT('library.albumCredits.trackNumbers', {
+    count: tracks.length,
+    names: tracks.join(', '),
+    defaultValue_one: 'Track {{names}}',
+    defaultValue_other: 'Tracks {{names}}',
+  });
 }
 
 function Group({ group, people }: CreditGroup) {
   const [all, setAll] = useState(false);
+  const { t } = useTranslation();
   const shown = all ? people : people.slice(0, FIRST);
   return (
     <div className={styles.group}>
-      <h3 className={styles.groupTitle}>{GROUP_TITLES[group] ?? rolesLabel([group])}</h3>
+      <h3 className={styles.groupTitle}>{groupTitle(group)}</h3>
       <ul className={styles.people}>
         {shown.map((person) => {
           const tracks = tracksLabel(person.tracks);
@@ -75,7 +95,10 @@ function Group({ group, people }: CreditGroup) {
       </ul>
       {people.length > shown.length ? (
         <button type="button" className={styles.more} onClick={() => setAll(true)}>
-          Show all {people.length}
+          {t('library.albumCredits.showAll', {
+            defaultValue: 'Show all {{total}}',
+            total: people.length,
+          })}
         </button>
       ) : null}
     </div>
@@ -83,6 +106,7 @@ function Group({ group, people }: CreditGroup) {
 }
 
 export function AlbumCredits({ albumId }: { albumId: number }) {
+  const { t } = useTranslation();
   const { data: groups = [] } = useQuery({
     queryKey: ['library-v2', 'album-credits', albumId],
     queryFn: ({ signal }) => fetchCredits(albumId, signal),
@@ -93,7 +117,7 @@ export function AlbumCredits({ albumId }: { albumId: number }) {
   return (
     <section className={styles.credits} aria-labelledby={`album-credits-${albumId}`}>
       <h2 className={styles.title} id={`album-credits-${albumId}`}>
-        Credits
+        {t('library.albumCredits.title', { defaultValue: 'Credits' })}
       </h2>
       <div className={styles.groups}>
         {groups.map((entry) => (

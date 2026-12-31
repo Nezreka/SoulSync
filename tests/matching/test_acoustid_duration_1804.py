@@ -222,8 +222,8 @@ def test_collision_guard_never_touches_a_pass():
 
 def test_durations_agree_is_tight():
     assert durations_agree(480, 482)
-    assert durations_agree(600, 611)      # 2% of a long mix
-    assert not durations_agree(480, 490)
+    assert durations_agree(600, 603)
+    assert not durations_agree(600, 604)  # a long mix has the same three seconds
     assert not durations_agree(None, 480)
     assert not durations_agree(480, 0)
 

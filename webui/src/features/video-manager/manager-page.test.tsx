@@ -4,18 +4,20 @@
  * whatever is selected.
  */
 
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { BulkStatus, Facets, FileRow, TitleRow } from './types';
 
 import { filterParams } from './api';
 import {
+  NEED_COPY,
   codecName,
   countFilters,
   formatSize,
   languageCodes,
   languageName,
+  noun,
   shortPath,
 } from './format';
 import { describeDone } from './manager-bulk';
@@ -163,6 +165,10 @@ interface Server {
   shelf: boolean;
   bulk: BulkStatus;
   views: unknown[];
+  /** an anime library is usable: facets say so, and there is an Anime tab */
+  animeSide: boolean;
+  /** the tabs the profile can use, as the library names say; null = not said */
+  sides: Record<'movies' | 'shows' | 'anime' | 'channels', boolean> | null;
 }
 
 let server: Server;
@@ -191,7 +197,12 @@ function answer(url: string, method: string): unknown {
   if (path.startsWith('/api/video/manager/') && server.forbidden)
     return { __status: 403, error: 'Admin only.' };
   if (path === '/api/video/manager/facets')
-    return { success: true, ...FACETS, kind: u.searchParams.get('kind') };
+    return {
+      success: true,
+      ...FACETS,
+      kind: u.searchParams.get('kind'),
+      anime_side: server.animeSide,
+    };
   if (path === '/api/video/manager/titles') {
     const needs = u.searchParams.get('needs') || '';
     const rows = [title(), ALIEN].filter((r) => !needs.includes('copies') || r.extra_copies > 0);
@@ -365,6 +376,12 @@ function answer(url: string, method: string): unknown {
       series_type: 'standard',
       hands_off: false,
     };
+  if (path === '/api/video/library/video-libraries')
+    return {
+      libraries: [],
+      anime_side: server.animeSide,
+      ...(server.sides ? { sides: server.sides } : {}),
+    };
   if (path === '/api/video/library' && u.searchParams.get('kind') === 'channels')
     return page([
       {
@@ -387,6 +404,8 @@ beforeEach(() => {
     forbidden: false,
     shelf: false,
     views: [],
+    animeSide: false,
+    sides: null,
     bulk: {
       running: false,
       done: 2,
@@ -942,6 +961,154 @@ describe('history, undo and the tools beside the list', () => {
     await waitFor(() =>
       expect(onChanged).toHaveBeenCalledWith({ batch: 'b2', text: '1 file filed under Season 2' }),
     );
+  });
+});
+
+describe('the anime tab', () => {
+  const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent?.replace(/[\d,]+$/, ''));
+
+  it('there is no Anime tab without an anime library', async () => {
+    await mount();
+    await waitFor(() => expect(called('manager/facets').length).toBeGreaterThan(0));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+  });
+
+  it('with an anime library, Anime is a tab of its own beside Shows with its own count', async () => {
+    server.animeSide = true;
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    fireEvent.click(screen.getByRole('tab', { name: /Anime/ }));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=anime'));
+    expect(lastCall('manager/facets')?.url).toContain('kind=anime');
+    // its count, its own words
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: /Anime/ }).textContent).toBe('Anime2'),
+    );
+    expect(document.querySelector('.pgf-status')?.textContent).toMatch(/^2 anime/);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"anime"');
+  });
+
+  it('a remembered Anime tab opens Shows once there is no anime library', async () => {
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('manager/facets')?.url).toContain('kind=shows'));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
+  });
+
+  it('a saved Anime view says Anime and brings the Anime tab back', async () => {
+    server.animeSide = true;
+    server.views = [
+      {
+        name: 'Subbed',
+        state: { tab: 'anime', view: 'table', filters: {}, sort: { by: 'title', dir: 'asc' } },
+      },
+    ];
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: /Views/ }));
+    const item = await screen.findByRole('menuitem', { name: /Subbed/ });
+    expect(item.textContent).toBe('SubbedAnime');
+    fireEvent.click(item);
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=anime'));
+  });
+
+  it('acting on anime acts on shows: they are shows underneath', async () => {
+    server.animeSide = true;
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    await mount();
+    fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+    await screen.findByText('Alien');
+    fireEvent.click(screen.getByLabelText('Select this page'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Get missing' }));
+    await waitFor(() =>
+      expect(lastCall('bulk/start')?.body).toMatchObject({ kind: 'show', ids: [1, 2] }),
+    );
+  });
+
+  it('a profile the manager is not for gets the Anime tab too, and its Shows drops anime', async () => {
+    server.forbidden = true;
+    server.animeSide = true;
+    render(<ManagerPage />);
+    expect(await screen.findByText('Plain Poster')).toBeInTheDocument();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    fireEvent.click(screen.getByRole('tab', { name: 'Shows' }));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Anime' }));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=anime'));
+  });
+
+  it('a profile the manager is not for has no Anime tab without an anime library', async () => {
+    server.forbidden = true;
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
+  });
+
+  it('says anime in anime words', () => {
+    expect(noun('anime', 1)).toBe('anime');
+    expect(noun('anime', 41)).toBe('anime');
+    expect(NEED_COPY.missing.anime).toBe('Anime with aired episodes you do not have');
+  });
+});
+
+describe('only the tabs a profile can use', () => {
+  const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent?.replace(/[\d,]+$/, ''));
+  const ALL = { movies: true, shows: true, anime: true, channels: true };
+
+  it('a tab whose side is off is unseen, and the page opens on one that can be used', async () => {
+    // a member with movies off and no YouTube folder: the remembered Movies
+    // tab can't be used, so Shows opens
+    server.forbidden = true;
+    server.sides = { ...ALL, movies: false, anime: false, channels: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Shows']));
+    await waitFor(() => expect(lastCall('/api/video/library?')?.url).toContain('kind=shows'));
+    expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"');
+  });
+
+  it('Channels is drawn only when it can be used', async () => {
+    server.animeSide = true;
+    server.sides = { ...ALL };
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime', 'Channels']));
+    cleanup();
+    server.sides = { ...ALL, channels: false };
+    await mount();
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Anime']));
+  });
+
+  it('the remembered tab opens when it can be used, else the first one that can', async () => {
+    window.localStorage.setItem('vmgr:tab', '"shows"');
+    server.sides = { ...ALL, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('kind=shows'));
+    expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']);
+    expect(screen.getByRole('tab', { name: /Shows/ })).toHaveAttribute('aria-selected', 'true');
+    cleanup();
+    window.localStorage.setItem('vmgr:tab', '"channels"');
+    server.sides = { ...ALL, anime: false, channels: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"movies"'));
+  });
+
+  it('an Anime tab that can no longer be used opens Shows, or the first that can', async () => {
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    server.forbidden = true;
+    server.sides = { ...ALL, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Shows', 'Channels']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"shows"'));
+    // shows off too: anime are shows underneath, so neither opens
+    cleanup();
+    window.localStorage.setItem('vmgr:tab', '"anime"');
+    server.sides = { ...ALL, shows: false, anime: false };
+    render(<ManagerPage />);
+    await waitFor(() => expect(tabs()).toEqual(['Movies', 'Channels']));
+    await waitFor(() => expect(window.localStorage.getItem('vmgr:tab')).toBe('"movies"'));
   });
 });
 

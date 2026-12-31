@@ -592,10 +592,8 @@ function openSettingsForSource(src) {
     navigateToPage('settings');
     // the Soulseek card (and its #soulseek-url field) is on Sources
     const targetTab = src === 'soulseek' ? 'sources' : 'connections';
-    setTimeout(() => {
-        try {
-            if (typeof switchSettingsTab === 'function') switchSettingsTab(targetTab);
-        } catch (_) { /* best-effort */ }
+    switchSettingsTab?.(targetTab);
+    whenSettingsShow(() => {
         setTimeout(() => {
             // Soulseek doesn't have a .stg-service card — scroll to the
             // slskd URL input instead so the user lands on the right field.
@@ -611,7 +609,7 @@ function openSettingsForSource(src) {
                 setTimeout(() => target.classList.remove('stg-service-flash'), 2200);
             }
         }, 120);
-    }, 60);
+    });
 }
 
 // Render a single enhanced-search result section (artists / albums / tracks).
@@ -2172,11 +2170,10 @@ async function hydrateArtistBubblesFromSnapshot() {
             return;
         }
 
-        // Clear existing state
-        artistDownloadBubbles = {};
-
         // Restore artistDownloadBubbles with hydrated data
         for (const [artistId, bubbleData] of Object.entries(bubbles)) {
+            // started since the page opened: that one is newer
+            if (artistDownloadBubbles[artistId]) continue;
             // One malformed snapshot entry must not poison the map or abort
             // hydration of the rest (#1038: it broke Library page init).
             if (!bubbleData || !bubbleData.artist || bubbleData.artist.id == null
@@ -2302,10 +2299,9 @@ async function hydrateSearchBubblesFromSnapshot() {
             return;
         }
 
-        // Clear and restore search bubbles
-        searchDownloadBubbles = {};
-
         for (const [artistName, bubbleData] of Object.entries(bubbles)) {
+            // started since the page opened: that one is newer
+            if (searchDownloadBubbles[artistName]) continue;
             searchDownloadBubbles[artistName] = {
                 artist: bubbleData.artist,
                 downloads: bubbleData.downloads || []
@@ -4056,9 +4052,9 @@ function initializeSpotifyAuthCompletionListener() {
     });
 }
 
-async function fetchAndUpdateServiceStatus() {
-    if (document.hidden) return; // Skip polling when tab is not visible
-    if (socketConnected) return; // WebSocket is pushing updates — skip HTTP poll
+async function fetchAndUpdateServiceStatus(now = false) {
+    if (document.hidden || window.managerCovered?.()) return; // nobody sees the manager
+    if (socketConnected && now !== true) return; // WebSocket is pushing updates — skip HTTP poll
     try {
         const response = await fetch('/status');
         if (!response.ok) return;

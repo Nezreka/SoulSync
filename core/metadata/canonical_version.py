@@ -31,8 +31,10 @@ this module only scores.
 from __future__ import annotations
 
 import re
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Any, Dict, List, Optional, Tuple
+
+from core.matching.recording_length import SAME_RECORDING_MS
 
 # Weights for the three fit signals. Count + duration dominate because "matches
 # my files" is fundamentally about having the right NUMBER of the right-LENGTH
@@ -42,7 +44,6 @@ _W_COUNT = 0.4
 _W_DURATION = 0.4
 _W_TITLE = 0.2
 
-_DEFAULT_DURATION_TOLERANCE_MS = 3000  # ±3s — covers encode/version length jitter
 _DEFAULT_MIN_SCORE = 0.5               # never pin below this — leave unresolved
 _TITLE_FUZZY_THRESHOLD = 0.85
 
@@ -110,7 +111,7 @@ def _title_fit(
     matched = 0
     for ft in f_titles:
         if ft in r_set or any(
-            SequenceMatcher(None, ft, rt).ratio() >= _TITLE_FUZZY_THRESHOLD
+            sequence_ratio(ft, rt) >= _TITLE_FUZZY_THRESHOLD
             for rt in r_titles
         ):
             matched += 1
@@ -131,7 +132,7 @@ def score_release_against_files(
     file_tracks: List[Dict[str, Any]],
     release_tracks: List[Dict[str, Any]],
     *,
-    duration_tolerance_ms: int = _DEFAULT_DURATION_TOLERANCE_MS,
+    duration_tolerance_ms: int = SAME_RECORDING_MS,
 ) -> float:
     """Score 0.0–1.0 of how well ``release_tracks`` fits the on-disk
     ``file_tracks``. Each track dict may carry ``duration_ms`` and ``title``;
@@ -149,7 +150,7 @@ def score_release_detail(
     file_tracks: List[Dict[str, Any]],
     release_tracks: List[Dict[str, Any]],
     *,
-    duration_tolerance_ms: int = _DEFAULT_DURATION_TOLERANCE_MS,
+    duration_tolerance_ms: int = SAME_RECORDING_MS,
 ) -> Dict[str, Any]:
     """Like ``score_release_against_files`` but returns the per-signal breakdown
     so a UI can show WHY a release scored the way it did. ``duration_fit`` /
@@ -178,7 +179,7 @@ def pick_canonical_release(
     candidates: List[Dict[str, Any]],
     *,
     min_score: float = _DEFAULT_MIN_SCORE,
-    duration_tolerance_ms: int = _DEFAULT_DURATION_TOLERANCE_MS,
+    duration_tolerance_ms: int = SAME_RECORDING_MS,
 ) -> Tuple[Optional[Dict[str, Any]], float]:
     """Choose the best-fit candidate release for the on-disk files.
 

@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 
 from core.library2.maintenance_subjects import active_album_subjects, active_album_subject_chunks
 from core.library2.maintenance_subjects import subject_details
@@ -10,7 +10,8 @@ from core.lookup_failures import LookupFailures, watch_lookup_failures
 from core.repair_jobs import register_job
 from core.repair_jobs.empty_lookup_memory import EmptyLookupMemory
 from core.repair_jobs.base import (
-    JobContext, JobResult, RepairJob, whole_library_run,
+    JobContext, JobResult, RepairJob, get_scope_entities, get_scope_file_paths,
+    stop_or_pause, whole_library_run,
 )
 from core.repair_jobs.cover_art_state import library_picture
 from utils.logging_config import get_logger
@@ -252,7 +253,7 @@ class MissingCoverArtJob(RepairJob):
         'you press Use for artist.\n\n'
         'Settings:\n'
         '- Prefer Source: Optional source to try first; otherwise the primary metadata source is used\n'
-        '- Remember Empty Lookups: When on, an album no source had art for is not searched '
+        '- Remember Empty Lookups: When on, an empty album or artist name search is not run '
         'again until it changes, your art sources change, or the recheck time passes. '
         'Fewer repeated requests to the metadata services\n'
         '- Recheck After Days: How long an empty answer is trusted (default 7)'
@@ -266,6 +267,7 @@ class MissingCoverArtJob(RepairJob):
         'include_artists': True,
     }
     auto_fix = False
+    supports_file_scope = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -292,8 +294,13 @@ class MissingCoverArtJob(RepairJob):
         # a whole-library run judges only the albums that changed since this
         # job last judged them, and every album once a month (album_changes)
         changes = getattr(context, 'album_changes', None)
+        about = None
+        if get_scope_file_paths(context) is not None:
+            with closing(context.db._get_connection()) as conn:
+                about = get_scope_entities(context, conn)
         chunks = active_album_subject_chunks(
             context.db, context.config_manager, changes=changes,
+            **({} if about is None else {'only': {i for kind, i in about if kind == 'album'}}),
             on_plan=lambda count: plan.update(total=count))
         seen_ids: list = []
 
@@ -326,14 +333,17 @@ class MissingCoverArtJob(RepairJob):
                 context.db, f"{self.job_id}:artist_photo_found", recheck_days)
         # The provider clients turn a failed request into an empty result, so
         # the requests are watched: a throttled lookup is not an empty answer.
-        watching = watch_lookup_failures() if memory else nullcontext(LookupFailures())
+        remembering = memory or self.__dict__.get('_artist_memory')
+        watching = watch_lookup_failures() if remembering else nullcontext(LookupFailures())
         try:
             with watching as health:
                 self._artist_health = health
                 finished = self._scan_albums(context, result, _albums(), source_order, memory, health,
                                              total_of=lambda: plan['total'])
                 if finished and settings.get('include_artists', True):
-                    self._scan_artists(context, result)
+                    from core.metadata.artist_artwork import artist_scan
+                    with artist_scan():
+                        self._scan_artists(context, result, about)
             if (memory and finished and whole_library_run(context)
                     and (changes is None or changes.album_count is None)):
                 # only a scan that saw every album may forget the missing ones,
@@ -583,9 +593,9 @@ class MissingCoverArtJob(RepairJob):
         _resolve_complete(context.db, self.job_id, complete - flagged - closed)
         return True
 
-    def _scan_artists(self, context, result) -> None:
+    def _scan_artists(self, context, result, about=None) -> None:
         """Scan artists missing a picture (including non-MBID artists) via verified
-        artist artwork lookups (Phase 12)."""
+        artist artwork lookups (Phase 12). ``about``: what a scoped run asked for."""
         from core.metadata import artist_artwork
         from core.metadata.artist_image import (
             checked_photo_urls, is_placeholder_artist_image, remember_photo_checks)
@@ -636,6 +646,8 @@ class MissingCoverArtJob(RepairJob):
             rows = conn.execute(
                 f"SELECT a.id, a.name, a.image_url, {mbid_col}, {dz_col} FROM lib2_artists a{owned}"
             ).fetchall()
+            if about is not None:
+                rows = [row for row in rows if ("artist", row[0]) in about]
             photo_checks = checked_photo_urls(conn)
             has_albums = conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_albums'"
@@ -654,7 +666,7 @@ class MissingCoverArtJob(RepairJob):
                 if alb_artist_col and "title" in alb_cols:
                     for aid, atitle in conn.execute(
                         f"SELECT {alb_artist_col}, title FROM lib2_albums WHERE title IS NOT NULL"
-                    ).fetchall():
+                    ):
                         if aid is not None and atitle:
                             albums_by_artist.setdefault(int(aid), []).append(str(atitle))
         except Exception as exc:  # noqa: BLE001
@@ -665,9 +677,12 @@ class MissingCoverArtJob(RepairJob):
 
         new_checks: dict = {}
         try:
-            for artist_id, name, image_url, mbid, deezer_id in rows:
-                if context.check_stop():
+            memory = self.__dict__.get('_artist_memory')
+            for i, (artist_id, name, image_url, mbid, deezer_id) in enumerate(rows):
+                if stop_or_pause(context):
                     return
+                if memory and i % 50 == 0:
+                    memory.commit()
                 stored = str(image_url or "").strip()
                 if stored and not is_placeholder_artist_image(stored):
                     # a stored deezer photo can be its stand-in behind a
@@ -703,8 +718,19 @@ class MissingCoverArtJob(RepairJob):
                               mbid, deezer_id, expected_albums) -> None:
         mbid = str(mbid or "").strip()
         deezer_id = str(deezer_id or "").strip()
+        # Without provider IDs only Deezer is queried. This path checks
+        # namesakes against the artist's albums, unlike the album job's
+        # separate photo cache. Neither answer can stand in for the other.
+        memory = self.__dict__.get('_artist_memory') if not (mbid or deezer_id) else None
+        key = f"deezer-name:{artist_id}"
+        name = str(name).strip()
+        if memory:
+            signature = hashlib.sha256(json.dumps([name, sorted(expected_albums)]).encode()).hexdigest()
+            if memory.recently_empty(key, signature):
+                return
+            failures = self._artist_health.count
         cand = artist_artwork.candidates(
-            str(name).strip(),
+            name,
             mbid=mbid,
             deezer_id=deezer_id,
             allow_name_lookup=True,
@@ -712,7 +738,11 @@ class MissingCoverArtJob(RepairJob):
         )
         photos = cand.get("photos") or []
         if not photos:
+            if memory and self._artist_health.count == failures:
+                memory.remember(key, signature)
             return
+        if memory:
+            memory.forget(key)
         best_url, source = photos[0]
         # a deezer hit by name alone, with no album of theirs to check it
         # against, can be a namesake: said so, and never applied unseen

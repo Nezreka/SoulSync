@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { DialogFrame, DialogHeader } from '@/components/dialog';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import { invalidateLibraryV2 } from '../-library-v2.api';
 import page from './library-v2-page.module.css';
@@ -69,9 +70,9 @@ interface Applied {
 
 const show = (value: Change['library']): string =>
   value === null || value === undefined || value === ''
-    ? 'nothing'
+    ? i18nT('library.useFileTags.nothing', { defaultValue: 'nothing' })
     : Array.isArray(value)
-      ? value.join(', ') || 'nothing'
+      ? value.join(', ') || i18nT('library.useFileTags.nothing', { defaultValue: 'nothing' })
       : String(value);
 
 function ChangeLine({ change }: { change: Change }) {
@@ -82,23 +83,47 @@ function ChangeLine({ change }: { change: Change }) {
   );
 }
 
-const plural = (n: number, one: string, many: string) =>
-  `${n.toLocaleString()} ${n === 1 ? one : many}`;
-
 /** What applying did, as one sentence for the toast. */
 export function describeApplied(result: Applied): string {
   const parts: string[] = [];
-  if (result.albums_changed + result.albums_renamed)
+  if (result.albums_changed + result.albums_renamed) {
+    const albums = Math.max(result.albums_changed, result.albums_renamed);
     parts.push(
-      plural(Math.max(result.albums_changed, result.albums_renamed), 'album', 'albums') +
-        ' updated',
+      i18nT('library.useFileTags.albumsUpdated', {
+        count: albums,
+        formatted: albums.toLocaleString(),
+        defaultValue_one: '{{formatted}} album updated',
+        defaultValue_other: '{{formatted}} albums updated',
+      }),
     );
+  }
   if (result.tracks_changed)
-    parts.push(plural(result.tracks_changed, 'track', 'tracks') + ' updated');
-  if (result.moved) parts.push(plural(result.moved, 'track', 'tracks') + ' moved to another album');
-  if (!parts.length) return 'Nothing needed changing';
+    parts.push(
+      i18nT('library.useFileTags.tracksUpdated', {
+        count: result.tracks_changed,
+        formatted: result.tracks_changed.toLocaleString(),
+        defaultValue_one: '{{formatted}} track updated',
+        defaultValue_other: '{{formatted}} tracks updated',
+      }),
+    );
+  if (result.moved)
+    parts.push(
+      i18nT('library.useFileTags.movedToAnotherAlbum', {
+        count: result.moved,
+        formatted: result.moved.toLocaleString(),
+        defaultValue_one: '{{formatted}} track moved to another album',
+        defaultValue_other: '{{formatted}} tracks moved to another album',
+      }),
+    );
+  if (!parts.length)
+    return i18nT('library.useFileTags.nothingChanged', { defaultValue: 'Nothing needed changing' });
   const failed = result.failed.length
-    ? `. ${plural(result.failed.length, 'move', 'moves')} failed`
+    ? `. ${i18nT('library.useFileTags.movesFailed', {
+        count: result.failed.length,
+        formatted: result.failed.length.toLocaleString(),
+        defaultValue_one: '{{formatted}} move failed',
+        defaultValue_other: '{{formatted}} moves failed',
+      })}`
     : '';
   return parts.join(', ') + failed;
 }
@@ -107,9 +132,19 @@ export function describeApplied(result: Applied): string {
  *  the artist and the whole Library. */
 export function releaseConfirmMessage(held: number, where: string): string {
   return (
-    `${plural(held, 'value', 'values')} in ${where} ${held === 1 ? 'was' : 'were'} taken from file tags and ${held === 1 ? 'is' : 'are'} kept as your edits.\n\n` +
-    'Releasing them puts each one back to what your metadata sources say, and lets enrichment and repairs change it again. ' +
-    'Edits you typed in yourself stay, and no file is changed. You can take the file tags again at any time.'
+    i18nT('library.useFileTags.releaseConfirmLead', {
+      count: held,
+      formatted: held.toLocaleString(),
+      where,
+      defaultValue_one:
+        '{{formatted}} value in {{where}} was taken from file tags and is kept as your edits.\n\n',
+      defaultValue_other:
+        '{{formatted}} values in {{where}} were taken from file tags and are kept as your edits.\n\n',
+    }) +
+    i18nT('library.useFileTags.releaseConfirmBody', {
+      defaultValue:
+        'Releasing them puts each one back to what your metadata sources say, and lets enrichment and repairs change it again. Edits you typed in yourself stay, and no file is changed. You can take the file tags again at any time.',
+    })
   );
 }
 
@@ -121,23 +156,45 @@ export async function releaseLibraryFileTagValues(
   try {
     const { held } = await readJson<{ held: number }>(apiClient.get('library/v2/use-file-tags'));
     if (!held) {
-      window.showToast?.('Nothing in your library is held from file tags', 'info');
+      window.showToast?.(
+        i18nT('library.useFileTags.nothingHeld', {
+          defaultValue: 'Nothing in your library is held from file tags',
+        }),
+        'info',
+      );
       return;
     }
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Release file tag values',
-      message: releaseConfirmMessage(held, 'your library'),
-      confirmText: 'Release',
+      title: i18nT('library.useFileTags.releaseTitle', { defaultValue: 'Release file tag values' }),
+      message: releaseConfirmMessage(
+        held,
+        i18nT('library.useFileTags.yourLibrary', { defaultValue: 'your library' }),
+      ),
+      confirmText: i18nT('library.useFileTags.release', { defaultValue: 'Release' }),
     });
     if (!confirmed) return;
     const done = await readJson<{ released: number }>(
       apiClient.delete('library/v2/use-file-tags', { timeout: 120_000 }),
     );
-    window.showToast?.(`${plural(done.released, 'value', 'values')} released`, 'success');
+    window.showToast?.(
+      i18nT('library.useFileTags.releasedCount', {
+        count: done.released,
+        formatted: done.released.toLocaleString(),
+        defaultValue_one: '{{formatted}} value released',
+        defaultValue_other: '{{formatted}} values released',
+      }),
+      'success',
+    );
     await invalidateLibraryV2(queryClient);
   } catch (error) {
     window.showToast?.(
-      `Could not release the file tag values: ${error instanceof Error ? error.message : 'unknown error'}`,
+      i18nT('library.useFileTags.releaseFailed', {
+        defaultValue: 'Could not release the file tag values: {{error}}',
+        error:
+          error instanceof Error
+            ? error.message
+            : i18nT('library.useFileTags.unknownError', { defaultValue: 'unknown error' }),
+      }),
       'error',
     );
   }
@@ -154,6 +211,7 @@ export function UseFileTagsModal({
   title: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const path = `library/v2/${entity}/${id}/use-file-tags`;
   const preview = useQuery({
@@ -171,24 +229,44 @@ export function UseFileTagsModal({
       onClose();
     },
     onError: (error: Error) =>
-      window.showToast?.(`Could not use the file tags: ${error.message}`, 'error'),
+      window.showToast?.(
+        t('library.useFileTags.useFailed', {
+          defaultValue: 'Could not use the file tags: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const release = useMutation({
     mutationFn: () => readJson<{ released: number }>(apiClient.delete(path, { timeout: 120_000 })),
     onSuccess: async (result) => {
-      window.showToast?.(`${plural(result.released, 'value', 'values')} released`, 'success');
+      window.showToast?.(
+        t('library.useFileTags.releasedCount', {
+          count: result.released,
+          formatted: result.released.toLocaleString(),
+          defaultValue_one: '{{formatted}} value released',
+          defaultValue_other: '{{formatted}} values released',
+        }),
+        'success',
+      );
       await invalidateLibraryV2(queryClient);
       onClose();
     },
     onError: (error: Error) =>
-      window.showToast?.(`Could not release the file tag values: ${error.message}`, 'error'),
+      window.showToast?.(
+        t('library.useFileTags.releaseFailed', {
+          defaultValue: 'Could not release the file tag values: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
   const askRelease = async (held: number) => {
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Release file tag values',
+      title: t('library.useFileTags.releaseTitle', { defaultValue: 'Release file tag values' }),
       message: releaseConfirmMessage(held, title),
-      confirmText: 'Release',
+      confirmText: t('library.useFileTags.release', { defaultValue: 'Release' }),
     });
     if (confirmed) release.mutate();
   };
@@ -210,34 +288,62 @@ export function UseFileTagsModal({
       className={`${page.modal} ${page.modalFramed} ${page.modalWorkspace}`}
     >
       <DialogHeader
-        title={`Use file tags: ${title}`}
-        closeLabel="Close"
+        title={t('library.useFileTags.title', {
+          defaultValue: 'Use file tags: {{title}}',
+          title,
+        })}
+        closeLabel={t('common.action.close', { defaultValue: 'Close' })}
         compact
         className={page.dialogHead}
       >
         <span className={page.toolDescription}>
-          The Library takes what the files themselves say. Changes are saved as your own edits, so a
-          metadata refresh does not put the old values back.
+          {t('library.useFileTags.description', {
+            defaultValue:
+              'The Library takes what the files themselves say. Changes are saved as your own edits, so a metadata refresh does not put the old values back.',
+          })}
         </span>
       </DialogHeader>
       <div className={page.modalContent}>
         <div className={styles.body}>
-          {preview.isPending ? <p className={styles.summary}>Reading the files…</p> : null}
+          {preview.isPending ? (
+            <p className={styles.summary}>
+              {t('library.useFileTags.readingFiles', { defaultValue: 'Reading the files…' })}
+            </p>
+          ) : null}
           {preview.isError ? (
-            <p className={styles.summary}>Could not read the files: {preview.error.message}</p>
+            <p className={styles.summary}>
+              {t('library.useFileTags.readFailed', {
+                defaultValue: 'Could not read the files: {{error}}',
+                error: preview.error.message,
+              })}
+            </p>
           ) : null}
           {nothing ? (
             <p className={styles.summary}>
-              The Library already says what these files say
+              {t('library.useFileTags.libraryAlreadySays', {
+                defaultValue: 'The Library already says what these files say',
+              })}
               {plan?.counts.unreadable
-                ? `. ${plural(plan.counts.unreadable, 'file', 'files')} could not be read.`
+                ? `. ${t('library.useFileTags.unreadableCount', {
+                    count: plan.counts.unreadable,
+                    formatted: plan.counts.unreadable.toLocaleString(),
+                    defaultValue_one: '{{formatted}} file could not be read.',
+                    defaultValue_other: '{{formatted}} files could not be read.',
+                  })}`
                 : '.'}
             </p>
           ) : null}
 
           {albums.length ? (
             <section className={styles.group}>
-              <h3 className={styles.groupTitle}>{plural(albums.length, 'album', 'albums')}</h3>
+              <h3 className={styles.groupTitle}>
+                {t('library.useFileTags.albumsCount', {
+                  count: albums.length,
+                  formatted: albums.length.toLocaleString(),
+                  defaultValue_one: '{{formatted}} album',
+                  defaultValue_other: '{{formatted}} albums',
+                })}
+              </h3>
               <div className={styles.rows}>
                 {albums.map((album) => (
                   <div className={styles.row} key={album.album_id}>
@@ -245,7 +351,8 @@ export function UseFileTagsModal({
                     <ul className={styles.changes}>
                       {album.rename ? (
                         <li>
-                          Title: <s>{album.title}</s> → <b>{album.rename}</b>
+                          {t('library.useFileTags.titleLabel', { defaultValue: 'Title:' })}{' '}
+                          <s>{album.title}</s> → <b>{album.rename}</b>
                         </li>
                       ) : null}
                       {album.changes.map((change) => (
@@ -261,7 +368,12 @@ export function UseFileTagsModal({
           {moves.length ? (
             <section className={styles.group}>
               <h3 className={styles.groupTitle}>
-                {plural(moves.length, 'track moves', 'tracks move')} to the album its tag names
+                {t('library.useFileTags.movesTitle', {
+                  count: moves.length,
+                  formatted: moves.length.toLocaleString(),
+                  defaultValue_one: '{{formatted}} track moves to the album its tag names',
+                  defaultValue_other: '{{formatted}} tracks move to the album its tag names',
+                })}
               </h3>
               <div className={styles.rows}>
                 {moves.map((track) => (
@@ -290,7 +402,12 @@ export function UseFileTagsModal({
           {changedTracks.length ? (
             <section className={styles.group}>
               <h3 className={styles.groupTitle}>
-                {plural(changedTracks.length, 'track', 'tracks')}
+                {t('library.useFileTags.tracksCount', {
+                  count: changedTracks.length,
+                  formatted: changedTracks.length.toLocaleString(),
+                  defaultValue_one: '{{formatted}} track',
+                  defaultValue_other: '{{formatted}} tracks',
+                })}
               </h3>
               <div className={styles.rows}>
                 {changedTracks.map((track) => (
@@ -309,7 +426,9 @@ export function UseFileTagsModal({
 
           {notes.length ? (
             <section className={styles.group}>
-              <h3 className={styles.groupTitle}>Left as they are</h3>
+              <h3 className={styles.groupTitle}>
+                {t('library.useFileTags.leftAsTheyAre', { defaultValue: 'Left as they are' })}
+              </h3>
               <div className={styles.rows}>
                 {notes.slice(0, 50).map((track) => (
                   <div className={styles.row} key={track.track_id}>
@@ -329,9 +448,14 @@ export function UseFileTagsModal({
 
           {held ? (
             <p className={styles.held}>
-              {plural(held, 'value', 'values')} here {held === 1 ? 'was' : 'were'} already taken
-              from file tags. {held === 1 ? 'It stays' : 'They stay'} as your edits until you
-              release {held === 1 ? 'it' : 'them'}.{' '}
+              {t('library.useFileTags.heldNote', {
+                count: held,
+                formatted: held.toLocaleString(),
+                defaultValue_one:
+                  '{{formatted}} value here was already taken from file tags. It stays as your edits until you release it.',
+                defaultValue_other:
+                  '{{formatted}} values here were already taken from file tags. They stay as your edits until you release them.',
+              })}{' '}
               <button
                 type="button"
                 className={styles.heldAction}
@@ -339,23 +463,39 @@ export function UseFileTagsModal({
                 disabled={release.isPending || apply.isPending}
                 onClick={() => void askRelease(held)}
               >
-                {release.isPending ? 'Releasing…' : 'Release'}
+                {release.isPending
+                  ? t('library.useFileTags.releasing', { defaultValue: 'Releasing…' })
+                  : t('library.useFileTags.release', { defaultValue: 'Release' })}
               </button>
             </p>
           ) : null}
 
           <div className={styles.foot}>
             <span className={styles.footNote}>
-              {plan?.truncated ? 'Only the first 1,000 tracks are shown and changed. ' : ''}
+              {plan?.truncated
+                ? t('library.useFileTags.truncatedNote', {
+                    defaultValue: 'Only the first 1,000 tracks are shown and changed.',
+                  }) + ' '
+                : ''}
               {plan && !nothing && plan.counts.unreadable
-                ? `${plural(plan.counts.unreadable, 'file', 'files')} could not be read. `
+                ? t('library.useFileTags.unreadableCount', {
+                    count: plan.counts.unreadable,
+                    formatted: plan.counts.unreadable.toLocaleString(),
+                    defaultValue_one: '{{formatted}} file could not be read.',
+                    defaultValue_other: '{{formatted}} files could not be read.',
+                  }) + ' '
                 : ''}
               {moves.length
-                ? 'Files stay where they are on disk; Rename / Organize refiles them.'
+                ? t('library.useFileTags.filesStay', {
+                    defaultValue:
+                      'Files stay where they are on disk; Rename / Organize refiles them.',
+                  })
                 : ''}
             </span>
             <button type="button" className={page.btnGhost} onClick={onClose}>
-              {nothing ? 'Close' : 'Cancel'}
+              {nothing
+                ? t('common.action.close', { defaultValue: 'Close' })
+                : t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             {!nothing ? (
               <button
@@ -365,7 +505,9 @@ export function UseFileTagsModal({
                 disabled={!plan || apply.isPending}
                 onClick={() => apply.mutate()}
               >
-                {apply.isPending ? 'Saving…' : 'Use these tags'}
+                {apply.isPending
+                  ? t('common.state.saving', { defaultValue: 'Saving…' })
+                  : t('library.useFileTags.useTheseTags', { defaultValue: 'Use these tags' })}
               </button>
             ) : null}
           </div>

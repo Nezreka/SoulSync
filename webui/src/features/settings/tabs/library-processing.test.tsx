@@ -229,6 +229,30 @@ describe('Tags and artwork, and Import', () => {
     expect(saved().metadata_enhancement).toEqual({ album_art_order: ['caa', 'deezer', 'itunes'] });
   });
 
+  // #3027
+  it('the artist picture sources are a list of their own', async () => {
+    available = { available: [{ id: 'caa' }], artists: ['spotify', 'deezer', 'audiodb'] };
+    act(() =>
+      store.hydrate({
+        metadata_enhancement: { album_art_order: ['caa'], artist_art_order: ['deezer'] },
+      }),
+    );
+    cards();
+    const rows = () => [
+      ...document.querySelectorAll<HTMLElement>('#artist-art-source-list li[data-id]'),
+    ];
+    await waitFor(() =>
+      expect(rows().map((r) => r.dataset.id)).toEqual(['deezer', 'spotify', 'audiodb']),
+    );
+    const row = (id: string) => rows().find((r) => r.dataset.id === id)!;
+    expect(row('deezer').textContent).toContain('Best');
+    expect(row('spotify').textContent).toContain('Off');
+    fireEvent.click(row('spotify').querySelector('input[type="checkbox"]')!);
+    expect(row('spotify').textContent).toContain('2nd best');
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved().metadata_enhancement).toEqual({ artist_art_order: ['deezer', 'spotify'] });
+  });
+
   it('says when no art source is connected', async () => {
     available = { available: [] };
     act(() => store.hydrate({}));

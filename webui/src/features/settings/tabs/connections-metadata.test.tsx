@@ -568,3 +568,22 @@ describe('Hydrabase', () => {
     expect(shell.saveSettings).not.toHaveBeenCalled();
   });
 });
+
+it('a saved app ID looks saved, and a click empties the box for a new one', () => {
+  part('api-music');
+  // it stood there as the raw mask, and a new one was pasted behind it (#3060)
+  loaded({
+    spotify: { client_id: '__redacted_unchanged__' },
+    deezer: { app_id: '__redacted_unchanged__' },
+    tidal: { client_id: '__redacted_unchanged__' },
+  });
+  for (const id of ['spotify-client-id', 'deezer-app-id', 'tidal-client-id']) {
+    expect(el(id).type).toBe('password');
+    expect(el(id).closest('[data-field]')!.textContent).toContain('Saved');
+    fireEvent.focus(el(id));
+    expect(el(id).value).toBe('');
+    fireEvent.blur(el(id));
+    expect(el(id).value).toBe('__redacted_unchanged__');
+  }
+  expect(store.hasPending()).toBe(false);
+});

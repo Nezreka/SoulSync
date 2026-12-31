@@ -21,6 +21,7 @@ def _worker():
     w._background_runs = set()
     w._scheduled_runs = set()
     w._side_lane = None
+    w._force_run_scopes = {}
     ran = []
     w._run_job = lambda job_id, **k: ran.append(job_id)
     w.get_job_config = lambda job_id: {"enabled": True}
@@ -156,3 +157,52 @@ def test_only_a_person_makes_a_queued_run_an_asked_for_one(monkeypatch):
     w.run_job_now("cache_evictor", background=True)
     w.run_job_now("cache_evictor", scheduled=True)
     assert w._scheduled_runs == {"cache_evictor"}
+
+
+def test_after_an_overdue_pass_every_run_then_queued_goes_first():
+    """three passes due by turns: one is always overdue, and without turn
+    about the hourly runs never ran. one queued run per pass was not enough
+    (short scoped runs took the slot), nor a 20 min stretch (one daily run
+    of 40 min used it up). every run queued when the pass ends goes first"""
+    w, ran = _worker()
+    long_ago = time.monotonic() - 7200
+    w._unfinished = {"mbid_mismatch_detector": (long_ago, None)}
+    w._force_run_queue = ["native_enrichment_sweep", "album_catalogue_backfill",
+                          "monitoring_list_reconcile"]
+    w._scheduled_runs = set(w._force_run_queue)
+    assert w._overdue_pass_first() is True        # a pass first
+    assert w._overdue_pass_first() is False       # then the queue...
+    assert w._take_queued()[0] == "native_enrichment_sweep"
+    w._force_run_queue.append("cache_evictor")    # queued since: next round
+    w._scheduled_runs.add("cache_evictor")
+    assert w._overdue_pass_first() is False       # ...however long it takes
+    assert w._take_queued()[0] == "album_catalogue_backfill"
+    assert w._overdue_pass_first() is False
+    assert w._take_queued()[0] == "monitoring_list_reconcile"
+    assert w._overdue_pass_first() is True        # then a pass again
+    assert ran == ["mbid_mismatch_detector", "mbid_mismatch_detector"]
+
+
+def test_a_run_queued_again_does_not_hold_the_pass_twice():
+    w, ran = _worker()
+    w._unfinished = {"mbid_mismatch_detector": (time.monotonic() - 7200, None)}
+    w._force_run_queue = ["monitoring_list_reconcile", "album_catalogue_backfill"]
+    w._scheduled_runs = set(w._force_run_queue)
+    assert w._overdue_pass_first() is True
+    assert w._take_queued()[0] == "monitoring_list_reconcile"
+    w._force_run_queue.append("monitoring_list_reconcile")   # its next hour
+    w._scheduled_runs.add("monitoring_list_reconcile")
+    assert w._take_queued()[0] == "album_catalogue_backfill"
+    assert w._overdue_pass_first() is True        # owed are done
+
+
+def test_an_empty_queue_lets_the_pass_go_on():
+    w, ran = _worker()
+    w._unfinished = {"mbid_mismatch_detector": (time.monotonic() - 7200, None)}
+    w._force_run_queue = ["album_catalogue_backfill"]
+    w._scheduled_runs = {"album_catalogue_backfill"}
+    assert w._overdue_pass_first() is True
+    w._force_run_queue = []
+    # nothing waiting: the pass goes on at once
+    assert w._overdue_pass_first() is True
+    assert ran == ["mbid_mismatch_detector", "mbid_mismatch_detector"]

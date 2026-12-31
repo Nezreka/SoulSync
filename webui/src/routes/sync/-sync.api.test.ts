@@ -192,15 +192,27 @@ describe('page-level endpoints', () => {
 
   it('playlist lists accept bare arrays and envelopes', async () => {
     stubFetch([{ id: 'a' }]);
-    expect(await fetchSpotifyPlaylists()).toEqual([{ id: 'a' }]);
+    expect((await fetchSpotifyPlaylists()).rows).toEqual([{ id: 'a' }]);
     stubFetch({ playlists: [{ id: 'b' }] });
-    expect(await fetchDeezerArlPlaylists()).toEqual([{ id: 'b' }]);
+    expect((await fetchDeezerArlPlaylists()).rows).toEqual([{ id: 'b' }]);
     stubFetch({ playlists: [{ id: 'c' }] });
-    expect(await fetchSourcePlaylists('tidal')).toEqual([{ id: 'c' }]);
+    expect((await fetchSourcePlaylists('tidal')).rows).toEqual([{ id: 'c' }]);
     expect(calls[0].url).toBe('/api/tidal/playlists');
     stubFetch({ playlists: [{ id: 'd' }] });
-    expect(await fetchSourcePlaylists('ytmusic')).toEqual([{ id: 'd' }]);
+    expect((await fetchSourcePlaylists('ytmusic')).rows).toEqual([{ id: 'd' }]);
     expect(calls[0].url).toBe('/api/ytmusic/playlists');
+  });
+
+  it('a list that is not new says why and from when (#3157)', async () => {
+    stubFetch([{ id: 'a' }]);
+    expect((await fetchSpotifyPlaylists()).stale).toBeNull();
+    stubFetch({ playlists: [{ id: 'a' }], stale: { reason: 'Busy.', at: 1766000000.5 } });
+    expect(await fetchSpotifyPlaylists()).toEqual({
+      rows: [{ id: 'a' }],
+      stale: { reason: 'Busy.', at: 1766000000.5 },
+    });
+    stubFetch({ playlists: [{ id: 'a' }], stale: { reason: 'Busy.', at: null } });
+    expect((await fetchSourcePlaylists('tidal')).stale).toEqual({ reason: 'Busy.', at: null });
   });
 
   it('account sync status + arl status hit the account endpoints', async () => {

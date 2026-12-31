@@ -4017,6 +4017,7 @@ function _autoTimeUntil(ts) {
 
 // --- Live countdown for "Next: in Xs" ---
 setInterval(() => {
+    if (document.hidden || window.managerCovered?.()) return;
     document.querySelectorAll('.auto-next-run[data-next]').forEach(el => {
         el.textContent = 'Next: ' + _autoTimeUntil(el.dataset.next);
     });

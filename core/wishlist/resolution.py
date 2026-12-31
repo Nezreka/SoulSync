@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.imports.context import (
@@ -266,16 +267,17 @@ def check_and_remove_from_wishlist(
             logger.info("[Wishlist] Attempting to remove track from wishlist: %s", track_id)
             # an exact upload's source details, read while its row still exists
             exact_block = _exact_block(track_id, track_info, database, owner_profiles)
+            audit = {
+                "reason": reason,
+                "final_path": str(published_path or ""),
+                "batch_id": str(batch_id or context.get("batch_id") or ""),
+                "source": source,
+            }
             removed = wishlist_service.mark_track_download_result(
-                track_id, success=True,
-                profile_ids=owner_profiles or None,
-                audit={
-                    "reason": reason,
-                    "final_path": str(published_path or ""),
-                    "batch_id": str(batch_id or context.get("batch_id") or ""),
-                    "source": source,
-                },
-            )
+                track_id, success=True, profile_ids=owner_profiles or None, audit=audit)
+            for key in () if removed else _wishes_of_the_filed_song(published_path, database, owner_profiles):
+                removed = wishlist_service.mark_track_download_result(
+                    key, success=True, profile_ids=owner_profiles or None, audit=audit) or removed
             _log_removal(
                 "removed" if removed else "no-op",
                 track_id=track_id,
@@ -296,6 +298,31 @@ def check_and_remove_from_wishlist(
     except Exception as exc:
         logger.error("[Wishlist] Error in wishlist removal check: %s", exc)
         return False
+
+
+def _wishes_of_the_filed_song(published_path, database, owner_profiles) -> List[str]:
+    """the keys of the rows that name the library song this file was filed on.
+
+    a wish made from the library goes by the id that song has there, the
+    download by the one it was picked under in the redownload dialog. the song
+    arrived, its wish stayed, and the next pass fetched it once more (#3029)."""
+    try:
+        database = database or get_database()
+        with closing(database._get_connection()) as conn:
+            song = conn.execute(
+                "SELECT track_id FROM lib2_track_files WHERE path=? AND track_id IS NOT NULL "
+                "AND COALESCE(file_state,'active')='active'", (str(published_path or ""),)).fetchone()
+            if song is None:
+                return []
+            rows = conn.execute(
+                "SELECT spotify_track_id, source_info, profile_id FROM wishlist_tracks "
+                "WHERE source_info LIKE '%\"lib2_track_id\"%'").fetchall()
+        return [str(key) for key, info, profile in rows
+                if (not owner_profiles or profile in owner_profiles)
+                and str(json.loads(info).get("lib2_track_id")) == str(song[0])]
+    except Exception as exc:  # noqa: BLE001 - the already-owned cleanup is behind it
+        logger.debug("[Wishlist] the filed song's own wish not looked up: %s", exc)
+        return []
 
 
 def _exact_profiles(track_info, owner_profiles) -> List[Any]:

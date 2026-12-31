@@ -21,6 +21,7 @@ import {
   windowFor,
   windowRange,
   windowTitle,
+  wishedLine,
 } from './-calendar.model';
 
 export function ep(over: Partial<CalendarEpisode> = {}): CalendarEpisode {
@@ -200,5 +201,19 @@ describe('unmatched', () => {
       'missing',
       'unmatched',
     ]);
+  });
+});
+
+describe('add the missing ones', () => {
+  it('counts anime apart while an anime library is usable', () => {
+    expect(wishedLine(3, 2)).toBe('Added 3 episodes and 2 anime episodes to the wishlist');
+    expect(wishedLine(0, 1)).toBe('Added 1 anime episode to the wishlist');
+    expect(wishedLine(2, 0)).toBe('Added 2 episodes to the wishlist');
+  });
+
+  it('reads as it did without an anime library', () => {
+    expect(wishedLine(1)).toBe('Added 1 episode to the wishlist');
+    expect(wishedLine(0)).toBe('Nothing new to add');
+    expect(wishedLine(0, 0)).toBe('Nothing new to add');
   });
 });

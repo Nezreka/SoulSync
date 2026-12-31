@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterable, List, Optional
 
+from core.i18n import tr
 from utils.logging_config import get_logger
 
 logger = get_logger("stats.year_extras")
@@ -40,7 +41,7 @@ def longest_streak(days: Iterable[Any]) -> Dict[str, Any]:
         else:
             run_start, run = day, 1
         if run > best['days']:
-            best = {'days': run, 'start': run_start.isoformat(), 'end': day.isoformat()}
+            best = {'days': run, 'start': (run_start or day).isoformat(), 'end': day.isoformat()}
         prev = day
     return best
 
@@ -84,7 +85,7 @@ def season_year(today: Optional[date] = None) -> Optional[int]:
 
 
 def playlist_name(year: int) -> str:
-    return f"Your {int(year)}"
+    return tr('stats.server.yourYear', year=int(year))
 
 
 def playlist_source_id(year: int) -> str:
@@ -120,7 +121,7 @@ def notify_once(database, profile_id, year: int, notify) -> bool:
         return False
     database.set_metadata(key, str(int(year)))
     try:
-        notify(int(profile_id), f"Your {year} in listening is ready", 'info', '/stats?story=year')
+        notify(int(profile_id), tr('stats.server.yearReady', year=year), 'info', '/stats?story=year')
     except Exception as e:  # noqa: BLE001 - a note is a courtesy
         logger.debug("year notification failed: %s", e)
     return True
@@ -154,7 +155,7 @@ def save_year_playlist(database, profile_id, year: int, tracks: List[Dict[str, A
         'track_name': t.get('title'), 'artist_name': t.get('artist'),
         'album_name': t.get('album'), 'duration_ms': t.get('duration_ms')}) for t in tracks) if t]
     if not rows:
-        raise up.UserPlaylistError('Nothing played this year to save')
+        raise up.UserPlaylistError(tr('stats.server.nothingPlayed'))
 
     existing = next((p for p in database.get_mirrored_playlists(profile_id=int(profile_id)) or []
                      if up.is_user_playlist(p) and p.get('source_playlist_id') == source_id), None)
@@ -170,7 +171,7 @@ def save_year_playlist(database, profile_id, year: int, tracks: List[Dict[str, A
         name=existing.get('name') if existing else playlist_name(year),
         tracks=merged,
         profile_id=int(profile_id),
-        description=None if existing else f"Your most played songs of {year}, from Your Year in Listening.",
+        description=None if existing else tr('stats.server.playlistDescription', year=year),
     )
     if playlist_id is None:
         raise RuntimeError('could not save the playlist')

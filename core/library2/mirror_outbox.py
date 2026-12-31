@@ -210,6 +210,7 @@ def _plan_tracks(conn, track_ids: List[int], monitored: bool, *,
 
     # a withdrawal only needs the row's ids (#2200)
     build = track_wishlist_payload if monitored else track_wishlist_release
+    queued = {} if monitored else _queued_releases(conn, track_ids, profile_id)
     planned: List[tuple] = []
     for tid in track_ids:
         # Payload construction is part of the authoritative monitor mutation's
@@ -269,7 +270,44 @@ def _plan_tracks(conn, track_ids: List[int], monitored: bool, *,
             op = "wishlist_remove"
             data = _remove_payload(payload, release_key)
         planned.append((tid, monitored, op, data))
+        planned.extend((tid, monitored, "wishlist_remove", old) for old in queued.get(int(tid), ())
+                       if old["key"] != release_key)
     return planned
+
+
+def _queued_releases(conn, track_ids: List[int], profile_id: int) -> Dict[int, List[Dict[str, Any]]]:
+    """The wishlist rows that name these tracks, as withdrawals by the ids
+    each row was WRITTEN with.
+
+    a row is keyed by the provider ids known when the track was queued. the
+    enrichment finds more or better ones later, and un-hearting then only
+    looked for the new key: the old row stayed on the wishlist and was
+    downloaded anyway. the row names its track, so its own key is known.
+    """
+    try:
+        rows = conn.execute(
+            """SELECT * FROM (
+                 SELECT spotify_track_id,
+                        CASE WHEN json_valid(source_info)
+                             THEN json_extract(source_info, '$.lib2_track_id') END AS track_id,
+                        CASE WHEN json_valid(spotify_data)
+                             THEN json_extract(spotify_data, '$.album.id') END AS album_id
+                   FROM wishlist_tracks WHERE profile_id=?)
+                WHERE CAST(track_id AS INTEGER) IN (SELECT value FROM json_each(?))""",
+            (int(profile_id), json.dumps([int(t) for t in track_ids]))).fetchall()
+    except Exception as exc:  # noqa: BLE001 - no wishlist table (fresh/test DB)
+        logger.debug("queued wishlist rows not readable: %s", exc)
+        return {}
+    found: Dict[int, List[Dict[str, Any]]] = {}
+    for key, track_id, stored_album in rows:
+        recording, _, album = str(key or "").partition("::")
+        # without a release the withdrawal would take every release of the
+        # recording; such a row is left to the ordinary one
+        album = album or str(stored_album or "").strip()
+        if recording and album:
+            found.setdefault(int(track_id), []).append(
+                {"id": recording, "album_id": album, "key": str(key)})
+    return found
 
 
 def _remove_payload(payload: Dict[str, Any], release_key: str) -> Dict[str, Any]:

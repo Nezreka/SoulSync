@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
-from difflib import SequenceMatcher
 import hashlib
 import json
 import os
@@ -17,6 +16,7 @@ import re
 from types import SimpleNamespace
 from typing import Optional
 
+from core.acceleration import ratio, similar_names
 from core.library.duplicate_rules import is_lossy_companion_file, is_lossy_companion_pair, lossy_companion_exts
 from core.library2.duplicate_relationship import (
     DuplicateRelationshipError, _normalized_title, same_recording,
@@ -28,6 +28,7 @@ from core.library2.track_files import quality_order, quality_tier_columns
 from core.repair_jobs.base import (
     get_scope_file_paths, hand_tagged_path_keys, is_hand_tagged_path, scoped_file_subjects,
 )
+from core.text.title_match import bounded_ratio
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.duplicate_review")
@@ -303,16 +304,22 @@ def _load_files(database, config_manager, *, scope=None, playlist_membership=Non
             references = [r for r in references
                           if r["id"] in wanted or not r["size"] or r["size"] in sizes
                           or os.path.basename(str(r["path"] or "").replace("\\", "/")) in names]
+        # what a person typed in. a value Use File Tags saved came off the file
+        # itself, and it stood on most albums of a library: every copy counted
+        # as edited by hand and Keep Best removed nothing (#3038)
+        from core.library2.tags_to_library import FILE_TAGS_REASON
+        by_hand = "COALESCE(reason,'')<>?"
         if narrow:
             overrides = {(r[0], int(r[1])) for r in conn.execute(
-                "SELECT entity_type,entity_id FROM lib2_metadata_overrides "
-                f"WHERE (entity_type='track' AND entity_id IN ({each}))"
+                f"SELECT entity_type,entity_id FROM lib2_metadata_overrides WHERE {by_hand} AND ("
+                f"(entity_type='track' AND entity_id IN ({each}))"
                 f" OR (entity_type='release_group' AND entity_id IN ({each}))"
-                f" OR (entity_type='artist' AND entity_id IN ({each}))",
-                (json.dumps(ids), json.dumps(album_ids), json.dumps(artist_ids)))}
+                f" OR (entity_type='artist' AND entity_id IN ({each})))",
+                (FILE_TAGS_REASON, json.dumps(ids), json.dumps(album_ids), json.dumps(artist_ids)))}
         else:
             overrides = {(r[0], int(r[1])) for r in conn.execute(
-                "SELECT entity_type,entity_id FROM lib2_metadata_overrides")}
+                f"SELECT entity_type,entity_id FROM lib2_metadata_overrides WHERE {by_hand}",
+                (FILE_TAGS_REASON,))}
         where, args = only("id", album_ids)
         pins = {int(r[0]) for r in conn.execute(
             f"SELECT id FROM lib2_albums WHERE canonical_locked=1{where}", args)}
@@ -737,17 +744,17 @@ def _mount_aliases(a: dict, b: dict) -> bool:
 
 
 def _similar_tags(a: dict, b: dict, settings: dict) -> bool:
-    artist_score = max((SequenceMatcher(None, x, y).ratio() for x in a["artist_names"] for y in b["artist_names"]), default=0)
+    artist_score = max((ratio(x, y) for x in a["artist_names"] for y in b["artist_names"]), default=0)
     if a["norm_title"] and b["norm_title"] and artist_score >= settings["artist_similarity"]:
-        if SequenceMatcher(None, a["norm_title"], b["norm_title"]).ratio() >= settings["title_similarity"]:
+        if ratio(a["norm_title"], b["norm_title"]) >= settings["title_similarity"]:
             return True
     if _filename_key(a["path"]) and _filename_key(a["path"]) == _filename_key(b["path"]):
         if a.get("duration") and b.get("duration"):
-            same_length = abs(int(a["duration"]) - int(b["duration"])) <= 3000
+            from core.matching.recording_length import same_length
             # slskd's "_<timestamp>" twin of a file often has no artist tag at
             # all: the same name and the same length are the evidence then
             # (3.6.1 paired these); a blank never pairs without both lengths
-            return same_length and (artist_score >= 0.6 or _no_artist(a) or _no_artist(b))
+            return same_length(a["duration"], b["duration"]) is True and (artist_score >= 0.6 or _no_artist(a) or _no_artist(b))
         return artist_score >= 0.6
     return False
 
@@ -834,6 +841,7 @@ def _album_suspects(rows: list[dict], options: dict) -> set:
     """the files of one album that could be a pair, from a few columns: what
     ``_candidate_pair`` needs first, so only these get their full record"""
     suspects = set()
+    alike = bounded_ratio(options["title_similarity"])
     for row in rows:
         row["norm_title"] = _normalized_title(row["title"])
         row["title_numbers"] = _title_numbers(row["norm_title"])
@@ -846,10 +854,7 @@ def _album_suspects(rows: list[dict], options: dict) -> set:
                 continue
             one, two = a["norm_title"], b["norm_title"]
             if not (_strong_evidence(a, b) or one == two or a["name_key"] == b["name_key"]):
-                matcher = SequenceMatcher(None, one, two)
-                limit = options["title_similarity"]
-                if matcher.real_quick_ratio() < limit or matcher.quick_ratio() < limit \
-                        or matcher.ratio() < limit:
+                if alike(one, two) < options["title_similarity"]:
                     continue
             suspects.update((a["file_id"], b["file_id"]))
     return suspects
@@ -961,9 +966,8 @@ def _review_files(database, config_manager, files, options, *, scope=None, check
         for i, name in enumerate(block):
             if check_stop and check_stop():
                 return []
-            for other in block[i + 1:]:
-                if SequenceMatcher(None, name, other).ratio() >= options['artist_similarity']:
-                    buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
+            for other in similar_names(name, block, i + 1, options['artist_similarity']):
+                buckets[(owner, 'artist_pair', (name, other))] = artists[(owner, name)] + artists[(owner, other)]
     neighbors = defaultdict(set)
     guest_versions = _GuestVersions(database)
     for members in buckets.values():
@@ -1130,7 +1134,10 @@ def _keep_best_plan(database, review: dict, *, config_manager, keep_file_id, con
     for i, a in enumerate(files):
         for b in files[i + 1:]:
             if not _candidate_pair(a, b, options, companions, guest_versions):
-                raise ValueError("The reviewed copies no longer form a compatible duplicate group")
+                # an id one copy lacked was filled in since and it isn't the
+                # other's: no retry can apply this, so it retires (#2890)
+                raise StaleReview("These copies are no longer the same recording; "
+                                  "the next duplicate scan reviews them again")
             if (not _strong_evidence(a, b) or a["norm_title"] != b["norm_title"]) and confirm_recording is not True:
                 raise NeedsRecordingConfirmation(
                     "Similar tags are review evidence only; confirm the same recording before Keep Best")

@@ -206,17 +206,18 @@ def checkpoint(db_path: str, *, truncate_over: Optional[int] = None) -> Dict[str
     first (never waits on anyone); when the wal file is bigger than
     ``truncate_over`` bytes, a TRUNCATE that waits at most TRUNCATE_WAIT_MS
     for readers cuts the file back to nothing."""
+    from database import timings
     from database.music_database import DB_JOURNAL_SIZE_LIMIT_MB
     limit = DB_JOURNAL_SIZE_LIMIT_MB * 1024 * 1024 if truncate_over is None else truncate_over
     out: Dict[str, Any] = {"wal_before": wal_size(db_path), "mode": "PASSIVE"}
     conn = sqlite3.connect(db_path, timeout=TRUNCATE_WAIT_MS / 1000)
     try:
         conn.execute(f"PRAGMA busy_timeout = {TRUNCATE_WAIT_MS}")
-        busy, log, done = conn.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+        busy, log, done = timings.checkpoint(conn, "PASSIVE")
         if out["wal_before"] > limit:
             out["mode"] = "TRUNCATE"
             try:
-                busy, log, done = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                busy, log, done = timings.checkpoint(conn, "TRUNCATE")
             except sqlite3.OperationalError as exc:  # busy past the wait: next time
                 logger.debug("wal truncate skipped: %s", exc)
                 busy = 1

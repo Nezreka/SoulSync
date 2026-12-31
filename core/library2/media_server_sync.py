@@ -39,6 +39,7 @@ from core.library2.media_mappings import (
     upsert_mapping as _upsert_mapping,
 )
 from core.library2.track_files import elect_primary_file
+from core.matching.recording_length import SAME_RECORDING_MS
 
 logger = get_logger("library2.media_server_sync")
 
@@ -61,9 +62,10 @@ def resolve_mapping(cursor: Any, entity_type: str, server_source: Any, server_id
 
 
 def upsert_mapping(cursor: Any, entity_type: str, entity_id: int,
-                   server_source: Any, server_id: Any, *, server_path: Optional[str] = None) -> None:
+                   server_source: Any, server_id: Any, *, server_path: Optional[str] = None,
+                   server_names: Optional[str] = None) -> None:
     _upsert_mapping(cursor, entity_type, entity_id, server_source, server_id,
-                    scan_library_id(), server_path=server_path)
+                    scan_library_id(), server_path=server_path, server_names=server_names)
 
 
 def _name_key(name: Any) -> str:
@@ -123,6 +125,18 @@ def _held(cursor, entity_type: str, entity_id: int) -> bool:
                         conn=getattr(cursor, "connection", None))
 
 
+def _own_title(cursor, table: str, row_id: int, title: str) -> str:
+    """the title an existing row gets: the incoming spelling, but its own when
+    that is another version's. "Song" does not become of "Song (Instrumental)"
+    (#2549), nor the other way round. a name somebody took back stays away"""
+    from core.library2.field_history import refused
+    from core.library2.version_words import names_another_version
+    current = cursor.execute(f"SELECT title FROM {table} WHERE id=?", (row_id,)).fetchone()
+    kind = "album" if table == "lib2_albums" else "track"
+    return current[0] if current and (names_another_version(current[0], title)
+                                      or refused(cursor, kind, row_id, "title", title)) else title
+
+
 def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
                   image_url: Optional[str] = None,
                   genres_json: Optional[str] = None,
@@ -174,6 +188,10 @@ def upsert_artist(cursor, *, server_source: str, server_id: str, name: str,
     if not allow_create or _held(cursor, "artist", artist_id):
         upsert_mapping(cursor, "artist", artist_id, server_source, server_id)
         return artist_id
+    from core.library2.artist_pictures import takes_picture
+    if overwrite and not takes_picture(cursor.execute(
+            "SELECT image_url FROM lib2_artists WHERE id=?", (artist_id,)).fetchone()[0], server_source):
+        image_url = None        # one of the person's own sources has it (#3027)
     image_set = (
         "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url "
         "WHEN image_url IS NULL OR image_url='' THEN COALESCE(?, image_url) "
@@ -310,6 +328,24 @@ def _edition_fallback(cursor, server_source: str, server_id: Any, artist_id: int
     return None if taken else (hits[0][0],)
 
 
+def _year_it_lacks(cursor, album_id: int, year) -> Optional[int]:
+    """the server's year for an album that has none, None when it stays as it is.
+    an album read off a server on another machine has no tags to get one from,
+    so the scan is the only one who knows it (#3099). a year that is there
+    stays, a locked album too, and one somebody took back doesn't return"""
+    try:
+        year = int(year or 0)
+    except (TypeError, ValueError):
+        return None
+    row = cursor.execute("SELECT year FROM lib2_albums WHERE id=?", (album_id,)).fetchone()
+    if year <= 0 or row is None or row[0]:
+        return None
+    from core.library2.field_history import refused
+    if refused(cursor, "album", album_id, "year", year) or _held(cursor, "album", album_id):
+        return None
+    return year
+
+
 def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
                  title: str, year=None, image_url: Optional[str] = None,
                  genres_json: Optional[str] = None,
@@ -362,11 +398,13 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
     else:
         album_id = int(row[0])
         if not allow_create or _held(cursor, "album", album_id):
+            year = None if allow_create else _year_it_lacks(cursor, album_id, year)
             cursor.execute(
-                "UPDATE lib2_albums SET track_count=COALESCE(?,track_count),"
+                "UPDATE lib2_albums SET year=COALESCE(?,year),"
+                "track_count=COALESCE(?,track_count),"
                 "duration=COALESCE(?,duration),"
                 "updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                (track_count, duration, album_id))
+                (year, track_count, duration, album_id))
             upsert_mapping(cursor, "album", album_id, server_source, server_id)
             return album_id
         genres_json = _server_genres(cursor, "lib2_albums", album_id, server_source, genres_json)
@@ -376,9 +414,10 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
         if _has_genres_source(cursor, "lib2_albums"):
             genres_set += f", genres_source=CASE WHEN {takes} THEN ? ELSE genres_source END"
             params += [genres_json, _genre_owner(server_source)]
+        title = _own_title(cursor, "lib2_albums", album_id, title)
         cursor.execute(
             "UPDATE lib2_albums"
-            "   SET primary_artist_id=?, title=?, year=COALESCE(?, year),"
+            "   SET primary_artist_id=?, title=?, year=COALESCE(NULLIF(year, 0), ?),"
             "       image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url "
             "                      ELSE COALESCE(NULLIF(?, ''), image_url) END,"
             f"       {genres_set},"
@@ -474,7 +513,7 @@ def _dead_twin_track(cursor, album_id, title, track_number, disc_number, duratio
     rows = cursor.execute(
         "SELECT t.id FROM lib2_tracks t WHERE t.album_id=? AND LOWER(t.title)=LOWER(?)"
         " AND t.track_number=? AND COALESCE(t.disc_number,1)=COALESCE(?,1)"
-        " AND (? IS NULL OR t.duration IS NULL OR ABS(t.duration-?)<=3000)"
+        f" AND (? IS NULL OR t.duration IS NULL OR ABS(t.duration-?)<={SAME_RECORDING_MS})"
         " AND EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
         "             AND f.file_state IN ('missing_suspected','missing_confirmed'))"
         " AND NOT EXISTS (SELECT 1 FROM lib2_track_files f WHERE f.track_id=t.id"
@@ -499,7 +538,8 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
                  file_path: Optional[str] = None, file_size=None,
                  bitrate=None, allow_create: bool = False,
                  file_source: Optional[str] = None,
-                 server_path: Optional[str] = None) -> Optional[int]:
+                 server_path: Optional[str] = None,
+                 server_names: Optional[str] = None) -> Optional[int]:
     """The catalogue id for a track the server reported, plus its file row."""
     duration = duration or None  # a server's 0 is no length
     mapped_id = resolve_mapping(cursor, "track", server_source, server_id)
@@ -554,32 +594,34 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         # catalogue's, a wrong file (the studio cut imported for the slowed
         # track) became the length every later download was checked against.
         if not allow_create:
+            # a row that already says all this is not written again: the scan
+            # sees most songs unchanged, and updated_at means a change
             cursor.execute(
-                "UPDATE lib2_tracks SET track_number=COALESCE(?,track_number),"
-                "disc_number=COALESCE(?,disc_number),duration=COALESCE(duration,?),"
-                "track_artist=COALESCE(?,track_artist),"
-                "updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                "UPDATE lib2_tracks SET track_number=COALESCE(?1,track_number),"
+                "disc_number=COALESCE(?2,disc_number),duration=COALESCE(duration,?3),"
+                "track_artist=COALESCE(?4,track_artist),"
+                "updated_at=CURRENT_TIMESTAMP WHERE id=?5"
+                " AND (track_number IS NOT COALESCE(?1,track_number)"
+                "   OR disc_number IS NOT COALESCE(?2,disc_number)"
+                "   OR duration IS NOT COALESCE(duration,?3)"
+                "   OR track_artist IS NOT COALESCE(?4,track_artist))",
                 (track_number, disc_number, duration, track_artist,
                  track_id))
             upsert_mapping(cursor, "track", track_id, server_source, server_id,
-                           server_path=server_path)
+                           server_path=server_path, server_names=server_names)
             if file_path:
                 cursor.execute(
-                    "UPDATE lib2_track_files SET size=COALESCE(?,size),"
-                    "bitrate=COALESCE(?,bitrate),server_source=?,"
-                    "updated_at=CURRENT_TIMESTAMP WHERE track_id=? AND path=?"
-                    " AND file_state='active'",
+                    "UPDATE lib2_track_files SET size=COALESCE(?1,size),"
+                    "bitrate=COALESCE(?2,bitrate),server_source=?3,"
+                    "updated_at=CURRENT_TIMESTAMP WHERE track_id=?4 AND path=?5"
+                    " AND file_state='active' AND (size IS NOT COALESCE(?1,size)"
+                    " OR bitrate IS NOT COALESCE(?2,bitrate) OR server_source IS NOT ?3)",
                     (file_size, bitrate, server_source, track_id, file_path))
             return track_id
         # Ownership may correct an existing row, never blank it: a caller that
         # does not know the disc (the importer never passes one) must not stamp
         # its default over the disc the catalogue already holds.
-        from core.library2.version_words import drops_version_qualifier
-        current = cursor.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
-        if current and drops_version_qualifier(current[0], title):
-            # the server's title is the row's minus "(Instrumental)": the row
-            # keeps its own (#2549)
-            title = current[0]
+        title = _own_title(cursor, "lib2_tracks", track_id, title)
         cursor.execute(
             "UPDATE lib2_tracks"
             "   SET album_id=?, title=?,"
@@ -595,7 +637,7 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         )
     if is_media_server_source(server_source):
         upsert_mapping(cursor, "track", track_id, server_source, server_id,
-                       server_path=server_path)
+                       server_path=server_path, server_names=server_names)
     cursor.execute(
         "DELETE FROM lib2_track_artists WHERE track_id=? AND role='primary' "
         "AND artist_id<>?", (track_id, artist_id))
@@ -630,6 +672,31 @@ def server_track_names(track_obj: Any) -> Dict[str, Any]:
         "track_number": getattr(track_obj, "trackNumber", None) or getattr(track_obj, "index", None),
         "disc_number": getattr(track_obj, "discNumber", None) or getattr(track_obj, "parentIndex", None),
     }
+
+
+def seen_names(track_obj: Any) -> Optional[str]:
+    """What the server calls a song now (title, album artist, album), as it is
+    kept on the song's mapping. The library keeps its own names, so a scan
+    knows an edit on the server by comparing the two, not by the library.
+    None when it names no title, or can't be asked: never a reason to skip
+    the song."""
+    names = server_track_names(track_obj)
+
+    def name(key: str) -> Optional[str]:
+        value = names[key]
+        if not value:  # the song doesn't carry it: ask for its album or artist
+            item = getattr(track_obj, key, None)
+            value = getattr(item() if callable(item) else None, "title", None)
+        return value if isinstance(value, str) else None
+
+    title = names["name"]
+    if not title or not isinstance(title, str):
+        return None
+    try:
+        return json.dumps([title, name("artist"), name("album")], ensure_ascii=False)
+    except Exception as exc:  # noqa: BLE001 - the server didn't answer
+        logger.debug("server names of %r not read: %s", title, exc)
+        return None
 
 
 def _library_folders_visible(roots: Dict[str, int], path: Optional[str] = None) -> bool:

@@ -17,7 +17,9 @@
  * them once they are on the page.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { SettingsStore } from '../settings-store';
 
@@ -62,9 +64,16 @@ function useLoads(store: SettingsStore) {
 
 /** profilePinError (init.js) */
 export function pinError(pin: string) {
-  if (!/^\d*$/.test(pin)) return 'Use digits only';
-  if (pin.length < 4) return 'Use at least 4 digits';
-  if (pin.length > 20) return 'Use 20 digits at most';
+  if (!/^\d*$/.test(pin))
+    return i18nT('settings.system.security.pin.errorDigits', { defaultValue: 'Use digits only' });
+  if (pin.length < 4)
+    return i18nT('settings.system.security.pin.errorMin', {
+      defaultValue: 'Use at least 4 digits',
+    });
+  if (pin.length > 20)
+    return i18nT('settings.system.security.pin.errorMax', {
+      defaultValue: 'Use 20 digits at most',
+    });
   return '';
 }
 
@@ -130,8 +139,10 @@ const post = async (url: string, body: unknown) => {
 
 /** the admin's OIDC connect button, as the markup had it: the shell replaces
  *  it with the connection's status once it knows the admin (oidc-signin.ts) */
-const CONNECT_HTML =
-  '<button type="button" class="auth-button" onclick="(window.SoulSyncStepUp ? window.SoulSyncStepUp.ensure() : Promise.resolve(true)).then(function (ok) { if (ok) window.location.assign(window.SoulSyncURL.resolve(\'/api/profiles/me/oidc-connect/start\')); })">Connect my admin account</button>';
+const connectHtml = (words: string) =>
+  '<button type="button" class="auth-button" onclick="(window.SoulSyncStepUp ? window.SoulSyncStepUp.ensure() : Promise.resolve(true)).then(function (ok) { if (ok) window.location.assign(window.SoulSyncURL.resolve(\'/api/profiles/me/oidc-connect/start\')); })">' +
+  words +
+  '</button>';
 
 /** a security.* text field: shows what is typed, saves it trimmed (_cfgStr
  *  with trim), empty before the settings load */
@@ -150,8 +161,8 @@ function useTrimmedField(store: SettingsStore, key: string) {
 
 // one object each, for good: React compares dangerouslySetInnerHTML by
 // identity, so a fresh object on every render would write these again over
-// what the shell drew (the browser check caught it)
-const CONNECT_BOX = { __html: CONNECT_HTML };
+// what the shell drew (the browser check caught it). the connect button's is
+// made in the view, once its words are there
 const EMPTY_BOX = { __html: '' };
 
 type GroupRow = { group: string; template_id: number };
@@ -175,6 +186,7 @@ function GroupTemplates({
   templates: Array<{ id: number; name: string }>;
   onChange: (rows: GroupRow[]) => void;
 }) {
+  const { t } = useTranslation();
   const put = (i: number, row: GroupRow) => onChange(rows.map((r, j) => (j === i ? row : r)));
   return (
     <div id="security-auth-proxy-group-templates">
@@ -182,25 +194,25 @@ function GroupTemplates({
         <FieldLine wrap key={i}>
           <TextField
             mono
-            aria-label="Group"
-            placeholder="Group"
+            aria-label={t('settings.system.security.groups.group', { defaultValue: 'Group' })}
+            placeholder={t('settings.system.security.groups.group', { defaultValue: 'Group' })}
             autoComplete="off"
             value={r.group}
             onChange={(event) => put(i, { ...r, group: event.target.value })}
           />
           <Select
-            aria-label="Template"
+            aria-label={t('settings.system.security.groups.template', { defaultValue: 'Template' })}
             value={String(r.template_id)}
             onChange={(event) => put(i, { ...r, template_id: Number(event.target.value) })}
           >
-            {templates.map((t) => (
-              <option key={t.id} value={String(t.id)}>
-                {t.name}
+            {templates.map((tpl) => (
+              <option key={tpl.id} value={String(tpl.id)}>
+                {tpl.name}
               </option>
             ))}
           </Select>
           <Btn small kind="ghost" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
-            Remove
+            {t('settings.system.security.groups.remove', { defaultValue: 'Remove' })}
           </Btn>
         </FieldLine>
       ))}
@@ -209,7 +221,7 @@ function GroupTemplates({
         disabled={!templates.length}
         onClick={() => onChange([...rows, { group: '', template_id: templates[0]?.id ?? 0 }])}
       >
-        Add a group
+        {t('settings.system.security.groups.add', { defaultValue: 'Add a group' })}
       </Btn>
     </div>
   );
@@ -231,13 +243,31 @@ export function sessionDayChoices(saved: unknown): number[] {
 }
 
 export function sessionDaysLabel(days: number): string {
-  if (days <= 0) return 'Until the browser closes';
-  if (days === 1) return '1 day';
-  if (days === 365) return '1 year';
-  return `${days} days`;
+  if (days <= 0)
+    return i18nT('settings.system.security.session.untilClose', {
+      defaultValue: 'Until the browser closes',
+    });
+  if (days === 365)
+    return i18nT('settings.system.security.session.year', { defaultValue: '1 year' });
+  return i18nT('settings.system.security.session.days', {
+    count: days,
+    defaultValue_one: '{{count}} day',
+    defaultValue_other: '{{count}} days',
+  });
 }
 
 export function SecurityView({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
+  const connectBox = useMemo(
+    () => ({
+      __html: connectHtml(
+        t('settings.system.security.oidc.connectAdmin', {
+          defaultValue: 'Connect my admin account',
+        }),
+      ),
+    }),
+    [t],
+  );
   const settings = useSettings(store);
   const loads = useLoads(store);
   const sec = (settings.security || {}) as Section_;
@@ -258,8 +288,8 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             templates?: Array<{ id: number; name: string }>;
           } | null,
         ) => {
-          const t = (d?.templates || []).find((x) => x.id === d?.signup_template_id);
-          setSignupTemplate(t ? t.name : null);
+          const chosen = (d?.templates || []).find((x) => x.id === d?.signup_template_id);
+          setSignupTemplate(chosen ? chosen.name : null);
           setTemplates(d?.templates || []);
         },
       )
@@ -320,19 +350,40 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   async function savePin() {
     const problem = pinError(pin.pin);
     if (problem) return setPinMsg({ text: problem, ok: false });
-    if (pin.pin !== pin.confirm) return setPinMsg({ text: 'PINs do not match', ok: false });
+    if (pin.pin !== pin.confirm)
+      return setPinMsg({
+        text: t('settings.system.security.pin.errorMismatch', {
+          defaultValue: 'PINs do not match',
+        }),
+        ok: false,
+      });
     try {
       const data = await post('/api/profiles/1/set-pin', { pin: pin.pin });
       if (data.success) {
-        setPinMsg({ text: 'PIN saved! You can now enable the lock screen.', ok: true });
+        setPinMsg({
+          text: t('settings.system.security.pin.saved', {
+            defaultValue: 'PIN saved! You can now enable the lock screen.',
+          }),
+          ok: true,
+        });
         setAdmin({ ...admin, has_pin: true });
         setPinOpen(false);
         setPin({ pin: '', confirm: '' });
       } else {
-        setPinMsg({ text: data.error || 'Failed to save PIN', ok: false });
+        setPinMsg({
+          text:
+            data.error ||
+            t('settings.system.security.pin.saveFailed', { defaultValue: 'Failed to save PIN' }),
+          ok: false,
+        });
       }
     } catch {
-      setPinMsg({ text: 'Connection error', ok: false });
+      setPinMsg({
+        text: t('settings.system.security.error.connection', {
+          defaultValue: 'Connection error',
+        }),
+        ok: false,
+      });
     }
   }
 
@@ -341,21 +392,48 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   const [passwordMsg, setPasswordMsg] = useState<Msg>(null);
   async function savePassword() {
     if (!password.password || password.password.length < 6)
-      return setPasswordMsg({ text: 'Password must be at least 6 characters', ok: false });
+      return setPasswordMsg({
+        text: t('settings.system.security.password.errorShort', {
+          defaultValue: 'Password must be at least 6 characters',
+        }),
+        ok: false,
+      });
     if (password.password !== password.confirm)
-      return setPasswordMsg({ text: 'Passwords do not match', ok: false });
+      return setPasswordMsg({
+        text: t('settings.system.security.password.errorMismatch', {
+          defaultValue: 'Passwords do not match',
+        }),
+        ok: false,
+      });
     try {
       const data = await post('/api/profiles/1/set-password', { password: password.password });
       if (data.success) {
-        setPasswordMsg({ text: 'Admin login password saved', ok: true });
+        setPasswordMsg({
+          text: t('settings.system.security.password.saved', {
+            defaultValue: 'Admin login password saved',
+          }),
+          ok: true,
+        });
         setPassword({ password: '', confirm: '' });
         // Step 1 done: Step 3 unlocks
         setAdmin({ ...admin, has_password: true });
       } else {
-        setPasswordMsg({ text: data.error || 'Failed to save password', ok: false });
+        setPasswordMsg({
+          text:
+            data.error ||
+            t('settings.system.security.password.saveFailed', {
+              defaultValue: 'Failed to save password',
+            }),
+          ok: false,
+        });
       }
     } catch {
-      setPasswordMsg({ text: 'Connection error', ok: false });
+      setPasswordMsg({
+        text: t('settings.system.security.error.connection', {
+          defaultValue: 'Connection error',
+        }),
+        ok: false,
+      });
     }
   }
 
@@ -365,19 +443,46 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   const [recoveryMsg, setRecoveryMsg] = useState<Msg>(null);
   async function saveRecovery() {
     const question = recovery.pick === '__custom__' ? recovery.custom.trim() : recovery.pick;
-    if (!question) return setRecoveryMsg({ text: 'Pick or type a question', ok: false });
-    if (!answer.trim()) return setRecoveryMsg({ text: 'Enter an answer', ok: false });
+    if (!question)
+      return setRecoveryMsg({
+        text: t('settings.system.security.recovery.errorPick', {
+          defaultValue: 'Pick or type a question',
+        }),
+        ok: false,
+      });
+    if (!answer.trim())
+      return setRecoveryMsg({
+        text: t('settings.system.security.recovery.errorAnswer', {
+          defaultValue: 'Enter an answer',
+        }),
+        ok: false,
+      });
     try {
       const data = await post('/api/profiles/1/set-recovery', { question, answer });
       if (data.success) {
-        setRecoveryMsg({ text: 'Recovery question saved', ok: true });
+        setRecoveryMsg({
+          text: t('settings.system.security.recovery.saved', {
+            defaultValue: 'Recovery question saved',
+          }),
+          ok: true,
+        });
         setAnswer('');
         setAdmin({ ...admin, has_recovery: true, recovery_question: question });
       } else {
-        setRecoveryMsg({ text: data.error || 'Failed to save', ok: false });
+        setRecoveryMsg({
+          text:
+            data.error ||
+            t('settings.system.security.recovery.saveFailed', { defaultValue: 'Failed to save' }),
+          ok: false,
+        });
       }
     } catch {
-      setRecoveryMsg({ text: 'Connection error', ok: false });
+      setRecoveryMsg({
+        text: t('settings.system.security.error.connection', {
+          defaultValue: 'Connection error',
+        }),
+        ok: false,
+      });
     }
   }
 
@@ -444,7 +549,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
       const invalid = badOrigins(raw.trim());
       if (invalid.length)
         shell().showToast?.(
-          `Allowed Origins: ${invalid.length} entr${invalid.length === 1 ? 'y looks' : 'ies look'} malformed (need full URL like https://soulsync.example.com, no trailing slash). Saving anyway — they'll be ignored.`,
+          t('settings.system.security.origins.toastMalformed', {
+            count: invalid.length,
+            defaultValue_one:
+              "Allowed Origins: {{count}} entry looks malformed (need full URL like https://soulsync.example.com, no trailing slash). Saving anyway — they'll be ignored.",
+            defaultValue_other:
+              "Allowed Origins: {{count}} entries look malformed (need full URL like https://soulsync.example.com, no trailing slash). Saving anyway — they'll be ignored.",
+          }),
           'warning',
         );
     }, 2000);
@@ -460,10 +571,19 @@ export function SecurityView({ store }: { store: SettingsStore }) {
   async function toggleLogin(checked: boolean) {
     if (checked && guest && !guest.disabled) {
       const ok = await ask({
-        title: 'Turn on sign-in?',
-        message: `${guest.name} turns off too, so nobody gets in without signing in. You can turn ${guest.name} back on in Manage Profiles if you want a "Continue as guest" button.`,
-        confirmText: `Turn off ${guest.name} and require sign-in`,
-        cancelText: 'Cancel',
+        title: t('settings.system.security.signIn.confirmTurnOnTitle', {
+          defaultValue: 'Turn on sign-in?',
+        }),
+        message: t('settings.system.security.signIn.confirmTurnOnMessage', {
+          guest: guest.name,
+          defaultValue:
+            '{{guest}} turns off too, so nobody gets in without signing in. You can turn {{guest}} back on in Manage Profiles if you want a "Continue as guest" button.',
+        }),
+        confirmText: t('settings.system.security.signIn.confirmTurnOnConfirm', {
+          guest: guest.name,
+          defaultValue: 'Turn off {{guest}} and require sign-in',
+        }),
+        cancelText: t('common.action.cancel', { defaultValue: 'Cancel' }),
       });
       if (!ok) return;
       set('require_login', true);
@@ -473,10 +593,20 @@ export function SecurityView({ store }: { store: SettingsStore }) {
     set('require_login', checked);
     if (checked || !guest || !guest.disabled) return;
     const back = await ask({
-      title: `Turn ${guest.name} back on?`,
-      message: `Sign-in is off, so people without a profile can come in as ${guest.name}. They can watch and listen, and nothing they do is saved.`,
-      confirmText: `Turn on ${guest.name}`,
-      cancelText: 'Leave it off',
+      title: t('settings.system.security.signIn.confirmTurnOffTitle', {
+        guest: guest.name,
+        defaultValue: 'Turn {{guest}} back on?',
+      }),
+      message: t('settings.system.security.signIn.confirmTurnOffMessage', {
+        guest: guest.name,
+        defaultValue:
+          'Sign-in is off, so people without a profile can come in as {{guest}}. They can watch and listen, and nothing they do is saved.',
+      }),
+      confirmText: t('settings.system.security.signIn.confirmTurnOffConfirm', {
+        guest: guest.name,
+        defaultValue: 'Turn on {{guest}}',
+      }),
+      cancelText: t('settings.system.security.signIn.leaveOff', { defaultValue: 'Leave it off' }),
     });
     // sign-in off lands first, so the guest never opens a door sign-in still guards
     if (!back || !(await store.flush())) return;
@@ -489,9 +619,21 @@ export function SecurityView({ store }: { store: SettingsStore }) {
       const data = (await response.json()) as { success?: boolean; error?: string };
       if (!data.success) throw new Error(data.error || 'failed');
       setGuest({ ...guest, disabled: false });
-      shell().showToast?.(`${guest.name} is on`, 'success');
+      shell().showToast?.(
+        t('settings.system.security.signIn.guestOn', {
+          guest: guest.name,
+          defaultValue: '{{guest}} is on',
+        }),
+        'success',
+      );
     } catch {
-      shell().showToast?.(`Couldn't turn ${guest.name} on. Try it from Manage Profiles.`, 'error');
+      shell().showToast?.(
+        t('settings.system.security.signIn.guestOnFailed', {
+          guest: guest.name,
+          defaultValue: "Couldn't turn {{guest}} on. Try it from Manage Profiles.",
+        }),
+        'error',
+      );
     }
   }
   const plex = on('plex_signin');
@@ -507,32 +649,45 @@ export function SecurityView({ store }: { store: SettingsStore }) {
         {open ? (
           <Note>
             <span id="security-open-note">
-              Anyone who can reach SoulSync can use it: there is no PIN and no sign-in. Turn on one
-              of them below.
+              {t('settings.system.security.message.openNote', {
+                defaultValue:
+                  'Anyone who can reach SoulSync can use it: there is no PIN and no sign-in. Turn on one of them below.',
+              })}
             </span>
           </Note>
         ) : null}
         <Card
-          title="Lock with a PIN"
-          hint="One shared PIN for the whole app. Simple, and fine on a home network."
+          title={t('settings.system.security.pin.cardTitle', { defaultValue: 'Lock with a PIN' })}
+          hint={t('settings.system.security.pin.cardHint', {
+            defaultValue: 'One shared PIN for the whole app. Simple, and fine on a home network.',
+          })}
           actions={
             <span id="security-change-pin-section" hidden={!(admin !== null && hasPin)}>
               <Btn small onClick={openSetup}>
-                Change PIN
+                {t('settings.system.security.pin.changeButton', { defaultValue: 'Change PIN' })}
               </Btn>
             </span>
           }
         >
           <Row
             off={pinLocked}
-            label="Require the PIN to open SoulSync"
+            label={t('settings.system.security.pin.requireLabel', {
+              defaultValue: 'Require the PIN to open SoulSync',
+            })}
             htmlFor="security-require-pin"
             help={
               pinLocked
-                ? 'Set a PIN below first.'
-                : 'A lock screen on every page load, checked against the admin PIN.'
+                ? t('settings.system.security.pin.requireHelpLocked', {
+                    defaultValue: 'Set a PIN below first.',
+                  })
+                : t('settings.system.security.pin.requireHelp', {
+                    defaultValue:
+                      'A lock screen on every page load, checked against the admin PIN.',
+                  })
             }
-            more="Closing the tab asks again."
+            more={t('settings.system.security.pin.requireMore', {
+              defaultValue: 'Closing the tab asks again.',
+            })}
           >
             <Switch
               id="security-require-pin"
@@ -551,16 +706,24 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <div id="security-pin-setup" hidden={!setupShown}>
             <Row
               stack
-              label={hasPin ? 'New admin PIN' : 'Admin PIN'}
+              label={
+                hasPin
+                  ? t('settings.system.security.pin.newLabel', { defaultValue: 'New admin PIN' })
+                  : t('settings.system.security.pin.label', { defaultValue: 'Admin PIN' })
+              }
               htmlFor="security-new-pin"
-              help="4 to 20 digits. Set it before you turn the lock on."
+              help={t('settings.system.security.pin.help', {
+                defaultValue: '4 to 20 digits. Set it before you turn the lock on.',
+              })}
             >
               <FieldLine wrap>
                 <TextField
                   ref={pinInput}
                   type="password"
                   id="security-new-pin"
-                  placeholder="4 to 20 digits"
+                  placeholder={t('settings.system.security.pin.placeholder', {
+                    defaultValue: '4 to 20 digits',
+                  })}
                   inputMode="numeric"
                   maxLength={20}
                   autoComplete="off"
@@ -570,16 +733,20 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 <TextField
                   type="password"
                   id="security-confirm-pin"
-                  aria-label="Confirm PIN"
+                  aria-label={t('settings.system.security.pin.confirm', {
+                    defaultValue: 'Confirm PIN',
+                  })}
                   inputMode="numeric"
-                  placeholder="Confirm PIN"
+                  placeholder={t('settings.system.security.pin.confirm', {
+                    defaultValue: 'Confirm PIN',
+                  })}
                   maxLength={20}
                   autoComplete="off"
                   value={pin.confirm}
                   onChange={(event) => setPin({ ...pin, confirm: event.target.value })}
                 />
                 <Btn small kind="primary" id="security-save-pin-btn" onClick={() => void savePin()}>
-                  Save PIN
+                  {t('settings.system.security.pin.saveButton', { defaultValue: 'Save PIN' })}
                 </Btn>
               </FieldLine>
             </Row>
@@ -590,31 +757,50 @@ export function SecurityView({ store }: { store: SettingsStore }) {
         </Card>
 
         <Card
-          title="Sign-in"
-          hint="Everyone signs in with their own account. It replaces the PIN and the profile picker. Set other people's passwords in People."
+          title={t('settings.page.headings.signIn', { defaultValue: 'Sign-in' })}
+          hint={t('settings.system.security.signIn.cardHint', {
+            defaultValue:
+              "Everyone signs in with their own account. It replaces the PIN and the profile picker. Set other people's passwords in People.",
+          })}
         >
           <Row
             stack
             label={
               <>
-                Admin password{' '}
+                {t('settings.system.security.password.adminLabel', {
+                  defaultValue: 'Admin password',
+                })}{' '}
                 <span id="security-login-password-status" hidden={!hasPassword}>
-                  <Tag accent>Set</Tag>
+                  <Tag accent>
+                    {t('settings.system.security.password.statusSet', { defaultValue: 'Set' })}
+                  </Tag>
                 </span>
               </>
             }
             htmlFor="security-login-password"
             help={
               hasPassword
-                ? 'A password is set. Type a new one to change it.'
-                : 'At least 6 characters. Sign-in can be turned on once it is set.'
+                ? t('settings.system.security.password.helpSet', {
+                    defaultValue: 'A password is set. Type a new one to change it.',
+                  })
+                : t('settings.system.security.password.helpUnset', {
+                    defaultValue: 'At least 6 characters. Sign-in can be turned on once it is set.',
+                  })
             }
           >
             <FieldLine wrap>
               <TextField
                 type="password"
                 id="security-login-password"
-                placeholder={hasPassword ? 'New password' : 'Password, 6 or more'}
+                placeholder={
+                  hasPassword
+                    ? t('settings.system.security.password.placeholderSet', {
+                        defaultValue: 'New password',
+                      })
+                    : t('settings.system.security.password.placeholderUnset', {
+                        defaultValue: 'Password, 6 or more',
+                      })
+                }
                 maxLength={200}
                 autoComplete="new-password"
                 value={password.password}
@@ -623,15 +809,27 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <TextField
                 type="password"
                 id="security-login-password-confirm"
-                aria-label="Confirm password"
-                placeholder={hasPassword ? 'Confirm new password' : 'Confirm password'}
+                aria-label={t('settings.system.security.password.confirmAria', {
+                  defaultValue: 'Confirm password',
+                })}
+                placeholder={
+                  hasPassword
+                    ? t('settings.system.security.password.confirmPlaceholderSet', {
+                        defaultValue: 'Confirm new password',
+                      })
+                    : t('settings.system.security.password.confirmPlaceholder', {
+                        defaultValue: 'Confirm password',
+                      })
+                }
                 maxLength={200}
                 autoComplete="new-password"
                 value={password.confirm}
                 onChange={(event) => setPassword({ ...password, confirm: event.target.value })}
               />
               <Btn small kind="primary" onClick={() => void savePassword()}>
-                Save password
+                {t('settings.system.security.password.saveButton', {
+                  defaultValue: 'Save password',
+                })}
               </Btn>
             </FieldLine>
             <Message id="security-login-password-msg" msg={passwordMsg} />
@@ -641,18 +839,33 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             stack
             label={
               <>
-                Recovery question <Tag>Recommended</Tag>
+                {t('settings.system.security.recovery.label', {
+                  defaultValue: 'Recovery question',
+                })}{' '}
+                <Tag>
+                  {t('settings.system.security.recovery.recommended', {
+                    defaultValue: 'Recommended',
+                  })}
+                </Tag>
               </>
             }
             htmlFor="security-recovery-question"
-            help="So you can reset a forgotten password by answering it on the sign-in screen."
+            help={t('settings.system.security.recovery.help', {
+              defaultValue:
+                'So you can reset a forgotten password by answering it on the sign-in screen.',
+            })}
           >
             <div id="security-recovery-status" hidden={!admin?.has_recovery}>
               <FieldNote>
                 {admin?.has_recovery
-                  ? 'Saved' +
-                    (admin.recovery_question ? `: “${admin.recovery_question}”` : '') +
-                    '. Answer a new one below to change it.'
+                  ? admin.recovery_question
+                    ? t('settings.system.security.recovery.savedWithQuestion', {
+                        question: admin.recovery_question,
+                        defaultValue: 'Saved: “{{question}}”. Answer a new one below to change it.',
+                      })
+                    : t('settings.system.security.recovery.savedPlain', {
+                        defaultValue: 'Saved. Answer a new one below to change it.',
+                      })
                   : ''}
               </FieldNote>
             </div>
@@ -662,18 +875,52 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 value={recovery.pick}
                 onChange={(event) => setRecovery({ ...recovery, pick: event.target.value })}
               >
-                <option value="">Pick a question</option>
-                {RECOVERY_QUESTIONS.map((q) => (
-                  <option key={q}>{q}</option>
-                ))}
-                <option value="__custom__">My own question…</option>
+                <option value="">
+                  {t('settings.system.security.recovery.pickPlaceholder', {
+                    defaultValue: 'Pick a question',
+                  })}
+                </option>
+                <option value={RECOVERY_QUESTIONS[0]}>
+                  {t('settings.system.security.recovery.qFirstPet', {
+                    defaultValue: 'What was the name of your first pet?',
+                  })}
+                </option>
+                <option value={RECOVERY_QUESTIONS[1]}>
+                  {t('settings.system.security.recovery.qBirthCity', {
+                    defaultValue: 'What city were you born in?',
+                  })}
+                </option>
+                <option value={RECOVERY_QUESTIONS[2]}>
+                  {t('settings.system.security.recovery.qFirstConcert', {
+                    defaultValue: 'What was your first concert?',
+                  })}
+                </option>
+                <option value={RECOVERY_QUESTIONS[3]}>
+                  {t('settings.system.security.recovery.qFavoriteAlbum', {
+                    defaultValue: 'What is your all-time favorite album?',
+                  })}
+                </option>
+                <option value={RECOVERY_QUESTIONS[4]}>
+                  {t('settings.system.security.recovery.qFirstCar', {
+                    defaultValue: 'What was the make of your first car?',
+                  })}
+                </option>
+                <option value="__custom__">
+                  {t('settings.system.security.recovery.ownQuestion', {
+                    defaultValue: 'My own question…',
+                  })}
+                </option>
               </Select>
               <span className={s.grow} hidden={recovery.pick !== '__custom__'}>
                 <TextField
                   full
                   id="security-recovery-custom"
-                  aria-label="Your own question"
-                  placeholder="Type your own question"
+                  aria-label={t('settings.system.security.recovery.customAria', {
+                    defaultValue: 'Your own question',
+                  })}
+                  placeholder={t('settings.system.security.recovery.customPlaceholder', {
+                    defaultValue: 'Type your own question',
+                  })}
                   maxLength={120}
                   value={recovery.custom}
                   onChange={(event) => setRecovery({ ...recovery, custom: event.target.value })}
@@ -683,15 +930,27 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <FieldLine wrap>
               <TextField
                 id="security-recovery-answer"
-                aria-label="Answer"
-                placeholder={admin?.has_recovery ? 'A new answer, to change it' : 'Your answer'}
+                aria-label={t('settings.system.security.recovery.answerAria', {
+                  defaultValue: 'Answer',
+                })}
+                placeholder={
+                  admin?.has_recovery
+                    ? t('settings.system.security.recovery.answerPlaceholderSet', {
+                        defaultValue: 'A new answer, to change it',
+                      })
+                    : t('settings.system.security.recovery.answerPlaceholder', {
+                        defaultValue: 'Your answer',
+                      })
+                }
                 maxLength={120}
                 autoComplete="off"
                 value={answer}
                 onChange={(event) => setAnswer(event.target.value)}
               />
               <Btn small kind="primary" onClick={() => void saveRecovery()}>
-                Save recovery question
+                {t('settings.system.security.recovery.saveButton', {
+                  defaultValue: 'Save recovery question',
+                })}
               </Btn>
             </FieldLine>
             <Message id="security-recovery-msg" msg={recoveryMsg} />
@@ -702,13 +961,21 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <Row
             id="security-login-toggle-wrap"
             off={loginLocked}
-            label="Require sign-in"
+            label={t('settings.system.security.signIn.requireLabel', {
+              defaultValue: 'Require sign-in',
+            })}
             htmlFor="security-require-login"
             help={
               <span id="security-require-login-help">
                 {loginLocked
-                  ? 'Set the admin password above first, then you can turn this on.'
-                  : 'A sign-in screen in place of the profile picker and the PIN. Best when SoulSync is reachable from the internet.'}
+                  ? t('settings.system.security.signIn.requireHelpLocked', {
+                      defaultValue:
+                        'Set the admin password above first, then you can turn this on.',
+                    })
+                  : t('settings.system.security.signIn.requireHelp', {
+                      defaultValue:
+                        'A sign-in screen in place of the profile picker and the PIN. Best when SoulSync is reachable from the internet.',
+                    })}
               </span>
             }
           >
@@ -721,10 +988,18 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           </Row>
 
           <Row
-            label="Stay signed in for"
+            label={t('settings.system.security.session.label', {
+              defaultValue: 'Stay signed in for',
+            })}
             htmlFor="security-session-days"
-            help="Since the last visit. Closing the browser doesn't sign you out until then."
-            more="Until the browser closes is how it used to be. Signing out, or signing out everywhere, still ends it at once."
+            help={t('settings.system.security.session.help', {
+              defaultValue:
+                "Since the last visit. Closing the browser doesn't sign you out until then.",
+            })}
+            more={t('settings.system.security.session.more', {
+              defaultValue:
+                'Until the browser closes is how it used to be. Signing out, or signing out everywhere, still ends it at once.',
+            })}
           >
             <Select
               id="security-session-days"
@@ -740,10 +1015,18 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           </Row>
 
           <Row
-            label="Share my connected accounts' playlists"
+            label={t('settings.system.security.signIn.shareAccountsLabel', {
+              defaultValue: 'Share my connected accounts',
+            })}
             htmlFor="security-share-connected-accounts"
-            help="Off: someone who hasn't connected their own Spotify or Tidal is asked to, and never sees yours."
-            more="On: everyone can browse and import the playlists of the accounts connected to this server (Spotify, Tidal, Deezer, Qobuz, YouTube Music), liked songs included. Playlists already imported keep syncing either way."
+            help={t('settings.system.security.signIn.shareAccountsHelp', {
+              defaultValue:
+                "Off: someone who hasn't connected their own Spotify or Tidal is asked to, and never sees your playlists.",
+            })}
+            more={t('settings.system.security.signIn.shareAccountsMore', {
+              defaultValue:
+                "On: everyone can browse and import the playlists of the accounts connected to this server (Spotify, Tidal, Deezer, Qobuz, YouTube Music), liked songs included. Songs nobody here owns play for them from this server's Qobuz, Tidal or Deezer login. Playlists already imported keep syncing either way.",
+            })}
           >
             <Switch
               id="security-share-connected-accounts"
@@ -752,10 +1035,16 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             />
           </Row>
           <Row
-            label="Sign in with Plex"
+            label={t('settings.system.security.plex.label', { defaultValue: 'Sign in with Plex' })}
             htmlFor="security-plex-signin"
-            help="Adds a Sign in with Plex button. Anyone with access to your Plex server signs in with their Plex account."
-            more="SoulSync never sees their password, and their playlists sync to their own Plex account. The server's owner signs in as the admin. New Plex profiles start as the template below. Needs Plex as a media server and internet access to plex.tv."
+            help={t('settings.system.security.plex.help', {
+              defaultValue:
+                'Adds a Sign in with Plex button. Anyone with access to your Plex server signs in with their Plex account.',
+            })}
+            more={t('settings.system.security.plex.more', {
+              defaultValue:
+                "SoulSync never sees their password, and their playlists sync to their own Plex account. The server's owner signs in as the admin. New Plex profiles start as the template below. Needs Plex as a media server and internet access to plex.tv.",
+            })}
           >
             <Switch
               id="security-plex-signin"
@@ -766,9 +1055,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <Row
             sub
             off={!plex}
-            label="Let new Plex users sign up"
+            label={t('settings.system.security.plex.autoCreateLabel', {
+              defaultValue: 'Let new Plex users sign up',
+            })}
             htmlFor="security-plex-signin-auto-create"
-            help="Off: only people who already have a Plex profile here can sign in."
+            help={t('settings.system.security.plex.autoCreateHelp', {
+              defaultValue: 'Off: only people who already have a Plex profile here can sign in.',
+            })}
           >
             <Switch
               id="security-plex-signin-auto-create"
@@ -778,10 +1071,16 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           </Row>
 
           <Row
-            label="Sign in with OIDC"
+            label={t('settings.system.security.oidc.label', { defaultValue: 'Sign in with OIDC' })}
             htmlFor="security-oidc-signin"
-            help="A sign-in button for your own identity provider: Pocket ID, Authentik, Authelia, Keycloak or any other OpenID Connect provider."
-            more="SoulSync never sees passwords. Accounts are matched by the provider's account id, never by email, and nobody becomes an admin from a provider claim unless you turn on Admins by group: to sign in as the admin, save these settings, then connect your own account below. New OIDC profiles start as the template below."
+            help={t('settings.system.security.oidc.help', {
+              defaultValue:
+                'A sign-in button for your own identity provider: Pocket ID, Authentik, Authelia, Keycloak or any other OpenID Connect provider.',
+            })}
+            more={t('settings.system.security.oidc.more', {
+              defaultValue:
+                "SoulSync never sees passwords. Accounts are matched by the provider's account id, never by email, and nobody becomes an admin from a provider claim unless you turn on Admins by group: to sign in as the admin, save these settings, then connect your own account below. New OIDC profiles start as the template below.",
+            })}
           >
             <Switch
               id="security-oidc-signin"
@@ -795,19 +1094,29 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               stack
-              label="Callback URL"
-              help="Create a client at your provider with this address."
+              label={t('settings.system.security.oidc.callbackLabel', {
+                defaultValue: 'Callback URL',
+              })}
+              help={t('settings.system.security.oidc.callbackHelp', {
+                defaultValue: 'Create a client at your provider with this address.',
+              })}
             >
               <CopyValue id="security-oidc-callback-url" value={callback.url} />
               <div id="security-oidc-callback-warn" role="status" hidden={!callback.warn}>
                 <Note>
-                  SoulSync sees this connection as plain http, so that's the callback it sends your
-                  provider. Turn on Behind a reverse proxy below and restart, have your proxy send
-                  X-Forwarded-Proto, or set the callback URL override to your https address.
+                  {t('settings.system.security.oidc.callbackWarn', {
+                    defaultValue:
+                      "SoulSync sees this connection as plain http, so that's the callback it sends your provider. Turn on Behind a reverse proxy below and restart, have your proxy send X-Forwarded-Proto, or set the callback URL override to your https address.",
+                  })}
                 </Note>
               </div>
             </Row>
-            <Row sub field label="Issuer URL" htmlFor="security-oidc-issuer">
+            <Row
+              sub
+              field
+              label={t('settings.system.security.oidc.issuerLabel', { defaultValue: 'Issuer URL' })}
+              htmlFor="security-oidc-issuer"
+            >
               <TextField
                 wide
                 mono
@@ -817,14 +1126,26 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 {...issuer}
               />
             </Row>
-            <Row sub field label="Client ID" htmlFor="security-oidc-client-id">
+            <Row
+              sub
+              field
+              label={t('settings.system.security.oidc.clientIdLabel', {
+                defaultValue: 'Client ID',
+              })}
+              htmlFor="security-oidc-client-id"
+            >
               <TextField wide mono id="security-oidc-client-id" autoComplete="off" {...clientId} />
             </Row>
             <Row
               sub
-              label="No client secret"
+              label={t('settings.system.security.oidc.publicClientLabel', {
+                defaultValue: 'No client secret',
+              })}
               htmlFor="security-oidc-public-client"
-              help="For a public client at your provider. SoulSync then relies on PKCE alone, so it only works with a provider that supports S256."
+              help={t('settings.system.security.oidc.publicClientHelp', {
+                defaultValue:
+                  'For a public client at your provider. SoulSync then relies on PKCE alone, so it only works with a provider that supports S256.',
+              })}
             >
               <Switch
                 id="security-oidc-public-client"
@@ -836,7 +1157,9 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               sub
               field
               off={oidcPublic}
-              label="Client secret"
+              label={t('settings.system.security.oidc.clientSecretLabel', {
+                defaultValue: 'Client secret',
+              })}
               htmlFor="security-oidc-client-secret"
             >
               <SecretField
@@ -850,14 +1173,20 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               field
-              label="Button label"
+              label={t('settings.system.security.oidc.buttonLabelLabel', {
+                defaultValue: 'Button label',
+              })}
               htmlFor="security-oidc-button-label"
-              help="What the sign-in button says."
+              help={t('settings.system.security.oidc.buttonLabelHelp', {
+                defaultValue: 'What the sign-in button says.',
+              })}
             >
               <TextField
                 wide
                 id="security-oidc-button-label"
-                placeholder="Sign in with OIDC"
+                placeholder={t('settings.system.security.oidc.buttonLabelPlaceholder', {
+                  defaultValue: 'Sign in with OIDC',
+                })}
                 autoComplete="off"
                 maxLength={40}
                 {...buttonLabel}
@@ -865,9 +1194,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             </Row>
             <Row
               sub
-              label="Let new OIDC users sign up"
+              label={t('settings.system.security.oidc.autoCreateLabel', {
+                defaultValue: 'Let new OIDC users sign up',
+              })}
               htmlFor="security-oidc-signin-auto-create"
-              help="Off: only accounts already connected to a profile can sign in."
+              help={t('settings.system.security.oidc.autoCreateHelp', {
+                defaultValue: 'Off: only accounts already connected to a profile can sign in.',
+              })}
             >
               <Switch
                 id="security-oidc-signin-auto-create"
@@ -877,14 +1210,22 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             </Row>
             <More
               count={8}
-              names="icon, required group, groups claim, scopes, callback override, admin groups, sign-out"
+              names={t('settings.system.security.oidc.moreNames', {
+                defaultValue:
+                  'icon, required group, groups claim, scopes, callback override, admin groups, sign-out',
+              })}
             >
               <Row
                 sub
                 field
-                label="Icon URL"
+                label={t('settings.system.security.oidc.iconUrlLabel', {
+                  defaultValue: 'Icon URL',
+                })}
                 htmlFor="security-oidc-icon-url"
-                help="Your provider's logo on the sign-in card in My Account, https only. Empty shows a plain key."
+                help={t('settings.system.security.oidc.iconUrlHelp', {
+                  defaultValue:
+                    "Your provider's logo on the sign-in card in My Account, https only. Empty shows a plain key.",
+                })}
               >
                 <TextField
                   wide
@@ -898,9 +1239,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <Row
                 sub
                 field
-                label="Required group"
+                label={t('settings.system.security.oidc.requiredGroupLabel', {
+                  defaultValue: 'Required group',
+                })}
                 htmlFor="security-oidc-required-group"
-                help="Only accounts in one of these groups get in (separate several with commas, case doesn't matter). Empty lets every account at the provider sign in."
+                help={t('settings.system.security.oidc.requiredGroupHelp', {
+                  defaultValue:
+                    "Only accounts in one of these groups get in (separate several with commas, case doesn't matter). Empty lets every account at the provider sign in.",
+                })}
               >
                 <TextField
                   wide
@@ -910,7 +1256,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                   {...group}
                 />
               </Row>
-              <Row sub field label="Groups claim" htmlFor="security-oidc-groups-claim">
+              <Row
+                sub
+                field
+                label={t('settings.system.security.oidc.groupsClaimLabel', {
+                  defaultValue: 'Groups claim',
+                })}
+                htmlFor="security-oidc-groups-claim"
+              >
                 <TextField
                   wide
                   mono
@@ -923,13 +1276,24 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <Row
                 sub
                 field
-                label="Scopes"
+                label={t('settings.system.security.oidc.scopesLabel', { defaultValue: 'Scopes' })}
                 htmlFor="security-oidc-scopes"
-                help="Add the scope your provider needs to send groups, if you set a required group."
+                help={t('settings.system.security.oidc.scopesHelp', {
+                  defaultValue:
+                    'Add the scope your provider needs to send groups, if you set a required group.',
+                })}
                 more={
                   <>
-                    Pocket ID: <code>groups</code>. Add <code>offline_access</code> on Authentik or
-                    Authelia so signing someone out there signs them out here too.
+                    {t('settings.system.security.oidc.scopesMoreLead', {
+                      defaultValue: 'Pocket ID: ',
+                    })}
+                    <code>groups</code>
+                    {t('settings.system.security.oidc.scopesMoreMid', { defaultValue: '. Add ' })}
+                    <code>offline_access</code>
+                    {t('settings.system.security.oidc.scopesMoreTail', {
+                      defaultValue:
+                        ' on Authentik or Authelia so signing someone out there signs them out here too.',
+                    })}
                   </>
                 }
               >
@@ -945,9 +1309,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <Row
                 sub
                 field
-                label="Callback URL override"
+                label={t('settings.system.security.oidc.callbackOverrideLabel', {
+                  defaultValue: 'Callback URL override',
+                })}
                 htmlFor="security-oidc-redirect-uri"
-                help="Only if your reverse proxy doesn't pass the public address through."
+                help={t('settings.system.security.oidc.callbackOverrideHelp', {
+                  defaultValue:
+                    "Only if your reverse proxy doesn't pass the public address through.",
+                })}
               >
                 <TextField
                   wide
@@ -959,10 +1328,18 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               </Row>
               <Row
                 sub
-                label="Admins by group"
+                label={t('settings.system.security.oidc.adminGroupsToggleLabel', {
+                  defaultValue: 'Admins by group',
+                })}
                 htmlFor="security-oidc-admin-groups-enabled"
-                help="Off: nobody becomes an admin from the provider. On: someone in an admin group is made an admin when they sign in."
-                more="Checked at every sign-in, so someone added to the group later becomes an admin the next time they sign in. Whoever manages the group at your provider can make admins here. Leaving the group doesn't remove admin: do that in People."
+                help={t('settings.system.security.oidc.adminGroupsToggleHelp', {
+                  defaultValue:
+                    'Off: nobody becomes an admin from the provider. On: someone in an admin group is made an admin when they sign in.',
+                })}
+                more={t('settings.system.security.oidc.adminGroupsToggleMore', {
+                  defaultValue:
+                    "Checked at every sign-in, so someone added to the group later becomes an admin the next time they sign in. Whoever manages the group at your provider can make admins here. Leaving the group doesn't remove admin: do that in People.",
+                })}
               >
                 <Switch
                   id="security-oidc-admin-groups-enabled"
@@ -974,9 +1351,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
                 sub
                 field
                 off={!oidcAdminByGroup}
-                label="Admin groups"
+                label={t('settings.system.security.oidc.adminGroupsLabel', {
+                  defaultValue: 'Admin groups',
+                })}
                 htmlFor="security-oidc-admin-groups"
-                help="Comma separated, exactly as the groups claim says them."
+                help={t('settings.system.security.oidc.adminGroupsHelp', {
+                  defaultValue: 'Comma separated, exactly as the groups claim says them.',
+                })}
               >
                 <TextField
                   wide
@@ -989,9 +1370,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               </Row>
               <Row
                 sub
-                label="Sign out at the provider too"
+                label={t('settings.system.security.oidc.logoutAtProviderLabel', {
+                  defaultValue: 'Sign out at the provider too',
+                })}
                 htmlFor="security-oidc-logout-at-provider"
-                help="Signing out of SoulSync also ends your session at the provider, so the sign-in button doesn't let you straight back in."
+                help={t('settings.system.security.oidc.logoutAtProviderHelp', {
+                  defaultValue:
+                    "Signing out of SoulSync also ends your session at the provider, so the sign-in button doesn't let you straight back in.",
+                })}
               >
                 <Switch
                   id="security-oidc-logout-at-provider"
@@ -1002,8 +1388,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               <Row
                 sub
                 stack
-                label="Sign-out return address"
-                help="Some providers want this registered as a post-logout redirect URI."
+                label={t('settings.system.security.oidc.logoutReturnLabel', {
+                  defaultValue: 'Sign-out return address',
+                })}
+                help={t('settings.system.security.oidc.logoutReturnHelp', {
+                  defaultValue:
+                    'Some providers want this registered as a post-logout redirect URI.',
+                })}
               >
                 <CopyValue id="security-oidc-logout-return" value={signOutReturn} />
               </Row>
@@ -1012,31 +1403,40 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               stack
-              label="Your admin account"
-              help="Connect it to sign in as the admin with OIDC."
+              label={t('settings.system.security.oidc.adminAccountLabel', {
+                defaultValue: 'Your admin account',
+              })}
+              help={t('settings.system.security.oidc.adminAccountHelp', {
+                defaultValue: 'Connect it to sign in as the admin with OIDC.',
+              })}
             >
               <div
                 className="security-oidc-admin"
                 id="security-oidc-admin"
-                dangerouslySetInnerHTML={CONNECT_BOX}
+                dangerouslySetInnerHTML={connectBox}
               />
             </Row>
             {/* sign in with OIDC only (#1839; oidc-only.ts draws the status) */}
             <Row
               sub
               id="security-oidc-only-wrap"
-              label="OIDC only"
+              label={t('settings.system.security.oidc.onlyLabel', { defaultValue: 'OIDC only' })}
               htmlFor="security-oidc-only"
-              help="Turns off every other way to sign in. Needs sign-in on, and you signed in with OIDC yourself."
+              help={t('settings.system.security.oidc.onlyHelp', {
+                defaultValue:
+                  'Turns off every other way to sign in. Needs sign-in on, and you signed in with OIDC yourself.',
+              })}
               more={
                 <>
-                  Password sign-in, the recovery question, Sign in with Plex and switching profiles
-                  with a password stop working, and anyone signed in some other way is signed out.
-                  Invites send people to your provider instead of asking for a password. Every
-                  profile needs an OIDC connection first. Passwords are kept and work again if you
-                  turn this off. If the provider is ever down, set{' '}
-                  <code>SOULSYNC_OIDC_ONLY_OVERRIDE=off</code> on the container and restart, then
-                  sign in with the admin password.
+                  {t('settings.system.security.oidc.onlyMoreLead', {
+                    defaultValue:
+                      'Password sign-in, the recovery question, Sign in with Plex and switching profiles with a password stop working, and anyone signed in some other way is signed out. Invites send people to your provider instead of asking for a password. Every profile needs an OIDC connection first. Passwords are kept and work again if you turn this off. If the provider is ever down, set ',
+                  })}
+                  <code>SOULSYNC_OIDC_ONLY_OVERRIDE=off</code>
+                  {t('settings.system.security.oidc.onlyMoreTail', {
+                    defaultValue:
+                      ' on the container and restart, then sign in with the admin password.',
+                  })}
                 </>
               }
             >
@@ -1057,38 +1457,65 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <Row
             field
             id="security-signup-template"
-            label="New people start as"
-            help="Everyone who signs in with Plex or OIDC for the first time follows this template: the sides, pages and downloads they get, and any request limit."
+            label={t('settings.system.security.signIn.signupTemplateLabel', {
+              defaultValue: 'New people start as',
+            })}
+            help={t('settings.system.security.signIn.signupTemplateHelp', {
+              defaultValue:
+                'Everyone who signs in with Plex or OIDC for the first time follows this template: the sides, pages and downloads they get, and any request limit.',
+            })}
           >
-            <Value>{signupTemplate ?? 'A template'}</Value>
+            <Value>
+              {signupTemplate ??
+                t('settings.system.security.signIn.signupTemplateFallback', {
+                  defaultValue: 'A template',
+                })}
+            </Value>
             <Btn
               small
               id="security-signup-template-open"
               onClick={() => openPeopleSettings('templates')}
             >
-              Change in People
+              {t('settings.system.security.signIn.changeInPeople', {
+                defaultValue: 'Change in People',
+              })}
             </Btn>
           </Row>
         </Card>
 
         <Card
-          title="Reverse proxy"
+          title={t('settings.system.security.proxy.cardTitle', { defaultValue: 'Reverse proxy' })}
           hint={
             <>
-              Only for SoulSync on the internet behind nginx, Caddy or Traefik. See{' '}
-              <code>Support/REVERSE-PROXY.md</code>.
+              {t('settings.system.security.proxy.cardHintLead', {
+                defaultValue:
+                  'Only for SoulSync on the internet behind nginx, Caddy or Traefik. See ',
+              })}
+              <code>Support/REVERSE-PROXY.md</code>
+              {t('settings.system.security.proxy.cardHintTail', { defaultValue: '.' })}
             </>
           }
         >
           <Row
             label={
               <>
-                Behind a reverse proxy <Tag>Restart</Tag>
+                {t('settings.system.security.proxy.behindLabel', {
+                  defaultValue: 'Behind a reverse proxy',
+                })}{' '}
+                <Tag>
+                  {t('settings.system.security.proxy.restartTag', { defaultValue: 'Restart' })}
+                </Tag>
               </>
             }
             htmlFor="security-trust-proxy"
-            help="Trusts the proxy's X-Forwarded headers, makes the session cookie HTTPS only and adds security headers. Takes effect after a restart."
-            more="Leave it off for direct or home network access over http://: it would break plain-HTTP sign-in."
+            help={t('settings.system.security.proxy.behindHelp', {
+              defaultValue:
+                "Trusts the proxy's X-Forwarded headers, makes the session cookie HTTPS only and adds security headers. Takes effect after a restart.",
+            })}
+            more={t('settings.system.security.proxy.behindMore', {
+              defaultValue:
+                'Leave it off for direct or home network access over http://: it would break plain-HTTP sign-in.',
+            })}
           >
             <Switch
               id="security-trust-proxy"
@@ -1099,10 +1526,18 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <Row
             sub
             field
-            label="Auth proxy user header"
+            label={t('settings.system.security.proxy.userHeaderLabel', {
+              defaultValue: 'Auth proxy user header',
+            })}
             htmlFor="security-auth-proxy-header"
-            help="If an auth proxy (Authelia, Authentik, oauth2-proxy) signs people in in front of SoulSync, the header it sets. SoulSync trusts it from the addresses below. Empty is off."
-            more="Only set this behind a proxy that strips any copy of the header a client sends, or anyone could sign in as anyone."
+            help={t('settings.system.security.proxy.userHeaderHelp', {
+              defaultValue:
+                'If an auth proxy (Authelia, Authentik, oauth2-proxy) signs people in in front of SoulSync, the header it sets. SoulSync trusts it from the addresses below. Empty is off.',
+            })}
+            more={t('settings.system.security.proxy.userHeaderMore', {
+              defaultValue:
+                'Only set this behind a proxy that strips any copy of the header a client sends, or anyone could sign in as anyone.',
+            })}
           >
             <TextField
               wide
@@ -1116,15 +1551,25 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           <Row
             sub
             stack
-            label="Trusted proxy addresses"
+            label={t('settings.system.security.proxy.trustedLabel', {
+              defaultValue: 'Trusted proxy addresses',
+            })}
             htmlFor="security-auth-proxy-trusted"
-            help="Your proxy's IP or range, one per line or comma separated. Empty means the header is ignored."
-            more="The header only counts on requests that really come from one of these, never from a forwarded address."
+            help={t('settings.system.security.proxy.trustedHelp', {
+              defaultValue:
+                "Your proxy's IP or range, one per line or comma separated. Empty means the header is ignored.",
+            })}
+            more={t('settings.system.security.proxy.trustedMore', {
+              defaultValue:
+                'The header only counts on requests that really come from one of these, never from a forwarded address.',
+            })}
             error={
               authHeader.value && !proxyTrusted.value ? (
                 <span id="security-auth-proxy-untrusted">
-                  The header is being ignored until you add your proxy&apos;s address here, so
-                  people get the PIN screen instead.
+                  {t('settings.system.security.proxy.untrustedError', {
+                    defaultValue:
+                      "The header is being ignored until you add your proxy's address here, so people get the PIN screen instead.",
+                  })}
                 </span>
               ) : null
             }
@@ -1141,15 +1586,21 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           </Row>
           <div id="security-auth-proxy-profiles" hidden={!authHeader.value}>
             <Note>
-              The proxy signs people straight in once their proxy username is linked to a profile.
-              Link one in People, or people link their own: after they sign in once, SoulSync asks
-              for their password or PIN.
+              {t('settings.system.security.proxy.note', {
+                defaultValue:
+                  'The proxy signs people straight in once their proxy username is linked to a profile. Link one in People, or people link their own: after they sign in once, SoulSync asks for their password or PIN.',
+              })}
             </Note>
             <Row
               sub
-              label="Make profiles for new proxy users"
+              label={t('settings.system.security.proxy.autoCreateLabel', {
+                defaultValue: 'Make profiles for new proxy users',
+              })}
               htmlFor="security-auth-proxy-auto-create"
-              help="Off: someone the proxy lets in who isn't linked yet signs in like anyone else. On: they get a new profile on the sign-up template."
+              help={t('settings.system.security.proxy.autoCreateHelp', {
+                defaultValue:
+                  "Off: someone the proxy lets in who isn't linked yet signs in like anyone else. On: they get a new profile on the sign-up template.",
+              })}
             >
               <Switch
                 id="security-auth-proxy-auto-create"
@@ -1160,9 +1611,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               field
-              label="Groups header"
+              label={t('settings.system.security.proxy.groupsHeaderLabel', {
+                defaultValue: 'Groups header',
+              })}
               htmlFor="security-auth-proxy-groups-header"
-              help="The header your proxy puts the person's groups in, comma separated. Only read for new profiles."
+              help={t('settings.system.security.proxy.groupsHeaderHelp', {
+                defaultValue:
+                  "The header your proxy puts the person's groups in, comma separated. Only read for new profiles.",
+              })}
             >
               <TextField
                 wide
@@ -1176,8 +1632,13 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               stack
-              label="Templates by group"
-              help="A new profile starts on the first template whose group the person is in. Anyone else gets the sign-up template."
+              label={t('settings.system.security.proxy.templatesByGroupLabel', {
+                defaultValue: 'Templates by group',
+              })}
+              help={t('settings.system.security.proxy.templatesByGroupHelp', {
+                defaultValue:
+                  'A new profile starts on the first template whose group the person is in. Anyone else gets the sign-up template.',
+              })}
             >
               <GroupTemplates
                 rows={groupRows(sec.auth_proxy_group_templates)}
@@ -1188,10 +1649,18 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               field
-              label="Admin groups"
+              label={t('settings.system.security.proxy.adminGroupsLabel', {
+                defaultValue: 'Admin groups',
+              })}
               htmlFor="security-auth-proxy-admin-groups"
-              help="Empty: nobody becomes an admin from a group. Someone in one of these gets an admin profile when it's made."
-              more="A profile is never changed by a later header. To make someone an admin later, or take it away, use People."
+              help={t('settings.system.security.proxy.adminGroupsHelp', {
+                defaultValue:
+                  "Empty: nobody becomes an admin from a group. Someone in one of these gets an admin profile when it's made.",
+              })}
+              more={t('settings.system.security.proxy.adminGroupsMore', {
+                defaultValue:
+                  'A profile is never changed by a later header. To make someone an admin later, or take it away, use People.',
+              })}
             >
               <TextField
                 wide
@@ -1204,9 +1673,14 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             <Row
               sub
               field
-              label="Sign-out address"
+              label={t('settings.system.security.proxy.logoutLabel', {
+                defaultValue: 'Sign-out address',
+              })}
               htmlFor="security-auth-proxy-logout-url"
-              help="Your proxy's sign-out page. Without it, signing out of SoulSync signs you straight back in through the proxy."
+              help={t('settings.system.security.proxy.logoutHelp', {
+                defaultValue:
+                  "Your proxy's sign-out page. Without it, signing out of SoulSync signs you straight back in through the proxy.",
+              })}
             >
               <TextField
                 wide
@@ -1220,18 +1694,36 @@ export function SecurityView({ store }: { store: SettingsStore }) {
           </div>
           <Row
             stack
-            label="Allowed WebSocket origins"
+            label={t('settings.system.security.origins.label', {
+              defaultValue: 'Allowed WebSocket origins',
+            })}
             htmlFor="security-cors-origins"
-            help="Addresses allowed to open live-update connections, one per line or comma-separated. Empty is same-origin only, the safe default."
+            help={t('settings.system.security.origins.help', {
+              defaultValue:
+                'Addresses allowed to open live-update connections, one per line or comma-separated. Empty is same-origin only, the safe default.',
+            })}
             more={
               <>
-                A full address with no trailing slash. Add your public domain if live updates fail
-                behind a proxy. <code>*</code> on its own line allows any origin, which is not safe.
+                {t('settings.system.security.origins.moreLead', {
+                  defaultValue:
+                    'A full address with no trailing slash. Add your public domain if live updates fail behind a proxy. ',
+                })}
+                <code>*</code>
+                {t('settings.system.security.origins.moreTail', {
+                  defaultValue: ' on its own line allows any origin, which is not safe.',
+                })}
               </>
             }
             error={
               corsBad.length
-                ? `${corsBad.length === 1 ? `"${corsBad[0]}" is` : `${corsBad.length} entries are`} not a full address like https://soulsync.example.com, so ${corsBad.length === 1 ? 'it is' : 'they are'} ignored.`
+                ? t('settings.system.security.origins.errorMalformed', {
+                    count: corsBad.length,
+                    origin: corsBad[0],
+                    defaultValue_one:
+                      '"{{origin}}" is not a full address like https://soulsync.example.com, so it is ignored.',
+                    defaultValue_other:
+                      '{{count}} entries are not a full address like https://soulsync.example.com, so they are ignored.',
+                  })
                 : null
             }
           >
@@ -1248,13 +1740,22 @@ export function SecurityView({ store }: { store: SettingsStore }) {
         </Card>
 
         <Card
-          title="Confirm it's you"
-          hint="Before API keys, invites, backup downloads and restores, deleting a profile or changing these settings, SoulSync asks for your password or PIN again (or a fresh OIDC sign-in)."
+          title={t('settings.system.security.stepUp.cardTitle', {
+            defaultValue: "Confirm it's you",
+          })}
+          hint={t('settings.system.security.stepUp.cardHint', {
+            defaultValue:
+              'Before API keys, invites, backup downloads and restores, deleting a profile or changing these settings, SoulSync asks for your password or PIN again (or a fresh OIDC sign-in).',
+          })}
         >
           <Row
-            label="One confirm lasts"
+            label={t('settings.system.security.stepUp.label', {
+              defaultValue: 'One confirm lasts',
+            })}
             htmlFor="security-step-up-minutes"
-            help="After this, the next big change asks again."
+            help={t('settings.system.security.stepUp.help', {
+              defaultValue: 'After this, the next big change asks again.',
+            })}
           >
             <Select
               id="security-step-up-minutes"
@@ -1265,7 +1766,10 @@ export function SecurityView({ store }: { store: SettingsStore }) {
             >
               {STEP_UP_CHOICES.map((m) => (
                 <option key={m} value={String(m)}>
-                  {m} minutes
+                  {t('settings.system.security.stepUp.minutes', {
+                    count: m,
+                    defaultValue: '{{count}} minutes',
+                  })}
                 </option>
               ))}
             </Select>

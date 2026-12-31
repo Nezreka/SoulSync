@@ -4,12 +4,15 @@ romanisation, timing-offset editor, and Whisper-last-resort order)."""
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 import sqlite3
 import struct
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
 from flask import Flask
 
 from core import lyrics_editor as LED
@@ -298,8 +301,9 @@ def test_default_enabled_providers_only_lrclib_and_decoupled_from_download_flag(
 
 
 def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown(tmp_path, monkeypatch):
-    import time as _time
-
+    # by a clock of its own: a busy machine was "too slow" by a stopwatch
+    now = [1000.0]
+    monkeypatch.setattr(LP, "time", SimpleNamespace(monotonic=lambda: now[0], time=lambda: 1.8e9))
     LP.reset_provider_state()
     conn = _make_db(tmp_path / "deadline.db")
     called: list[str] = []
@@ -307,7 +311,7 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
     def _make_slow(name: str):
         def _fn(title, artist, album, duration_seconds, isrc, session, max_wait_seconds):
             called.append(name)
-            _time.sleep(0.22)
+            now[0] += 0.22
             return LP.ProviderOutcome("absent", error_kind="not_found")
         return _fn
 
@@ -333,7 +337,6 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
         }
     })
 
-    t0 = _time.monotonic()
     res = LP.fetch_lyrics_multi_source(
         "Slow Song",
         "Slow Artist",
@@ -341,11 +344,8 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
         db_conn=conn,
         max_wait_seconds=0.35,
     )
-    elapsed = _time.monotonic() - t0
-    # two 0.22 s providers fit the 0.35 s deadline; all four would be 0.88+.
-    # 0.75 failed at 0.76 on a busy ci runner (dev 21e0260ab)
-    assert elapsed < 0.85
-    assert len(called) <= 2  # stopped once overall deadline was spent
+    # each takes 0.22 s: the second begins inside the 0.35, the third would not
+    assert called == ["paxsenix", "lyricsplus"]
     assert res.status == "unknown"
     assert res.retryable is True
     # Overall timeout must NOT poison the in-memory cache with a miss.
@@ -540,6 +540,187 @@ def test_offset_editor_shifts_lrc_elrc_and_embedded_tags_and_respects_lock(tmp_p
     embedded_synced, _ = LL.read_embedded(str(song))
     assert embedded_synced == "[00:09.50]Hello world"
     conn.close()
+
+
+def _add_track_with_file(conn, song, track_id: int = 10) -> None:
+    _make_flac(song)
+    conn.execute("INSERT OR IGNORE INTO lib2_artists (id, name) VALUES (1, 'Artist')")
+    conn.execute("INSERT OR IGNORE INTO lib2_albums (id, primary_artist_id, title) VALUES (1, 1, 'Album')")
+    conn.execute(
+        "INSERT INTO lib2_tracks (id, album_id, title, duration) VALUES (?, 1, ?, 200000)",
+        (track_id, song.stem),
+    )
+    conn.execute(
+        "INSERT INTO lib2_track_files (id, track_id, path, is_primary, file_state) "
+        "VALUES (?, ?, ?, 1, 'active')",
+        (track_id, track_id, str(song)),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize("name", [
+    "03 - Mr. Brightside",
+    "01. Song",
+    "02 - Song (feat. Someone)",
+    "04 - Greatest Hits Vol. 2",
+])
+def test_offset_editor_writes_beside_a_file_with_a_dot_in_its_name(tmp_path, monkeypatch, name):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    album = tmp_path / "album"
+    album.mkdir()
+    song = album / f"{name}.flac"
+    _add_track_with_file(conn, song)
+    (album / f"{name}.lrc").write_text("[00:10.00]Hello world\n", encoding="utf-8")
+    (album / f"{name}.elrc").write_text("[00:10.00]<00:10.00>Hello <00:10.50>world\n", encoding="utf-8")
+
+    res = LED.shift_track_lyrics_offset(conn, 10, 500, resolve_fn=lambda p: p)
+    conn.close()
+
+    assert res["success"] is True
+    assert sorted(p.name for p in album.iterdir()) == sorted(f"{name}{ext}" for ext in (".flac", ".lrc", ".elrc"))
+    # what the player reads the next time the song is opened
+    local = LL.read_local_rich(str(song))
+    assert local["synced"] == "[00:09.50]Hello world"
+    assert local["enhanced"] == "[00:09.50]<00:09.50>Hello <00:10.00>world"
+
+
+def test_plain_lyrics_edit_leaves_another_songs_sidecar_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    song = tmp_path / "Intro. Reprise.flac"
+    _add_track_with_file(conn, song)
+    other = tmp_path / "Intro.txt"
+    other.write_text("the other song\n", encoding="utf-8")
+
+    res = LED.save_track_lyrics(conn, 10, plain="my words", resolve_fn=lambda p: p)
+    conn.close()
+
+    assert res["success"] is True
+    assert other.read_text(encoding="utf-8") == "the other song\n"
+    assert (tmp_path / "Intro. Reprise.txt").read_text(encoding="utf-8") == "my words\n"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permission bits")
+def test_offset_editor_keeps_the_sidecar_readable_for_other_users(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    album = tmp_path / "album"
+    album.mkdir()
+    album.chmod(0o755)
+    song = album / "01 Song.flac"
+    _add_track_with_file(conn, song)
+    lrc = album / "01 Song.lrc"
+    lrc.write_text("[00:10.00]<00:10.00>Hello\n", encoding="utf-8")
+    lrc.chmod(0o664)
+
+    res = LED.shift_track_lyrics_offset(conn, 10, 500, resolve_fn=lambda p: p)
+    conn.close()
+
+    assert res["success"] is True
+    assert lrc.stat().st_mode & 0o777 == 0o664
+    assert (album / "01 Song.elrc").stat().st_mode & 0o777 == 0o644
+
+
+def test_offset_editor_shifts_no_sidecar_when_one_cannot_be_written(tmp_path, monkeypatch):
+    """a retry would shift the one that was written a second time"""
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    song = tmp_path / "01 Song.flac"
+    _add_track_with_file(conn, song)
+    before = {
+        "01 Song.lrc": "[00:10.00]Hello world\n",
+        "01 Song.elrc": "[00:10.00]<00:10.00>Hello <00:10.50>world\n",
+    }
+    for name, text in before.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    files = sorted(p.name for p in tmp_path.iterdir())
+
+    real_fdopen, opened = os.fdopen, []
+
+    def _second_one_fails(fd, *args, **kwargs):
+        fh = real_fdopen(fd, *args, **kwargs)
+        opened.append(fd)
+        if len(opened) == 2:
+            fh.close()
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        return fh
+
+    monkeypatch.setattr(LED.os, "fdopen", _second_one_fails)
+    res = LED.shift_track_lyrics_offset(conn, 10, 500, resolve_fn=lambda p: p)
+    conn.close()
+
+    assert res["success"] is False
+    assert {name: (tmp_path / name).read_text(encoding="utf-8") for name in before} == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == files
+    assert os.strerror(errno.ENOSPC) in res["error"]
+
+
+def test_offset_editor_puts_the_first_sidecar_back_when_the_second_cannot_be_replaced(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    song = tmp_path / "01 Song.flac"
+    _add_track_with_file(conn, song)
+    elrc = tmp_path / "01 Song.elrc"
+    elrc.write_text("[00:10.00]<00:10.00>Hello <00:10.50>world\n", encoding="utf-8")
+    (tmp_path / "01 Song.lrc").mkdir()  # os.replace refuses it, like a file another program holds
+    files = sorted(p.name for p in tmp_path.iterdir())
+
+    for _attempt in range(2):
+        res = LED.shift_track_lyrics_offset(conn, 10, 500, resolve_fn=lambda p: p)
+        assert res["success"] is False
+        assert elrc.read_text(encoding="utf-8") == "[00:10.00]<00:10.00>Hello <00:10.50>world\n"
+        assert sorted(p.name for p in tmp_path.iterdir()) == files
+
+    # nothing to put back: the new one goes away again
+    elrc.unlink()
+    with pytest.raises(OSError):
+        LED._write_texts_atomic({str(elrc): "new", str(tmp_path / "01 Song.lrc"): "new"})
+    assert not elrc.exists()
+    conn.close()
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-16"])
+def test_offset_editor_leaves_a_sidecar_that_is_not_utf8_alone(tmp_path, monkeypatch, encoding):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    song = tmp_path / "01 Song.flac"
+    _add_track_with_file(conn, song)
+    lrc = tmp_path / "01 Song.lrc"
+    before = "[00:10.00]Canción\n".encode(encoding)
+    lrc.write_bytes(before)
+
+    res = LED.shift_track_lyrics_offset(
+        conn, 10, 500, resolve_fn=lambda p: p, fallback_synced="[00:50.00]other words")
+    conn.close()
+
+    assert res["success"] is False
+    assert "01 Song.lrc is not UTF-8" in res["error"]
+    assert lrc.read_bytes() == before
+
+
+def test_offset_editor_does_not_replace_a_sidecar_it_cannot_read(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.library2.locks.blocks_file", lambda *a, **k: False)
+    conn = _make_db(tmp_path / "edit.db")
+    song = tmp_path / "01 Song.flac"
+    _add_track_with_file(conn, song)
+    lrc = tmp_path / "01 Song.lrc"
+    lrc.write_text("[00:10.00]Hello world\n", encoding="utf-8")
+
+    def _denied(path, *args, **kwargs):
+        if str(path) == str(lrc):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return open(path, *args, **kwargs)
+
+    for module in (LED, LL):
+        monkeypatch.setattr(module, "open", _denied, raising=False)
+    res = LED.shift_track_lyrics_offset(
+        conn, 10, 500, resolve_fn=lambda p: p, fallback_synced="[00:50.00]other words")
+    conn.close()
+
+    assert res["success"] is False
+    assert res["error"] == f"Could not read 01 Song.lrc: {os.strerror(errno.EACCES)}"
+    assert lrc.read_text(encoding="utf-8") == "[00:10.00]Hello world\n"
 
 
 def test_player_lyrics_routes_offset_auth_and_rich_payload(tmp_path, monkeypatch):

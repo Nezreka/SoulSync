@@ -112,18 +112,24 @@ def _title_tmdb_for(db, kind, body):
         return None
 
 
-def _library_for(db, kind, body):
+def _library_for(db, kind, body, series_type=None):
     """The video library (#2029) a download of this title files into, or None
-    for youtube / an unknown kind. See core.video.libraries.choose."""
+    for youtube / an unknown kind. ``series_type``: the show's routing type
+    when the caller has worked it out; else it is worked out here the way the
+    folder is (_series_type_for), only while the anime library is in use, so
+    the search's indexers and the grab's folder agree for a show new to
+    SoulSync too. See core.video.libraries.choose."""
     from core.video.libraries import choose, kind_of
     k = kind_of(kind)
     if not k:
         return None
     body = body or {}
+    if series_type is None and k == "show":
+        series_type = lambda: _series_type_for(db, kind, body)  # noqa: E731 - asked lazily by choose
     return choose(db, k, tmdb_id=_title_tmdb_for(db, k, body),
                   explicit_id=body.get("video_library_id"),
                   profile_library=lambda: _profile_library_for(db, kind, body),
-                  title=body.get("title"))
+                  title=body.get("title"), series_type=series_type)
 
 
 def _title_library_info(db, kind, src) -> dict:
@@ -221,23 +227,28 @@ def _hardlink_library_dirs(db) -> list:
 
 def _target_for(db, kind, body) -> str:
     """The library folder a download of this title is filed in: a library
-    picked for the title by hand, else the anime folder by the show's routing
-    type, else its library by the 4K profile, the rules or the default
-    (#2029; the main and 4K folders are libraries too)."""
+    picked for the title by hand, else the anime library by the show's
+    routing type, else its library by the 4K profile, the rules or the
+    default (#2029; the main, 4K and anime folders are libraries too).
+    The type is worked out first, so a show new to SoulSync has its hint
+    before the library is chosen."""
     from core.video.download_pipeline import target_dir_for
+    from core.video.libraries import ANIME_BUILTINS
     from core.video.library_roots import output_paths
-    lib = _library_for(db, kind, body)
+    series_type = _series_type_for(db, kind, body)
+    lib = _library_for(db, kind, body, series_type=series_type)
     if lib and lib.get("why") in ("picked", "assigned") and lib.get("path"):
         return lib["path"]
     paths = output_paths(db)
-    series_type = _series_type_for(db, kind, body)
     if lib and not lib.get("builtin") and lib.get("path"):
         anime = str(paths.get("anime_path") or "").strip()
         if lib["kind"] == "show" and anime and str(series_type or "").strip().lower() == "anime":
             return anime
         return lib["path"]
+    if lib and lib.get("builtin") in ANIME_BUILTINS:
+        series_type = "anime"   # the anime library chose it: file by the anime folders
     return target_dir_for(kind, paths, series_type,
-                          "4k" if lib and lib.get("builtin") == "4k" else
+                          "4k" if lib and lib.get("builtin") in ("4k", "anime4k") else
                           ("main" if lib else _profile_library_for(db, kind, body)))
 
 
@@ -325,15 +336,29 @@ def _title_keys(src) -> tuple:
     return library_id, tmdb
 
 
+def _held_kind(db, kind, src):
+    """the rows a member's get of this title is held to: 'anime' for a show
+    on the anime side while the anime rows count (access.place_show), else
+    the kind. admins: the kind (they aren't held)."""
+    from . import access
+    if kind != "show" or access.is_admin():
+        return kind
+    tmdb = _title_tmdb_for(db, "show", src or {})
+    return access.place_show(db, tmdb) if tmdb else "show"
+
+
 def _profile_for_request(db, src):
     """The quality profile a get-modal search/grab should be judged under:
     the title's own assignment (resolved from its library id or tmdb_id,
     whichever the client sends) → else the Default profile (P2, per-title
     profiles). A show page's episode search names its show by library id;
-    reading only tmdb ids judged every episode by the Default."""
+    reading only tmdb ids judged every episode by the Default. A member's
+    anime show with no assignment of its own takes what an anime ask would
+    (their anime default, else the Anime library's, else the show default)."""
     from core.video.quality_profile import kind_default_id, profile_by_id
     scope = str(src.get("scope") or src.get("kind") or "movie").lower()
     kind = "movie" if scope == "movie" else "show"
+    held = _held_kind(db, kind, src)
     pid = src.get("quality_profile_id")
     if pid in (None, "", 0, "0"):
         pid = None
@@ -347,29 +372,48 @@ def _profile_for_request(db, src):
                 pid = None
     # nothing assigned: its video library's default (#2029), else the kind's
     # default (Default for movies / for TV), so a grab records the profile it
-    # was really judged under
+    # was really judged under. a member's anime show: the anime rows' answer
+    if not pid and held == "anime":
+        pid = _anime_default(db, src)
     if not pid:
         from core.video.libraries import default_profile_for
         pid = default_profile_for(db, kind, tmdb_id=_title_tmdb_for(db, kind, src),
                                   explicit_id=src.get("video_library_id"), title=src.get("title"))
     if not pid:
         pid = kind_default_id(db, kind)
-    pid = _member_held(db, kind, pid)
+    pid = _member_held(db, held, pid, _title_tmdb_for(db, kind, src) if held == "anime" else None)
     return profile_by_id(db, pid, kind=kind), pid
 
 
-def _member_held(db, kind, pid):
+def _anime_default(db, src):
+    """a member's quality for an anime show with none of its own: their
+    anime default, else the household's for anime (the library it files
+    into), as an anime ask resolves it. None: the normal default chain."""
+    from . import access
+    tmdb = _title_tmdb_for(db, "show", src)
+    try:
+        d = access.resolve(db, "anime", None, tmdb_id=tmdb)
+        if not d.refused and d.profile_id is not None:
+            return d.profile_id
+        return access._kind_default(db, "anime", tmdb) or None   # noqa: SLF001 - the one household default
+    except Exception:  # noqa: BLE001 - judging never fails a search; the grab checks again
+        logger.debug("member anime quality failed", exc_info=True)
+        return None
+
+
+def _member_held(db, kind, pid, tmdb_id=None):
     """a member is judged only by a profile they may pick for this kind
-    (#2168): the title's own (or the household default) when it's in their
-    set, else their default. admins: unchanged."""
+    (#2168; 'anime' for an anime show, the anime rows): the title's own (or
+    the household default) when it's in their set, else their default.
+    admins: unchanged."""
     from . import access
     if access.is_admin():
         return pid
     try:
-        d = access.resolve(db, kind, pid or 0)
+        d = access.resolve(db, kind, pid or 0, tmdb_id=tmdb_id)
         if not d.refused:
             return pid
-        mine = access.resolve(db, kind, None)
+        mine = access.resolve(db, kind, None, tmdb_id=tmdb_id)
     except Exception:  # noqa: BLE001 - judging never fails a search; the grab checks again
         logger.debug("member quality hold failed", exc_info=True)
         return pid
@@ -384,25 +428,27 @@ NEEDS_OK_MESSAGE = ("That quality needs an OK first. Ask for it from the title's
 
 def _quality_refusal(db, body, kind=None, *, fetch=False):
     """a member's quality pick on a manual search or grab (#2168): only what
-    they may pick for this kind, else the calm refusal. the pick is put back
-    on the body resolved. ``fetch`` (a grab, a pack, a clients-tab match):
-    a quality that always needs an OK is refused here, it has to be asked
-    for. None when fine (admins always)."""
+    they may pick for this kind (an anime show: the anime rows), else the
+    calm refusal. the pick is put back on the body resolved. ``fetch`` (a
+    grab, a pack, a clients-tab match): a quality that always needs an OK
+    is refused here, it has to be asked for. None when fine (admins
+    always)."""
     from . import access
     if access.is_admin() or body is None:
         return None
     raw = str(kind or body.get("kind") or body.get("scope") or "movie").lower()
     if raw == "youtube" or str(body.get("source") or "").lower() == "youtube":
         return None
-    k = "movie" if raw == "movie" else "show"
+    k = "movie" if raw == "movie" else _held_kind(db, "show", body)
+    tmdb = _title_tmdb_for(db, "show", body) if k == "anime" else None
     wanted = body.get("quality_profile_id")
     if wanted in (None, "", 0, "0"):
         if not fetch:
             return None
         _prof, pid = _profile_for_request(db, body)
-        d = access.resolve(db, k, pid or 0)
+        d = access.resolve(db, k, pid or 0, tmdb_id=tmdb)
     else:
-        d = access.resolve(db, k, wanted)
+        d = access.resolve(db, k, wanted, tmdb_id=tmdb)
         if d.refused:
             return access.quality_refusal(d)
         body["quality_profile_id"] = d.profile_id
@@ -983,7 +1029,8 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
             # modal reads both.
             "search_title": search_title(_parse_text(hit)),
             "year": parsed.get("year"), "air_date": parsed.get("air_date"),
-            "season": parsed.get("season"), "episode": parsed.get("episode"),
+            "season": parsed.get("season"), "season_end": parsed.get("season_end"),
+            "episode": parsed.get("episode"),
             "episode_end": parsed.get("episode_end"),
             "is_season_pack": bool(parsed.get("is_season_pack")),
             "is_series_pack": bool(parsed.get("is_series_pack")),
@@ -1235,6 +1282,10 @@ def register_routes(bp):
         if any(db.get_setting(k) != was for k, was in folders_before.items()):
             from core.video.libraries import attribute_files
             attribute_files(db)
+        # an anime library that just got its folder starts with the settings
+        # anime was using (once)
+        from core.video.libraries import copy_anime_settings
+        copy_anime_settings(db)
         return jsonify({"status": "saved"})
 
     # ── import lists (arr-parity P6). Nested under /downloads/config so the
@@ -1615,7 +1666,8 @@ def register_routes(bp):
         """The profile a title is searched and grabbed under, for the Get /
         Manual search modals: its own assignment (library row, the modal's
         earlier pick, its wishlist rows), else its kind's default, else the
-        Default. Query: kind/scope, media_id, media_source, tmdb_id."""
+        Default. A member picks from their rows for it: an anime show's are
+        anime's. Query: kind/scope, media_id, media_source, tmdb_id."""
         from . import get_video_db
         from core.video.quality_profile import kind_default_id, list_profiles
         db = get_video_db()
@@ -1636,10 +1688,13 @@ def register_routes(bp):
         if access.is_admin():
             profiles = [{"id": p["id"], "name": p["name"]} for p in list_profiles(db)]
         else:
-            # a member picks only from what they may have for this kind, and
-            # the title's own pick is the household's, not theirs to change
+            # a member picks only from what they may have for this kind (an
+            # anime show: anime's), and the title's own pick is the
+            # household's, not theirs to change
+            held = _held_kind(db, kind, src)
+            tmdb = _title_tmdb_for(db, kind, src) if held == "anime" else None
             profiles = [{"id": q["id"], "name": q["name"], "asks": q["asks"], "tags": q["tags"]}
-                        for q in access.allowed_qualities(db, kind)]
+                        for q in access.allowed_qualities(db, held, tmdb)]
         return jsonify({
             "kind": kind, "profile_id": int(pid or 0), "profile": profile,
             "assigned": bool(own), "kind_default_id": int(kind_default_id(db, kind) or 0),
@@ -1773,10 +1828,11 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles", methods=["GET"])
     def video_quality_profiles_list():
         """Every selectable profile, Default (id 0) first, with what each is
-        for (media_type: movie, tv, null = both) and its tags (4k, extended).
+        for (media_type: movie, tv, anime, null = both) and its tags (4k, extended).
         Admins get the full profiles; a member gets only the ones they may
-        pick (?kind=movie|show for one kind), names and tags, never the
-        blobs (#2168, S23)."""
+        pick (?kind=movie|show|anime for one kind; every kind they have,
+        anime while the anime rows count), names and tags, never the blobs
+        (#2168, S23)."""
         from . import access, get_video_db
         from core.video.quality_profile import list_profiles, quality_options
         db = get_video_db()
@@ -1785,8 +1841,12 @@ def register_routes(bp):
             return jsonify({"profiles": [
                 {**p, "media_type": (meta.get(p["id"]) or {}).get("media_type"),
                  "tags": (meta.get(p["id"]) or {}).get("tags", [])} for p in list_profiles(db)]})
-        kinds = [access.title_kind(request.args.get("kind"))] if access.title_kind(
-            request.args.get("kind")) else ["movie", "show"]
+        anime = access.anime_live()
+        asked = request.args.get("kind")
+        one = access.title_kind(asked) or ("anime" if access.row_for(asked) == "anime" else None)
+        if one == "anime" and not anime:
+            one = "show"
+        kinds = [one] if one else ["movie", "show"] + (["anime"] if anime else [])
         out, seen = [], set()
         for k in kinds:
             for q in access.allowed_qualities(db, k):
@@ -1799,7 +1859,9 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles/<int:profile_id>/media-type", methods=["PUT"])
     def video_quality_profile_media_type(profile_id):
         """What a named profile is for (#2168): {"media_type": "movie" | "tv" |
-        null (both)}. Default (id 0) is always both."""
+        "anime" | null (both)}. Default (id 0) is always both. anime only
+        while there is an anime library (the anime folder is set): nothing
+        else could use it."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         if profile_id <= 0:
@@ -1807,10 +1869,13 @@ def register_routes(bp):
         db = get_video_db()
         if not db.get_named_quality_profile(profile_id):
             return jsonify({"success": False, "error": "No such quality profile"}), 404
+        if body.get("media_type") == "anime" and not db.anime_side_on():
+            return jsonify({"success": False,
+                            "error": "Anime needs an anime library. Set the anime folder first."}), 400
         try:
             ok = db.set_named_quality_profile_media_type(profile_id, body.get("media_type"))
         except ValueError:
-            return jsonify({"success": False, "error": "media_type is movie, tv or both"}), 400
+            return jsonify({"success": False, "error": "media_type is movie, tv, anime or both"}), 400
         if not ok:
             return jsonify({"success": False, "error": "Could not save it"}), 500
         return jsonify({"success": True, "id": profile_id,
@@ -2110,6 +2175,32 @@ def register_routes(bp):
         if partial_note:
             payload["note"] = partial_note
         return jsonify(payload)
+
+    @bp.route("/downloads/season-plan", methods=["GET"])
+    def video_downloads_season_plan():
+        """What "Grab season" asks for first, a pack or the episodes, by the
+        show's season pack preference, else its quality profile's (#3005)."""
+        from . import get_video_db
+        from core.automation.handlers.video_process_wishlist import (
+            _effective_pack_min_missing, _effective_pack_mode, season_still_airing)
+        from core.video.season_plan import season_plan
+        db = get_video_db()
+        src = {**request.args.to_dict(), "scope": "season"}
+        library_id = _title_keys(src)[0]
+        library_id = int(library_id) if str(library_id or "").isdigit() else None
+        tmdb = _title_tmdb_for(db, "show", src)
+        profile, _pid = _profile_for_request(db, src)
+        show = {"show_tmdb_id": tmdb, "library_id": library_id}
+        try:
+            series_type = db.effective_series_type(tmdb_id=tmdb, library_id=library_id)
+        except Exception:   # noqa: BLE001 - unknown counts as an ordinary show
+            series_type = ""
+        return jsonify({"plan": season_plan(
+            _effective_pack_mode(show, {}, profile),
+            request.args.get("missing", 0, type=int),
+            _effective_pack_min_missing({}, profile),
+            airing=season_still_airing([{"air_date": src.get("last_air")}]),
+            series_type=series_type)})
 
     @bp.route("/downloads/search/start", methods=["POST"])
     def video_downloads_search_start():
@@ -2470,14 +2561,27 @@ def register_routes(bp):
             # episode (samples, extras) are left alone. a season keeps to its
             # season, a whole show takes every episode its names carry (#2755)
             want = ctx.get("season") if ctx.get("scope") == "season" else None
+            unread = []
             for f in files:
                 parsed = parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
-                if parsed.get("season") is None or parsed.get("episode") is None:
+                if (parsed.get("season") is None or parsed.get("episode") is None
+                        or parsed.get("dash_episode")):
+                    unread.append(f)
                     continue
                 if want not in (None, "") and str(parsed["season"]) != str(want):
                     continue
                 picks.append((f, {**ctx, "scope": "episode", "season": parsed["season"],
                                   "episode": parsed["episode"]}))
+            if not picks and unread:
+                # no file says SxxEyy: read their numbers the way a finished
+                # pack is read ('Hellsing Ultimate 10', '07 - Title', #3010)
+                from core.video.download_monitor import _as_int, read_names
+                found = read_names(db, {"kind": "show", "media_id": body.get("media_id"),
+                                        "media_source": body.get("media_source"),
+                                        "title": body.get("title"), "search_ctx": ctx},
+                                   unread, want=_as_int(want))
+                picks = [(f, {**ctx, "scope": "episode", "season": s, "episode": e})
+                         for (s, e), f in found.items()]
             if not picks:
                 return jsonify({"ok": False, "error": "Nothing in that folder looked like an episode."}), 400
         else:
@@ -2508,7 +2612,7 @@ def register_routes(bp):
         Body: {username, files:[{filename, size_bytes}], title, media_id,
         media_source, year, poster_url, quality_label}."""
         from . import get_video_db
-        from core.video.download_monitor import ensure_started
+        from core.video.download_monitor import ensure_started, read_names
         from core.video.slskd_download import start_download
         from core.video.release_parse import parse_release
         from core.video.slskd_search import build_query
@@ -2546,11 +2650,20 @@ def register_routes(bp):
         in_flight = _active_episode_keys(
             db, title, body.get("media_id"), body.get("media_source"), body.get("year"))
 
+        names = {f["filename"]: parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
+                 for f in files}
+        # 'S2 - 30' can count from the show's first episode, so the show's own order says which one it is
+        dashed = [{**f, "size": f.get("size_bytes")} for f in files if names[f["filename"]].get("dash_episode")]
+        in_order = {f["filename"]: key for key, f in read_names(db, {
+            "kind": "show", "media_id": body.get("media_id"), "media_source": body.get("media_source"),
+            "title": title, "search_ctx": {"scope": "series", "title": title}}, dashed).items()} if dashed else {}
+
         started, ids, skipped = 0, [], 0
         for f in files:
             fn = f.get("filename")
-            parsed = parse_release(_os.path.basename(str(fn).replace("\\", "/")))
-            sn, en = parsed.get("season"), parsed.get("episode")
+            parsed = names[fn]
+            sn, en = in_order.get(fn, (None, None)) if parsed.get("dash_episode") else (
+                parsed.get("season"), parsed.get("episode"))
             if sn is None or en is None:
                 skipped += 1
                 continue   # not a parseable single episode (samples/extras) — skip

@@ -177,11 +177,19 @@ describe('writes', () => {
 });
 
 describe('the way into settings', () => {
+  const settings = (inside: string) => {
+    (window as unknown as Record<string, unknown>).SoulSyncSettings = {};
+    document.body.innerHTML = `<div id="settings-page">${inside}</div>`;
+  };
+  afterEach(() => {
+    delete (window as unknown as Record<string, unknown>).SoulSyncSettings;
+  });
+
   it('opens the connections tab on the music side and lights up the server section', async () => {
     vi.useFakeTimers();
     try {
-      document.body.innerHTML = `
-        <div class="settings-group" id="grp"><div class="server-toggle-container"><button id="plex-toggle"></button></div></div>`;
+      const group =
+        '<div class="settings-group" id="grp"><div class="server-toggle-container"><button id="plex-toggle"></button></div></div>';
       const calls: string[] = [];
       window.navigateToPage = (p: string) => {
         calls.push(`page:${p}`);
@@ -192,10 +200,15 @@ describe('the way into settings', () => {
       window.switchServiceKind = (k: string) => {
         calls.push(`side:${k}`);
       };
+      // the page is a file of its own: the tab is kept for it, the rest waits
+      // until it's there, however long it takes
+      document.body.innerHTML = '';
+      openServiceSwitchSettings('server');
+      vi.advanceTimersByTime(3000);
+      expect(calls).toEqual(['page:settings', 'tab:connections']);
+      settings(group);
       const grp = document.getElementById('grp')!;
       grp.scrollIntoView = vi.fn();
-
-      openServiceSwitchSettings('server');
       vi.advanceTimersByTime(300);
 
       expect(calls).toEqual(['page:settings', 'tab:connections', 'side:music']);
@@ -211,7 +224,7 @@ describe('the way into settings', () => {
   it('opens the downloads tab on the music chain', () => {
     vi.useFakeTimers();
     try {
-      document.body.innerHTML = '<div id="download-chain-widget"></div>';
+      settings('<div id="download-chain-widget"></div>');
       const calls: string[] = [];
       window.navigateToPage = (p: string) => {
         calls.push(`page:${p}`);

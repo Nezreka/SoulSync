@@ -373,10 +373,14 @@ def _progress_rows(item_type: str, item_id: str, total: Any = None, last_played:
 # ── video ────────────────────────────────────────────────────────────────
 
 def _video_allowed(db, kind: str, rating: Any, title_id: int) -> None:
-    """the rating cap (403, as playing says) and a hidden library (404)"""
-    from api.video.kids import _in_hidden_library, kind_allows, video_cap
+    """the rating cap (403, as playing says) and a hidden library (404). an
+    anime show is held to the anime rows, as playing holds it"""
+    from api.video.kids import _in_hidden_library, kind_allows, kind_visible, title_cap_kind, video_cap
     cap = video_cap()
-    if not kind_allows(cap, kind, rating):
+    held = title_cap_kind(db, cap, kind, library_id=title_id) if kind == "show" else kind
+    if not kind_visible(cap, held):
+        raise Refused(403, "not_allowed", "That isn't part of your profile.")
+    if not kind_allows(cap, held, rating):
         raise Refused(403, "restricted", "That isn't available on this profile.")
     if title_id in _in_hidden_library(db, cap, kind, [title_id]):
         raise Refused(404, "not_found", "That isn't in your library.")

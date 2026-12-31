@@ -1272,7 +1272,7 @@
 }
 
 .wap-tab.is-on {
-  background: var(--elev-a12);
+  background: var(--line-a12);
   color: var(--wl-text-primary);
 }
 
@@ -1718,7 +1718,7 @@ body:has(#media-player:not(.idle)) .wap-body {
   height: 2px;
   min-height: 2px;
   border-radius: 1px;
-  background: var(--elev-a12);
+  background: var(--line-a12);
 }
 
 .wap-months-bars:hover .wap-months-bar:not(.is-empty) {
@@ -2337,7 +2337,7 @@ body:has(#media-player:not(.idle)) .wap-body {
     width: 44px !important;
     height: 4px !important;
     border-radius: 2px !important;
-    background: var(--elev-a25) !important;
+    background: var(--line-a25) !important;
     margin: 0 auto 4px !important;
     flex-shrink: 0 !important;
   }

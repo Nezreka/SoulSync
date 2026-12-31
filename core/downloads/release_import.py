@@ -14,7 +14,7 @@ import threading
 from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -118,7 +118,7 @@ def release_match_score(item: ReleaseFile, track: dict, *, album: str | None = N
         wanted, actual = expected.strip().casefold(), item.title.strip().casefold()
     if not wanted or not actual:
         return 0.0
-    title_score = SequenceMatcher(None, wanted, actual).ratio()
+    title_score = sequence_ratio(wanted, actual)
     if not item.tagged and title_score < 1.0:
         # An untagged file only has its name; read it the way Soulseek file
         # names are read ("01 Run.flac", "99 Luftballons.flac").
@@ -135,7 +135,7 @@ def release_match_score(item: ReleaseFile, track: dict, *, album: str | None = N
             item.artist,
             threshold=0.80,
             aliases=track.get("artist_aliases"),
-            similarity=lambda a, b: SequenceMatcher(None, _text(a), _text(b)).ratio(),
+            similarity=lambda a, b: sequence_ratio(_text(a), _text(b)),
         )
         if not matched:
             return 0.0

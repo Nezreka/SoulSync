@@ -80,6 +80,47 @@ def test_an_unknown_range_has_no_previous_window(db):
     assert db.get_listening_stats_previous('bogus') is None
 
 
+# ── whole days (#3065) ───────────────────────────────────────────────────────
+
+def _play_at(db, title, *when):
+    """one play at a moment said in local time, e.g. 'start of day', '-6 days'"""
+    conn = db._get_connection()
+    conn.execute(
+        "INSERT INTO listening_history (track_id, title, artist, album, played_at, duration_ms) "
+        f"VALUES (?, ?, 'A', 'A', datetime('now', 'localtime', {', '.join('?' for _ in when)}, 'utc'), 180000)",
+        (title, title, *when))
+    conn.commit()
+    conn.close()
+
+
+@pytest.mark.parametrize('time_range,unit,back,last', [
+    ('7d', 'day', 6, '+23 hours'), ('30d', 'day', 29, '+23 hours'), ('12m', 'month', 11, '+27 days')])
+def test_the_oldest_bar_keeps_all_its_plays(db, time_range, unit, back, last):
+    """the range started at this very minute a week ago: december 19 had 30 plays
+    at noon and 4 by the evening, and a sync that redrew the chart got the blame"""
+    oldest = (f'start of {unit}', f'-{back} {unit}s')
+    _play_at(db, 'first thing', *oldest, '+1 minute')
+    _play_at(db, 'last thing', *oldest, last)
+    _play_at(db, 'the evening before', *oldest, '-1 minute')
+    _play_at(db, 'today', '-0 days')
+
+    chart = db.get_listening_timeline(time_range, 'month' if unit == 'month' else 'day')
+
+    assert [row['plays'] for row in chart] == [2, 1]
+    assert db.get_listening_stats(time_range)['total_plays'] == 3
+
+
+@pytest.mark.parametrize('time_range,unit,before', [('7d', 'day', 13), ('30d', 'day', 59), ('12m', 'month', 23)])
+def test_the_period_before_starts_on_a_whole_day_and_is_no_longer(db, time_range, unit, before):
+    start = (f'start of {unit}', f'-{before} {unit}s')
+    _play_at(db, 'its first', *start, '+0 minutes')
+    _play_at(db, 'too old', *start, '-1 minute')
+    length = {'7d': '-7 days', '30d': '-30 days', '12m': '-12 months'}[time_range]
+    _play_at(db, 'this hour back then', length, '-1 minute')
+
+    assert db.get_listening_stats_previous(time_range)['total_plays'] == 2
+
+
 # ── the shape stays identical to the current window ──────────────────────────
 
 def test_previous_carries_every_field_the_current_window_does(db):

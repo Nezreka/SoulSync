@@ -7,6 +7,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { t as i18nT } from '@/i18n';
+
 import type { ChatApi } from './-chat.api';
 import type { ChatProtocolEvent } from './-chat.types';
 
@@ -125,7 +127,10 @@ export function useArcade(o: {
         onSentRef.current?.();
         return true;
       } catch {
-        toast('Could not reach the room', 'error');
+        toast(
+          i18nT('chat.arcade.sendFailed', { defaultValue: 'Could not reach the room' }),
+          'error',
+        );
         return false;
       }
     },
@@ -172,7 +177,15 @@ export function useArcade(o: {
         .then((b) => {
           if (typeof b.balance === 'number') setBank(b);
           toast(
-            d.delta > 0 ? `🪙 +${d.delta}: you won the stake` : `🪙 ${d.delta}: stake paid out`,
+            d.delta > 0
+              ? i18nT('chat.arcade.wagerWon', {
+                  defaultValue: '🪙 +{{delta}}: you won the stake',
+                  delta: d.delta,
+                })
+              : i18nT('chat.arcade.wagerLost', {
+                  defaultValue: '🪙 {{delta}}: stake paid out',
+                  delta: d.delta,
+                }),
             d.delta > 0 ? 'success' : 'info',
           );
         })
@@ -237,7 +250,11 @@ export function useArcade(o: {
           // the fold may not have it yet: name the variant off the carrier
           const v = String((p as { v?: unknown }).v ?? 'chess');
           toast(
-            `⚔ ${e.username} challenged you to ${VARIANT_NAME[v] ?? 'chess'}: it's waiting in the Arcade`,
+            i18nT('chat.arcade.challengeToast', {
+              defaultValue: "⚔ {{name}} challenged you to {{game}}: it's waiting in the Arcade",
+              name: e.username,
+              game: VARIANT_NAME[v] ?? VARIANT_NAME.chess,
+            }),
             'info',
           );
         }
@@ -366,9 +383,11 @@ export function useArcade(o: {
     resign: async (gid: string) => {
       if (
         await confirm({
-          title: 'Resign this game?',
-          message: 'Your opponent takes the win. This cannot be undone.',
-          confirmText: 'Resign',
+          title: i18nT('chat.arcade.resignDialogTitle', { defaultValue: 'Resign this game?' }),
+          message: i18nT('chat.arcade.resignDialogMessage', {
+            defaultValue: 'Your opponent takes the win. This cannot be undone.',
+          }),
+          confirmText: i18nT('chat.arcade.resignDialogConfirm', { defaultValue: 'Resign' }),
           destructive: true,
         })
       )
@@ -378,10 +397,16 @@ export function useArcade(o: {
     accept: async (gid: string) => {
       if (
         await confirm({
-          title: 'Accept their position?',
-          message:
-            "This board and your opponent's disagreed, so the game was frozen rather than guessing which was right. Accepting takes their position and continues from there.",
-          confirmText: 'Accept and continue',
+          title: i18nT('chat.arcade.acceptDialogTitle', {
+            defaultValue: 'Accept their position?',
+          }),
+          message: i18nT('chat.arcade.acceptDialogMessage', {
+            defaultValue:
+              "This board and your opponent's disagreed, so the game was frozen rather than guessing which was right. Accepting takes their position and continues from there.",
+          }),
+          confirmText: i18nT('chat.arcade.acceptDialogConfirm', {
+            defaultValue: 'Accept and continue',
+          }),
         })
       )
         sync(gid, true);
@@ -390,14 +415,20 @@ export function useArcade(o: {
       if (!isMod) return;
       if (
         await confirm({
-          title: 'End Game',
-          message: 'End this game for everyone in the room? The board disappears for all players.',
-          confirmText: 'End game',
+          title: i18nT('chat.arcade.killDialogTitle', { defaultValue: 'End Game' }),
+          message: i18nT('chat.arcade.killDialogMessage', {
+            defaultValue:
+              'End this game for everyone in the room? The board disappears for all players.',
+          }),
+          confirmText: i18nT('chat.arcade.killDialogConfirm', { defaultValue: 'End game' }),
           destructive: true,
         })
       ) {
         void send({ k: 'mod.gamekill', id: gid });
-        toast('🛑 Game ended for the room', 'info');
+        toast(
+          i18nT('chat.arcade.killToast', { defaultValue: '🛑 Game ended for the room' }),
+          'info',
+        );
       }
     },
     move,

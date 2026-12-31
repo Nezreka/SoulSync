@@ -1,10 +1,10 @@
 """Song analysis in its own process.
 
-librosa and numba run all day here (the background analysis), and inside the
-server that has three costs: a segfault in numba's compiled code takes the
-whole app down (it happened in sample studio, core/sample/isolated.py), the
-~400 MB librosa keeps after a song is never given back, and the governor
-can't pause work that runs on the server's own threads.
+librosa runs all day here (the background analysis), and inside the server
+that has three costs: a segfault in numba's compiled code takes the whole app
+down (it happened in sample studio, core/sample/isolated.py), what librosa
+takes for a song is never given back, and the governor can't pause work that
+runs on the server's own threads.
 
 So one child process answers analysis requests, one song at a time, over a
 line protocol on its stdin and stdout:
@@ -19,6 +19,9 @@ line protocol on its stdin and stdout:
   its own, ``APART_MAX`` of those at the most
 - its memory is watched: past the cap (``background_work.analysis_memory_mb``,
   2048 by default) it's stopped and restarted, and that song fails with why
+- between two songs it holds about 135 MB, not 410: numba stays out unless
+  something needs it (core/analysis/without_compiler.py), and what a song took
+  goes back to the system when it's done (#2936)
 - idle for ``IDLE_EXIT_S`` it exits and hands its memory back; the next song
   starts it again (numba's disk cache makes that seconds, not a recompile)
 - paused it keeps its memory. when memory is what's missing, or the pause goes
@@ -56,7 +59,7 @@ IDLE_EXIT_S = float(os.environ.get("SOULSYNC_SONG_ANALYSIS_IDLE_EXIT", "120") or
 TIMEOUT_S = 900.0            # one song, not counting time the governor held it
 POLL_S = 0.5
 DEFAULT_MEMORY_MB = 2048
-NEEDS_MB = 500               # what one takes for an ordinary song, and a little over
+NEEDS_MB = 500               # the most a long song takes (402 measured), and a little over
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 _LOCK = threading.Lock()
@@ -327,10 +330,13 @@ def _child(waited_for: bool) -> Iterator[_Child]:
 
 
 def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
-            governor: Any = None, what: str = "features") -> Dict[str, Any]:
+            governor: Any = None, what: str = "features",
+            args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """``features.analyze`` on ``path`` in the child, or with ``what`` "endless"
-    ``endless.analyze``. raises AnalysisFailed (with why) when it can't; the
-    server itself never goes down with it"""
+    ``endless.analyze``, with "blend" ``blend.analyze`` and its ``args``, with
+    "hear" the fingerprint of core/hear/extract.py. raises
+    AnalysisFailed (with why) when it can't; the server itself never goes down
+    with it"""
     gov = None
     if governed:
         from core.background_work.governor import get_governor
@@ -339,17 +345,17 @@ def analyze(path: str, *, governed: bool = True, timeout: float = TIMEOUT_S,
             from core.background_work.proc import Stopped
             raise Stopped("the server is stopping")
     try:
-        return _ask(path, what, gov, timeout)
+        return _ask(path, what, gov, timeout, args)
     except _Crashed as exc:
         logger.info("%s, once more with nothing kept from before: %s", exc, os.path.basename(str(path)))
-        return _ask(path, what, gov, timeout)
+        return _ask(path, what, gov, timeout, args)
 
 
-def _ask(path: str, what: str, gov: Any, timeout: float) -> Dict[str, Any]:
+def _ask(path: str, what: str, gov: Any, timeout: float, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     cap = _memory_cap_mb()
     with _child(waited_for=gov is None) as child:
         try:
-            child.proc.stdin.write(json.dumps({"path": path, "what": what}) + "\n")
+            child.proc.stdin.write(json.dumps({"path": path, "what": what, **({"args": args} if args else {})}) + "\n")
             child.proc.stdin.flush()
         except OSError:
             child.kill()        # a dead one is replaced for the next song
@@ -425,18 +431,24 @@ def _json_default(o: Any) -> Any:
 def _serve() -> None:
     # only replies use the real stdout; anything else printed goes to stderr
     out, sys.stdout = sys.stdout, sys.stderr
-    from core.analysis import endless, features
+    from core import memory_return
+    from core.analysis import without_compiler
+    without_compiler.install()      # before anything here can load librosa
+    from core.analysis import blend, endless, features
+    from core.hear import extract as hear
+    how = {"endless": endless.analyze, "blend": blend.analyze, "hear": hear.analyze}
     for line in sys.stdin:
         try:
             req = json.loads(line)
             # ffmpeg runs plainly in here: the parent registers this whole
             # process with the governor, which pauses it (and its decode) as one
-            how = endless.analyze if req.get("what") == "endless" else features.analyze
-            reply = {"result": how(req["path"], runner=features._plain)}
+            run = how.get(req.get("what"), features.analyze)
+            reply = {"result": run(req["path"], runner=features._plain, **(req.get("args") or {}))}
         except Exception as exc:  # noqa: BLE001 - reported to the caller
             reply = {"error": str(exc) or type(exc).__name__}
         out.write(json.dumps(reply, default=_json_default) + "\n")
         out.flush()
+        memory_return.give_back()
 
 
 if __name__ == "__main__":

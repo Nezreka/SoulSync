@@ -16,7 +16,7 @@ from utils.logging_config import get_logger
 logger = get_logger("player_video_playlists")
 
 bp = Blueprint("player_video_playlists_api", __name__)
-VIDEO_SECTIONS = ("movies.access", "tv.access")
+VIDEO_SECTIONS = ("movies.access", "tv.access", "anime.access")
 
 
 def _pdb():

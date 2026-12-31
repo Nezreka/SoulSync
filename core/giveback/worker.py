@@ -81,11 +81,13 @@ def start(get_database: Callable[[], Any], cfg=None, *, version: Optional[str] =
     def connect():
         return get_database()._get_connection()
 
+    from core import music_side
+
     def loop():
         _wake.wait(FIRST_WAIT)
         while True:
             _wake.clear()
-            if anything_on(cfg):
+            if anything_on(cfg) and not music_side.is_off():
                 run_once(connect, cfg)
             _wake.wait(INTERVAL + random.uniform(-JITTER, JITTER))
 

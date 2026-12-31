@@ -214,3 +214,110 @@ def test_the_lobby_picks_an_owned_track_without_sorting_the_library(mdb, lib, mo
     # only tracks with a file; "Gone" has none
     assert seen <= {lib["Geyser"], lib["Nobody"]}
     assert lib["Gone"] not in seen
+
+def test_it_says_what_this_profile_may_change(mdb):
+    """what an app goes by: its own list, Liked Songs, a mirror, a smart one, and ones shared with it"""
+    from core.playlists import collab
+    mine = create_playlist(mdb, 1, "Road trip")
+    liked = liked_playlist(mdb, 1, create=True)["id"]
+    mirror = mdb.mirror_playlist(source="spotify", source_playlist_id="sp1", name="Discover Weekly", tracks=[],
+                                 profile_id=1)
+    may = {n: P.detail(mdb, 1, pid, scope=None, hide_explicit=False)["may"]
+           for n, pid in (("mine", mine), ("liked", liked), ("mirror", mirror))}
+    assert may == {"mine": {"songs": True, "playlist": True}, "liked": {"songs": True, "playlist": False},
+                   "mirror": {"songs": False, "playlist": False}}
+    _x(mdb, "UPDATE mirrored_playlists SET curated = 1 WHERE id = ?", (mirror,))
+    assert P.detail(mdb, 1, mirror, scope=None, hide_explicit=False)["may"] == {"songs": True, "playlist": False}
+    p = mdb.get_mirrored_playlist(mine)
+    assert P.may_change(p, collab.EDITOR) == {"songs": True, "playlist": False}
+    assert P.may_change(p, collab.VIEWER) == {"songs": False, "playlist": False}
+
+
+def test_concurrent_matches_share_work_but_isolate_strict_and_clean_reads(mdb, lib, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    started, release, joined = (threading.Event() for _ in range(3))
+    real = L.Library.find_tracks
+    calls = []
+
+    def find(self, wanted):
+        calls.append(wanted)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(10)
+        return real(self, wanted)
+
+    original = P._match_reads.lead_or_join
+
+    def enter(key, fn, timeout):
+        if P._match_reads.running(key):
+            joined.set()
+        return original(key, fn, timeout)
+
+    monkeypatch.setattr(L.Library, "find_tracks", find)
+    monkeypatch.setattr(P._match_reads, "lead_or_join", enter)
+    rows = [{"track_name": "Geyser", "artist_name": "Mitski"}]
+
+    def read(strict=False, clean=False):
+        return P._matched(mdb, rows, scope="shared", hide_explicit=clean, playlist_id=2, strict=strict)
+
+    with ThreadPoolExecutor(2) as pool:
+        try:
+            first = pool.submit(read)
+            assert started.wait(10)
+            second = pool.submit(read)
+            assert joined.wait(10)
+            assert len(calls) == 1
+            assert read(clean=True)[0] == [lib["Geyser"]]
+            assert read(strict=True)[0] == [lib["Geyser"]]
+        finally:
+            release.set()
+        assert first.result() == second.result()
+        assert first.result()[0] == [lib["Geyser"]]
+    assert len([w for w in calls if w]) == 3
+
+
+def test_failed_match_retries_and_large_metadata_is_not_retained(mdb, lib, monkeypatch):
+    rows = [{"track_name": "Geyser", "artist_name": "Mitski", "extra_data": "x" * 100000}]
+    real = L.Library.find_tracks
+
+    def fail(*args):
+        raise RuntimeError("temporary")
+
+    def read():
+        return P._matched(mdb, rows, scope="shared", hide_explicit=False, playlist_id=2)
+
+    monkeypatch.setattr(L.Library, "find_tracks", fail)
+    assert read()[0] == [None]
+    assert not P._matches
+    monkeypatch.setattr(L.Library, "find_tracks", real)
+    assert read()[0] == [lib["Geyser"]]
+    assert len(repr(next(iter(P._matches)))) < 2000
+    rows[0]["track_name"] = "missing"
+    assert read()[0] == [None]
+
+
+@pytest.mark.parametrize("hide", [True, False])
+def test_guide_reads_only_playout_fields(mdb, lib, hide):
+    pid = create_playlist(mdb, 1, "Mix")
+    add_tracks(mdb, mdb.get_mirrored_playlist(pid, profile_id=1), [
+        {"title": name, "artist": "Mitski", "lib2_track_id": lib[name]}
+        for name in ("Geyser", "Gone", "Nobody")])
+    full = P.detail(mdb, 1, pid, scope="shared", hide_explicit=hide)
+    P._forget_matches()
+    small = P.detail(mdb, 1, pid, scope="shared", hide_explicit=hide, guide=True)
+    fields = ("track_id", "title", "artist", "album_id", "duration_ms")
+    assert small == {"songs": [{k: song[k] for k in fields} for song in full["songs"]]}
+    assert P.detail(mdb, 2, pid, scope="shared", hide_explicit=hide, guide=True) is None
+
+
+def test_guide_metadata_keeps_byte_boundaries_and_positions(mdb):
+    pid = create_playlist(mdb, 1, "Mix")
+    stamps = [None, "", "broken", '{"artist":"caf\u00e9"}', "a\x00b", b"blob", "", "last"]
+    with mdb._get_connection() as conn:
+        conn.executemany("""INSERT INTO mirrored_playlist_tracks
+            (playlist_id, position, track_name, artist_name, extra_data) VALUES (?, ?, 't', 'a', ?)""",
+                         [(pid, i, value) for i, value in reversed(list(enumerate(stamps, 1)))])
+        assert [r["extra_data"] for r in P._guide_rows(conn, pid, 1)] == stamps
+        assert P._guide_rows(conn, pid, 2) == []

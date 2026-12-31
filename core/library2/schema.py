@@ -1622,6 +1622,12 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
     try:
         from core.library2.provider_credits import ensure_provider_credits_schema
         ensure_provider_credits_schema(cursor)
+        # which page of a source is the artist's: what was weighed already
+        from core.library2.whose_artist import ensure_artist_pages_schema
+        ensure_artist_pages_schema(cursor)
+        # and whether it was ever read (#3062)
+        from core.library2.artist_page_reads import ensure_artist_page_reads_schema
+        ensure_artist_page_reads_schema(cursor)
     except Exception as e:  # noqa: BLE001
         logger.error("provider-credit schema failed (will retry next start): %s", e)
     # Typed provider provenance (audit ADR-06): normalized payload snapshots
@@ -1642,6 +1648,12 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
             logger.info("Backfilled %d Library external identifier events", backfilled)
     except Exception as e:  # noqa: BLE001
         logger.error("external-id-history migration failed (will retry next start): %s", e)
+    # every change of a title, a date, a cover ...: old, new, and who it was
+    try:
+        from core.library2.field_history import ensure_field_history_schema
+        ensure_field_history_schema(cursor)
+    except Exception as e:  # noqa: BLE001
+        logger.error("field-history schema failed (will retry next start): %s", e)
     # Merge/move/link history (Roadmap 4): relationship triggers capture the
     # existing Manage-Tracks, file move and ADR-04 shadow mutation paths.
     try:
@@ -1798,6 +1810,77 @@ def repair_object_labels(cursor: Any) -> int:
     return fixed
 
 
+# The counters on the analysis and library pages should never read waveform
+# JSON or embedding blobs. The analysis tables are optional and migrate apart
+# from the library. Build their indexes here for populated installations.
+_ANALYSIS_INDEXES = (
+    ("sonic_embeddings", "idx_sonic_feature_version", "(feature_version)"),
+    ("lib2_music_analysis", "idx_analysis_success_version", "(feature_version) WHERE error IS NULL"),
+    ("lib2_music_analysis", "idx_analysis_failure_attempts", "(attempts) WHERE error IS NOT NULL"),
+)
+
+
+def ensure_analysis_indexes(cursor, *, empty_only=False, on_created=None, should_stop=None):
+    """Install on empty tables at creation, otherwise in the deferred backfill."""
+    for table, name, columns in _ANALYSIS_INDEXES:
+        if should_stop and should_stop():
+            return
+        if not cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                              (table,)).fetchone():
+            continue
+        if cursor.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?",
+                          (name,)).fetchone():
+            continue
+        if empty_only and cursor.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            continue
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS {name} ON {table}{columns}")
+        if on_created:
+            on_created()
+
+
+def _ensure_track_mood_index(cursor: Any) -> bool:
+    """Group tagged tracks without reading every track's metadata."""
+    if cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='idx_lib2_tracks_channel_mood'").fetchone():
+        return False
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lib2_tracks_channel_mood "
+        "ON lib2_tracks(album_id, mood) WHERE mood IS NOT NULL AND mood != ''")
+    return True
+
+
+def _ensure_live_file_index(cursor: Any) -> bool:
+    """Build and analyze the ownership index once, off the startup path."""
+    if cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' "
+            "AND name='idx_lib2_track_files_live_owner'").fetchone():
+        return False
+    # Match owned_sql exactly. SQLite removes IS NOT NULL for a NOT NULL
+    # path, and the older path <> '' index cannot answer TRIM(path) <> ''.
+    cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_lib2_track_files_live_owner "
+        "ON lib2_track_files(track_id, owner_profile_id) "
+        "WHERE TRIM(path) <> '' AND COALESCE(file_state, 'active') = 'active'")
+    # the planner only picks it with numbers of its own, but numbers for this
+    # one index in a library that has none make the files look like a handful:
+    # then every lookup of one artist walks all of them, and still does when the
+    # library has grown. a library nobody analysed yet gets them all together
+    # later (the library scan and the housekeeping analyse everything)
+    if _files_are_analysed(cursor):
+        cursor.execute("ANALYZE idx_lib2_track_files_live_owner")
+    return True
+
+
+def _files_are_analysed(cursor: Any) -> bool:
+    """the planner has row counts for the library's files, from a full ANALYZE"""
+    if not cursor.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").fetchone():
+        return False
+    return cursor.execute(
+        "SELECT 1 FROM sqlite_stat1 WHERE tbl = 'lib2_track_files' "
+        "AND CAST(stat AS INTEGER) > 0").fetchone() is not None
+
+
 def run_library_v2_backfills(connection: Any, *, commit: bool = False,
                              batch_size: int = 500,
                              progress: Optional[Callable[[str, int, int], None]] = None,
@@ -1834,6 +1917,38 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
     def _report(stage: str, done: int, total: int) -> None:
         if progress is not None:
             progress(stage, done, total)
+
+    if not _stopped():
+        try:
+            if _ensure_live_file_index(cursor):
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional, as on an older schema
+            logger.warning("Could not prepare the library ownership index: %s", exc)
+
+    if not _stopped():
+        try:
+            if _ensure_track_mood_index(cursor):
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional on an older schema
+            logger.warning("Could not prepare the track mood index: %s", exc)
+
+    if not _stopped():
+        try:
+            # The existing partial play-count index omits the tracks this
+            # report needs most, those with zero or unknown play counts.
+            if not cursor.execute("SELECT 1 FROM sqlite_master WHERE type='index' "
+                                  "AND name='idx_lib2_tracks_album_plays'").fetchone():
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_lib2_tracks_album_plays "
+                               "ON lib2_tracks(album_id, play_count)")
+                _commit()
+        except Exception as exc:  # noqa: BLE001 - optional on older schemas
+            logger.warning("Could not prepare the album play-count index: %s", exc)
+
+    if not _stopped():
+        try:
+            ensure_analysis_indexes(cursor, on_created=_commit, should_stop=_stopped)
+        except Exception as exc:  # noqa: BLE001 - tables may predate feature versions
+            logger.warning("Could not prepare analysis count indexes: %s", exc)
 
     if not _stopped():
         try:
@@ -1975,7 +2090,9 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
         # release repair looks at those again. v2: the first ones passed over
         # every row somebody else wrote beside, 161 artists on one library
         from core.library2 import artist_identity_repair as identity_repair, match_repair
-        for name, repair in (("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
+        for name, repair in (("joined_musicbrainz_ids_v1", identity_repair.take_joined_ids_off),
+                             ("album_ids_on_artists_v1", identity_repair.take_album_ids_off),      # #3172
+                             ("musicbrainz_strangers_v2", identity_repair.take_strangers_off),
                              ("cut_acts_together_v2", identity_repair.put_acts_together),
                              ("strangers_releases_v2", match_repair.hand_back_releases),
                              ("isrcs_from_files_v2", match_repair.take_isrcs_from_files)):

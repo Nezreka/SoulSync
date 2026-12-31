@@ -26,6 +26,7 @@ import type { RefObject } from 'react';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { runBackup } from '@/app/backup-job';
 import { t as i18nT, useTranslation } from '@/i18n';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { appURL } from '@/platform/url-base';
@@ -369,8 +370,7 @@ async function backupNow(): Promise<void> {
     'info',
   );
   try {
-    const response = await fetch('/api/database/backup', { method: 'POST' });
-    const data = (await response.json()) as { success?: boolean; error?: string };
+    const data = await runBackup('/api/database/backup');
     if (data.success)
       window.showToast?.(
         i18nT('dashboard.library.backupCreated', { defaultValue: 'Database backup created' }),

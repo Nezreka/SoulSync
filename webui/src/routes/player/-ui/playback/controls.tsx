@@ -14,7 +14,7 @@ import { MAX_VOLUME } from '../../-engine/engine';
 import { chapterAt, clock } from '../../-engine/timeline';
 import { audioLabel, subtitleLabel } from '../../-engine/tracks';
 import { languageName } from '../video-facts';
-import { startLang } from './find-subtitles';
+import { useStartLang } from './find-subtitles';
 import {
   AudioIcon,
   BrightnessIcon,
@@ -25,7 +25,7 @@ import {
   SubtitlesIcon,
   VolumeIcon,
 } from './icons';
-import { PopMenu } from './menu';
+import { type MenuOption, PopMenu } from './menu';
 import s from './playback.module.css';
 import {
   BRIGHTNESS_STEPS,
@@ -57,11 +57,16 @@ export function SpeedMenu({ rate }: { rate: number }) {
   );
 }
 
-export function SleepMenu({ state }: { state: PlayerState }) {
-  const sleep = state.sleep;
-  const left =
-    sleep && 'until' in sleep ? Math.max(0, Math.ceil((sleep.until - Date.now()) / 60_000)) : null;
-  const options = [
+/** what the timer says: "12m", "end". undefined: it's off */
+export function sleepLeft({ sleep }: PlayerState): string | undefined {
+  if (!sleep) return undefined;
+  if (!('until' in sleep)) return 'end';
+  return `${Math.max(0, Math.ceil((sleep.until - Date.now()) / 60_000))}m`;
+}
+
+export function sleepOptions(state: PlayerState): MenuOption[] {
+  const { sleep } = state;
+  return [
     ...[5, 15, 30, 45, 60, 90].map((m) => ({
       key: String(m),
       label: `${m} minutes`,
@@ -82,13 +87,16 @@ export function SleepMenu({ state }: { state: PlayerState }) {
       ? [{ key: 'off', label: 'Turn off', onSelect: () => getEngine().setSleep(null) }]
       : []),
   ];
+}
+
+export function SleepMenu({ state }: { state: PlayerState }) {
   return (
     <PopMenu
-      label={sleep ? 'Sleep timer on' : 'Sleep timer'}
+      label={state.sleep ? 'Sleep timer on' : 'Sleep timer'}
       title="Stop playing after"
       icon={<SleepIcon />}
-      badge={left !== null ? `${left}m` : sleep ? 'end' : undefined}
-      options={options}
+      badge={sleepLeft(state)}
+      options={sleepOptions(state)}
     />
   );
 }
@@ -299,8 +307,9 @@ export function SubtitleMenu({ state, onFind }: { state: PlayerState; onFind?: (
   // making new ones is for people with a profile here
   const kind =
     (item?.type === 'movie' || item?.type === 'episode') && !visiting() ? item.type : null;
-  // the language ai makes: the one picked before, else the browser's
-  const lang = current?.language?.slice(0, 2) || startLang();
+  // the language ai makes: the one that shows now, else the profile's
+  const mine = useStartLang();
+  const lang = current?.language?.slice(0, 2) || mine;
   const ai = useAiSubtitles(
     kind,
     kind ? item?.id : null,

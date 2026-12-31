@@ -91,4 +91,14 @@ describe('milkdrop in the visuals menu', () => {
     stepMilkdrop(false);
     expect(milkdrop.next).toHaveBeenCalledTimes(1);
   });
+
+  it('offers the ring only while a song goes on endlessly', () => {
+    const { rerender } = render(<VisualsMenu />);
+    fireEvent.click(screen.getByRole('button', { name: 'Visuals' }));
+    expect(screen.queryByText('Endless ring: On')).toBeNull();
+    rerender(<VisualsMenu ring />);
+    fireEvent.click(screen.getByText('Endless ring: On'));
+    expect(screen.getByText('Endless ring: Off')).toBeTruthy();
+    fireEvent.click(screen.getByText('Endless ring: Off'));
+  });
 });

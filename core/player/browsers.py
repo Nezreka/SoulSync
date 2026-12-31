@@ -222,10 +222,26 @@ def tell(profile_id: int, session: str, action: str, args: Any = None, *,
     return cmd
 
 
+def put(profile_id: int, session: str, items: List[Any], how: str = "now", *,
+        now: Optional[float] = None) -> Dict[str, Any]:
+    """these play there instead of what does (``now``), after the one that plays
+    (``next``) or after everything (``last``). only from the server itself: a
+    plugin somebody allowed to (core/plugins/players.py)"""
+    t = time.time() if now is None else now
+    _one(profile_id, session, t)
+    clean = [x for x in (_item(one) for one in items[:MAX_QUEUE]) if x]
+    if not clean:
+        raise remote.RemoteError("there is nothing to put on")
+    cmd = remote.send(_inbox(profile_id, session), "put", {"how": how}, now=t, actions=ACTIONS | {"put"},
+                      more={"items": clean})
+    _nudge(profile_id, session, "order")
+    return cmd
+
+
 def _reset_for_tests() -> None:
     with _lock:
         for k in list(_browsers):
             _drop(k)
 
 
-__all__ = ["ACTIONS", "NotThere", "beat", "gone", "listing", "look", "orders", "say", "tell"]
+__all__ = ["ACTIONS", "NotThere", "beat", "gone", "listing", "look", "orders", "put", "say", "tell"]

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ArtistInfo } from '../-artist-detail.types';
 
 import {
@@ -27,6 +29,7 @@ interface Props {
  * library-only condition is a render guard rather than a display toggle.
  */
 export function ArtistDbRecord({ artist, isSourceArtist }: Props) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!showsDbRecordButton(artist, isSourceArtist)) return null;
 
@@ -36,7 +39,9 @@ export function ArtistDbRecord({ artist, isSourceArtist }: Props) {
         type="button"
         className="artist-db-record-btn"
         id="artist-db-record-btn"
-        title="Inspect everything the database knows about this artist"
+        title={t('artist.dbRecord.inspectTitle', {
+          defaultValue: 'Inspect everything the database knows about this artist',
+        })}
         onClick={() => setOpen(true)}
       >
         <svg
@@ -54,7 +59,7 @@ export function ArtistDbRecord({ artist, isSourceArtist }: Props) {
           <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
           <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
         </svg>
-        <span>DB Record</span>
+        <span>{t('artist.dbRecord.button', { defaultValue: 'DB Record' })}</span>
       </button>
 
       {open ? (
@@ -77,6 +82,7 @@ function ArtistRecordModal({
   artistName: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [payload, setPayload] = useState<ArtistRecordPayload | null>(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<'fields' | 'json'>('fields');
@@ -106,7 +112,11 @@ function ArtistRecordModal({
           signal: controller.signal,
         });
         const data = (await response.json()) as ArtistRecordPayload;
-        if (!data?.success) throw new Error(data?.error || 'Request failed');
+        if (!data?.success)
+          throw new Error(
+            data?.error ||
+              i18nT('artist.dbRecord.requestFailed', { defaultValue: 'Request failed' }),
+          );
         setPayload(data);
       } catch (err) {
         if (controller.signal.aborted) return;
@@ -130,18 +140,27 @@ function ArtistRecordModal({
           if (e.target === e.currentTarget) onClose();
         }}
       >
-        <div className="arec-card" role="dialog" aria-label="Artist database record">
+        <div
+          className="arec-card"
+          role="dialog"
+          aria-label={t('artist.dbRecord.dialogLabel', { defaultValue: 'Artist database record' })}
+        >
           <div className="arec-header">
             <div className="arec-title-wrap">
               <div className="arec-title">
                 <span className="arec-dot" />
-                Artist DB Record
+                {t('artist.dbRecord.title', { defaultValue: 'Artist DB Record' })}
               </div>
               <div className="arec-sub" id="arec-sub">
                 {artistName}
               </div>
             </div>
-            <button className="arec-close" id="arec-close" title="Close (Esc)" onClick={onClose}>
+            <button
+              className="arec-close"
+              id="arec-close"
+              title={t('artist.dbRecord.close', { defaultValue: 'Close (Esc)' })}
+              onClick={onClose}
+            >
               ×
             </button>
           </div>
@@ -153,7 +172,7 @@ function ArtistRecordModal({
                 data-tab="fields"
                 onClick={() => setTab('fields')}
               >
-                Fields
+                {t('artist.dbRecord.tabFields', { defaultValue: 'Fields' })}
               </button>
               <button
                 className={`arec-tab${tab === 'json' ? ' active' : ''}`}
@@ -169,7 +188,9 @@ function ArtistRecordModal({
               id="arec-filter"
               className="arec-filter"
               type="text"
-              placeholder="filter fields…"
+              placeholder={t('artist.dbRecord.filterPlaceholder', {
+                defaultValue: 'filter fields…',
+              })}
               autoComplete="off"
               spellCheck={false}
               style={{ visibility: tab === 'json' ? 'hidden' : undefined }}
@@ -182,28 +203,44 @@ function ArtistRecordModal({
                 id="arec-copy"
                 onClick={() => {
                   void copyRecordText(JSON.stringify(record, null, 2));
-                  window.showToast?.('Full record copied as JSON', 'success');
+                  window.showToast?.(
+                    t('artist.dbRecord.copied', { defaultValue: 'Full record copied as JSON' }),
+                    'success',
+                  );
                 }}
               >
-                Copy JSON
+                {t('artist.dbRecord.copyJson', { defaultValue: 'Copy JSON' })}
               </button>
               <button
                 className="arec-btn"
                 id="arec-download"
                 onClick={() =>
-                  window.showToast?.(`Saved ${downloadRecord(record, artistName)}`, 'success')
+                  window.showToast?.(
+                    t('artist.dbRecord.savedToast', {
+                      defaultValue: 'Saved {{file}}',
+                      file: downloadRecord(record, artistName),
+                    }),
+                    'success',
+                  )
                 }
               >
-                Save .json
+                {t('artist.dbRecord.saveJson', { defaultValue: 'Save .json' })}
               </button>
             </div>
           </div>
 
           <div className="arec-body" id="arec-body">
             {error ? (
-              <div className="arec-error">Could not load record: {error}</div>
+              <div className="arec-error">
+                {t('artist.dbRecord.loadFailed', {
+                  defaultValue: 'Could not load record: {{error}}',
+                  error,
+                })}
+              </div>
             ) : !payload ? (
-              <div className="arec-loading">Loading record…</div>
+              <div className="arec-loading">
+                {t('artist.dbRecord.loading', { defaultValue: 'Loading record…' })}
+              </div>
             ) : tab === 'json' ? (
               <pre className="arec-code">
                 {jsonHighlightTokens(record).map((token, index) =>
@@ -237,11 +274,14 @@ function ArtistRecordModal({
                     </span>
                     <button
                       className="arec-rowcopy"
-                      title="Copy value"
+                      title={t('artist.dbRecord.copyValue', { defaultValue: 'Copy value' })}
                       data-copy={row.copyValue}
                       onClick={() => {
                         void copyRecordText(row.copyValue);
-                        window.showToast?.('Value copied', 'success');
+                        window.showToast?.(
+                          t('artist.dbRecord.valueCopied', { defaultValue: 'Value copied' }),
+                          'success',
+                        );
                       }}
                     >
                       ⧉
@@ -256,16 +296,17 @@ function ArtistRecordModal({
             {stats ? (
               <>
                 <span>
-                  <b>{stats.fields}</b> fields
+                  <b>{stats.fields}</b> {t('artist.dbRecord.fields', { defaultValue: 'fields' })}
                 </span>
                 <span>
-                  <b>{stats.albums}</b> albums
+                  <b>{stats.albums}</b> {t('artist.dbRecord.albums', { defaultValue: 'albums' })}
                 </span>
                 <span>
-                  <b>{stats.tracks}</b> tracks
+                  <b>{stats.tracks}</b> {t('artist.dbRecord.tracks', { defaultValue: 'tracks' })}
                 </span>
                 <span>
-                  <b>{stats.matched}</b> sources matched
+                  <b>{stats.matched}</b>{' '}
+                  {t('artist.dbRecord.sourcesMatched', { defaultValue: 'sources matched' })}
                 </span>
                 <span className="arec-id">id {stats.id}</span>
               </>

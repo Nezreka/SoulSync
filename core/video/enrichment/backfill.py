@@ -113,6 +113,7 @@ class VideoBackfillWorker:
         self.stats = {"matched": 0, "not_found": 0, "errors": 0}
         self.note = None
         self._cooldown_until = 0.0
+        self._limit_delay = 0
         self._enabled_cache = None
 
     # ── lifecycle ─────────────────────────────────────────────────────────────
@@ -249,9 +250,12 @@ class VideoBackfillWorker:
         try:
             data = self.fetch(item)
         except _RateLimited as e:
-            self._cooldown_until = time.monotonic() + max(15, e.retry_after)
+            # Repeated refusals should space out even when a service
+            # keeps returning the same short Retry-After. Never shorten it.
+            self._limit_delay = max(15, e.retry_after, min(900, 2 * self._limit_delay))
+            self._cooldown_until = time.monotonic() + self._limit_delay
             self.note = self.display_name + " rate-limited — backing off"
-            logger.warning("%s rate-limited; idling %ss", self.display_name, e.retry_after)
+            logger.warning("%s rate-limited; idling %ss", self.display_name, self._limit_delay)
             return False
         except _Unauthorized:
             self.note = self.display_name + " rejected the API key"
@@ -263,6 +267,7 @@ class VideoBackfillWorker:
             self.stats["errors"] += 1
             self.record_error(item)
             return True
+        self._limit_delay = 0
         self.note = None
         if data:
             self.record_ok(item, data)
@@ -834,6 +839,7 @@ class WikidataWorker(VideoBackfillWorker):
 
     def __init__(self, db):
         super().__init__(db, "wikidata", "Wikidata", interval=1.0)
+        self._pending_entity = None
 
     def _enabled(self):
         return str(self.db.get_setting("wikidata_enabled") or "1") != "0"
@@ -859,11 +865,18 @@ class WikidataWorker(VideoBackfillWorker):
         imdb = str(item.get("imdb_id") or "").strip()
         if not imdb.lower().startswith("tt"):
             return None
-        qid = self._entity_for_imdb(imdb)
+        pending, self._pending_entity = self._pending_entity, None
+        qid = pending[1] if pending and pending[0] == imdb else self._entity_for_imdb(imdb)
         if not qid:
             return None
-        e = _http_get_json(self.API, {"action": "wbgetentities", "ids": qid,
-                                      "props": "claims", "format": "json"})
+        try:
+            e = _http_get_json(self.API, {"action": "wbgetentities", "ids": qid,
+                                          "props": "claims", "format": "json"})
+        except _RateLimited:
+            # Retry step two directly. A fresh search can use up the
+            # first available request after every cooldown.
+            self._pending_entity = (imdb, qid)
+            raise
         claims = (((e or {}).get("entities") or {}).get(qid) or {}).get("claims") or {}
         for c in (claims.get("P856") or []):   # P856 = official website
             url = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value")

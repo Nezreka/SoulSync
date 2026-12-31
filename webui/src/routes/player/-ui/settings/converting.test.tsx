@@ -103,6 +103,13 @@ describe('Converting settings', () => {
     await waitFor(() => expect(api.cleared).toBe(1));
   });
 
+  it('sleeping drives can be left asleep', async () => {
+    api.status = { ...base(), wake_drives: true };
+    mount();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Start sleeping drives early' }));
+    await waitFor(() => expect(api.saved).toEqual([{ wake_drives: false }]));
+  });
+
   it('no song cache row when the server does not say', async () => {
     api.status = base();
     mount();

@@ -118,7 +118,7 @@ Once your services are connected, do these five things to get the most out of So
 :::
 
 > [!TIP]
-> For loose singles, select them in the Inbox and click **Import N from tags** — they import as-is, tagged from what they carry. There is no separate Singles tab anymore; everything lives in the Inbox. You can also import from a text file list — see [Import from Text File](#imp-textfile).
+> For loose singles, and for albums no catalogue has, select them in the Inbox and click **Import N from tags**: they import as they are, tagged from what they carry. There is no separate Singles tab anymore; everything lives in the Inbox. You can also import from a text file list — see [Import from Text File](#imp-textfile).
 `
         },
         {

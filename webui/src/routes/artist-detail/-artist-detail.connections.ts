@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import { artistDetailPath, inLibraryArtistPath } from '../search/-search.helpers';
 
 /** Someone MusicBrainz names on an artist's or an album's page. */
@@ -59,10 +61,20 @@ export function personPath(person: ConnectedPerson): string {
 export function yearsLabel(years: BandMember['years'], current: boolean): string {
   return years
     .map(({ from, to }, index) => {
-      if (from && to) return from === to ? from : `${from} to ${to}`;
-      if (to) return `until ${to}`;
+      if (from && to) {
+        return from === to
+          ? from
+          : i18nT('artist.connections.yearsRange', {
+              defaultValue: '{{from}} to {{to}}',
+              from,
+              to,
+            });
+      }
+      if (to) return i18nT('artist.connections.yearsUntil', { defaultValue: 'until {{to}}', to });
       // no end known: only the last stint of someone still there is open
-      return current && index === years.length - 1 ? `since ${from}` : `from ${from}`;
+      return current && index === years.length - 1
+        ? i18nT('artist.connections.yearsSince', { defaultValue: 'since {{from}}', from })
+        : i18nT('artist.connections.yearsFrom', { defaultValue: 'from {{from}}', from });
     })
     .join(', ');
 }

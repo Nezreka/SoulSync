@@ -26,7 +26,7 @@ from utils.logging_config import REDACTED, redact
 PARTS = (
     ("system", "Version and platform", "SoulSync, Docker, Python, ffmpeg", True),
     ("services", "Services and Health", "Connected or not, and today's findings", True),
-    ("settings", "Settings, secrets removed", "Only what you changed. Keys, tokens and passwords show as ***", True),
+    ("settings", "Settings, secrets removed", "Only what you changed. Keys, passwords, account names and your location show as ***", True),
     ("paths", "Folder paths", "Turn off if they show your name", True),
     ("logs", "Last 200 log lines", "From app.log, secrets removed", True),
     ("errors", "Recent errors only", "Errors from the last 24 hours, secrets removed", False),
@@ -118,6 +118,19 @@ _SECRET_KEY_RE = re.compile(
     r"private|auth|signature|(^|_)pin($|_)|(^|_)sig$|(^|_)key$)")
 
 
+# where someone lives and who they are elsewhere. the file gets posted in public,
+# and the weather's coordinates were in it to the street (#3058)
+_PERSONAL_KEY_RE = re.compile(
+    r"(?i)(^|_)(lat|latitude|lon|lng|longitude|location|location_name|city|address|zip|postcode|"
+    r"post_code|email|user|username|user_name)$")
+# a sign-in in progress: its code and its link open it
+_PERSONAL_PATHS = ("acoustid.link.",)
+
+
+def _is_personal(path: str, key: str) -> bool:
+    return bool(_PERSONAL_KEY_RE.search(key)) or path.startswith(_PERSONAL_PATHS)
+
+
 def _scalar(v: Any) -> str:
     if isinstance(v, bool):
         return "on" if v else "off"
@@ -150,7 +163,8 @@ def settings_lines(cfg: dict, defaults: Optional[dict] = None) -> List[str]:
                 continue
             if defaults is not None and default is not _MISSING and value == default:
                 continue
-            if value == _SENTINEL or (_SECRET_KEY_RE.search(str(key)) and value not in (False, 0)):
+            if value == _SENTINEL or (value not in (False, 0) and (
+                    _SECRET_KEY_RE.search(str(key)) or _is_personal(path, str(key)))):
                 out.append(f"{path}  {REDACTED}")
                 continue
             if isinstance(value, (list, tuple)):

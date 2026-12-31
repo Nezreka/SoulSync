@@ -1,7 +1,7 @@
 /**
  * What was Library > Video Preferences (settings-bic phase 4): autoplay and
  * the region on Appearance, "Video pages" (read from the enrichment config,
- * saved together), and Monitor Specials on Downloads > Behaviour, Video (read
+ * the changed one saved), and Monitor Specials on Downloads > Behaviour, Video (read
  * from the video downloads config, posted alone).
  */
 
@@ -88,24 +88,19 @@ describe('Video pages and Monitor Specials', () => {
     await waitFor(() => expect(el('video-monitor-specials').checked).toBe(false));
   });
 
-  it('autoplay and the region save together, with a toast', async () => {
+  it('autoplay and the region save when changed, just that one, with a toast', async () => {
     section();
     fireEvent.change(el('video-watch-region'), { target: { value: 'DE' } });
     await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(1));
-    expect(posts('/api/video/enrichment/config')[0]).toEqual({
-      billboard_autoplay: false,
-      watch_region: 'DE',
-    });
+    // autoplay wasn't read yet: what the page shows is not what is stored
+    expect(posts('/api/video/enrichment/config')[0]).toEqual({ watch_region: 'DE' });
     fireEvent.click(el('video-billboard-autoplay'));
     await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(2));
-    expect(posts('/api/video/enrichment/config')[1]).toEqual({
-      billboard_autoplay: true,
-      watch_region: 'DE',
-    });
+    expect(posts('/api/video/enrichment/config')[1]).toEqual({ billboard_autoplay: true });
     expect(shell.showToast).toHaveBeenCalledWith('Preferences saved', 'success');
   });
 
-  it('which title the library shows (#2367): read first, then saved with the rest', async () => {
+  it('which title the library shows (#2367): read first, then saved', async () => {
     answers['GET /api/video/enrichment/config'] = {
       billboard_autoplay: false,
       watch_region: 'US',
@@ -118,11 +113,7 @@ describe('Video pages and Monitor Specials', () => {
     expect(el('video-library-title').value).toBe('FR');
     fireEvent.change(el('video-library-title'), { target: { value: 'original' } });
     await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(1));
-    expect(posts('/api/video/enrichment/config')[0]).toEqual({
-      billboard_autoplay: false,
-      watch_region: 'US',
-      library_title: 'original',
-    });
+    expect(posts('/api/video/enrichment/config')[0]).toEqual({ library_title: 'original' });
   });
 
   it('Monitor Specials posts its one key to the downloads config', async () => {
@@ -135,15 +126,27 @@ describe('Video pages and Monitor Specials', () => {
     expect(shell.showToast).toHaveBeenCalledWith('Specials monitored', 'success');
   });
 
-  it('the video side save button posts the preferences quietly', async () => {
+  it('the video side save button leaves preferences nobody changed alone', async () => {
     section();
     const button = document.createElement('button');
     button.id = 'save-settings';
     document.body.append(button);
     document.body.setAttribute('data-side', 'video');
     fireEvent.click(button);
-    await waitFor(() => expect(posts('/api/video/enrichment/config')).toHaveLength(1));
-    expect(shell.showToast).not.toHaveBeenCalledWith('Preferences saved', 'success');
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    // autoplay off and the region US would have been stored over the real ones
+    expect(posts('/api/video/enrichment/config')).toEqual([]);
     button.remove();
+  });
+
+  it('a refused save puts back what the server has, and it is not sent again', async () => {
+    section();
+    await act(() => videoPrefs.load());
+    answers['POST /api/video/enrichment/config'] = { success: false, error: 'locked' };
+    await act(() => videoPrefs.change({ region: 'DE' }));
+    expect(el('video-watch-region').value).toBe('JP');
+    delete answers['POST /api/video/enrichment/config'];
+    await act(() => videoPrefs.save(true));
+    expect(posts('/api/video/enrichment/config')).toEqual([{ watch_region: 'DE' }]);
   });
 });

@@ -2,14 +2,17 @@ import json
 import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
-from core.genius_client import GeniusClient
+from core.genius_client import GeniusClient, as_record
+from core.lookup_failures import watch_lookup_failures
+from core.library2.ours import Ours, said
+from core.library2.worker_support import MATCHED, NO_STORED_ID, honor_stored_match, look_again, match_artist
 from core.settings import config_manager
 from core.worker_utils import interruptible_sleep
 from core.item_clock import ItemClock
@@ -24,10 +27,13 @@ class GeniusWorker:
       - Artists: Genius ID, description, alternate names, image
       - Tracks: Genius ID, lyrics, description, song art URL
     Note: Genius is song/artist-focused — album enrichment is minimal (ID only from song data).
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
     """
 
     # timed, for the tasks view (core/item_clock.py)
     current_item = ItemClock()
+    _ask_again = False  # after a new token
 
     def __init__(self, database: MusicDatabase):
         self.db = database
@@ -62,7 +68,10 @@ class GeniusWorker:
     def _init_client(self):
         """Initialize or reinitialize the Genius client from config"""
         access_token = config_manager.get('genius.access_token', '')
+        had = getattr(self, 'client', None)
         self.client = GeniusClient(access_token=access_token)
+        self._ask_again = self._ask_again or bool(had is not None and access_token
+                                                  and access_token != had.access_token)
 
     def start(self):
         """Start the background worker"""
@@ -144,6 +153,9 @@ class GeniusWorker:
                         continue
 
                 self.current_item = None
+                if self._ask_again:
+                    self._ask_again = False
+                    look_again(self, 'genius')
                 item = self._get_next_item()
 
                 if not item:
@@ -225,7 +237,7 @@ class GeniusWorker:
             raw_query = (query_name or '').strip().lower()
             raw_result = (result_name or '').strip().lower()
             return bool(raw_query) and raw_query == raw_result
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(
             "Name similarity: '%s' vs '%s' = %.2f",
             query_name,
@@ -244,10 +256,12 @@ class GeniusWorker:
 
             logger.debug(f"Processing {item_type} #{item_id}: {item_name}")
 
-            if item_type == 'artist':
-                self._process_artist(item_id, item_name)
-            elif item_type == 'track':
-                self._process_track(item_id, item_name, item.get('artist', ''))
+            # a refused token is no "not found" (provider_attempts)
+            with watch_lookup_failures():
+                if item_type == 'artist':
+                    self._process_artist(item_id, item_name)
+                elif item_type == 'track':
+                    self._process_track(item_id, item_name, item.get('artist', ''))
 
         except Exception as e:
             logger.error(f"Error processing {item['type']} #{item['id']}: {e}")
@@ -256,29 +270,6 @@ class GeniusWorker:
                 self._mark_status(item['type'], item['id'], 'error')
             except Exception as e2:
                 logger.error(f"Error updating item status: {e2}")
-
-    def _get_existing_id(self, entity_type: str, entity_id: int) -> Optional[str]:
-        """The Genius id already stored for this entity, if any."""
-        conn = None
-        try:
-            from core.library2.provider_ids import parse_external_ids
-
-            table = {'artist': 'lib2_artists', 'album': 'lib2_albums',
-                     'track': 'lib2_tracks'}.get(entity_type)
-            if not table:
-                return None
-            conn = self.db._get_connection()
-            row = conn.execute(
-                f"SELECT external_ids FROM {table} WHERE id = ?", (entity_id,)
-            ).fetchone()
-            if not row:
-                return None
-            return parse_external_ids(row[0]).get('genius') or None
-        except Exception:
-            return None
-        finally:
-            if conn:
-                conn.close()
 
     @staticmethod
     def _usable_id(value: Any) -> Optional[int]:
@@ -301,159 +292,75 @@ class GeniusWorker:
             text = m.group(2)
         return int(text) if text.isdigit() and int(text) > 0 else None
 
-    def _direct_lookup_failed(self, entity_type: str, entity_id: int, name: str, existing_id: Any):
-        """an existing id that couldn't be used: the attempt is recorded, so
-        the retry window holds it back. returning without a record put the
-        same item first in the queue again a second later, forever (#2600).
-        the stored id is kept: it may be a manual match"""
-        self.stats['errors'] += 1
-        self._mark_status(entity_type, entity_id, 'error')
-        logger.debug("Preserving the stored Genius id for %s '%s' (%s)", entity_type, name, existing_id)
+    def _by_id(self, get: Any, its_id: Any) -> Optional[Dict[str, Any]]:
+        """what Genius has under a stored id. one that isn't a number raises:
+        that is recorded like any failed lookup, or the row would be the next
+        one again a second later, forever (#2600)"""
+        usable = self._usable_id(its_id)
+        if usable is None:
+            raise ValueError(f"Genius id {its_id!r} isn't a number")
+        return get(usable)
 
     def _process_artist(self, artist_id: int, artist_name: str):
-        """Process an artist: search Genius, get full artist details.
-        If the artist already has a genius_id (e.g. from manual match),
-        uses it for direct lookup instead of searching by name."""
-
-        # Check for existing ID (manual match) — use direct lookup instead of name search
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            usable = self._usable_id(existing_id)
-            if usable is None:
-                logger.warning("Stored Genius id %r for artist '%s' isn't a number: skipped until the retry window",
-                               existing_id, artist_name)
-                self._direct_lookup_failed('artist', artist_id, artist_name, existing_id)
-                return
-            try:
-                full_artist = self.client.get_artist(usable)
-                if full_artist:
-                    self._update_artist(artist_id, full_artist, full_artist)
-                    self.stats['matched'] += 1
-                    logger.info(f"Enriched artist '{artist_name}' from existing Genius ID: {usable}")
-                    return
-            except Exception as e:
-                logger.warning(f"Direct lookup failed for existing Genius ID {usable}: {e}")
-            # Direct lookup failed: don't overwrite a manual match
-            self._direct_lookup_failed('artist', artist_id, artist_name, existing_id)
-            return
-
-        result = self.client.search_artist(artist_name)
-        if result:
-            result_name = result.get('name', '')
-            if self._name_matches(artist_name, result_name):
-                genius_id = result.get('id')
-                # Fetch full artist details
-                full_artist = None
-                if genius_id:
-                    try:
-                        full_artist = self.client.get_artist(genius_id)
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch full artist details for '{artist_name}': {e}")
-
-                if full_artist is None:
-                    self._mark_status('artist', artist_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Artist '{artist_name}' matched but full details unavailable, will retry")
-                    return
-
-                self._update_artist(artist_id, result, full_artist)
-                self.stats['matched'] += 1
-                logger.info(f"Matched artist '{artist_name}' -> Genius ID: {genius_id}")
-            else:
-                self._mark_status('artist', artist_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for artist '{artist_name}' (got '{result_name}')")
-        else:
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No match for artist '{artist_name}'")
+        match_artist(self, 'genius', artist_id, artist_name,
+                     read=lambda its_id: self._by_id(self.client.get_artist, its_id),
+                     search=lambda name: self.client.search_artists(name, limit=10))
 
     def _process_track(self, track_id: int, track_name: str, artist_name: str):
-        """Process a track: search Genius, get full song details + lyrics.
-        If the track already has a genius_id (e.g. from manual match),
-        uses it for direct lookup instead of searching by name."""
+        """Find the song on Genius that is the library's, store it with its lyrics."""
+        ours = Ours.song(self.db, track_id, 'genius')
 
-        # Check for existing ID (manual match) — use direct lookup instead of name search
-        existing_id = self._get_existing_id('track', track_id)
-        if existing_id:
-            usable = self._usable_id(existing_id)
-            if usable is None:
-                logger.warning("Stored Genius id %r for track '%s' isn't a number: skipped until the retry window",
-                               existing_id, track_name)
-                self._direct_lookup_failed('track', track_id, track_name, existing_id)
-                return
-            try:
-                full_song = self.client.get_song(usable)
-                if full_song:
-                    lyrics = None
-                    song_url = full_song.get('url')
-                    if song_url:
-                        try:
-                            lyrics = self.client.get_lyrics(song_url)
-                        except Exception as _e:
-                            logger.debug("genius lyrics scrape: %s", _e)
-                    self._update_track(track_id, full_song, full_song, lyrics)
-                    self.stats['matched'] += 1
-                    logger.info(f"Enriched track '{track_name}' from existing Genius ID: {usable}")
-                    return
-            except Exception as e:
-                logger.warning(f"Direct lookup failed for existing Genius ID {usable}: {e}")
-            self._direct_lookup_failed('track', track_id, track_name, existing_id)
+        def read(its_id: Any) -> Optional[Dict[str, Any]]:
+            return as_record(self._by_id(self.client.get_song, its_id))
+
+        stored = honor_stored_match(
+            self.db, entity_type='track', entity_id=track_id, service='genius', fetch=read,
+            on_match=lambda _track_id, _its_id, song: self._store_song(track_id, song),
+            log_prefix='Genius', ours=ours)
+        if stored != NO_STORED_ID:
+            self.stats['matched' if stored == MATCHED else 'errors'] += 1
             return
-
-        result = self.client.search_song(artist_name, track_name)
-        if result:
-            result_title = result.get('title', '')
-            if self._name_matches(track_name, result_title):
-                genius_id = result.get('id')
-                # Fetch full song details
-                full_song = None
-                if genius_id:
-                    try:
-                        full_song = self.client.get_song(genius_id)
-                    except Exception as e:
-                        logger.warning(f"Failed to fetch full song details for '{track_name}': {e}")
-
-                if full_song is None:
-                    self._mark_status('track', track_id, 'error')
-                    self.stats['errors'] += 1
-                    logger.warning(f"Track '{track_name}' matched but full details unavailable, will retry")
-                    return
-
-                # Scrape lyrics
-                lyrics = None
-                song_url = result.get('url') or full_song.get('url')
-                if song_url:
-                    try:
-                        lyrics = self.client.get_lyrics(song_url)
-                    except Exception as e:
-                        logger.debug(f"Lyrics scraping failed for '{track_name}': {e}")
-
-                self._update_track(track_id, result, full_song, lyrics)
-                self.stats['matched'] += 1
-                logger.info(f"Matched track '{track_name}' -> Genius ID: {genius_id}")
-            else:
-                self._mark_status('track', track_id, 'not_found')
-                self.stats['not_found'] += 1
-                logger.debug(f"Name mismatch for track '{track_name}' (got '{result_title}')")
-        else:
+        hits = [as_record(hit.get('result')) for hit in
+                self.client.search(f"{artist_name} {track_name}", per_page=5) or ()]
+        found = ours.pick(track_name, [hit for hit in hits if hit],
+                          lambda title: self._name_matches(track_name, title))
+        if not found:
             self._mark_status('track', track_id, 'not_found')
             self.stats['not_found'] += 1
             logger.debug(f"No match for track '{track_name}'")
+            return
+        song = read(found['id'])
+        if song is None:
+            self._mark_status('track', track_id, 'error')
+            self.stats['errors'] += 1
+            logger.warning(f"Track '{track_name}' matched but full details unavailable, will retry")
+            return
+        self._store_song(track_id, song)
+        self.stats['matched'] += 1
+        logger.info(f"Matched track '{track_name}' -> Genius ID: {song.get('id')}")
 
-    def _update_artist(self, artist_id: int, search_data: Dict[str, Any], full_data: Dict[str, Any]):
+    def _store_song(self, track_id: int, song: Dict[str, Any]):
+        lyrics = None
+        if song.get('url'):
+            try:
+                lyrics = self.client.get_lyrics(song['url'])
+            except Exception as e:  # noqa: BLE001 - the match is worth keeping without them
+                logger.debug("genius lyrics scrape: %s", e)
+        self._update_track(track_id, song, lyrics)
+
+    def _update_artist(self, artist_id: int, data: Dict[str, Any]):
         """Store Genius metadata for an artist"""
         conn = None
         try:
             conn = self.db._get_connection()
 
-            genius_id = str(full_data.get('id', search_data.get('id', '')))
-            description = self.client.extract_description(full_data.get('description'))
-            image_url = full_data.get('image_url') or search_data.get('image_url')
-            genius_url = full_data.get('url') or search_data.get('url')
+            genius_id = str(self._usable_id(data.get('id')) or '')
+            description = self.client.extract_description(data.get('description'))
+            image_url = data.get('image_url')
+            genius_url = data.get('url')
 
             # Alternate names
-            alt_names = full_data.get('alternate_names', [])
+            alt_names = data.get('alternate_names', [])
             alt_names_json = json.dumps(alt_names) if alt_names else None
 
             from core.library2.provider_attempts import record_attempt
@@ -481,22 +388,21 @@ class GeniusWorker:
             if conn:
                 conn.close()
 
-    def _update_track(self, track_id: int, search_data: Dict[str, Any], full_data: Dict[str, Any], lyrics: Optional[str]):
+    def _update_track(self, track_id: int, data: Dict[str, Any], lyrics: Optional[str]):
         """Store Genius metadata for a track"""
         conn = None
         try:
             conn = self.db._get_connection()
 
-            genius_id = str(full_data.get('id', search_data.get('id', '')))
-            description = self.client.extract_description(full_data.get('description'))
-            genius_url = full_data.get('url') or search_data.get('url')
+            genius_id = str(self._usable_id(data.get('id')) or '')
+            description = self.client.extract_description(data.get('description'))
 
             from core.library2.provider_attempts import record_attempt
             from core.library2.provider_writes import write_provider_enrichment
 
             write_provider_enrichment(
                 conn, entity_type='track', entity_id=track_id, service='genius',
-                payload={'description': description, 'url': genius_url},
+                payload={**said(as_record(data), genius_id), 'description': description, 'url': data.get('url')},
                 provider_id=genius_id or None,
                 # Lyrics are not a fallback: a fresh fetch is the newer truth.
                 # A failed fetch passes None and leaves what is stored alone.

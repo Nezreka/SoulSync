@@ -5,6 +5,7 @@ The rows are shaped like the live ones."""
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from contextlib import closing
 
 import pytest
@@ -212,14 +213,21 @@ def test_a_files_tag_does_not_bring_it_back(conn):
     assert _artist_id_fits(conn, lucky, "musicbrainz", "mb-lucky")
 
 
-def test_the_general_search_takes_no_near_miss_either(conn, monkeypatch):
-    monkeypatch.setattr(NE, "_musicbrainz_artist_identity", lambda *_a: None)     # it said: nobody
+def test_the_enrich_button_takes_no_near_miss_either(conn, monkeypatch):
+    from core.musicbrainz_service import MusicBrainzService
     brenda = artist(conn, "Brenda Mayer")
-    answer = lambda name: lambda *_a: [{"id": "mb-1", "name": name, "provider": "musicbrainz"}]  # noqa: E731
-    result = NE.enrich_native_entity_for_service(conn, "artist", brenda, "musicbrainz", searcher=answer("Brendan Mayer"))
-    assert result["success"] is False and row(conn, brenda)["musicbrainz_id"] is None
-    NE.enrich_native_entity_for_service(conn, "artist", brenda, "musicbrainz", searcher=answer("Brenda Mayer"))
-    assert row(conn, brenda)["musicbrainz_id"] == "mb-1"
+
+    def enrich(name):
+        service = SimpleNamespace(
+            artists_found=lambda _name: [{"id": "mb-1", "name": name, "score": 100}],
+            answers_to=MusicBrainzService.answers_to, releases_of=lambda _mbid, _known: ([], True))
+        monkeypatch.setattr("core.musicbrainz_service.get_musicbrainz_service", lambda: service)
+        monkeypatch.setattr(NE, "refresh_native_entity_metadata", lambda *_a, **_k: None)
+        monkeypatch.setattr(NE, "default_artwork_fetcher", lambda *_a, **_k: None)
+        return NE.enrich_native_entity_for_service(conn, "artist", brenda, "musicbrainz", searcher=lambda *_a: [])
+
+    assert enrich("Brendan Mayer")["success"] is False and row(conn, brenda)["musicbrainz_id"] is None
+    assert enrich("Brenda Mayer")["success"] and row(conn, brenda)["musicbrainz_id"] == "mb-1"
 
 
 def test_the_automatic_link_takes_no_word_of_a_name_and_no_strangers_list(conn):
@@ -529,3 +537,31 @@ def test_one_cut_short_halfway_goes_on_at_the_next_start(tmp_path, monkeypatch, 
         assert not fixed() and not done()
         S.run_library_v2_backfills(conn, commit=True)
         assert fixed() and done()
+
+
+# --- several ids in one ---
+
+ONE, TWO = "e2eb21ec-e275-40d3-87a5-c975beb363b0", "5f95889e-44d6-4258-921a-b1671a8a025f"
+
+
+@pytest.mark.parametrize("joined", [f"{ONE}, {TWO}", f"{ONE};{TWO}", f"{ONE}/{TWO}"])
+def test_the_ids_of_everybody_on_a_song_are_nobodys(conn, joined):
+    pools = artist(conn, "Hotel Pools", musicbrainz_id=joined, ids={"deezer": "49392262"})
+    fine = artist(conn, "Brothertiger", musicbrainz_id=TWO)
+    attempt(conn, pools)
+    attempt(conn, fine)
+    assert R.take_joined_ids_off(conn)["ids"] == 1
+    left = conn.execute("SELECT musicbrainz_id, external_ids FROM lib2_artists WHERE id=?", (pools,)).fetchone()
+    assert left[0] is None and json.loads(left[1]) == {"deezer": "49392262"}
+    assert conn.execute("SELECT musicbrainz_id FROM lib2_artists WHERE id=?", (fine,)).fetchone()[0] == TWO
+    # asked for again by name, and only this one
+    from core.library2.provider_attempts import due_entities
+    due = due_entities(conn, entity_type="artist", service="musicbrainz")
+    assert pools in due and fine not in due
+    assert R.take_joined_ids_off(conn)["ids"] == 0
+
+
+def test_an_old_library_doesnt_bring_them_back(conn):
+    from core.library2.importer import _ArtistResolver
+    assert _ArtistResolver._clean_ids({"musicbrainz": f"{ONE}, {TWO}", "spotify": "5bQ1"}) == {"spotify": "5bQ1"}
+    assert _ArtistResolver._clean_ids({"musicbrainz": ONE}) == {"musicbrainz": ONE}

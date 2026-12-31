@@ -6,6 +6,8 @@
  * it goes out, and keeps art to links a receiver can load.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface NowPlayingMeta {
   t: string;
   a: string;
@@ -200,11 +202,13 @@ export function wantedCard(item: WantedItem): { text: string; want: Record<strin
 }
 
 /** the metadata sources the Wanted search can ask (chat.js's pills) */
-export const WANT_SOURCES: readonly [string, string][] = [
-  ['auto', 'All Sources'],
-  ['spotify', 'Spotify'],
-  ['deezer', 'Deezer'],
-  ['itunes', 'Apple Music'],
-  ['discogs', 'Discogs'],
-  ['musicbrainz', 'MusicBrainz'],
-];
+export function wantSources(): readonly [string, string][] {
+  return [
+    ['auto', i18nT('chat.music.allSources', { defaultValue: 'All Sources' })],
+    ['spotify', 'Spotify'],
+    ['deezer', 'Deezer'],
+    ['itunes', 'Apple Music'],
+    ['discogs', 'Discogs'],
+    ['musicbrainz', 'MusicBrainz'],
+  ];
+}

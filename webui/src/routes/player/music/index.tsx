@@ -4,11 +4,19 @@ import { useMemo, useState, type ReactNode } from 'react';
 
 import { apiClient } from '@/app/api-client';
 import { asArranged, pinsFirst } from '@/features/playlists/own-order';
+import { usePermNotOff } from '@/platform/shell/my-permissions';
 
 import type { RailCard } from '../-lib/rails';
 import type { LibAlbum, LibArtist, LibSong, Pagination } from '../-player.types';
 
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
+import {
+  friendAlbumCard,
+  friendArtistCard,
+  type FriendPlace,
+  friendSongItem,
+  useMergedFriends,
+} from '../-lib/merged-friends';
 import { albumName } from '../-lib/music';
 import { songItems } from '../-lib/play-items';
 import { dayKey, hashSeed, seededShuffle } from '../-lib/schedule';
@@ -32,6 +40,8 @@ import {
 } from '../-ui/kit';
 import { ContinueElsewhere } from '../-ui/music/continue-elsewhere';
 import { DiscoverCard } from '../-ui/music/discover-card';
+import { MusicExplore } from '../-ui/music/explore';
+import { MusicFavorites } from '../-ui/music/favorites';
 import m from '../-ui/music/music.module.css';
 import { PlaylistCard } from '../-ui/music/playlist-card';
 import { TrackList } from '../-ui/music/track-list';
@@ -40,6 +50,7 @@ import { notify } from '../-ui/notice';
 import { StyledRow, usePageRows } from '../-ui/page-rows';
 import { playShuffle } from '../-ui/playback/play-shuffle';
 import { getEngine, playItems } from '../-ui/playback/use-player';
+import { PluginRows } from '../-ui/plugins/sections';
 import { useSections } from '../-ui/sections';
 
 /** the rows the page shows before its layout has loaded: the defaults that are on */
@@ -53,16 +64,18 @@ const MUSIC_ROWS = [
   'playlists',
 ] as const;
 
-type MusicTab = 'foryou' | 'artists' | 'albums' | 'songs' | 'playlists';
+type MusicTab = 'foryou' | 'explore' | 'artists' | 'albums' | 'songs' | 'playlists' | 'favorites';
 
 export const Route = createFileRoute('/player/music/')({
   validateSearch: (search: Record<string, unknown>): { tab?: MusicTab } => {
     const tab = search.tab;
     return tab === 'foryou' ||
+      tab === 'explore' ||
       tab === 'albums' ||
       tab === 'songs' ||
       tab === 'artists' ||
-      tab === 'playlists'
+      tab === 'playlists' ||
+      tab === 'favorites'
       ? { tab }
       : {};
   },
@@ -71,22 +84,69 @@ export const Route = createFileRoute('/player/music/')({
 
 const PAGE = 96;
 
-function usePaged<T>(kind: 'artists' | 'albums' | 'songs', sort: string, enabled: boolean) {
+/** ``friends``: '1' with every merged friend's among yours, one's number for
+ *  only theirs, null for the library alone. with friends a page goes on from
+ *  where the last one stopped: how much of it is yours differs */
+function usePaged<T>(
+  kind: 'artists' | 'albums' | 'songs',
+  sort: string,
+  enabled: boolean,
+  friends: string | null,
+) {
   return useInfiniteQuery({
-    queryKey: ['player', 'music', 'browse', kind, sort],
+    queryKey: ['player', 'music', 'browse', kind, sort, friends],
     enabled,
-    initialPageParam: 1,
+    initialPageParam: '1',
     queryFn: ({ pageParam }) =>
       apiClient
-        .get(`library/v2/${kind}`, { searchParams: { page: pageParam, limit: PAGE, sort } })
-        .json<Record<string, unknown> & { pagination?: Pagination }>(),
-    getNextPageParam: (last) => (last.pagination?.has_next ? last.pagination.page + 1 : undefined),
+        .get(`library/v2/${kind}`, {
+          searchParams: friends
+            ? { friends, limit: PAGE, sort, ...(pageParam === '1' ? {} : { after: pageParam }) }
+            : { page: pageParam, limit: PAGE, sort },
+        })
+        .json<
+          Record<string, unknown> & {
+            pagination?: Pagination;
+            next?: string | null;
+            total?: number;
+          }
+        >(),
+    getNextPageParam: (last) =>
+      friends
+        ? (last.next ?? undefined)
+        : last.pagination?.has_next
+          ? String(last.pagination.page + 1)
+          : undefined,
     select: (data) => ({
       items: data.pages.flatMap((p) => (p[kind] as T[] | undefined) ?? []),
-      total: data.pages[0]?.pagination?.total_count ?? 0,
+      total: data.pages[0]?.total ?? data.pages[0]?.pagination?.total_count ?? 0,
     }),
     staleTime: 2 * 60_000,
   });
+}
+
+const FROM_KEY = 'ss-player-music-from';
+
+/** whose music the lists show: '1' everyone's, 'mine', or one friend's number */
+function useFrom(friends: readonly FriendPlace[]) {
+  const [picked, setPicked] = useState(() => {
+    try {
+      return localStorage.getItem(FROM_KEY) ?? '1';
+    } catch {
+      return '1';
+    }
+  });
+  const known = picked === '1' || picked === 'mine' || friends.some((f) => `${f.id}` === picked);
+  const from = known ? picked : '1';
+  const pick = (next: string) => {
+    setPicked(next);
+    try {
+      localStorage.setItem(FROM_KEY, next);
+    } catch {
+      /* private mode */
+    }
+  };
+  return { from, pick, friends: friends.length && from !== 'mine' ? from : null };
 }
 
 function MoreButton({
@@ -114,8 +174,14 @@ function MusicBrowse() {
   const sections = useSections();
   const [view, setView] = useViewMode('music');
   const { tab: picked = 'foryou' } = Route.useSearch();
-  // a friend shares music, not playlists
-  const tab = sections.visiting && picked === 'playlists' ? 'foryou' : picked;
+  // explore ranks by what you play, so it's yours and not a friend's
+  const explores = usePermNotOff('music.discover') && !sections.visiting;
+  // a friend shares music, not playlists, and your favorites are at home
+  const tab =
+    (sections.visiting && (picked === 'playlists' || picked === 'favorites')) ||
+    (picked === 'explore' && !explores)
+      ? 'foryou'
+      : picked;
   const navigate = useNavigate({ from: '/player/music/' });
   const [albumSort, setAlbumSort] = useState<'added' | 'title' | 'year'>('added');
 
@@ -123,9 +189,19 @@ function MusicBrowse() {
   const needAlbums = sections.music && tab === 'albums';
   const needSongs = sections.music && (tab === 'songs' || tab === 'foryou');
 
-  const artists = usePaged<LibArtist>('artists', 'name', needArtists);
-  const albums = usePaged<LibAlbum>('albums', tab === 'albums' ? albumSort : 'added', needAlbums);
-  const songs = usePaged<LibSong>('songs', 'title', needSongs);
+  const merged = useMergedFriends(sections.music);
+  const source = useFrom(merged);
+  // what For you is made of is yours; the lists have the friends' music too
+  const friends = tab === 'foryou' ? null : source.friends;
+
+  const artists = usePaged<LibArtist>('artists', 'name', needArtists, friends);
+  const albums = usePaged<LibAlbum>(
+    'albums',
+    tab === 'albums' ? albumSort : 'added',
+    needAlbums,
+    friends,
+  );
+  const songs = usePaged<LibSong>('songs', 'title', needSongs, friends);
   const discover = useQuery({
     ...discoverPlaylistsQuery(),
     enabled: sections.music && !sections.visiting && (tab === 'foryou' || tab === 'playlists'),
@@ -168,14 +244,20 @@ function MusicBrowse() {
 
   if (!sections.music) return <NotPartOfProfile what="Music" single />;
 
-  const artistCards: RailCard[] = (artists.data?.items ?? []).map((a) => ({
-    key: `ar${a.id}`,
-    title: a.name,
-    subtitle: a.album_count ? `${a.album_count} album${a.album_count === 1 ? '' : 's'}` : undefined,
-    art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
-    href: `/player/music/artist/${a.id}`,
-    shape: 'square',
-  }));
+  const artistCards: RailCard[] = (artists.data?.items ?? []).map((a) =>
+    a.friend
+      ? friendArtistCard({ ...a, friend: a.friend })
+      : {
+          key: `ar${a.id}`,
+          title: a.name,
+          subtitle: a.album_count
+            ? `${a.album_count} album${a.album_count === 1 ? '' : 's'}`
+            : undefined,
+          art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
+          href: `/player/music/artist/${a.id}`,
+          shape: 'square',
+        },
+  );
   const albumCardOf = (a: LibAlbum): RailCard => ({
     key: `al${a.id}`,
     title: albumName(a.title),
@@ -185,7 +267,9 @@ function MusicBrowse() {
     play: { kind: 'album' as const, id: Number(a.id) },
     shape: 'square',
   });
-  const albumCards: RailCard[] = (albums.data?.items ?? []).map(albumCardOf);
+  const albumCards: RailCard[] = (albums.data?.items ?? []).map((a) =>
+    a.friend ? friendAlbumCard({ ...a, friend: a.friend }) : albumCardOf(a),
+  );
 
   const current =
     tab === 'artists' ? artists : tab === 'albums' ? albums : tab === 'songs' ? songs : null;
@@ -200,7 +284,7 @@ function MusicBrowse() {
       return;
     }
     try {
-      await playShuffle();
+      await playShuffle(source.friends ? { friends: source.friends } : {});
     } catch {
       notify("Couldn't shuffle your library. Try again.", 'error');
     }
@@ -418,7 +502,9 @@ function MusicBrowse() {
                       ) : null}
                       <div className={m.mixVignette} aria-hidden="true" />
                       <span className={m.mixBadge}>
-                        {st.kind === 'vibe' ? `${st.name} Vibe` : `${st.name} Mix`}
+                        {st.kind === 'season'
+                          ? st.name
+                          : `${st.name} ${st.kind === 'vibe' ? 'Vibe' : 'Mix'}`}
                       </span>
                       <span className={m.mixPlayOrb} aria-hidden="true">
                         ▶
@@ -476,14 +562,37 @@ function MusicBrowse() {
           value={tab}
           options={[
             { value: 'foryou', label: sections.visiting ? 'Music' : 'For you' },
+            ...(explores ? [{ value: 'explore' as const, label: 'Explore' }] : []),
             { value: 'artists', label: 'Artists' },
             { value: 'albums', label: 'Albums' },
             { value: 'songs', label: 'Songs' },
-            ...(sections.visiting ? [] : [{ value: 'playlists' as const, label: 'Playlists' }]),
+            ...(sections.visiting
+              ? []
+              : [
+                  { value: 'playlists' as const, label: 'Playlists' },
+                  { value: 'favorites' as const, label: 'Favorites' },
+                ]),
           ]}
           onChange={(next) => void navigate({ search: { tab: next }, replace: true })}
         />
         <div className={s.fieldRow}>
+          {merged.length && current ? (
+            <select
+              className={m.fromPick}
+              aria-label="Whose music"
+              value={source.from}
+              onChange={(e) => source.pick(e.target.value)}
+              data-nav
+            >
+              <option value="1">Everyone&apos;s</option>
+              <option value="mine">Only yours</option>
+              {merged.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {tab === 'albums' ? (
             <div style={{ display: 'flex', gap: 6 }}>
               {(
@@ -507,7 +616,7 @@ function MusicBrowse() {
             </div>
           ) : null}
           {count ? (
-            <span className={s.notYet}>
+            <span className={s.notYet} style={{ alignSelf: 'center' }}>
               {count.toLocaleString()} {tab}
             </span>
           ) : null}
@@ -520,10 +629,20 @@ function MusicBrowse() {
       {tab === 'foryou' ? (
         <>
           {drawn}
+          {sections.music ? <PluginRows place="home" /> : null}
           {customize}
           {editor}
         </>
       ) : null}
+
+      {tab === 'explore' && explores ? (
+        <>
+          <MusicExplore />
+          <PluginRows place="explore" />
+        </>
+      ) : null}
+
+      {tab === 'favorites' ? <MusicFavorites /> : null}
 
       {current?.isLoading ? <div className={s.skeleton} style={{ height: '40vh' }} /> : null}
       {current?.isError ? (
@@ -563,26 +682,34 @@ function MusicBrowse() {
                 showArt
                 showAlbum
                 onPlay={(index) => playItems(songItems(songs.data!.items), index)}
-                rows={songs.data.items.map((song, index) => ({
-                  key: String(song.id),
-                  title: song.title,
-                  number: index + 1,
-                  trackId: Number(song.id),
-                  artist: song.artist_name ?? undefined,
-                  album: song.album_title ?? undefined,
-                  albumHref: song.album_id ? `/player/music/album/${song.album_id}` : undefined,
-                  art: song.album_id
-                    ? albumArtwork(song.album_id)
-                    : libraryThumb(song.album_thumb_url),
-                  duration: song.duration ? song.duration / 1000 : null,
-                  song: {
+                rows={songs.data.items.map((song, index) => {
+                  const theirs = song.friend ? friendSongItem(song.friend, song) : null;
+                  return {
+                    key: theirs?.id ?? String(song.id),
                     title: song.title,
-                    artist: song.artist_name ?? '',
+                    number: index + 1,
+                    trackId: theirs ? null : Number(song.id),
+                    missing: theirs,
+                    from: song.friend?.name,
+                    artist: song.artist_name ?? undefined,
                     album: song.album_title ?? undefined,
-                    duration_ms: song.duration ?? null,
-                    lib2_track_id: Number(song.id),
-                  },
-                }))}
+                    albumHref:
+                      theirs?.href ??
+                      (song.album_id ? `/player/music/album/${song.album_id}` : undefined),
+                    art:
+                      song.album_id && !theirs
+                        ? albumArtwork(song.album_id)
+                        : libraryThumb(song.album_thumb_url),
+                    duration: song.duration ? song.duration / 1000 : null,
+                    song: {
+                      title: song.title,
+                      artist: song.artist_name ?? '',
+                      album: song.album_title ?? undefined,
+                      duration_ms: song.duration ?? null,
+                      lib2_track_id: theirs ? null : Number(song.id),
+                    },
+                  };
+                })}
               />
             </div>
           </>

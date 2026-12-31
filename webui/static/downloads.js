@@ -21,11 +21,7 @@ function installDownloadModalScrollLock() {
         document.documentElement.classList.remove('download-modal-open');
     };
 }
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', installDownloadModalScrollLock, {once: true});
-} else {
-    installDownloadModalScrollLock();
-}
+whenPageReady(installDownloadModalScrollLock);
 
 // WING IT — Download without metadata discovery
 // ==================================================================================
@@ -2458,7 +2454,8 @@ function startGlobalDownloadPolling() {
     console.log('🔄 [Global Polling] Starting batched download status polling');
 
     globalDownloadStatusPoller = setInterval(async () => {
-        if (document.hidden) { _keepWatchedBatchesAlive(); return; } // no full poll while hidden
+        // no full poll while nobody sees it (tab in the back, or the player on top)
+        if (document.hidden || window.managerCovered?.()) { _keepWatchedBatchesAlive(); return; }
         // Get all active processes that need polling
         const activeBatchIds = [];
         const batchToPlaylistMap = {};
@@ -3015,13 +3012,18 @@ async function approveQuarantineFromDownloadRow(button) {
     button.disabled = true;
     button.textContent = 'Approving...';
     try {
-        const response = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ task_id: taskId }),
+        const data = await window.approveQuarantined(async extra => {
+            const response = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/approve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ task_id: taskId, ...extra }),
+            });
+            return response.json();
         });
-        const data = await response.json();
-        if (data.success) {
+        if (!data) {
+            button.disabled = false;
+            button.textContent = originalText;
+        } else if (data.success) {
             showToast('Approved quarantined file. Re-running post-processing.', 'success');
         } else {
             showToast(`Approve failed: ${data.error || 'Unknown error'}`, 'error');
@@ -5015,6 +5017,8 @@ function _notifActionHTML(label, page) {
     return `<button type="button" class="notif-active-link" onclick="navigateToPage('${_escAttr(page)}')">${_escToast(label)}</button>`;
 }
 
+const _musicAutomationShown = {};   // automation id -> the finished run already shown
+
 function updateMusicAutomationTask(data) {
     if (!data) return;
     if (Object.keys(data).length === 0) {
@@ -5026,8 +5030,14 @@ function updateMusicAutomationTask(data) {
     for (const [aid, state] of Object.entries(data)) {
         if (!state) continue;
         const status = state.status || 'running';
+        const over = status === 'finished' || status === 'error';
+        const run = over ? (state.finished_at || state.started_at || status) : null;
+        // the same finished run comes back with every poll: it has its 30
+        // seconds once, or it stays under Running now at 100% (#2936)
+        if (over && _musicAutomationShown[aid] === run) continue;
+        _musicAutomationShown[aid] = run;
         _musicAutomationTasks[aid] = { ...state, id: aid, updated_at: Date.now() };
-        if (status === 'finished' || status === 'error') {
+        if (over) {
             const updatedAt = _musicAutomationTasks[aid].updated_at;
             setTimeout(() => {
                 const cur = _musicAutomationTasks[aid];
@@ -5525,12 +5535,15 @@ let _taskPollTimer = null;
 function _ensureTaskPolling() {
     const active = _adminTasksActive() || _musicTasksActive() || _activityTasksActive();
     if (active && !_taskPollTimer) {
-        _taskPollTimer = setInterval(_seedNotifTasks, 12000);
+        _taskPollTimer = setInterval(() => { if (!window.managerCovered?.()) _seedNotifTasks(); }, 12000);
     } else if (!active && _taskPollTimer) {
         clearInterval(_taskPollTimer);
         _taskPollTimer = null;
     }
 }
+
+// the player was on top: what ended meanwhile is asked for once
+window.addEventListener('ss:manager-covered', (e) => { if (!e.detail && _taskPollTimer) _seedNotifTasks(); });
 
 // ── Active artwork-refresh task ('collections:artwork' socket event) ───────────
 let _colArtTask = null;
@@ -6926,8 +6939,7 @@ let _gsController = null;
         if (typeof _seedCollectionArtTask === 'function') _seedCollectionArtTask();
         if (typeof _seedVideoBulkTask === 'function') _seedVideoBulkTask();
     }, 1200);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
-    else run();
+    whenPageReady(run);
 })();
 
 function _gsUpdateVisibility() {
@@ -6938,7 +6950,10 @@ function _gsUpdateVisibility() {
     // video side (the global/music search is music-only).
     const _gsHidePages = new Set(['search', 'downloads', 'settings', 'help', 'issues', 'import', 'library']);
     const onVideoSide = document.body.getAttribute('data-side') === 'video';
-    const onHidePage = onVideoSide || (typeof currentPage !== 'undefined' && _gsHidePages.has(currentPage));
+    // and never while music is off for the server (#3051)
+    const musicOff = window.SoulSyncFeatures ? !window.SoulSyncFeatures.isOn('music')
+        : (window.SOULSYNC_SIDES_OFF || []).includes('music');
+    const onHidePage = onVideoSide || musicOff || (typeof currentPage !== 'undefined' && _gsHidePages.has(currentPage));
     bar.style.display = onHidePage ? 'none' : '';
     if (aura) aura.classList.toggle('hidden', onHidePage);
     if (onHidePage && _gsState.active) _gsDeactivate();

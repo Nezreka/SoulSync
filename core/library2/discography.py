@@ -570,6 +570,43 @@ def _aggregate_group_stats(requested_id: int, per_member: Dict[int, Dict[str, An
     return aggregate
 
 
+#: a catalogue the player fetched is asked for again after this long
+PLAYER_LISTING_DAYS = 7
+
+
+def player_listing_due(database, artist_id: int) -> bool:
+    """May the player's artist page fetch this artist's catalogue now?
+
+    A first walk files nothing as a new release, so anybody's may be the first.
+    After that a watched artist's new releases have to be found by the watch
+    (the refresh job, Update Discography): a walk that doesn't wish for them
+    files them as known, and they would never be downloaded.
+    """
+    from core.library2.artist_settings import watching_profile_ids
+
+    due = False
+    group = _resolve_group(database, artist_id)
+    with closing(database._get_connection()) as conn:
+        for member_id in group:
+            row = conn.execute(
+                """SELECT a.monitored, a.discography_synced_at AS synced,
+                          a.discography_synced_at < datetime('now', ?) AS old,
+                          EXISTS(SELECT 1 FROM lib2_album_artists aa
+                                   JOIN lib2_albums al ON al.id = aa.album_id
+                                  WHERE aa.artist_id = a.id AND al.origin = 'discography') AS listed
+                     FROM lib2_artists a WHERE a.id = ?""",
+                (f"-{PLAYER_LISTING_DAYS} days", member_id)).fetchone()
+            if row is None:
+                continue
+            if row["synced"] is None and not row["listed"]:
+                due = True
+            elif row["monitored"] or watching_profile_ids(conn, member_id):
+                return False
+            elif row["synced"] is None or row["old"]:
+                due = True
+    return due
+
+
 def expand_artist_discography(database, artist_id: int) -> Dict[str, Any]:
     """Fetch and persist one artist catalog under the shared sync boundary.
 
@@ -919,16 +956,22 @@ def _expand_artist_discography(
         stats['auto_monitor_album_ids'] = selected_ids
 
         # Prune provider-only rows that vanished from the provider — but never
-        # rows the user monitored or that grew tracks/files since.
+        # rows anyone wished for (a member's wish is a rule, not the column)
+        # or that grew tracks/files since.
         if provider_result.is_complete:
             stale = conn.execute(
                 """SELECT al.id FROM lib2_album_artists aa
                    JOIN lib2_albums al ON al.id = aa.album_id
                   WHERE aa.artist_id = ? AND al.origin = 'discography'
                     AND al.monitored = 0
-                    AND NOT EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id)""",
+                    AND NOT EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id)
+                    AND NOT EXISTS (SELECT 1 FROM lib2_monitor_rules r
+                                     WHERE r.entity_type = 'album' AND r.entity_id = al.id
+                                       AND r.monitored = 1)""",
                 (artist_id,),
             ).fetchall()
+            # a release somebody marked as a favorite stays where the mark is
+            stale = _without_starred(conn, stale)
             for row in stale:
                 if row["id"] in seen_ids:
                     continue
@@ -962,6 +1005,14 @@ def _expand_artist_discography(
     logger.info("Discography expand for artist %s: +%d new, %d enriched, -%d stale (source=%s)",
                 artist_id, stats["added"], stats["enriched"], stats["removed"], stats["source"])
     return stats
+
+
+def _without_starred(conn, rows: List[Any]) -> List[Any]:
+    if not rows or not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='subsonic_stars'").fetchone():
+        return rows
+    starred = {int(r[0]) for r in conn.execute("SELECT item_id FROM subsonic_stars WHERE kind = 'al'")}
+    return [row for row in rows if int(row["id"]) not in starred]
 
 
 def _uncredited_track_ids(conn, album_id: int, track_ids: List[int]) -> set:
@@ -1470,5 +1521,6 @@ __all__ = [
     "approve_release",
     "auto_monitor_releases",
     "expand_artist_discography",
+    "player_listing_due",
     "refresh_artist_discography",
 ]

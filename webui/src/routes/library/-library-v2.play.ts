@@ -22,6 +22,8 @@
 
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
+import { t as i18nT } from '@/i18n';
+
 import type { LibraryV2ArtistPlaybackFile } from './-library-v2.api';
 import type { LibraryV2AlbumDetail, LibraryV2Track } from './-library-v2.types';
 
@@ -84,6 +86,7 @@ export function albumQueueRows(
     .sort(byPosition)
     .map((track) => {
       const credit = primaryArtist(track);
+      // names made up here stay english: they go on to the server (docs/i18n.md)
       const title = track.title || 'Unknown Track';
       const file = isPlayable(track.file) ? track.file : null;
       return {
@@ -176,7 +179,11 @@ export function queueableRows(rows: PlayQueueRow[]): PlayQueueRow[] {
   const left = rows.length - onDisk.length;
   if (left && onDisk.length) {
     window.showToast?.(
-      `${left} missing track${left === 1 ? '' : 's'} left out: queue auto-download is off`,
+      i18nT('library.play.missingLeftOut', {
+        count: left,
+        defaultValue_one: '{{count}} missing track left out: queue auto-download is off',
+        defaultValue_other: '{{count}} missing tracks left out: queue auto-download is off',
+      }),
       'info',
     );
   }

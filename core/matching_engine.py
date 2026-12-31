@@ -2,9 +2,9 @@ from typing import List, Optional, Dict, Any, Tuple
 import re
 import unicodedata
 from dataclasses import dataclass
-from difflib import SequenceMatcher
 from functools import lru_cache
 from unidecode import unidecode
+from core import acceleration
 from utils.logging_config import get_logger
 from core.settings import config_manager
 
@@ -19,8 +19,16 @@ from core.text.normalize import spell_out_umlauts
 from core.text.source_title import strip_artist_prefix
 from core.imports.context import is_placeholder_album
 from core.matching.artist_aliases import symbol_name_in, symbol_names_match
-from core.matching.script_compat import has_strong_nonlatin
-from core.text.title_match import is_trailing_version_qualifier, numbers_conflict, strip_with_credits
+from core.matching.script_compat import has_strong_nonlatin, is_cross_script_mismatch
+from core.imports.reassign_album import is_placeholder_title
+from core.text.title_match import (
+    another_number,
+    bare_name,
+    is_trailing_version_qualifier,
+    numbers_conflict,
+    strip_with_credits,
+    titles_plausibly_same,
+)
 from core.text.track_prefix import strip_track_prefix
 
 
@@ -231,6 +239,13 @@ def _similarity_score_cached(engine, str1: str, str2: str) -> float:
 _SIMILARITY_ENGINE = None
 
 
+#: "03. Song", "03 Song", "3 - Song": the place in somebody's playlist. "99 Problems" is a name
+_UPLOAD_NUMBER = re.compile(r'^\s*(?:0\d\s*[.)-]?\s+|\d{1,2}\s*[.)]\s+|\d{1,2}\s+-\s+)')
+_UPLOAD_NOISE = re.compile(r'\b(?:[48]k|\d{3,4}p|hd|hq)\b', re.IGNORECASE)
+#: "I. Allegro con brio"
+_MOVEMENT_NUMBER = re.compile(r'^\s*(?:[ivxl]+|\d+)\.\s+', re.IGNORECASE)
+
+
 class MusicMatchingEngine:
     def __init__(self):
         # Conservative title patterns - only remove clear noise, preserve meaningful differences like remixes
@@ -242,6 +257,8 @@ class MusicMatchingEngine:
             r'\s*\(feat\.?[^)]*\)',
             r'\s*\(ft\.?[^)]*\)',
             r'\s*\(featuring[^)]*\)',
+            # and in square ones: "[feat. X]" was searched as "featured X" (#3033)
+            r'\s*\[\s*(?:feat|ft|featuring)\b[^\]]*\]',
             # Space-based featuring (catches "Title feat. Artist" without parens)
             r'\sfeat\.?.*',
             r'\sft\.?.*',
@@ -294,6 +311,24 @@ class MusicMatchingEngine:
         writer._keep_in_words = '@*'
         return writer
 
+    def normalize_many(self, texts):
+        """Normalize a sequence in order, preserving the Unicode and search rules."""
+        batch = getattr(acceleration.native, "normalize_batch", None)
+        if batch is None or self._keep_in_words or not isinstance(texts, (tuple, list)) or len(texts) < 16:
+            return [self.normalize_string(t) for t in texts]
+        out = []
+        for at in range(0, len(texts), 128):
+            part = texts[at:at + 128]
+            try:
+                values = batch(part)
+            except (TypeError, UnicodeEncodeError):
+                values = [None] * len(part)
+            for i, value in enumerate(values):
+                if value is None:
+                    values[i] = self.normalize_string(part[i])
+            out.extend(values)
+        return out
+
     def normalize_string(self, text: str) -> str:
         """
         Normalizes string by handling common stylizations, converting to ASCII,
@@ -301,6 +336,11 @@ class MusicMatchingEngine:
         """
         if not text:
             return ""
+        if acceleration.native is not None and not self._keep_in_words and type(text) is str and text.isascii():
+            normalized = acceleration.native.normalize_ascii(text)
+            if normalized is not None:
+                return normalized
+
         # Handle Korn/KoЯn variations - both uppercase Я (U+042F) and lowercase я (U+044F)
         char_map = {
             'Я': 'R',  # Cyrillic 'Ya' to 'R'
@@ -439,7 +479,7 @@ class MusicMatchingEngine:
         # 'Group Therapy 696' is another release, not a near miss (#2134)
         if numbers_conflict(wanted_album or '', candidate_album or ''):
             return 0.0
-        sim = SequenceMatcher(None, wanted, got).ratio()
+        sim = acceleration.ratio(wanted, got)
         if sim >= 0.85:
             return 0.10
         if sim >= 0.60:
@@ -503,7 +543,7 @@ class MusicMatchingEngine:
             return 1.0
 
         # Standard similarity
-        standard_ratio = SequenceMatcher(None, str1, str2).ratio()
+        standard_ratio = acceleration.ratio(str1, str2)
 
         # numbers name the release or part: 'group therapy 638' is not
         # 'group therapy 160' however alike the letters are. same 0.30 as a
@@ -646,8 +686,8 @@ class MusicMatchingEngine:
         if not duration1 or not duration2:
             return 0.5 # Neutral score if a duration is missing
         
-        # Allow a 5-second tolerance (5000 ms)
-        if abs(duration1 - duration2) <= 5000:
+        from core.matching.recording_length import same_length
+        if same_length(duration1, duration2):
             return 1.0
         
         diff_ratio = abs(duration1 - duration2) / max(duration1, duration2)
@@ -1358,7 +1398,7 @@ class MusicMatchingEngine:
             for part in (folder, bare, *re.split(r'\s+[-–—]\s+', bare)):
                 part = self.normalize_string(re.sub(r'^\s*(?:19|20)\d{2}(?:[.\-]\d{2}){0,2}(?=\s|$)', '', part))
                 if (part and not numbers_conflict(album_name, part)
-                        and SequenceMatcher(None, wanted, part).ratio() >= 0.85):
+                        and acceleration.ratio(wanted, part) >= 0.85):
                     return True
         return False
 
@@ -1378,16 +1418,47 @@ class MusicMatchingEngine:
         return (not has_strong_nonlatin(folders)
                 or self.clean_album_name(album_name) != self.clean_title(track.name))
 
-    @staticmethod
-    def _candidate_song_text(candidate_text: str) -> str:
+    # "Bon Iver - Blood Bank - 04 - Woods": the track number, with the title after it
+    _NUMBER_THEN_TITLE = re.compile(r'\s+-\s+((?:\d{1,2}[-.])?\d{1,3})(?:\s+-\s+|\.\s+)(?=\S)')
+
+    def _file_names_another_song(self, title: str, song: str, song_raw: str, elsewhere: bool) -> bool:
+        """the file's own name is clearly another title (``title`` and ``song``
+        normalized, ``song_raw`` as written).
+
+        with the right artist and album and an equal length any title passed.
+        the lines come from 1,296 songs that were downloaded and kept: none
+        of them is under 0.53. ``elsewhere``: the title does stand in the
+        path, as the album or the artist, so nothing else speaks for the file.
+        a name with no letters, a "Track 01", other scripts and a shorter
+        spelling of the title prove nothing"""
+        if not title or not re.search(r'[a-z]', song or '') or is_placeholder_title(song):
+            return False
+        if has_strong_nonlatin(title) or has_strong_nonlatin(song):
+            return False
+        if re.search(r'\b' + re.escape(song) + r'\b', title):
+            return False
+        # "Some Artist - Titel": each piece speaks for itself
+        pieces = {song, *(self.normalize_string(p) for p in re.split(r'\s+-\s+', song_raw or ''))}
+        likeness = max(acceleration.ratio(*pair)
+                       for piece in pieces if piece for pair in ((title, piece), (piece, title)))
+        return likeness < 0.6 if elsewhere else likeness <= 0.5
+
+    @classmethod
+    def _candidate_song_text(cls, candidate_text: str, wanted: str = '') -> str:
         """the song part of a result: no folders, extension, track number or
         streaming id. those carry numbers of their own that say nothing about
-        which song it is."""
+        which song it is. what stands before a track number is the artist and
+        the album, not the song (#3038). ``wanted``: a title that is itself
+        that number ("22") is no track number."""
         text = candidate_text or ''
         if '||' in text:
             return text.split('||', 1)[1]
         text = re.split(r'[\\/]', text)[-1]
         text = re.sub(r'\.[A-Za-z0-9]{2,5}$', '', text)
+        numbers = [m for m in cls._NUMBER_THEN_TITLE.finditer(text)
+                   if m.group(1) != (wanted or '').strip()]
+        if numbers:
+            return text[numbers[-1].end():]
         return strip_track_prefix(text)
 
     def calculate_slskd_match_confidence(self, spotify_track: SpotifyTrack, slskd_track: TrackResult) -> float:
@@ -1400,7 +1471,7 @@ class MusicMatchingEngine:
             slskd_track.artist_unreadable = False   # said again below, for this artist
         # Normalize the Spotify track info once for efficiency
         spotify_title_norm = self.normalize_string(spotify_track.name)
-        spotify_artists_norm = [self.normalize_string(a) for a in spotify_track.artists]
+        spotify_artists_norm = self.normalize_many(spotify_track.artists)
 
         # --- Source Type ---
         is_youtube = slskd_track.username == 'youtube'
@@ -1412,7 +1483,8 @@ class MusicMatchingEngine:
         # numbers say which one it is: 'Messages Pt. 1 [ABGT696]' is not
         # 'Messages Pt. 4 [ABGT696]', and neither is ABGT699's. char similarity
         # scored them 0.97, so two slots of one episode got the same file (#2134)
-        if numbers_conflict(spotify_track.name or '', self._candidate_song_text(candidate_text)):
+        if numbers_conflict(spotify_track.name or '',
+                            self._candidate_song_text(candidate_text, spotify_track.name)):
             logger.debug(f"Number reject: '{spotify_track.name}' vs '{slskd_track.filename[:80]}'")
             return 0.0
 
@@ -1424,18 +1496,18 @@ class MusicMatchingEngine:
         spotify_cleaned_title = self.clean_title(_collapsed_spotify or spotify_track.name)
 
         # Calculate full-string similarity ratio (0.0 to 1.0) like Soularr does
-        title_ratio = SequenceMatcher(None, spotify_cleaned_title, slskd_filename_norm).ratio()
+        title_ratio = acceleration.ratio(spotify_cleaned_title, slskd_filename_norm)
 
         # Boost score if title appears as a complete word in the file's own
         # name. it was looked for in the whole path, album folder included, so
         # on a self-titled album every track got it: asked for "Paranoid",
         # ".../Paranoid/02 - Planet Caravan.flac" scored 0.67 and "Iron Man"
         # 0.69, both over the bar, and the wrong song was downloaded.
-        _candidate_song_raw = self._candidate_song_text(candidate_text)
+        _candidate_song_raw = self._candidate_song_text(candidate_text, spotify_track.name)
         _collapsed_cand = _collapse_spaced_characters(_candidate_song_raw)
         _song_norm = self.normalize_string(_collapsed_cand or _candidate_song_raw)
         if _collapsed_cand:
-            title_ratio = max(title_ratio, SequenceMatcher(None, spotify_cleaned_title, _song_norm).ratio())
+            title_ratio = max(title_ratio, acceleration.ratio(spotify_cleaned_title, _song_norm))
         # the file's name as the WHOLE path's normalising left it, too: a
         # path with CJK in it keeps other scripts as they are, where the file
         # name normalised on its own would transliterate them (#2246)
@@ -1444,9 +1516,22 @@ class MusicMatchingEngine:
         _file_in_path_norm = (slskd_filename_norm[len(_folders_norm):]
                               if _folders_norm and slskd_filename_norm.startswith(_folders_norm)
                               else '')
+        # (what stands before the track number is no more the song there)
+        if _song_norm and _song_norm in _file_in_path_norm:
+            _file_in_path_norm = _file_in_path_norm[_file_in_path_norm.rfind(_song_norm):]
         _title_word = r'\b' + re.escape(spotify_cleaned_title) + r'\b'
         has_word_boundary = bool(spotify_cleaned_title) and bool(
             re.search(_title_word, _song_norm) or re.search(_title_word, _file_in_path_norm))
+        # the title stands in the path, but only as the album or the artist:
+        # the likeness of the whole path is that name's, not the song's.
+        # "Blood Bank/04 - Woods.flac" got 0.89 for "Blood Bank" (#3038)
+        if not is_youtube and not has_word_boundary and '||' not in candidate_text:
+            _elsewhere = bool(spotify_cleaned_title) and bool(
+                re.search(_title_word, slskd_filename_norm))
+            if self._file_names_another_song(
+                    spotify_cleaned_title, _song_norm, _candidate_song_raw, _elsewhere):
+                logger.debug(f"Other song reject: '{spotify_track.name}' vs '{slskd_track.filename[:80]}'")
+                return 0.0
 
         if has_word_boundary:
             # Title exists as complete word - significant bonus
@@ -1467,7 +1552,7 @@ class MusicMatchingEngine:
         # carries it, so without this the artist was nowhere to be found.
         if is_youtube and getattr(slskd_track, 'artist', None):
             _artist_segments.append(slskd_track.artist)
-        _artist_segments_norm = [self.normalize_string(s) for s in _artist_segments if s.strip()]
+        _artist_segments_norm = self.normalize_many([s for s in _artist_segments if s.strip()])
         # #2392: a folder filed under the kana spelling ('ぬぬぬぬ') never matches the
         # romanized metadata artist ('nunununu'). Add a romanized copy of each kana-only
         # segment, and do the same for a kana-only metadata artist. Anything with kanji
@@ -1507,7 +1592,7 @@ class MusicMatchingEngine:
                 for seg_norm in _artist_segments_norm:
                     if not seg_norm or seg_norm in self._SHARE_FOLDERS:
                         continue
-                    seg_ratio = SequenceMatcher(None, artist, seg_norm).ratio()
+                    seg_ratio = acceleration.ratio(artist, seg_norm)
                     best_artist_similarity = max(best_artist_similarity, seg_ratio)
 
         # If no exact artist match, use best similarity with penalty
@@ -1560,7 +1645,7 @@ class MusicMatchingEngine:
                     # the 696 folder is not the 699 album, however alike (#2134)
                     if numbers_conflict(album_name, segment):
                         continue
-                    sim = SequenceMatcher(None, album_cleaned, seg_cleaned).ratio()
+                    sim = acceleration.ratio(album_cleaned, seg_cleaned)
                     best_album_sim = max(best_album_sim, sim)
 
                 if best_album_sim >= 0.85:
@@ -2238,7 +2323,7 @@ class MusicMatchingEngine:
                     wanted_forms.append(alt)
         best = 0.0
         for form in wanted_forms:
-            best = max(best, SequenceMatcher(None, form, cand_base).ratio())
+            best = max(best, acceleration.ratio(form, cand_base))
         if best >= floor:
             return True, wanted_base, cand_base, best
         # a file name with more than one " - " part keeps the song title in the
@@ -2255,7 +2340,7 @@ class MusicMatchingEngine:
                 tail = self.base_title_of(stem.rsplit(' - ', 1)[1], artist, from_filename=True)
                 if tail:
                     for form in wanted_forms:
-                        sim = SequenceMatcher(None, form, tail).ratio()
+                        sim = acceleration.ratio(form, tail)
                         if sim >= floor:
                             return True, wanted_base, tail, sim
         # the main non-latin run, spaces ignored, inside the candidate
@@ -2265,6 +2350,41 @@ class MusicMatchingEngine:
             if len(run) >= 2 and run in squashed:
                 return True, wanted_base, cand_base, best
         return False, wanted_base, cand_base, best
+
+    def title_is_the_song(self, wanted_name: str, candidate_title: str, artist: str = '') -> bool:
+        """Does a source's title name the wanted song by itself, whatever artist
+        and length say? Another song of the artist in the same length is what
+        those two let through. Alike without its brackets, guests and version
+        (and not by letters alone, #769), or all of it inside the longer title of
+        an upload; and not the next one of a row ("Song 2").
+
+        Of 5000 downloads from the stores the right ones were at 0.53 and more,
+        another song at 0.46 and less. Two alphabets ("Судно", "Sudno") can't be
+        told apart by letters, that is up to the artist and the length."""
+        if self._names_the_song(wanted_name, candidate_title, artist):
+            return True
+        # what an uploader writes around it: "03. Song", "Song 4K"
+        bare = _UPLOAD_NOISE.sub(' ', _UPLOAD_NUMBER.sub('', candidate_title or '')).strip()
+        if bare and bare != (candidate_title or '').strip() and self._names_the_song(wanted_name, bare, artist):
+            return True
+        # a store may call a movement by its own name, without the work
+        movement = _MOVEMENT_NUMBER.sub('', re.split(r':\s+', wanted_name or '')[-1])
+        return bool(movement) and movement != (wanted_name or '') and acceleration.ratio(
+            bare_name(movement), bare_name(_MOVEMENT_NUMBER.sub('', candidate_title or ''))) >= 0.9
+
+    def _names_the_song(self, wanted_name: str, candidate_title: str, artist: str) -> bool:
+        if is_cross_script_mismatch(bare_name(wanted_name), bare_name(candidate_title)):
+            return True
+        if another_number(wanted_name, candidate_title):
+            return False
+        agree, _wanted, _found, alike = self.base_titles_agree(wanted_name, candidate_title, artist, floor=0.5)
+        if agree and alike < 0.5:       # the title in its own script stands in the candidate's
+            return True
+        wanted, found = bare_name(wanted_name), bare_name(candidate_title)
+        alike = max(alike, acceleration.ratio(wanted, found))
+        words = set(re.findall(r'\w+', wanted))
+        return (alike >= 0.5 and titles_plausibly_same(wanted, found, alike)
+                or bool(words) and words <= set(re.findall(r'\w+', found)))
 
     def preferred_match_ids(self, spotify_track, results, preferred: str) -> set:
         """ids of the candidates that really are the asked-for version OF THIS TRACK.

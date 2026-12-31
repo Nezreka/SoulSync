@@ -1,3 +1,5 @@
+import { t as i18nT } from '@/i18n';
+
 import type { LibraryV2AlbumSummary } from './-library-v2.types';
 
 /**
@@ -32,5 +34,11 @@ export function withoutShadowEntries(entries: LibraryV2AlbumSummary[]): LibraryV
 /** "2 copies" for a release held more than once, else nothing. */
 export function copiesNote(entry: LibraryV2AlbumSummary): string {
   const copies = entry.release_copies ?? 0;
-  return copies > 1 ? `${copies} copies` : '';
+  return copies > 1
+    ? i18nT('library.releases.copies', {
+        count: copies,
+        defaultValue_one: '{{count}} copy',
+        defaultValue_other: '{{count}} copies',
+      })
+    : '';
 }

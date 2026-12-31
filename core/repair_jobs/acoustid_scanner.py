@@ -64,6 +64,36 @@ def _import_recording_mbids(subject: Dict[str, Any]) -> frozenset:
     return frozenset(str(v) for v in values if v)
 
 
+def _length_the_source_gave(subject: Dict[str, Any]) -> Optional[float]:
+    """seconds the metadata source gave for this song when it was imported
+    (#3039). only while the song still has the title it was asked for by:
+    matched to another version since, that length is the old one's"""
+    import json
+
+    from core.text.normalize import normalize_key
+    try:
+        asked = (json.loads(subject.get("pipeline_result_json") or "{}") or {}).get("asked_for") or {}
+        if normalize_key(asked.get("title") or "") != normalize_key(subject.get("title") or ""):
+            return None
+        return (int(asked.get("duration_ms") or 0) / 1000.0) or None
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _length_at_the_sources(context: Any, expected: Dict[str, Any], runs: float) -> Optional[float]:
+    """seconds, the nearest to ``runs`` that the song's matches give"""
+    from core.library2.whose import length_at_sources
+    subject = expected.get('lib2_subject') or {}
+    if not subject.get('track_id'):
+        return None
+    try:
+        with closing(context.db._get_connection()) as conn:
+            return (length_at_sources(conn, int(subject['track_id']), runs * 1000) / 1000.0) or None
+    except Exception as e:  # noqa: BLE001 - without it the names decide, as before
+        logger.debug("length at the sources unknown for track %s: %s", subject.get('track_id'), e)
+        return None
+
+
 def _import_acoustid_result(subject: Dict[str, Any]) -> str:
     """What the import-time check concluded ('pass', 'skip', ...), or '' for a
     file imported before it was stored (#2886)."""
@@ -184,6 +214,7 @@ def _track_info(subject: Dict[str, Any]) -> Dict[str, Any]:
         "lib2_subject": subject,
         "import_recording_mbids": _import_recording_mbids(subject),
         "import_acoustid_result": _import_acoustid_result(subject),
+        "source_duration_s": _length_the_source_gave(subject),
         "db_verification_status": subject.get("verification_status"),
     }
 
@@ -202,12 +233,21 @@ def _track_plan(context) -> list:
         if not conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_track_files'").fetchone():
             return []
+        # a run scoped to a list of files reads only those rows (the path
+        # index), not the plan of the whole library filtered page by page
+        scope = getattr(context, "scope", None)
+        listed = scope.get("file_paths") if isinstance(scope, dict) else None
+        narrow, params = "", ()
+        if isinstance(listed, (list, tuple, set, frozenset)):
+            import json
+            narrow = " AND f.path IN (SELECT value FROM json_each(?))"
+            params = (json.dumps(sorted({str(p) for p in listed if p})),)
         rows = conn.execute(
             "SELECT f.id, f.track_id, f.is_primary FROM lib2_track_files f "
             "WHERE f.path IS NOT NULL AND f.path<>'' AND f.track_id IS NOT NULL "
             "AND f.derived_from_file_id IS NULL "
-            "AND COALESCE(f.file_state,'active')='active'"
-            + owner_clause(column="f.owner_profile_id")
+            "AND COALESCE(f.file_state,'active')='active'" + narrow
+            + owner_clause(column="f.owner_profile_id"), params
         )
         keyed: Dict[str, Any] = {}
         for file_id, track_id, is_primary in rows:
@@ -263,6 +303,10 @@ class AcoustIDScannerJob(RepairJob):
     }
     auto_fix = False  # User chooses fix action per finding
     supports_file_scope = True
+    # a first pass over a big library fingerprints every file (days): it works
+    # a turn at a time and lets the other jobs in, and the next turn carries on
+    # from the checkpoint. A scoped run (artist, listed files) is never sliced
+    resumes_by_itself = True
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -470,6 +514,12 @@ class AcoustIDScannerJob(RepairJob):
             for i, (track_id, track_info) in enumerate(track_iter):
                 if context.check_stop():
                     save_progress(last_completed_id)
+                    return result
+                if whole_pass and i and callable(turn_over := getattr(context, 'slice_over', None)) and turn_over():
+                    # turn over: saved where it is, the worker gives it the next
+                    # turn once the queued jobs have run
+                    save_progress(last_completed_id)
+                    result.end_slice()
                     return result
                 if i % 10 == 0 and context.wait_if_paused():
                     save_progress(last_completed_id)
@@ -718,6 +768,9 @@ class AcoustIDScannerJob(RepairJob):
             verdict, message = verifier.verify_audio_file(
                 fpath, expected['title'], expected_artist, probe,
                 min_score=fp_threshold,
+                # the one kept from the import, never the library's (#3039)
+                expected_duration_s=expected.get('source_duration_s'),
+                source_length_s=lambda runs: _length_at_the_sources(context, expected, runs),
                 # a run started by hand scans with verification off (#2042)
                 require_enabled=not bool(getattr(context, 'manual', False)),
             )
@@ -800,7 +853,9 @@ class AcoustIDScannerJob(RepairJob):
         # identified when it was verified, the scan has learned nothing new
         # and has no standing to call it a wrong download. A fingerprint that
         # lands on a genuinely different recording IS new information and
-        # still fails below.
+        # still fails below. So does one that the length speaks against: a
+        # length is no string that reads another way, and the import may have
+        # let the file in before it asked for it.
         # Either record of the verdict will do. The tag is the one the import
         # writes onto the file; the catalogue column is the one that survives a
         # later retag or a copy that dropped the tag. They say the same thing,
@@ -814,7 +869,7 @@ class AcoustIDScannerJob(RepairJob):
             str(r.get('mbid')) for r in recordings if r.get('mbid')
         }
         same_recording_as_import = bool(import_mbids and (import_mbids & current_mbids))
-        if outcome.decision == Decision.FAIL and _stands_verified:
+        if outcome.decision == Decision.FAIL and _stands_verified and not outcome.by_length:
             if same_recording_as_import:
                 if context.report_progress:
                     context.report_progress(
@@ -1063,6 +1118,13 @@ class AcoustIDScannerJob(RepairJob):
         file_id = int((expected or {}).get("lib2_file_id") or 0)
         conn = context.db._get_connection()
         try:
+            # the history projection first: it finds the row with a filename
+            # LIKE that reads the whole library_history table (10 s on a big
+            # library), and once the lib2 row is written that read held the
+            # write lock. Its own reads come before its writes
+            if status:
+                self._project_status_to_history(
+                    conn, fpath, db_path, status, expected or {})
             if file_id:
                 assignments, params = [], []
                 if status:
@@ -1084,9 +1146,6 @@ class AcoustIDScannerJob(RepairJob):
                     "updated_at=CURRENT_TIMESTAMP WHERE id=?",
                     (*params, file_id),
                 )
-            if status:
-                self._project_status_to_history(
-                    conn, fpath, db_path, status, expected or {})
             conn.commit()
         finally:
             conn.close()

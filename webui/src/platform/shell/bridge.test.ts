@@ -44,6 +44,17 @@ describe('getProfileHomePath', () => {
     // gate, so one of them is always a truthful landing place.
     expect(['/help', '/issues']).toContain(getProfileHomePath(bridge));
   });
+
+  it('sends a video landing to the video page’s own url', () => {
+    // a profile with the music side off lands on the video side. the shell
+    // has already checked the page; the catch-all route hands the url to
+    // the video side, which knows where each of its pages lives
+    const bridge = createShellBridge({
+      getProfileHomePage: vi.fn(() => 'video-discover' as const),
+    });
+
+    expect(getProfileHomePath(bridge)).toBe('/video-discover');
+  });
 });
 
 describe('waitForShellContext', () => {
@@ -85,6 +96,31 @@ describe('waitForShellContext', () => {
 });
 
 describe('bindWindowWebRouter', () => {
+  it('is there before the app is on the page, and goes once it is (#3181)', async () => {
+    const navigate = vi.fn().mockResolvedValue(undefined);
+    let begin = () => {};
+    bindWindowWebRouter({ navigate } as never, new Promise((resolve) => (begin = resolve)));
+
+    const page = window.SoulSyncWebRouter?.navigateToPage('dashboard', {
+      query: { media: 'video' },
+      replace: true,
+    });
+    const link = window.SoulSyncWebRouter?.navigateToHref('/library');
+    await new Promise((done) => setTimeout(done, 5));
+    expect(navigate).not.toHaveBeenCalled();
+
+    begin();
+    expect([await page, await link]).toEqual([true, true]);
+    expect(navigate.mock.calls.map(([to]) => to)).toEqual([
+      { href: '/dashboard?media=video', replace: true },
+      { href: '/library', replace: false },
+    ]);
+
+    // from then on it goes at once
+    void window.SoulSyncWebRouter?.navigateToPage('dashboard');
+    expect(navigate).toHaveBeenCalledTimes(3);
+  });
+
   it('navigates artist detail pages with source-aware URLs', async () => {
     const navigate = vi.fn().mockResolvedValue(undefined);
 

@@ -10,7 +10,7 @@ Provides:
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 bp = Blueprint("links", __name__)
 
-VIEWER_SECTIONS = ("movies.access", "tv.access", "music.access")
+VIEWER_SECTIONS = ("movies.access", "tv.access", "anime.access", "music.access")
 
 
 def _music_db():
@@ -116,7 +116,20 @@ def resolve_link_web():
     if not raw:
         return jsonify({"success": False, "available": False, "error": "url is required."}), 400
     res = link_resolver.resolve_music_link(raw, deps=_search_deps(), db=_music_db())
+    if not res.get("available"):
+        res = _a_plugin_reads_it(raw) or res
     return jsonify({"success": True, **_offer_only_allowed(res)})
+
+
+def _a_plugin_reads_it(url: str) -> Optional[Dict[str, Any]]:
+    from core.plugins import places
+    from core.profile_context import get_current_profile_id
+    plugin = places.for_link(_music_db(), get_current_profile_id(), url)
+    if plugin is None:
+        return None
+    name = plugin["manifest"]["name"]
+    return link_resolver.makes_a_playlist(url, "plugin", plugin["id"], url, "A playlist of its songs",
+                                          f"{name} reads this link, and the player makes a playlist of it: ")
 
 
 def _may_download_now() -> bool:

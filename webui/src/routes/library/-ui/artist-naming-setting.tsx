@@ -11,6 +11,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import {
   LIBRARY_V2_QUERY_KEY,
   type LibraryV2ArtistNaming,
@@ -24,21 +26,39 @@ import { SettingsGroup, ls } from './library-settings-parts';
 export function namingSentence(naming: LibraryV2ArtistNaming): string | null {
   const { source, library_name: name } = naming;
   if (source && naming.renamed) {
-    return `${source.label} calls them ${source.name}. SoulSync files them as ${name}, ${
-      naming.pinned ? 'the name you set' : 'the name in your library'
-    }.`;
+    return i18nT('library.artistNaming.renamedSentence', {
+      defaultValue:
+        '{{source}} calls them {{sourceName}}. SoulSync files them as {{name}}, {{which}}.',
+      source: source.label,
+      sourceName: source.name,
+      name,
+      which: naming.pinned
+        ? i18nT('library.artistNaming.whichSet', { defaultValue: 'the name you set' })
+        : i18nT('library.artistNaming.whichLibrary', {
+            defaultValue: 'the name in your library',
+          }),
+    });
   }
   if (source && naming.kept_source_name) {
-    return `${source.label} calls them ${source.name}, and so does another artist in your library. Set a name here to choose.`;
+    return i18nT('library.artistNaming.keptSourceSentence', {
+      defaultValue:
+        '{{source}} calls them {{sourceName}}, and so does another artist in your library. Set a name here to choose.',
+      source: source.label,
+      sourceName: source.name,
+    });
   }
-  if (naming.pinned) return `New downloads are filed and tagged as ${name}, the name you set.`;
+  if (naming.pinned)
+    return i18nT('library.artistNaming.pinnedSentence', {
+      defaultValue: 'New downloads are filed and tagged as {{name}}, the name you set.',
+      name,
+    });
   return null;
 }
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message.trim()
     ? error.message
-    : 'The name could not be saved';
+    : i18nT('library.artistNaming.saveFailed', { defaultValue: 'The name could not be saved' });
 }
 
 function FolderGlyph() {
@@ -68,6 +88,7 @@ export function ArtistNamingSetting({
   /** opens Preview retag for them */
   onPreviewRetag?: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const inputId = useId();
   const query = useQuery({
@@ -89,22 +110,27 @@ export function ArtistNamingSetting({
     onSuccess: () => queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY }),
   });
 
+  const title = t('library.artistNaming.title', { defaultValue: 'Folder and tag name' });
   if (query.isError) {
     return (
-      <SettingsGroup title="Folder and tag name">
+      <SettingsGroup title={title}>
         <div className={ls.empty} role="alert">
           {query.error instanceof Error && query.error.message.trim()
             ? query.error.message
-            : 'The artist name could not be loaded'}
+            : t('library.artistNaming.loadFailed', {
+                defaultValue: 'The artist name could not be loaded',
+              })}
         </div>
       </SettingsGroup>
     );
   }
   if (!naming) {
     return (
-      <SettingsGroup title="Folder and tag name">
+      <SettingsGroup title={title}>
         <div className={ls.nameCard} aria-busy="true">
-          <span className={ls.nameLabel}>Loading…</span>
+          <span className={ls.nameLabel}>
+            {t('common.state.loading', { defaultValue: 'Loading…' })}
+          </span>
         </div>
       </SettingsGroup>
     );
@@ -124,28 +150,44 @@ export function ArtistNamingSetting({
 
   return (
     <SettingsGroup
-      title="Folder and tag name"
-      hint="What new downloads of this artist are filed and tagged as."
+      title={title}
+      hint={t('library.artistNaming.hint', {
+        defaultValue: 'What new downloads of this artist are filed and tagged as.',
+      })}
     >
       <div className={`${ls.nameCard} ${naming.renamed ? ls.nameCardRenamed : ''}`}>
         {/* the source's name only when it differs: two equal names say nothing */}
         {naming.source && (naming.renamed || naming.kept_source_name) ? (
           <div className={ls.nameLine}>
-            <span className={ls.nameLabel}>{naming.source.label} calls them</span>
+            <span className={ls.nameLabel}>
+              {t('library.artistNaming.sourceCallsThem', {
+                defaultValue: '{{source}} calls them',
+                source: naming.source.label,
+              })}
+            </span>
             <span className={`${ls.nameValue} ${naming.renamed ? ls.nameFrom : ''}`}>
               {naming.source.name}
             </span>
           </div>
         ) : null}
         <div className={ls.nameLine}>
-          <span className={ls.nameLabel}>Filed and tagged as</span>
+          <span className={ls.nameLabel}>
+            {t('library.artistNaming.filedAs', { defaultValue: 'Filed and tagged as' })}
+          </span>
           <span className={ls.nameValue}>{naming.library_name}</span>
           <span className={`${ls.nameTag} ${naming.pinned ? ls.nameTagSet : ''}`}>
-            {naming.pinned ? 'Set by you' : 'From your library'}
+            {naming.pinned
+              ? t('library.artistNaming.setByYou', { defaultValue: 'Set by you' })
+              : t('library.artistNaming.fromLibrary', { defaultValue: 'From your library' })}
           </span>
         </div>
         {naming.folder ? (
-          <code className={ls.nameFolder} title="Where a new album goes">
+          <code
+            className={ls.nameFolder}
+            title={t('library.artistNaming.folderTitle', {
+              defaultValue: 'Where a new album goes',
+            })}
+          >
             <FolderGlyph />
             <span>{naming.folder}/</span>
           </code>
@@ -157,7 +199,7 @@ export function ArtistNamingSetting({
       {canWrite ? (
         <form className={ls.nameForm} onSubmit={submit}>
           <label className={ls.nameFieldLabel} htmlFor={inputId}>
-            Name for folders and tags
+            {t('library.artistNaming.nameLabel', { defaultValue: 'Name for folders and tags' })}
           </label>
           <div className={ls.nameRow}>
             <input
@@ -175,11 +217,15 @@ export function ArtistNamingSetting({
               className={`${ls.capsule} ${ls.capsuleAccent}`}
               disabled={!canWrite || !changed || save.isPending}
             >
-              {save.isPending ? 'Saving…' : 'Save name'}
+              {save.isPending
+                ? t('common.state.saving', { defaultValue: 'Saving…' })
+                : t('library.artistNaming.saveName', { defaultValue: 'Save name' })}
             </button>
           </div>
           <small className={ls.nameNote}>
-            Also the name SoulSync shows.
+            {t('library.artistNaming.alsoShown', {
+              defaultValue: 'Also the name SoulSync shows.',
+            })}
             {naming.pinned && naming.scanned_name && naming.scanned_name !== naming.library_name ? (
               <>
                 {' '}
@@ -189,7 +235,10 @@ export function ArtistNamingSetting({
                   disabled={!canWrite || save.isPending}
                   onClick={() => save.mutate(null)}
                 >
-                  Go back to {naming.scanned_name}
+                  {t('library.artistNaming.goBackTo', {
+                    defaultValue: 'Go back to {{name}}',
+                    name: naming.scanned_name,
+                  })}
                 </button>
               </>
             ) : null}
@@ -204,16 +253,20 @@ export function ArtistNamingSetting({
 
       {canWrite && (onPreviewRename || onPreviewRetag) ? (
         <div className={ls.nameExisting}>
-          <span>Files you already have stay put until you move them.</span>
+          <span>
+            {t('library.artistNaming.filesStay', {
+              defaultValue: 'Files you already have stay put until you move them.',
+            })}
+          </span>
           <div className={ls.chips}>
             {onPreviewRename ? (
               <button type="button" className={ls.capsule} onClick={onPreviewRename}>
-                Preview rename
+                {t('library.artistNaming.previewRename', { defaultValue: 'Preview rename' })}
               </button>
             ) : null}
             {onPreviewRetag ? (
               <button type="button" className={ls.capsule} onClick={onPreviewRetag}>
-                Preview retag
+                {t('library.artistNaming.previewRetag', { defaultValue: 'Preview retag' })}
               </button>
             ) : null}
           </div>

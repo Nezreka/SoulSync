@@ -40,7 +40,7 @@ The strip under the page header shows the folder, how many items and files are i
 | **Failed** | The import did not finish. Retry it, or fix the match. |
 | **Imported** / **Dismissed** | History. |
 
-**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve or dismiss several at once, or to import waiting singles straight from their own tags. **Show files** opens the per-file list with length, bitrate, and size.
+**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve, dismiss or remove them, or to import what has no match straight from its own tags. The bin at the end of a row takes its files out of the import folder; they go to the deleted files, where an admin can put them back. Dismiss leaves the files where they are. The keys \`a\`, \`d\` and \`del\` answer for the ticked rows, or for the row \`j\`/\`k\` stand on. **Show files** opens the per-file list with length, bitrate, and size.
 
 Keyboard: \`j\`/\`k\` move, \`x\` tick, \`a\` approve, \`d\` dismiss, \`Enter\` opens the matcher.
 
@@ -63,6 +63,25 @@ With the switch on, a watcher checks the folder on a timer, identifies each item
 A folder imports as one album. When the release it picked is missing some of the folder's songs, the same album's other editions are tried first, and the one that holds the most of the folder wins. Files no edition holds stay in the import folder, and **What happened** on the row lists each one with the reason. **Retry** and **Fix match** keep what's left on the release the rest of the folder went to, so the album never ends up split over two releases in your library.
 
 The gear opens the settings: the confidence line, how often the folder is checked, whether matches import without asking, and which quality profile they are checked against.
+
+**Clear finished folders** in there removes a folder from the import folder once every song in it was imported or is in your library already. Covers, cue sheets and logs go with it. Anything else in the folder keeps it.
+`
+        },
+        {
+            id: 'imp-cleanup',
+            title: 'Clean Up Finished Folders',
+            lede: 'Clear away what older imports left in the import folder.',
+            body: `
+**Clear finished folders** only acts when an import ends. For everything that was finished before you switched it on, open **History** on the Import page and press **Clean up finished folders…** (it's in the settings too).
+
+SoulSync goes over every finished folder and compares each song with your library as it is now. A song can go when your library has the same recording on the same release, in a file that's there, opens, is as long and is at least as good. Open a folder to see its songs, where your library has each one, and why the others stay:
+
+- It isn't in your library, or only on another release
+- More than one song in your library could be it
+- Your library's file is missing, damaged or not as long
+- The one in the import folder is better, or doesn't open
+
+Nothing is picked for you. Tick what should go and press **Delete**. Each song is checked once more right before. **There's no recycle bin for this**: the files are gone for good, your library's own files stay.
 `
         },
         {
@@ -88,7 +107,9 @@ Under the table, **before it imports**: where each file will land on your naming
             title: 'Singles',
             lede: 'Single files get the same matcher with track candidates instead of releases.',
             body: `
-A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import — or pick nothing and it imports from its own tags.
+A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import, or pick nothing and it imports from its own tags. A song with an album tag opens on releases; **Search for the song instead** switches over.
+
+No catalogue has the release? Pick none: the right side lists the files with the tags they carry, and **Import** takes them in like that, as one album. With a release picked, **Use their own tags** gets you there.
 
 ![The matcher in singles mode with track candidates](imp-singles.jpg)
 `
@@ -132,9 +153,21 @@ Click the sidebar player to open the **Now Playing modal** — a full-screen exp
 
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
 
+**The manager and the web player share the sound.** Music you started in the manager plays on when you open the player (\`/player\`) and has its controls in the bar at the bottom there. Music from the player plays on when you go back, in a small player at the bottom of the manager. Only one of them plays at a time: start a show or a song on one side and the other side stops. **Back to SoulSync** takes you to the page you opened the player from. A film or episode stops when you leave the player and keeps your place.
+
 **Visuals** move to the music behind Now Playing: eighteen of them, in the sidebar player's **Settings** tab and under the visuals button of the web player. **V** goes to the next one.
 
 **MilkDrop** is one of them, the Winamp classic with 470 presets. It moves to another preset by itself on the beat: every 15 or 30 seconds, every minute, with each song, or never. **H** is the next preset and **Shift+H** the one before. Mark the ones you like and turn on **Only favourites** to stay with those. It's downloaded the first time you pick it (about 0.8 MB) and needs WebGL 2; without that you see Aurora. Some presets flash, so pick another visual if that bothers you. With reduced motion on it runs slower and calmer.
+
+**Skins** change what Now Playing looks like in the web player: the disc button at the top, or **S**. There are 47: turntables, cassettes, tape machines, CDs, level meters, radio dials, instant photos, posters, a snow globe, big letters or the plain cover. A click puts one on, and the player beside the list shows it with your song. Most of them can be used: lift the arm and put it down somewhere else on the record, wind the tape, turn the dial. A click beside that plays and pauses, and everything stands still when the music does, or when reduced motion is on.
+
+**Desktop 95** and the four after it turn the whole player into a 1995 window. The tabs are **Picture** (the cover in 2, 16 or 256 colours), **Monitor** (lamps, a scope, stars, a maze, pipes or your covers, all moving to the music; a click on it fills the window), **Lyrics** and **About**. Everything else is in the **Song**, **Sound** and **View** menus. Drag the window by its title bar, double-click it to fill the screen. When you leave the mouse alone the monitor becomes a screen saver, which **View** can turn off.
+
+**Pocket Chalk** and the four after it are a small player with a wheel. Go round it with a finger, a mouse or the mouse wheel: in a list that moves the line, on the song it's the volume, and after a press of the middle key it finds a place in the song. The middle key also goes on to the big cover and the words; hold it for what the song can do, like adding it to a playlist or starting radio. **MENU** goes back, and held it goes to the first list. From there you reach your playlists, artists, albums, mixes and stations, books and podcasts, what's up next, **Extras** (the moving pictures and a game of bricks) and **Settings** (shuffle, repeat, AutoMix, sleep timer, a clicker for the wheel). **Hold** at the top turns the wheel off. On a keyboard the arrows are the wheel, **Enter** is the middle key and **Backspace** is MENU. The last two have the old glass of two colours. These five stay on for audiobooks and podcasts too.
+
+**Silver Stack** and the four after it are a stack of hi-fi. The **disc deck** has the cover going round behind its window and a display you can drag to another place in the song. Click the time for how much is left, **LIKED** to like the song, **SLEEP** for the sleep timer, and press **DISP** for the line being sung, what the file is, or the time of day. The **equalizer** is SoulSync's own: the ten sliders are its bands, the lamps beside them show how loud each part of the song is, the two arrows go through the presets and your own curves, and **MORE** opens all of it. If a curve is on, moving a slider turns its shape into ten sliders; the curve itself stays in your list. On the **amplifier** the needles are the left and right of the song, the small knobs are the effects, and the big one is the volume (the marks after 100% light up in another colour). Pull a knob up or down, turn the mouse wheel over it, or use the arrow keys. **SPEAKERS** plays it on something else, **MENU** has everything a song can do, and **POWER** puts the player away while the music goes on. The triangle on the deck (or **Q**) brings out what's next, and **L** the words.
+
+**Change this one** sets a skin's background, colours, letters, corners and seek bar. The first change to one of ours makes a copy that's yours, kept in this browser. **Save as a file** and **Open a file** take a skin to another browser or to the phone app, and **Share with everyone here** puts it in everybody's list on this server; whoever leaves the list with your skin on keeps a copy. A few skins only work in the app so far, and the list says so when you open the file of one.
 
 **When a video ends with nothing after it**, the player goes back to its page after 10 seconds: an episode to its show, on that season with the episode picked out; a movie to its page; a YouTube video to its channel, on that video. The end screen says where it's going ("Back to Lost in 7"). Press any key, click or tap in that time and it stays on the end screen, so **Watch again** and the stars are still there. A video with no page (a home video, a YouTube video with no channel) just closes and leaves you where you played it. Something queued, or the next episode with autoplay on, plays as before, and the Live Guide never stops. Back from the page goes where you were before you pressed play. It works the same in the web player, the Android phone and TV app, and on Roku.
 
@@ -174,7 +207,9 @@ Add tracks to the queue from the Enhanced Library Manager or download results. M
 
 **Play when it's ready.** While a song or an album downloads, its download window has a button: **Play when it's ready**, or **Add to queue when it's ready** while something plays. An album starts with its first song and the rest follow in order as they come in, with the songs you had already in their places. It never cuts off what's playing. Close the window and a note offers it once more; press the button again to take it back.
 
-**Songs you don't have play too.** A playlist or a mix plays all its songs: one that isn't in your library is found online when its turn comes, in full when title, artist and length fit, else as a 30 second clip. It says **Not in your library** (or **30 s clip**), and **Get it** downloads it. The next one is looked for while the song before it plays; one nobody has is skipped. Nothing is saved to your library by playing it. It's for profiles that may search music, and a profile that hides explicit songs only hears clips that aren't explicit. **Play songs you don't have** in either player's settings turns it off.
+**Songs you don't have play too.** An album, a playlist or a mix plays all its songs, and an artist's page lists the releases you don't have after the ones you do: a song that isn't in your library is found online when its turn comes, in full when title, artist and length fit, else as a 30 second clip. It says **Not in your library** (or **30 s clip**), and **Get it** downloads it. The next one is looked for while the song before it plays; one nobody has is skipped. Nothing is saved to your library by playing it. It's for profiles that may search music, and a profile that hides explicit songs only hears clips that aren't explicit. **Play songs you don't have** in either player's settings turns it off.
+
+**From your own music services.** When SoulSync is signed in to Qobuz, Tidal or Deezer (each has its sheet under Downloads › Sources), those songs play from that account first, whole and in its quality up to CD, on the web, the apps and the Roku. With more than one, they're asked in that order. The label then names the service, like **Not in your library · Deezer**. A song plays from YouTube as before when none of them has it or the plan ran out, and while a login is downloading or playing for someone else. **A second login, only for playing** in each sheet takes another account, so playing never waits for a download. Only the admin uses the server's logins, unless **Share my connected accounts** is on (System › Security); a profile that hides explicit songs never does. **Play songs you don't own from your music services** under Downloads › Policies › Music turns it off.
 
 **Smart Radio** mode (toggle in the queue header) adds songs when the queue runs out: ones that sound like what just played, by artists like it, weighed by what you play. It follows where you've gone, so skipping about changes where it heads.
 
@@ -187,9 +222,25 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
 
+**Music quality** (Settings, Music) is the size songs are sent in to this browser: **Original** is the file as it is in your library, 320, 256 and 128 kbps are smaller copies your server makes, for a slow connection or one that counts what you use. It starts with the next song. The first time a song is played in a size the server makes the copy, after that it starts at once. A phone browser that can tell has a second choice for mobile data. Now Playing says what you hear and what it was made from, like \`AAC 256k · from FLAC 24/96\`.
+
+**From one song into the next**: the mix button in \`/player\` Now Playing picks how. **Off** is gapless, **Smart Fades** fade where each song really ends and starts, and **DJ** mixes: the next song comes in on the beat, at this one's tempo, the bass changes hands halfway, and then it eases back to its own tempo. Songs without a steady beat fade, and songs from one album always run on as they do on the record.
+
 **Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
 ![The queue list inside Now Playing](player-queue.jpg)
+
+**Changing what's next** in \`/player\`: open the queue in the bar at the bottom, or Up Next in full screen. Drag a song by its handle, or focus the handle, press Enter and move it with the arrow keys. The × takes a song out, **Clear** empties everything after the song that's playing, and **Flow order** sorts it by sound, key and tempo. A notice offers **Undo** after a removal, a clear or a new order. Songs you add go before the ones SoulSync added by itself to keep the music going. **Save** keeps the queue as a playlist, without the songs that were only added to keep the music going.
+
+**Several songs at once**: every list of songs has **Select** in a song's menu, and a checkbox on each row while you point at it. Tick the ones you want, or hold Shift for a whole stretch, then play them, put them in the queue or add them to a playlist.
+
+**Your playlists in the sidebar**: on a computer they're listed under the pages of \`/player\`, in the order of your shelf and with its folders. Drag a song onto one to add it, all the ticked songs together, or an album by its card. The list comes into view while you drag, and a notice offers **Undo** after. **Settings, Sidebar** hides it.
+
+**A playlist by sound**: pick **By sound** under Sort on a playlist's page and its songs follow each other by sound, key and tempo. A line says how many songs it could go by (songs that aren't in your library, or haven't been analysed yet, stay behind the song they're behind now). **Keep this order** makes it the playlist's own, for playlists you can edit.
+
+**Songs that would fit** are at the bottom of every playlist you can edit, each with its reason. The play button plays one from your library, **Add** puts it in the playlist.
+
+**The sleep timer** gets quieter over its last 30 seconds. Your volume is back where it was the next time you press play. **End of this** stops when the song, film or book is over, without a fade. (Safari on an iPhone or iPad doesn't let a page change the volume, so there it just stops.)
 
 ## Your other browsers
 
@@ -201,7 +252,60 @@ You only see your own profile's browsers. A channel or a listening party can't b
 
 **Listen together** in the menu of an album, a playlist or a mix, or in the player while music plays, starts a listening party: everyone hears the same song at the same moment, each on their own device. Pick who to invite, and who adds songs: only you, everyone, or others suggest and you take what you like. Who's listening, the queue and a chat are one press away.
 
+For a room with one set of speakers, set **Who hears it** to **One device**. That makes it a jukebox: only the device that started it plays. Everyone else opens it (or scans its code, no account needed) and picks songs, from a song's More menu or the search on the guest page. What people pick comes before the songs it began with, and they take turns, so one person can't fill the queue. If you also open it on your phone, it stays quiet there, and **Play it here** moves the music over. The jukebox ends when the device that plays leaves. This isn't the jukebox in Chat, which plays YouTube.
+
 Music that's running shows under **Listening together** on the watching page, for anyone who may join. Pausing on your own only pauses you: press play and you're back where everyone is. If the host leaves, somebody else takes over. A song a profile isn't allowed to hear stays silent for that profile, without its name.
+
+People without an account can come too. As the host, open the party and press **Make a link** under **People without an account**, then send the link or let them scan the code. They type a name and listen in their browser, on a phone or a computer. They hear the songs of this party and nothing else, they can chat, and where you let others add songs they can search your music or look through your artists and albums, and suggest or add some. If the link might be passed on, press **Ask for a PIN**: then a guest types those four digits too, and **New PIN** makes other ones. Who is in already stays. They can't skip or pause for the others. The × beside someone's name asks them to go, **Turn the link off** takes out everyone who came by it, and the link ends with the party. Making one needs **Share links** in your permissions; admins always have it.
+`
+        },
+        {
+            id: 'player-collection',
+            title: 'Albums, Artists & Playlists',
+            lede: 'Credits, reviews, favorites, folders, and playlists from a setlist or a drive.',
+            body: `
+## Who made it
+
+Open an album in the player and scroll down: **Credits** names the players, writers, producers and engineers MusicBrainz knows, and what its songs sample or were sampled in. Click a name to see everything that person worked on, the songs and albums you have first. An album MusicBrainz doesn't know yet has no credits.
+
+**Reviews** come from CritiqueBrainz, on albums and artists, with a link to write your own there.
+
+## Explore
+
+**Music › Explore** is for finding something else: a city, a record label, a producer, a year, the artists around one you play. The cards closest to what you play come first, then a step away from it, then new ground, and some fit the time of the day. Pick a genre or how far you want to go at the top.
+
+A card opens as a mix: songs by its artists from your library, and the best known ones of those you don't have. **Who's on it** goes on from there, to an artist's page or to the music around them. **Hide for a month** in a card's menu takes it off the page.
+
+What's close to you is worked out on your server from a map of artists the same people listen to. SoulSync draws it once a month from ListenBrainz's public domain statistics and your server downloads it (about 5 MB); what you play is never sent anywhere. The same map answers who an artist is like for the mixes, before any service is asked.
+
+## Favorites
+
+The star on an album or an artist keeps it under **Music › Favorites**, also when it isn't in your library. Each profile has its own. It's the same star a music app like Symfonium or Feishin sets, so either place shows it. A favorite is only a mark: nothing gets downloaded for it.
+
+## Coming soon and other editions
+
+- An artist's page shows what's announced but not out yet, with the days to go. **Get it when it's out** puts it on your wishlist, or asks an admin if your profile has to
+- An album that also exists as a deluxe, an anniversary or another edition shows them as a pick on its page, each saying whether it's in your library
+
+## Playlist folders
+
+**New folder** on the player's Playlists page makes one. Drag a playlist onto it, or use **Move to a folder** in its menu. Folders go in folders, and everyone has their own. Deleting a folder keeps the playlists in it. The manager's Playlists page has the same folders.
+
+## A setlist as a playlist
+
+Copy the address of a show on [setlist.fm](https://www.setlist.fm) and paste it into **Playlists › Add by link**, or into the search field. You see the songs first, and **Make the playlist** makes it, in the order they were played. The address of an artist gives you every song of the tour they're on now, and it's read again whenever your playlists refresh.
+
+An admin adds a free setlist.fm key once, in **Settings › Connections › Concerts**.
+
+## A playlist for a drive
+
+In Google Maps, set up driving directions, press **Share** and copy the link. Paste it the same way. You get music by artists who come from the towns along the road, about where you pass them, and it lasts as long as the drive.
+
+It needs no key. The route is worked out by OpenStreetMap's services, so they see where you start and end. SoulSync doesn't keep the link or an address, and the playlist's name has the towns only.
+
+## Open in Picard
+
+For admins: the menu of an album or a song has **Open in Picard**. With MusicBrainz Picard running on the server's computer it opens there right away. For a Picard on another computer you get links it understands.
 `
         },
         {
@@ -246,9 +350,34 @@ A Roku lets an app mute, and nothing else. There your server makes the sound at 
 
 A mute ends when you close the player. While it lasts, the small player says **Muted**.
 
+## The equalizer
+
+**EQ**, in \`/player\` and in the sidebar player, opens the equalizer. It's one for both: what you set in one plays in the other. Pick a preset, or move the ten sliders.
+
+**Find your headphones.** Press it and type the model. AutoEq has worked out curves for thousands of headphones from measurements by oratory1990, crinacle, Rtings and others, and the one you pick plays at once. When a model has several, the first is the one AutoEq trusts most. Your server gets the list from AutoEq's page on GitHub, so it has to be online.
+
+**A file of your own.** Sites like AutoEq, PEQdB and squig.link make a text file for a pair of headphones, with a preamp and a list of filters (parametric EQ, the kind Equalizer APO reads). Press **Load a file**, drop the file on the panel, or **Paste one**, and it plays at once: every filter with its own frequency, gain and width. A \`GraphicEQ\` file works too, as ten bands close to its curve.
+
+**Your own bands.** **Set your own bands** starts from what plays now. Drag a dot: sideways for the frequency, up and down for the gain, the mouse wheel on it for the width. Or type the numbers in the list below it. A band is a peak, a low or high shelf, a low or high pass, or a notch, and there can be 32 of them. **Save as a file** gives you the curve for another player.
+
+Your curves are kept with your profile, so they're in the list in every browser you sign in to. Which one is on is each browser's own, and there's a profile each for headphones, speakers, car and studio.
+
+**Preamp** turns the whole song down first, so what the bands turn up has room. **Prevent clipping** does it for you: it turns down by as much as the loudest part of the curve turns up.
+
+**Effects** are the dials at the bottom of the panel, for what bands can't do. They work with the equalizer off too, and each profile keeps its own. Pull a dial up or down, use the mouse wheel or the left and right arrow keys, or click it to turn it off and on.
+
+- **Deep bass**: fuller at the bottom, with overtones, so small speakers let you hear bass they can't play.
+- **Punch**: drums and plucks hit harder. Held notes stay as they are.
+- **Air**: brings back the shine at the top that small files lose.
+- **Width**: spreads the song out. The bass stays in the middle.
+- **Room**: puts the song in a room around you.
+- **Balance**: which side is louder.
+
+However far you turn them, the song doesn't clip. **All off** puts every dial back.
+
 ## Headphones or speakers
 
-**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer in \`/player\` remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
+**The headphones button** by the volume in \`/player\`, and **Output** in the sidebar player's settings, pick what this browser plays through. One choice counts for both and is kept for your next visit. Unplug the headphones and the default plays, plug them in again and it goes back. The equalizer remembers which profile each one was last heard with. It needs https (or localhost) and a browser that can do it, else it isn't shown; Chrome may ask for the microphone first, that's how it names your outputs.
 `
         },
         {
@@ -325,6 +454,38 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 `
         },
         {
+            id: 'player-install',
+            title: 'On Your Home Screen',
+            lede: 'The player or the manager with an icon of its own, straight from the browser.',
+            body: `
+Open the player in the browser and use the browser's own **Install** (Chrome and Edge: the icon in the address bar, or the menu) or **Add to Home Screen** (Safari: the share button). It gets a window without the browser around it, and its icon opens the player. Do the same on a page of the manager and that icon opens the manager; you can have both.
+
+Chrome and Edge only offer this on a secure address: \`https://\`, or \`localhost\` on the computer SoulSync runs on.
+
+On such an address there's one more thing: when the server doesn't answer, because it restarts or you have no connection, you get a page that says so instead of the browser's error, and it opens what you wanted as soon as the server is back. Pages themselves are never kept on the device, because they have who is signed in and what they may see in them.
+`
+        },
+        {
+            id: 'player-desktop',
+            title: 'Desktop App',
+            lede: 'SoulSync as a program on Windows, Mac and Linux: open the server you have, or run one on the computer.',
+            body: `
+Get it from the [newest release](https://github.com/Nezreka/SoulSync/releases/latest): \`SoulSync-…-win-x64.exe\`, \`-mac-arm64.dmg\` (Apple silicon), or \`-linux-x86_64.AppImage\` and \`.deb\`. On its first start it asks one thing:
+
+- **Open my server.** Type the address you open SoulSync with. The app remembers that server by its own key, so it can have an address at home and one away and never opens somebody else's.
+- **Run it on this computer.** No Docker and no Python to install. The app fetches the server once (250 to 400 MB before the first start and 210 MB of pictures after it; an update only brings what changed), starts it with itself and ends it with itself. Your music goes into **Music/SoulSync**, everything else into the app's own folder.
+
+**Beside the clock.** Close the window and it plays on. A click on the icon opens a small player: the song, its buttons, what comes next, and a search over your library that plays right away. On Windows the taskbar has the buttons too, and the keyboard's media keys work everywhere.
+
+**Settings, This computer** (in the player, only inside the app): another server, the addresses of this one, playing on when the window is closed, starting with the computer, and updates. For a server on this computer also **Open it to your other devices**, with the address phones and TVs type in, and its folder and logs.
+
+> [!NOTE]
+> The app isn't signed by Microsoft or Apple, that costs money every year. Windows says it doesn't know the program: **More info**, then **Run anyway**. On a Mac: **System Settings, Privacy & Security, Open Anyway**.
+
+An update never touches your data. On a Mac the app shows you the new file, on Windows and with the AppImage it puts the new one in by itself when you say so.
+`
+        },
+        {
             id: 'player-discord',
             title: 'Discord Status',
             lede: "Show the song you're playing on your Discord profile.",
@@ -334,7 +495,7 @@ Your Discord profile can say **Listening to** with the song, who it's by, the al
 Discord only listens to programs on the computer it runs on, so there are two ways:
 
 - **Discord on SoulSync's own computer**: for when you sit at the computer SoulSync runs on. One switch, for an admin. It shows one profile. A SoulSync in Docker can't reach the Discord outside it, so use the other way there.
-- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
+- **On another computer**: download the file there and run it with \`python soulsync_discord.py\`. It needs Python and nothing else. Leave it running; stop it and the status goes. In the desktop app no file is needed: it tells the Discord on its computer by itself. The file has a link in it that can see what you play, so keep it to yourself. **New file** makes the old one stop working.
 
 **The name it shows.** Discord says SoulSync. An admin who wants another name makes an application with it in [Discord's developer portal](https://discord.com/developers/applications) (it's free) and pastes its **Application ID** in the same settings. Everyone on the server uses it, and an empty box goes back to SoulSync's own.
 
@@ -360,7 +521,7 @@ Nothing shows in a private session, or for songs from a playlist that doesn't co
 | \`M\` | Mute / Unmute |
 | \`Escape\` | Close Now Playing modal |
 
-With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page.
+With Ctrl, Cmd or Alt held a key is your browser's: Ctrl+F still searches the page. In the player (\`/player\`) the keys are for what plays in the player.
 
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
 `
@@ -392,7 +553,7 @@ Clips play the file as it is. One that would need converting is skipped (the pic
             body: `
 It starts by itself after 5 minutes without a key, a click or the mouse, or at once with the moon at the top of the web player. It never covers a video. Any key, a click on the picture or a button on a controller takes it away again.
 
-- **SoulSync City** (Soul City on the TVs): a drive through six districts, with a harbour, a steam railway, lit windows and what you're watching on its billboards. It has your local daylight, the real moon, and your weather when it's set up for the sidebar. Snow and autumn leaves come with the season, and Halloween, Thanksgiving, Christmas and New Year get two weeks each.
+- **SoulSync City** (Soul City on the TVs): a drive through six districts, with a harbour, a steam railway, lit windows and what you're watching on its billboards. It has your local daylight, the real moon, and your weather when it's set up for the sidebar. Snow and autumn leaves come with the season, and the Fourth of July, Halloween, Thanksgiving and Christmas get two weeks each.
 - **Toybox '98**: a ride at the height of a toy, along the shelves of a handmade bedroom. About eight minutes, with a marble run, a puppet duet and a tiny arcade.
 
 Move the mouse for its bar at the bottom. The arrows change the scene, the speaker turns its sound on (it's off to start with), the note picks the music or **Rotate all**, and the moon says how soon it starts by itself: 2, 5, 10 or 15 minutes, or **Never**. Each browser keeps its own choice.
@@ -442,7 +603,9 @@ The row only shows while you have favorites and the video side is on. It is a no
             title: 'Seasonal Channels',
             lede: 'Holiday channels made from your own library, on the guide around each holiday.',
             body: `
-When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and one for kids. You get the ones you have enough for.
+When a holiday comes up, its channels appear at the top of the guide under **In season**, and leave again after it. For Christmas that is every Christmas movie, every Christmas episode from every show, **Hallmark Christmas**, Christmas romance, cartoons and classics, and **Christmas music**: nothing but the Christmas songs you own. You get the ones you have enough for.
+
+The movie channels have a version **for kids**: the same movies without the ones rated above PG. Movies with no rating are left out of those too. They are on the **Kids** tab as well.
 
 | Holiday | On the guide |
 |---|---|
@@ -605,13 +768,14 @@ In the player's **Settings**, under **Converting**:
 - **Converting with** says what the server uses right now: a GPU (NVIDIA, Intel Quick Sync, VA-API for Intel and AMD on Linux, Apple, AMD AMF, or a Raspberry Pi's encoder) or the CPU.
 - **GPU**: **Auto** uses the first GPU that passes a real test encode. Pick one to use only that one, or **Off** for the CPU.
 - **Conversions at once**: players and casts together. Past it, a screen is told the server is busy.
+- **Start sleeping drives early**: when somebody opens a movie or show, the drive it's on starts right away, so Play doesn't wait for it. Off, it starts when they press Play, which can take 20 seconds.
 - **Test GPU** finds the GPU again and runs a real 1080p clip through it: decoded, scaled and encoded on the card. Anything marked off gets another go.
 
 **HEVC and 4K**: a device that plays HEVC gets HEVC, not H.264: about half the size for the same picture, up to 4K, and HDR10 or HLG kept as HDR on an HDR screen (NVIDIA, AMD and Apple GPUs; Intel and VA-API tone map HDR as before). The server checks the GPU makes HEVC with a real test encode first; the CPU always makes H.264 at 1080p at most. A 4K conversion is timed as it starts: if the server can't make it as fast as it plays (a 4K AV1 file the GPU can't decode leans on the CPU), it steps down to 1080p and remembers that kind of file for two weeks, so the next one starts at 1080p instead of stuttering first. **Test GPU** forgets that and tries 4K again.
 
 Only what has to change is converted. A picture a screen plays is copied, so an H.264 file with AC3 sound only has its sound converted. The picture is converted when the codec doesn't play, for 10-bit H.264 (anime encodes), when a smaller quality is picked, and when a copied picture is over the quality's bitrate (1080p 8 Mbps, 720p 4 Mbps, 480p 1.5 Mbps).
 
-On a GPU the file is decoded, scaled and encoded on the card. HDR tone mapping and drawn-in subtitles still run on the CPU, with the GPU decoding and encoding. If the GPU fails before a stream starts, that stream runs again on the CPU at once and you only see a slower start. The server tests the GPU again; one that fails is off until you press **Test GPU**, with the reason under **Fell back to the CPU** and on the stream in **Server Activity**. A file the GPU can't decode (10-bit H.264 on NVIDIA) decodes on the CPU from then on, still encoding on the GPU.
+On a GPU the file is decoded, scaled and encoded on the card. HDR tone mapping and drawn-in subtitles still run on the CPU, with the GPU decoding and encoding. If the GPU fails before a stream starts, that stream runs again on the CPU at once and you only see a slower start. The server tests the GPU again; one that fails is off until you press **Test GPU**, with the reason under **Fell back to the CPU** and on the stream in **Server Activity**. A file the GPU can't decode (10-bit H.264 on NVIDIA) decodes on the CPU from then on, still encoding on the GPU. SoulSync tries the card with a small clip of the same kind first, so one broken file does not count.
 
 **Docker**: Intel and AMD need the card passed in: \`devices: - /dev/dri:/dev/dri\` in docker-compose.yml. The image has the drivers and joins the card's group itself. NVIDIA needs the NVIDIA Container Toolkit on the host and \`runtime: nvidia\` (or the \`deploy\` GPU block); both are in the compose file, commented. On a Raspberry Pi 5 there is no hardware encoder: copies and sound-only conversions are cheap, full conversions are slow.
 
@@ -637,7 +801,7 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 
 **Shared tuners**: when several people watch the same channel, SoulSync relays one shared HLS stream instead of taking a second tuner. When the last viewer leaves, the tuner is released automatically.
 
-**In the guide**: live channels have their own **Live TV** rows on the same timeline as SoulSync's channels, with their real listings: Earlier and Later, the find box, Favorites and On Now all reach them. Pick what's airing to watch it; a later program shows in the panel above. **Show** beside the filters picks every channel, Live TV only or SoulSync channels only, remembered on that screen. An admin can hide a whole source from the guide under Live TV settings (playlists, antenna tuners, SoulSync's channels, channels people made); it stays set up.
+**In the guide**: live channels have their own **Live TV** rows on the same timeline as SoulSync's channels, with their real listings: Earlier and Later, the find box, Favorites and On Now all reach them. Pick a program and its details open right under its channel, with nothing playing yet: what it's about, **Watch now**, **Record**, a reminder and what's up next. Pick it again or press Esc to close it. Pick the channel's name to tune in at once. **Show** beside the filters picks every channel, Live TV only or SoulSync channels only, remembered on that screen. An admin can hide a whole source from the guide under Live TV settings (playlists, antenna tuners, SoulSync's channels, channels people made); it stays set up.
 
 **Logos, marks and colours**: each live channel shows its station logo (an admin's own, set per channel in Live TV settings, then the playlist's, then the guide's), or its call sign when there is none. Airings carry the guide feed's own marks: **LIVE**, **NEW**, **REPEAT**, **PREMIERE**, **HD** and **4K**, never guessed. **Colour by category** tints sports, movies, kids and news airings, with a legend; switch it off beside the filters. The panel above the grid is the **Program preview**: the airing it shows is outlined in the grid, it has the episode, times, rating, categories and the whole description (behind **More**), and **Hide** folds it away. **Details** opens the full listing without tuning.
 
@@ -695,6 +859,14 @@ Animated emoji: Noto Animated Emoji by Google, CC BY 4.0.
             body: `
 Open the \u22ef menu on a film, show, season, episode, album or song (or **One-time link** on an album's page) and pick **Share a one-time link**. Send the link however you like.
 
+A playlist is different: **Share a link** on one of yours, here or on the manager's **Playlists** page, makes a link that keeps working until you end it. It has the picture you gave the playlist. **List only** shows the songs and plays nothing; **Play from here** lets them play it from your server, 24 hours each time they open it. **New link** in Shared links swaps the address for a new one, and the old one stops.
+
+A listening party has a link of its own, made in the party: see **Listen together**.
+
+**Let them download the files** is there for a song, an album and a **Play from here** playlist, when **Downloads from share links** is on in your permissions. The page gets a Download button on every song and one for all of it as a ZIP. It's off until you tick it. You can switch it off again in **Settings \u2192 Shared links**, but what somebody saved is theirs. A playlist that's in the catalog gives no downloads.
+
+Someone with a SoulSync of their own can follow that playlist from there: see **Playlists from Other Servers**.
+
 - **It opens once.** The page shows what you shared and a Play button; whoever presses Play first has it. Looking at the page, or a chat app making a preview, doesn't use it up.
 - They have **24 hours to press Play**, then **24 hours to watch** as often as they like. A refresh is fine. Closing the tab ends it.
 - The page is this same player with only that title in it, in order: an album's songs, a season's episodes, or a whole show season by season with the specials last. Nothing else on the server can be reached with the link, and nothing they play is recorded.
@@ -702,6 +874,79 @@ Open the \u22ef menu on a film, show, season, episode, album or song (or **One-t
 - **Settings \u2192 Shared links** lists your links, says when one was opened and what's playing, and **End** stops it. Admins see everyone's.
 - Only people with **Share links** turned on in their permissions can make them; admins always can.
 - For someone outside your home the server needs an address that works from outside (Settings \u2192 Devices). The share window says so when it doesn't have one, and warns you when this server doesn't ask anyone to sign in.
+`
+        },
+        {
+            id: 'psocial-follow-playlist',
+            title: 'Playlists from Other Servers',
+            lede: 'Someone sent you a playlist link from their SoulSync. Follow it here.',
+            body: `
+Open **Playlists** in the player and pick **Shared**, or open **Social** in the manager's sidebar. Press **Add by link** and paste it. You see what it is before anything is added.
+
+- **A list only link** becomes a playlist here. Its songs are matched to your library, it refreshes every day with your other mirrored playlists, and it can download what you don't have, like any of them.
+- **A link that plays** keeps nothing here. The songs play from their server, in this player and its queue, for as long as the link works. You need the right to play songs that aren't in your library, and a profile that hides explicit music can't follow one. It plays in the web player only for now.
+- **Only for this server** makes yours the only SoulSync that can follow the link. Its page still opens for anyone who has it. Whoever shared it sees this in **Settings \u2192 Shared links** and can let any server follow it again.
+- **Copy its files here** is there when whoever made the link lets its files be downloaded, for songs and albums too. They go into your Import folder, whole albums at a time, and what you have already is left out. **Shared** shows how far it is. Auto-import files them if you have it on; if not, they wait on the Import page. You need the right to import.
+- When the link has ended, or their server is off, the card says so. A playlist that was copied keeps all its songs.
+- **Stop following** in a card's \u22ef menu lets go of the link. A copied playlist stays as one of your own.
+- An admin can follow a server at home or on the same Tailscale network. Everyone else needs an address that works from outside.
+
+**The catalog.** With MetaSync connected (a version that has the catalog) you can take playlists other servers published. It's **Catalog** on the manager's **Social** page, and in the player's **Playlists**, right after **Shared**. The newest are there when you open it. Search by playlist, person, artist or song, tap a genre or a tag to see only those, or pick **Fits your library** to have the ones with artists you know first. Open one to see all its songs; the ones you have are ticked. **Mirror it** makes it a playlist here that changes when they change it, **Copy it** makes one of your own with the songs as they are now, and one that plays from their server has **Follow**. To put one of yours in, share it and tick **Publish to the MetaSync catalog**. Give it tags of your own there (workout, christmas); its main genres are added for you. Up to 10 playlists of one server can be in it. It's public then: people see its songs, your name here, and this server's name and address, and a **Play from here** link lets them listen from your server. Untick it or end the link and it's taken out. **Report this playlist** at the bottom of somebody else's tells the people who run MetaSync that something is wrong with it.
+`
+        },
+        {
+            id: 'psocial-friends',
+            title: 'Friends on Other Servers',
+            lede: 'A profile of your own, friends with a SoulSync of theirs, and what you both like.',
+            body: `
+Open **Friends** in the player, or **Social** in the manager's sidebar: it's on the music, video and games side. With MetaSync connected (a version that has profiles) you can be friends with people on other SoulSync servers. Everybody in your house with a profile shows up without it.
+
+**Your profile.** Pick a name others find you by, a picture, and who can see your page: everybody, people with your friend code, or only friends. Nothing is shared until **Show my profile** is on and saved. **View public profile** then opens it the way others see it, with a card that says who that is.
+
+**How it looks.** Six templates dress your page: **Midnight**, **Sunset Vinyl**, **Clean Light**, **Neon Nights**, **Paper** and **Mono**. Each has its own banner, colours, cards and heading font; what's on the page stays the same. **Accent colour** changes the buttons, bars and small details (Mono stays black and white). You see it in the preview right away, and nobody else does until **Save changes**. Your card on a friend's page wears it too. A MetaSync that doesn't know templates yet keeps everything else and shows others the default one; SoulSync sends yours again once a day.
+
+- **Show what I'm playing** is off at first. Friends then see the song as it plays here. A private session is never shown.
+- **Show what I play most** sends your top artists, albums and songs of the last 30 days and 6 months. If your profile has no Last.fm or ListenBrainz of its own, what you play is counted together with the rest of the house, so it isn't sent.
+- **Show my playlists** lists the ones you published to the catalog.
+
+**Finding friends.** Search for a name, or give each other your friend code. They see your request on their Friends page and accept it, decline it or block you. 
+
+**The rules.** The first time you share something (your page, a request, a message, a playlist in the catalog) SoulSync shows a few short rules and asks for your yes. It asks each person once, and again only if the rules change.
+
+**Blocking and reporting.** The three dots on somebody's page, or in a conversation, have both. Somebody you **block** can't see your page, ask to be friends or write to you, and nobody tells them. You can let them back in at the bottom of your Friends page. A **report** goes to the people who run MetaSync with the reason you pick; they can take a page or a playlist down. When it's about messages you tick the ones that go along, up to 10. Nobody but you and your friend can read the others.
+
+**A friend's page** shows what they're playing now (**Play it too** starts it here), how close your tastes are with every artist you both play, and their top artists, songs and albums of the last 30 days or 6 months. Songs you have play from your library. Below are the artists they play that you don't have, and their playlists to follow. **Make a blend** makes a playlist from both of you, with the songs you have already in place. Press it again later and the same playlist is made new.
+
+**Messages.** Write to a friend from the bubble on their card, **Message** on their page, or **Messages** beside your friends. What you write is sealed on your server and opened on theirs. MetaSync only carries it, it can't read it, and it forgets it once it arrived.
+
+- Under your last message it says **Sent**, **Delivered** or **Read**. If you'd rather not say when you've read something, switch that off with the cog above the list.
+- A message that couldn't go says why and has **Try again**. One that nobody picked up in 30 days says that too.
+- **The three dots** in a conversation show a safety code. Your friend sees the same digits; compare them once if you want to be sure nobody is in between. If they make a new key, the conversation says so.
+- **Clear my copy** deletes a conversation here. Your friend keeps theirs.
+- Text only, up to 4,000 characters, between two friends. When you stop being friends you can still read what's there, but not write.
+
+If you made your profile before messages existed, they're off until you press **Turn on messages**. Both servers need a MetaSync that has them. The phone and TV app has messages too, under Social, from version 1.0.31.
+
+**Leaving.** Switched off, your page is emptied and nobody finds you; friends keep your name. **Delete profile** takes it off MetaSync with all friendships. When MetaSync can't be reached at that moment, SoulSync keeps trying once a day.
+
+An admin can take **Friends on other servers** from a profile in **Settings > People**. Children's profiles start without it.
+`
+        },
+        {
+            id: 'psocial-plugins',
+            title: 'What Plugins Add',
+            lede: 'Rows, menu entries and pages that come from plugins.',
+            body: `
+When an admin added plugins (see [Plugins](#docs/set-plugins)), what they do stands where it belongs:
+
+- **Rows** on Music, Explore, Movies and TV, and on the pages of artists, albums, playlists, movies and shows, with the plugin's name under the title.
+- **Menu entries** when you right-click or long-press a song, album, artist, playlist, movie, show or episode. Some ask something first. Tick several songs, and what a plugin does with all of them is in the bar below.
+- **Albums** can have headings between the songs, like the works on a classical one.
+- **Search** shows what a plugin found under its own name.
+- **Plugins** in the sidebar lists the ones that have a page. **Add to sidebar** on such a page gives it a place of its own there, which you can move like any other under **Settings > Sidebar**.
+- **Settings > Plugins** in the player lists them. Switch one off and it's gone for you alone: its rows, its page, its entries in menus and search, and it doesn't hear about your downloads, your playlists or what you play. Or keep it and pick **where you see it**: on Home but not in search, for example. What it hears has switches too. If one wants something from you, like a city or a name, that's there too. Only you see what you type.
+
+Songs a plugin names that aren't in the library say so, and can be asked for like any other.
 `
         },
         {

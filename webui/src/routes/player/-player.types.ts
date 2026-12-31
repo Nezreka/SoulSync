@@ -199,6 +199,14 @@ export interface LibArtist {
   album_count?: number;
   track_count?: number;
   added_at?: string | null;
+  friend?: LibFriend;
+}
+
+/** the friend a row of a list is at, when it isn't here (core/friends/merged.py) */
+export interface LibFriend {
+  id: number;
+  name: string;
+  online: boolean;
 }
 
 export interface LibAlbum {
@@ -213,6 +221,7 @@ export interface LibAlbum {
   artist_name?: string | null;
   track_count?: number;
   tracks_present?: number;
+  friend?: LibFriend;
 }
 
 export interface LibRelease {
@@ -220,12 +229,19 @@ export interface LibRelease {
   title: string;
   album_type?: string | null;
   year?: number | null;
+  release_date?: string | null;
   image_url: string | null;
   remote_image_url?: string | null;
   /** 'library' or 'discography' (a provider-only release) */
   origin?: string;
   tracks_present?: number;
   track_count?: number;
+}
+
+/** how far the list of an artist's releases that aren't in the library is
+ *  (resolve=1). off: this profile only plays what is */
+export interface ArtistListing {
+  status: 'off' | 'pending' | 'ready';
 }
 
 export interface LibArtistDetail {
@@ -240,12 +256,17 @@ export interface LibArtistDetail {
   mood?: string | null;
   label?: string | null;
   genres?: string[];
+  /** what MetaSync knows where the library knows nothing */
+  from_network?: { genres?: string[] };
   album_count?: number;
   single_count?: number;
   albums?: LibRelease[];
   eps?: LibRelease[];
   singles?: LibRelease[];
   appears_on?: LibRelease[];
+  /** what they have announced, soonest first */
+  coming?: import('./-ui/music/favorites-api').ComingRelease[];
+  listing?: ArtistListing;
 }
 
 export interface LibTrackFile {
@@ -284,6 +305,8 @@ export interface LibAlbumDetail {
   image_url: string | null;
   genres?: string[];
   label?: string | null;
+  /** what MetaSync knows where the library knows nothing */
+  from_network?: { genres?: string[]; label?: string };
   primary_artist?: { id: number; name: string } | null;
   tracks: LibTrack[];
   track_count?: number;
@@ -298,6 +321,7 @@ export interface LibSong {
   album_id?: number | null;
   duration?: number | null;
   album_thumb_url?: string | null;
+  friend?: LibFriend;
 }
 
 // ── video detail ───────────────────────────────────────────────────────
@@ -479,6 +503,9 @@ export interface ShowDetail extends VideoDetailBase {
   last_air_date?: string | null;
   episode_total?: number | null;
   episode_owned?: number | null;
+  /** season 0, apart from the two above (#3031) */
+  special_total?: number;
+  special_owned?: number;
   watched_episodes?: number | null;
   next_up?: {
     season_number: number;

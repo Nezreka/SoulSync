@@ -35,6 +35,9 @@ describe('the holiday picker', () => {
     expect(holidaySays('album', state({ override: false }))).toBe(
       'Not holiday music, set by hand. Mixes play it all year.',
     );
+    expect(holidaySays('artist', state({}))).toBe(
+      'Each song counts by its own title and album, not by this artist.',
+    );
     for (const line of [holidaySays('artist', state({ override: true, holiday: true }))])
       expect(line).not.toContain('—');
   });

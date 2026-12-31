@@ -15,8 +15,9 @@ track, and three rules follow from it:
     for on every Wishlist run.
   * A download is only started for a copy that can be better than the one it
     would replace (``candidate_refusal``): not one whose quality is known and
-    no better, and not the same streaming source that just delivered this
-    file, which can only deliver it again.
+    no better, not a release that was measured before and is no better
+    (core/downloads/measured_releases.py), and not the same streaming source
+    that just delivered this file, which can only deliver it again.
 
 The record is ``lib2_tracks.upgrade_attempt``: ``{"at", "count", "file"}``,
 ``file`` being the primary file the attempt was made against.
@@ -245,13 +246,39 @@ def upgrade_basis(conn, track_id: int) -> Optional[Dict[str, Any]]:
 _LOSSLESS = {"flac", "wav", "alac", "aiff", "ape", "dsf", "dff"}
 
 
+def needs_measuring(candidate: Any) -> bool:
+    """Whether only a download can tell how good this candidate is."""
+    quality = getattr(candidate, "audio_quality", None)
+    fmt = str(getattr(quality, "format", "") or "").lower()
+    return fmt in ("", "unknown") or (fmt not in _LOSSLESS and not getattr(quality, "bitrate", None))
+
+
+#: the bitrates a lossy copy that lists none may turn out to have
+_LOSSY_BITRATES = (320, 256, 192, 160, 128)
+
+
+def _refusal(quality: Any, basis: Dict[str, Any]) -> Optional[str]:
+    """Why a copy of this quality is no upgrade, or None."""
+    from core.quality.model import is_small_lossy_gain, rank_candidate
+    rank = rank_candidate(quality, basis["targets"])[0] if basis["targets"] else 0
+    if rank > basis["rank"] or (rank == basis["rank"] and quality.tier_score() <= basis["score"]):
+        return "no better than the file you have"
+    # the import refuses these too (decide_probed_upgrade): not downloaded
+    if rank == basis["rank"] and basis.get("quality") is not None and is_small_lossy_gain(basis["quality"], quality):
+        return "hardly better than the file you have"
+    return None
+
+
 def candidate_refusal(basis: Optional[Dict[str, Any]], candidate: Any, *,
-                      streaming_sources: Iterable[str] = (),
+                      streaming_sources: Iterable[str] = (), measured: Any = None,
                       now: Optional[datetime] = None) -> Optional[str]:
     """Why this candidate cannot be an upgrade, or None when it may be tried.
 
-    Unknown is never a reason: a candidate whose quality cannot be told (a
-    lossy file with no bitrate listed) is left for the import to measure.
+    Unknown is never a reason: a candidate whose quality cannot be told is left
+    for the import to measure. A lossy file with no bitrate listed is told as
+    far as this: no better than the file at any bitrate is no upgrade (#3175).
+    ``measured`` is what the import found when this release was fetched before,
+    it counts before anything the title says.
     """
     if not basis:
         return None
@@ -260,30 +287,24 @@ def candidate_refusal(basis: Optional[Dict[str, Any]], candidate: Any, *,
             and basis["added"] is not None
             and _now(now) - basis["added"] < timedelta(days=SAME_SOURCE_DAYS)):
         return "the same source just delivered the file this would replace"
-    quality = getattr(candidate, "audio_quality", None)
+    quality = measured or getattr(candidate, "audio_quality", None)
     fmt = str(getattr(quality, "format", "") or "").lower()
     if quality is None or fmt in ("", "unknown"):
         return None
-    if fmt not in _LOSSLESS and not getattr(quality, "bitrate", None):
-        return None
     try:
-        from core.quality.model import is_small_lossy_gain, rank_candidate
-        rank = rank_candidate(quality, basis["targets"])[0] if basis["targets"] else 0
-        score = quality.tier_score()
-        # the import refuses these too (decide_probed_upgrade): not downloaded
-        small = basis.get("quality") is not None and is_small_lossy_gain(basis["quality"], quality)
+        if fmt not in _LOSSLESS and not getattr(quality, "bitrate", None):
+            from dataclasses import replace
+            refusals = [_refusal(replace(quality, bitrate=kbps), basis) for kbps in _LOSSY_BITRATES]
+            return refusals[0] if all(refusals) else None
+        refusal = _refusal(quality, basis)
     except Exception:  # noqa: BLE001 - cannot rank it: let the import decide
         return None
-    if rank > basis["rank"] or (rank == basis["rank"] and score <= basis["score"]):
-        return "no better than the file you have"
-    if rank == basis["rank"] and small:
-        return "hardly better than the file you have"
-    return None
+    return f"fetched before, {refusal}" if refusal and measured else refusal
 
 
 __all__ = [
     "COLUMN", "MAX_WAIT_DAYS", "SAME_SOURCE_DAYS", "WINDOW_HOURS",
-    "candidate_refusal", "due_tracks", "expired_wishes", "is_due", "is_upgrade_wish",
+    "candidate_refusal", "due_tracks", "expired_wishes", "is_due", "is_upgrade_wish", "needs_measuring",
     "settle_refused",
     "next_stamp", "read", "stamp_tracks", "upgrade_basis", "wait_days",
 ]

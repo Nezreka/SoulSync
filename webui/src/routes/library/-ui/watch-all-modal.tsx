@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useModalA11y } from '@/components/dialog/use-modal-a11y';
+import { useTranslation } from '@/i18n';
 
 import type { WatchAllArtist, WatchAllResult } from '../-library.watch-all';
 
@@ -30,6 +31,7 @@ import {
  * The first click arms; the second fires; anything else disarms.
  */
 export function WatchAllModal({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation();
   const sourceName = window.currentMusicSourceName || 'Spotify';
   const [loadedCount, setLoadedCount] = useState<number | null>(null);
   const [data, setData] = useState<{
@@ -89,7 +91,12 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
       setResult(await watchAllUnwatchedRequest());
     } catch (error) {
       console.error('Error in watch all:', error);
-      window.showToast?.('Could not add these artists to your Watchlist', 'error');
+      window.showToast?.(
+        t('library.watchAllModal.addFailed', {
+          defaultValue: 'Could not add these artists to your Watchlist',
+        }),
+        'error',
+      );
       setAdding(false);
     }
   };
@@ -113,16 +120,23 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
-        aria-label="Add every artist to your Watchlist"
+        aria-label={t('library.watchAllModal.modalAria', {
+          defaultValue: 'Add every artist to your Watchlist',
+        })}
         className="watch-all-modal"
       >
         <div className="watch-all-header">
           <div className="watch-all-header-content">
             <div className="watch-all-header-icon">👁</div>
             <div>
-              <h2 className="watch-all-title">Watch All Unwatched</h2>
+              <h2 className="watch-all-title">
+                {t('library.watchAllModal.title', { defaultValue: 'Watch All Unwatched' })}
+              </h2>
               <p className="watch-all-subtitle">
-                Add every unwatched artist that has a provider ID to your Watchlist
+                {t('library.watchAllModal.subtitle', {
+                  defaultValue:
+                    'Add every unwatched artist that has a provider ID to your Watchlist',
+                })}
               </p>
             </div>
           </div>
@@ -135,23 +149,35 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
             <div className="watch-all-results">
               <div className="watch-all-results-icon">✓</div>
               <div className="watch-all-results-title">
-                Added {result.added} artist{result.added !== 1 ? 's' : ''} to your Watchlist
+                {t('library.watchAllModal.addedCount', {
+                  count: result.added,
+                  defaultValue_one: 'Added {{count}} artist to your Watchlist',
+                  defaultValue_other: 'Added {{count}} artists to your Watchlist',
+                })}
               </div>
               {result.skipped_already > 0 ? (
                 <div className="watch-all-results-detail">
-                  {result.skipped_already} already on it
+                  {t('library.watchAllModal.alreadyOnIt', {
+                    defaultValue: '{{n}} already on it',
+                    n: result.skipped_already,
+                  })}
                 </div>
               ) : null}
               {result.skipped_no_id > 0 ? (
                 <div className="watch-all-results-detail">
-                  {result.skipped_no_id} skipped (no external ID)
+                  {t('library.watchAllModal.skippedNoId', {
+                    defaultValue: '{{n}} skipped (no external ID)',
+                    n: result.skipped_no_id,
+                  })}
                 </div>
               ) : null}
             </div>
           ) : loadFailed ? (
             <div className="watch-all-empty-state">
               <div className="watch-all-empty-icon">⚠</div>
-              <div>Failed to load artists</div>
+              <div>
+                {t('library.watchAllModal.loadFailed', { defaultValue: 'Failed to load artists' })}
+              </div>
               <a
                 href="#"
                 className="watch-all-retry-link"
@@ -160,45 +186,73 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
                   setRetrySeq((n) => n + 1);
                 }}
               >
-                Retry
+                {t('common.action.retry', { defaultValue: 'Retry' })}
               </a>
             </div>
           ) : !data ? (
             <div className="watch-all-loading-state">
               <div className="watch-all-loading-spinner" />
-              <div className="watch-all-loading-text">Loading unwatched artists...</div>
+              <div className="watch-all-loading-text">
+                {t('library.watchAllModal.loadingArtists', {
+                  defaultValue: 'Loading unwatched artists...',
+                })}
+              </div>
               <div className="watch-all-loading-count" id="watch-all-load-count">
-                {loadedCount != null ? `${loadedCount} artists loaded...` : ''}
+                {loadedCount != null
+                  ? t('library.watchAllModal.artistsLoaded', {
+                      count: loadedCount,
+                      defaultValue_one: '{{count}} artist loaded...',
+                      defaultValue_other: '{{count}} artists loaded...',
+                    })
+                  : ''}
               </div>
             </div>
           ) : data.eligible.length === 0 && data.ineligible.length === 0 ? (
             <div className="watch-all-empty-state">
               <div className="watch-all-empty-icon">🎵</div>
-              <div>Every artist is already on your Watchlist</div>
+              <div>
+                {t('library.watchAllModal.allOnWatchlist', {
+                  defaultValue: 'Every artist is already on your Watchlist',
+                })}
+              </div>
             </div>
           ) : (
             <>
               <div className="watch-all-stats">
                 <div className="watch-all-stat-card eligible">
                   <div className="watch-all-stat-value">{data.eligible.length}</div>
-                  <div className="watch-all-stat-label">Ready to watch</div>
+                  <div className="watch-all-stat-label">
+                    {t('library.watchAllModal.readyToWatch', { defaultValue: 'Ready to watch' })}
+                  </div>
                 </div>
                 <div className="watch-all-stat-card ineligible">
                   <div className="watch-all-stat-value">{data.ineligible.length}</div>
-                  <div className="watch-all-stat-label">No provider ID</div>
+                  <div className="watch-all-stat-label">
+                    {t('library.watchAllModal.noProviderId', { defaultValue: 'No provider ID' })}
+                  </div>
                 </div>
                 <div className="watch-all-stat-card total">
                   <div className="watch-all-stat-value">
                     {data.eligible.length + data.ineligible.length}
                   </div>
-                  <div className="watch-all-stat-label">Total unwatched</div>
+                  <div className="watch-all-stat-label">
+                    {t('library.watchAllModal.totalUnwatched', {
+                      defaultValue: 'Total unwatched',
+                    })}
+                  </div>
                 </div>
               </div>
 
               {data.otherSource > 0 ? (
                 <div className="watch-all-empty-hint">
-                  {data.otherSource} of them {data.otherSource === 1 ? 'uses' : 'use'} another
-                  source&apos;s ID, not {sourceName}&apos;s
+                  {t('library.watchAllModal.otherSourceHint', {
+                    count: data.otherSource,
+                    source: sourceName,
+                    defaultValue_one:
+                      "{{count}} of them uses another source's ID, not {{source}}'s",
+                    defaultValue_other:
+                      "{{count}} of them use another source's ID, not {{source}}'s",
+                  })}
                 </div>
               ) : null}
 
@@ -208,7 +262,9 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
                     type="text"
                     className="watch-all-search"
                     id="watch-all-search"
-                    placeholder="Filter artists…"
+                    placeholder={t('library.watchAllModal.filterPlaceholder', {
+                      defaultValue: 'Filter artists…',
+                    })}
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                   />
@@ -217,7 +273,11 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
 
               {data.eligible.length > 0 ? (
                 <>
-                  <div className="watch-all-section-label">Artists to be watched</div>
+                  <div className="watch-all-section-label">
+                    {t('library.watchAllModal.toBeWatched', {
+                      defaultValue: 'Artists to be watched',
+                    })}
+                  </div>
                   <div className="watch-all-grid" id="watch-all-eligible-grid">
                     {visibleEligible.map((artist, index) => (
                       <WatchAllCell artist={artist} key={index} />
@@ -227,9 +287,15 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
               ) : (
                 <div className="watch-all-empty-state">
                   <div className="watch-all-empty-icon">🔌</div>
-                  <div>None of the artists off your Watchlist have a provider ID yet</div>
+                  <div>
+                    {t('library.watchAllModal.noneHaveId', {
+                      defaultValue: 'None of the artists off your Watchlist have a provider ID yet',
+                    })}
+                  </div>
                   <div className="watch-all-empty-hint">
-                    The background enrichment worker will match them over time.
+                    {t('library.watchAllModal.enrichmentWorker', {
+                      defaultValue: 'The background enrichment worker will match them over time.',
+                    })}
                   </div>
                 </div>
               )}
@@ -243,16 +309,21 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
                     <div className="watch-all-ineligible-label">
                       <span className="watch-all-ineligible-icon">⚠</span>
                       <span>
-                        {data.ineligible.length} artist
-                        {data.ineligible.length !== 1 ? 's' : ''} without a provider ID
+                        {t('library.watchAllModal.ineligibleCount', {
+                          count: data.ineligible.length,
+                          defaultValue_one: '{{count}} artist without a provider ID',
+                          defaultValue_other: '{{count}} artists without a provider ID',
+                        })}
                       </span>
                     </div>
                     <span className="watch-all-chevron">▼</span>
                   </div>
                   <div className="watch-all-ineligible-body">
                     <div className="watch-all-ineligible-hint">
-                      These artists haven't been matched to any source yet. The background
-                      enrichment worker will match them over time.
+                      {t('library.watchAllModal.ineligibleHint', {
+                        defaultValue:
+                          "These artists haven't been matched to any source yet. The background enrichment worker will match them over time.",
+                      })}
                     </div>
                     <div className="watch-all-grid" id="watch-all-ineligible-grid">
                       {data.ineligible.map((artist, index) => (
@@ -268,8 +339,11 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
         <div className="watch-all-footer">
           {armed && !result ? (
             <span className="watch-all-confirm-hint" role="status">
-              This adds {data?.eligible.length ?? 0} artists to your Watchlist at once. Click again
-              to confirm.
+              {t('library.watchAllModal.confirmHint', {
+                defaultValue:
+                  'This adds {{n}} artists to your Watchlist at once. Click again to confirm.',
+                n: data?.eligible.length ?? 0,
+              })}
             </span>
           ) : null}
           <button
@@ -277,7 +351,11 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={() => (armed && !result ? setArmed(false) : close())}
           >
-            {result ? 'Close' : armed ? 'Back' : 'Cancel'}
+            {result
+              ? t('common.action.close', { defaultValue: 'Close' })
+              : armed
+                ? t('library.watchAllModal.back', { defaultValue: 'Back' })
+                : t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
           {!result ? (
             <button
@@ -288,12 +366,18 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
               onClick={() => void confirm()}
             >
               {adding
-                ? 'Adding...'
+                ? t('library.watchAllModal.adding', { defaultValue: 'Adding...' })
                 : !data || data.eligible.length === 0
-                  ? 'Watch All'
+                  ? t('library.watchAllModal.watchAll', { defaultValue: 'Watch All' })
                   : armed
-                    ? `Yes, watch ${data.eligible.length}`
-                    : `Watch All (${data.eligible.length})`}
+                    ? t('library.watchAllModal.yesWatch', {
+                        defaultValue: 'Yes, watch {{n}}',
+                        n: data.eligible.length,
+                      })
+                    : t('library.watchAllModal.watchAllCount', {
+                        defaultValue: 'Watch All ({{n}})',
+                        n: data.eligible.length,
+                      })}
             </button>
           ) : null}
         </div>
@@ -303,6 +387,7 @@ export function WatchAllModal({ onClose }: { onClose: () => void }) {
 }
 
 function WatchAllCell({ artist, dimmed = false }: { artist: WatchAllArtist; dimmed?: boolean }) {
+  const { t } = useTranslation();
   const [imageBroken, setImageBroken] = useState(false);
   return (
     <div
@@ -319,7 +404,13 @@ function WatchAllCell({ artist, dimmed = false }: { artist: WatchAllArtist; dimm
       <div className="watch-all-cell-name" title={artist.name}>
         {artist.name}
       </div>
-      <div className="watch-all-cell-meta">{artist.track_count || 0} tracks</div>
+      <div className="watch-all-cell-meta">
+        {t('library.watchAllModal.trackCount', {
+          count: artist.track_count || 0,
+          defaultValue_one: '{{count}} track',
+          defaultValue_other: '{{count}} tracks',
+        })}
+      </div>
     </div>
   );
 }

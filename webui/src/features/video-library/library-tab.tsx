@@ -62,7 +62,14 @@ import {
   subtitleLabels,
 } from './format';
 import { ConsolidateDialog, CopiesDialog } from './library-dialogs';
-import { invalidate, onCommand, onInvalidate, type PageCommand, showData } from './library-store';
+import {
+  forgetCommand,
+  invalidate,
+  onCommand,
+  onInvalidate,
+  type PageCommand,
+  showData,
+} from './library-store';
 import {
   announce,
   DeleteDialog,
@@ -1645,6 +1652,7 @@ export function LibraryTab({
   useEffect(() => {
     setData(null);
     load();
+    return forgetCommand;
   }, [load]);
 
   // a change made anywhere on the page (an episode's own cards are their own

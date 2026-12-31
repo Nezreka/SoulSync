@@ -33,7 +33,7 @@ _CSS_PATH = _ROOT / "webui" / "static" / "video" / "video-side.css"
 EXPECTED_VIDEO_PAGES = {
     "video-dashboard", "video-search", "video-discover", "video-library",
     "video-watchlist", "video-wishlist", "video-downloads", "video-requests",
-    "video-calendar", "video-automations", "video-chat", "video-tools", "video-import",
+    "video-calendar", "video-automations", "video-chat", "video-social", "video-tools", "video-import",
     "video-settings", "video-issues", "video-help",
 }
 
@@ -185,7 +185,8 @@ def test_switching_to_music_from_a_react_video_page_takes_music_home():
     video page under its own sidebar (seen on /tools?media=video)."""
     switch = _block(_JS, r"function switchSide\(side, opts\)", "window._switchAppSide")
     assert "onSharedVideoUrl()" in switch
-    assert "getProfileHomePage" in switch
+    # the music side's own landing: never a video page
+    assert "profileMusicHomePage" in switch
     helper = _block(_JS, r"function onSharedVideoUrl\(\)", "    }\n")
     assert "parseSharedPath" in helper and "/active-downloads" in helper
 
@@ -342,9 +343,11 @@ def test_video_enrichment_module_referenced_and_isolated():
     assert "(function" in src and "})();" in src
     # The only window.* touches are video globals: the (optional) handoff to
     # the VIDEO orbs, and the prime hook the React dashboard calls on mount.
+    # and the shell's word on whether the player lies over the manager.
     # Never a music global.
     assert all(
-        ref in ("window.videoWorkerOrbs", "window.videoEnrichmentPrime")
+        ref in ("window.videoWorkerOrbs", "window.videoEnrichmentPrime",
+                "window.managerCovered", "window.addEventListener")
         for ref in re.findall(r"window\.\w+", src)
     )
     assert "/api/video/enrichment/" in src

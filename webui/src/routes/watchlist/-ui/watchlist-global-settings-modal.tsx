@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { RELEASE_STATUS_COPY, RELEASE_STATUSES, toggleStatus } from '@/components/release-statuses';
+import { t as i18nT, useTranslation } from '@/i18n';
 
 import type { WatchlistGlobalConfig } from '../-watchlist.types';
 
@@ -34,51 +35,105 @@ const ALL_INCLUDE_KEYS = [...RELEASE_TYPE_KEYS, ...CONTENT_FILTER_KEYS] as const
 
 type IncludeKey = (typeof ALL_INCLUDE_KEYS)[number];
 
-const OPTION_COPY: Record<IncludeKey, { icon: string; title: string; description: string }> = {
-  include_albums: { icon: '💿', title: 'Albums', description: 'Full-length studio albums' },
-  include_eps: { icon: '🎵', title: 'EPs', description: 'Extended plays (4-6 tracks)' },
-  include_singles: {
-    icon: '🎶',
-    title: 'Singles',
-    description: 'Single tracks and 2-3 track releases',
-  },
-  // #2082: a live album and a live track are two rules
-  include_live: {
-    icon: '🎤',
-    title: 'Include Live Albums',
-    description: 'Concert recordings and unplugged sets',
-  },
-  include_live_tracks: {
-    icon: '🎙️',
-    title: 'Include Live Tracks',
-    description: 'Live versions on other releases, like a live bonus track',
-  },
-  include_remixes: {
-    icon: '🎧',
-    title: 'Include Remixes',
-    description: 'Remix versions and edits',
-  },
-  include_acoustic: {
-    icon: '🎸',
-    title: 'Include Acoustic Versions',
-    description: 'Acoustic and stripped versions',
-  },
-  include_compilations: {
-    icon: '📀',
-    title: 'Include Compilations',
-    description: 'Greatest hits and collections',
-  },
-  include_instrumentals: {
-    icon: '🎹',
-    title: 'Include Instrumentals',
-    description: 'Instrumental, karaoke, and backing track versions',
-  },
-  include_other_artists: {
-    icon: '👥',
-    title: 'Include Other Artists',
-    description: 'Tracks by other artists found on tributes, soundtracks and compilations',
-  },
-};
+function includeOptionCopy(key: IncludeKey): { icon: string; title: string; description: string } {
+  switch (key) {
+    case 'include_albums':
+      return {
+        icon: '💿',
+        title: i18nT('watchlist.globalSettings.optionAlbumsTitle', { defaultValue: 'Albums' }),
+        description: i18nT('watchlist.globalSettings.optionAlbumsDescription', {
+          defaultValue: 'Full-length studio albums',
+        }),
+      };
+    case 'include_eps':
+      return {
+        icon: '🎵',
+        title: i18nT('watchlist.globalSettings.optionEpsTitle', { defaultValue: 'EPs' }),
+        description: i18nT('watchlist.globalSettings.optionEpsDescription', {
+          defaultValue: 'Extended plays (4-6 tracks)',
+        }),
+      };
+    case 'include_singles':
+      return {
+        icon: '🎶',
+        title: i18nT('watchlist.globalSettings.optionSinglesTitle', { defaultValue: 'Singles' }),
+        description: i18nT('watchlist.globalSettings.optionSinglesDescription', {
+          defaultValue: 'Single tracks and 2-3 track releases',
+        }),
+      };
+    // #2082: a live album and a live track are two rules
+    case 'include_live':
+      return {
+        icon: '🎤',
+        title: i18nT('watchlist.globalSettings.optionLiveAlbumsTitle', {
+          defaultValue: 'Include Live Albums',
+        }),
+        description: i18nT('watchlist.globalSettings.optionLiveAlbumsDescription', {
+          defaultValue: 'Concert recordings and unplugged sets',
+        }),
+      };
+    case 'include_live_tracks':
+      return {
+        icon: '🎙️',
+        title: i18nT('watchlist.globalSettings.optionLiveTracksTitle', {
+          defaultValue: 'Include Live Tracks',
+        }),
+        description: i18nT('watchlist.globalSettings.optionLiveTracksDescription', {
+          defaultValue: 'Live versions on other releases, like a live bonus track',
+        }),
+      };
+    case 'include_remixes':
+      return {
+        icon: '🎧',
+        title: i18nT('watchlist.globalSettings.optionRemixesTitle', {
+          defaultValue: 'Include Remixes',
+        }),
+        description: i18nT('watchlist.globalSettings.optionRemixesDescription', {
+          defaultValue: 'Remix versions and edits',
+        }),
+      };
+    case 'include_acoustic':
+      return {
+        icon: '🎸',
+        title: i18nT('watchlist.globalSettings.optionAcousticTitle', {
+          defaultValue: 'Include Acoustic Versions',
+        }),
+        description: i18nT('watchlist.globalSettings.optionAcousticDescription', {
+          defaultValue: 'Acoustic and stripped versions',
+        }),
+      };
+    case 'include_compilations':
+      return {
+        icon: '📀',
+        title: i18nT('watchlist.globalSettings.optionCompilationsTitle', {
+          defaultValue: 'Include Compilations',
+        }),
+        description: i18nT('watchlist.globalSettings.optionCompilationsDescription', {
+          defaultValue: 'Greatest hits and collections',
+        }),
+      };
+    case 'include_instrumentals':
+      return {
+        icon: '🎹',
+        title: i18nT('watchlist.globalSettings.optionInstrumentalsTitle', {
+          defaultValue: 'Include Instrumentals',
+        }),
+        description: i18nT('watchlist.globalSettings.optionInstrumentalsDescription', {
+          defaultValue: 'Instrumental, karaoke, and backing track versions',
+        }),
+      };
+    case 'include_other_artists':
+      return {
+        icon: '👥',
+        title: i18nT('watchlist.globalSettings.optionOtherArtistsTitle', {
+          defaultValue: 'Include Other Artists',
+        }),
+        description: i18nT('watchlist.globalSettings.optionOtherArtistsDescription', {
+          defaultValue: 'Tracks by other artists found on tributes, soundtracks and compilations',
+        }),
+      };
+  }
+}
 
 export const EMPTY_GLOBAL_CONFIG: WatchlistGlobalConfig = {
   global_override_enabled: false,
@@ -106,11 +161,22 @@ export const EMPTY_GLOBAL_CONFIG: WatchlistGlobalConfig = {
  * reusing the .watchlist-filter-btn pill style the discography modal's
  * Future-releases rows use (NOT another tall checkbox stack).
  */
-const EDITION_PILL_OPTIONS = [
-  ['all', 'All editions'],
-  ['one_standard', 'One per album · Standard'],
-  ['one_complete', 'One per album · Most complete'],
-] as const;
+const EDITION_PILL_VALUES = ['all', 'one_standard', 'one_complete'] as const;
+
+function editionPillLabel(value: (typeof EDITION_PILL_VALUES)[number]): string {
+  switch (value) {
+    case 'all':
+      return i18nT('watchlist.globalSettings.editionAll', { defaultValue: 'All editions' });
+    case 'one_standard':
+      return i18nT('watchlist.globalSettings.editionOneStandard', {
+        defaultValue: 'One per album · Standard',
+      });
+    case 'one_complete':
+      return i18nT('watchlist.globalSettings.editionOneComplete', {
+        defaultValue: 'One per album · Most complete',
+      });
+  }
+}
 
 /**
  * Whether the save is allowed to proceed.
@@ -144,6 +210,7 @@ interface Props {
 }
 
 export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose }: Props) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [config, setConfig] = useState<WatchlistGlobalConfig>(
     () => initialConfig ?? EMPTY_GLOBAL_CONFIG,
@@ -159,23 +226,39 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
     mutationFn: () => resetWatchlistToDefaults(),
     onSuccess: async (count) => {
       window.showToast?.(
-        `${count} artist${count === 1 ? '' : 's'} back on the defaults`,
+        i18nT('watchlist.globalSettings.resetDone', {
+          count,
+          defaultValue_one: '{{count}} artist back on the defaults',
+          defaultValue_other: '{{count}} artists back on the defaults',
+        }),
         'success',
       );
       setConfig((previous) => ({ ...previous, custom_artist_count: 0 }));
       await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('watchlist.globalSettings.errorToast', {
+          defaultValue: 'Error: {{message}}',
+          message: error.message,
+        }),
+        'error',
+      ),
   });
 
   const onReset = async () => {
     const count = config.custom_artist_count ?? 0;
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Reset to defaults',
-      message: `${count} artist${count === 1 ? ' has its' : 's have their'} own rules. Put ${
-        count === 1 ? 'it' : 'them'
-      } back on the defaults?`,
-      confirmText: 'Reset',
+      title: i18nT('watchlist.globalSettings.resetTitle', { defaultValue: 'Reset to defaults' }),
+      message: i18nT('watchlist.globalSettings.resetConfirm', {
+        count,
+        defaultValue_one: '{{count}} artist has its own rules. Put it back on the defaults?',
+        defaultValue_other:
+          '{{count}} artists have their own rules. Put them back on the defaults?',
+      }),
+      confirmText: i18nT('watchlist.globalSettings.resetConfirmButton', {
+        defaultValue: 'Reset',
+      }),
       destructive: true,
     });
     if (confirmed === false) return;
@@ -185,19 +268,34 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
   const save = useMutation({
     mutationFn: (next: WatchlistGlobalConfig) => saveWatchlistGlobalConfig(next),
     onSuccess: async (saved) => {
-      window.showToast?.('Watchlist defaults saved', 'success');
+      window.showToast?.(
+        i18nT('watchlist.globalSettings.saved', { defaultValue: 'Watchlist defaults saved' }),
+        'success',
+      );
       queryClient.setQueryData(watchlistGlobalConfigQueryOptions(profileId).queryKey, saved);
       // The grid's pills reflect per-artist settings, which the override
       // supersedes, so the whole page is refreshed exactly as before.
       await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
       onClose();
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        i18nT('watchlist.globalSettings.errorToast', {
+          defaultValue: 'Error: {{message}}',
+          message: error.message,
+        }),
+        'error',
+      ),
   });
 
   const onSave = () => {
     if (!globalConfigIsSavable(config)) {
-      window.showToast?.('Please select at least one release type', 'error');
+      window.showToast?.(
+        i18nT('watchlist.globalSettings.needReleaseType', {
+          defaultValue: 'Please select at least one release type',
+        }),
+        'error',
+      );
       return;
     }
     // the override is retired (#1822): defaults are what followers use
@@ -221,17 +319,25 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
         className="watchlist-artist-config-modal wl-global-modal"
         role="dialog"
         aria-modal="true"
-        aria-label="Watchlist defaults"
+        aria-label={t('watchlist.globalSettings.title', { defaultValue: 'Watchlist defaults' })}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="wl-global-modal-head">
           <div>
-            <h2 className="wl-global-modal-title">Watchlist defaults</h2>
+            <h2 className="wl-global-modal-title">
+              {t('watchlist.globalSettings.title', { defaultValue: 'Watchlist defaults' })}
+            </h2>
             <p className="wl-global-modal-sub">
-              Every artist uses these unless you give it its own rules.
+              {t('watchlist.globalSettings.subtitle', {
+                defaultValue: 'Every artist uses these unless you give it its own rules.',
+              })}
             </p>
           </div>
-          <button className="wl-global-modal-close" onClick={onClose} aria-label="Close">
+          <button
+            className="wl-global-modal-close"
+            onClick={onClose}
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
+          >
             ✕
           </button>
         </div>
@@ -241,8 +347,12 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
             {customCount > 0 ? (
               <div className="config-section wl-defaults-custom">
                 <span>
-                  {customCount} artist{customCount === 1 ? ' has its' : 's have their'} own rules
-                  and {customCount === 1 ? "doesn't" : "don't"} use these.
+                  {t('watchlist.globalSettings.customNotice', {
+                    count: customCount,
+                    defaultValue_one: "{{count}} artist has its own rules and doesn't use these.",
+                    defaultValue_other:
+                      "{{count}} artists have their own rules and don't use these.",
+                  })}
                 </span>
                 <button
                   type="button"
@@ -250,31 +360,50 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                   disabled={reset.isPending}
                   onClick={() => void onReset()}
                 >
-                  {reset.isPending ? 'Resetting…' : 'Reset all to defaults'}
+                  {reset.isPending
+                    ? t('watchlist.globalSettings.resetting', { defaultValue: 'Resetting…' })
+                    : t('watchlist.globalSettings.resetAllButton', {
+                        defaultValue: 'Reset all to defaults',
+                      })}
                 </button>
               </div>
             ) : null}
 
             <div>
               <div className="config-section">
-                <h3 className="config-section-title">Release Types</h3>
-                <p className="config-section-subtitle">Which release types to grab</p>
+                <h3 className="config-section-title">
+                  {t('watchlist.globalSettings.releaseTypesTitle', {
+                    defaultValue: 'Release Types',
+                  })}
+                </h3>
+                <p className="config-section-subtitle">
+                  {t('watchlist.globalSettings.releaseTypesSubtitle', {
+                    defaultValue: 'Which release types to grab',
+                  })}
+                </p>
                 <div className="config-options">
                   {RELEASE_TYPE_KEYS.map((key) => (
                     <ConfigOption
                       key={key}
                       checked={config[key]}
                       onChange={(value) => setFlag(key, value)}
-                      {...OPTION_COPY[key]}
+                      {...includeOptionCopy(key)}
                     />
                   ))}
                 </div>
               </div>
 
               <div className="config-section">
-                <h3 className="config-section-title">Content Filters</h3>
+                <h3 className="config-section-title">
+                  {t('watchlist.globalSettings.contentFiltersTitle', {
+                    defaultValue: 'Content Filters',
+                  })}
+                </h3>
                 <p className="config-section-subtitle">
-                  Check to INCLUDE, leave unchecked to EXCLUDE (default: all excluded)
+                  {t('watchlist.globalSettings.contentFiltersSubtitle', {
+                    defaultValue:
+                      'Check to INCLUDE, leave unchecked to EXCLUDE (default: all excluded)',
+                  })}
                 </p>
                 <div className="config-options">
                   {CONTENT_FILTER_KEYS.map((key) => (
@@ -282,7 +411,7 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                       key={key}
                       checked={config[key]}
                       onChange={(value) => setFlag(key, value)}
-                      {...OPTION_COPY[key]}
+                      {...includeOptionCopy(key)}
                     />
                   ))}
                 </div>
@@ -292,12 +421,24 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                   not another checkbox stack. The last one on can't be turned
                   off: a filter that lets nothing through is never meant. */}
               <div className="config-section">
-                <h3 className="config-section-title">Release Status</h3>
+                <h3 className="config-section-title">
+                  {t('watchlist.globalSettings.releaseStatusTitle', {
+                    defaultValue: 'Release Status',
+                  })}
+                </h3>
                 <p className="config-section-subtitle">
-                  Which MusicBrainz statuses to grab. A release from another source, or with no
-                  status, always gets through.
+                  {t('watchlist.globalSettings.releaseStatusSubtitle', {
+                    defaultValue:
+                      'Which MusicBrainz statuses to grab. A release from another source, or with no status, always gets through.',
+                  })}
                 </p>
-                <div className="discog-future-pills" role="group" aria-label="Release statuses">
+                <div
+                  className="discog-future-pills"
+                  role="group"
+                  aria-label={t('watchlist.globalSettings.releaseStatusGroup', {
+                    defaultValue: 'Release statuses',
+                  })}
+                >
                   {RELEASE_STATUSES.map((status) => {
                     const on = config.release_statuses.includes(status);
                     const last = on && config.release_statuses.length === 1;
@@ -307,7 +448,13 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                         type="button"
                         aria-pressed={on}
                         disabled={last}
-                        title={last ? 'Keep at least one status' : RELEASE_STATUS_COPY[status].hint}
+                        title={
+                          last
+                            ? t('watchlist.globalSettings.keepOneStatus', {
+                                defaultValue: 'Keep at least one status',
+                              })
+                            : RELEASE_STATUS_COPY[status].hint
+                        }
                         className={`watchlist-filter-btn${on ? ' active' : ''}`}
                         onClick={() =>
                           setConfig((previous) => ({
@@ -335,10 +482,16 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                   <div className="config-option-content">
                     <div className="config-option-icon">✅</div>
                     <div className="config-option-text">
-                      <span className="config-option-title">Include Everything</span>
+                      <span className="config-option-title">
+                        {t('watchlist.globalSettings.includeEverythingTitle', {
+                          defaultValue: 'Include Everything',
+                        })}
+                      </span>
                       <span className="config-option-description">
-                        Enable all release types AND content filters (live, remixes, acoustic,
-                        compilations, instrumentals)
+                        {t('watchlist.globalSettings.includeEverythingDescription', {
+                          defaultValue:
+                            'Enable all release types AND content filters (live, remixes, acoustic, compilations, instrumentals)',
+                        })}
                       </span>
                     </div>
                   </div>
@@ -353,10 +506,14 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                 auto-download on for everyone already using that switch for
                 release formats. */}
             <div className="config-section">
-              <h3 className="config-section-title">Auto-Download</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.globalSettings.autoDownloadTitle', { defaultValue: 'Auto-Download' })}
+              </h3>
               <p className="config-section-subtitle">
-                The default for every artist you have not set individually. Artists you have
-                explicitly switched on or off keep their own setting either way.
+                {t('watchlist.globalSettings.autoDownloadSubtitle', {
+                  defaultValue:
+                    'The default for every artist you have not set individually. Artists you have explicitly switched on or off keep their own setting either way.',
+                })}
               </p>
               <label
                 className={`config-option global-override-toggle${
@@ -377,11 +534,15 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                   <div className="config-option-icon">⬇️</div>
                   <div className="config-option-text">
                     <span className="config-option-title">
-                      Auto-download new releases by default
+                      {t('watchlist.globalSettings.autoDownloadOptionTitle', {
+                        defaultValue: 'Auto-download new releases by default',
+                      })}
                     </span>
                     <span className="config-option-description">
-                      Off = follow only: scans still find new releases, but nothing is downloaded
-                      unless you turn it on for that artist
+                      {t('watchlist.globalSettings.autoDownloadOptionDescription', {
+                        defaultValue:
+                          'Off = follow only: scans still find new releases, but nothing is downloaded unless you turn it on for that artist',
+                      })}
                     </span>
                   </div>
                 </div>
@@ -393,19 +554,29 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                 rows in the .watchlist-filter-btn toggle style, matching the
                 discography modal's Future-releases rows. */}
             <div className="config-section">
-              <h3 className="config-section-title">Edition Preference</h3>
+              <h3 className="config-section-title">
+                {t('watchlist.globalSettings.editionPreferenceTitle', {
+                  defaultValue: 'Edition Preference',
+                })}
+              </h3>
               <p className="config-section-subtitle">
-                When an album exists in several editions, scan for and pre-check one edition per
-                album instead of every edition
+                {t('watchlist.globalSettings.editionPreferenceSubtitle', {
+                  defaultValue:
+                    'When an album exists in several editions, scan for and pre-check one edition per album instead of every edition',
+                })}
               </p>
               <div className="discog-future-row">
-                <span className="discog-future-label">Editions</span>
+                <span className="discog-future-label">
+                  {t('watchlist.globalSettings.editionsLabel', { defaultValue: 'Editions' })}
+                </span>
                 <div
                   className="discog-future-pills"
                   role="radiogroup"
-                  aria-label="Edition preference"
+                  aria-label={t('watchlist.globalSettings.editionPreferenceAria', {
+                    defaultValue: 'Edition preference',
+                  })}
                 >
-                  {EDITION_PILL_OPTIONS.map(([value, label]) => (
+                  {EDITION_PILL_VALUES.map((value) => (
                     <button
                       key={value}
                       type="button"
@@ -418,13 +589,15 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                         setConfig((previous) => ({ ...previous, edition_preference: value }))
                       }
                     >
-                      {label}
+                      {editionPillLabel(value)}
                     </button>
                   ))}
                 </div>
               </div>
               <div className="discog-future-row" style={{ marginTop: 8 }}>
-                <span className="discog-future-label">Tie-break</span>
+                <span className="discog-future-label">
+                  {t('watchlist.globalSettings.tieBreakLabel', { defaultValue: 'Tie-break' })}
+                </span>
                 <div className="discog-future-pills">
                   <button
                     type="button"
@@ -439,31 +612,46 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
                       }))
                     }
                   >
-                    Prefer explicit edition
+                    {t('watchlist.globalSettings.preferExplicitEdition', {
+                      defaultValue: 'Prefer explicit edition',
+                    })}
                   </button>
                 </div>
               </div>
             </div>
 
             <div className="config-section">
-              <h3 className="config-section-title">Custom Exclusion Terms</h3>{' '}
+              <h3 className="config-section-title">
+                {t('watchlist.globalSettings.excludeTermsTitle', {
+                  defaultValue: 'Custom Exclusion Terms',
+                })}
+              </h3>{' '}
               <p className="config-section-subtitle">
-                Comma-separated terms — tracks or albums matching any term will be skipped during
-                scans
+                {t('watchlist.globalSettings.excludeTermsSubtitle', {
+                  defaultValue:
+                    'Comma-separated terms — tracks or albums matching any term will be skipped during scans',
+                })}
               </p>
               <div className="config-exclude-terms-container">
                 <input
                   type="text"
                   className="config-exclude-terms-input"
-                  placeholder="e.g. commentary, interlude, skit, demo, a cappella"
-                  aria-label="Custom exclusion terms"
+                  placeholder={t('watchlist.globalSettings.excludeTermsPlaceholder', {
+                    defaultValue: 'e.g. commentary, interlude, skit, demo, a cappella',
+                  })}
+                  aria-label={t('watchlist.globalSettings.excludeTermsAria', {
+                    defaultValue: 'Custom exclusion terms',
+                  })}
                   value={config.exclude_terms}
                   onChange={(event) =>
                     setConfig((previous) => ({ ...previous, exclude_terms: event.target.value }))
                   }
                 />
                 <p className="config-exclude-terms-hint">
-                  Applied to every watchlist scan. Case-insensitive substring matching.
+                  {t('watchlist.globalSettings.excludeTermsHint', {
+                    defaultValue:
+                      'Applied to every watchlist scan. Case-insensitive substring matching.',
+                  })}
                 </p>
               </div>
             </div>
@@ -473,7 +661,7 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
         <div className="watchlist-artist-config-footer">
           <div className="config-modal-actions">
             <button className="btn btn--secondary" type="button" onClick={onClose}>
-              Cancel
+              {t('common.action.cancel', { defaultValue: 'Cancel' })}
             </button>
             <button
               className="btn btn--primary"
@@ -481,7 +669,9 @@ export function WatchlistGlobalSettingsModal({ profileId, initialConfig, onClose
               disabled={save.isPending}
               onClick={onSave}
             >
-              {save.isPending ? 'Saving...' : 'Save defaults'}
+              {save.isPending
+                ? t('watchlist.common.saving', { defaultValue: 'Saving...' })
+                : t('watchlist.globalSettings.saveDefaults', { defaultValue: 'Save defaults' })}
             </button>
           </div>
         </div>

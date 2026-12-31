@@ -112,7 +112,9 @@ def test_terms_split_on_bars_and_commas():
     ("Madonna", "Madonna", ["pop"], ["pop"]),
     ("Weezer", "Holiday", ["holiday"], []),          # an album called holiday by anyone
     ("Mike Christmas", "First Record", [], ["mike christmas"]),
-    ("Mariah Carey", "Daydream", ["pop"], ["pop", "christmas"]),  # not her main genre
+    ("Mariah Carey", "Daydream", ["pop"], ["pop", "christmas"]),
+    ("Mariah Carey", "Daydream", ["pop"], ["Holiday", "pop"]),    # what services call her
+    ("Mannheim Steamroller", "Fresh Aire 2", [], ["Christmas", "new age"]),  # a flag on the artist
 ])
 def test_names_never_route(config, artist, album, genres, artist_genres):
     hit, _ = R.album_matches(R.rules(), artist=artist, album=album, album_genres=genres,
@@ -125,7 +127,6 @@ def test_names_never_route(config, artist, album, genres, artist_genres):
     ("Various", "Now That's What I Call Xmas", [], []),
     ("Pentatonix", "That's Christmas to Me", [], []),
     ("Someone", "Winter Songs", ["Christmas"], []),
-    ("Mannheim Steamroller", "Fresh Aire 2", [], ["Christmas", "new age"]),
 ])
 def test_holiday_albums_route(config, artist, album, genres, artist_genres):
     hit, why = R.album_matches(R.rules(), artist=artist, album=album, album_genres=genres,

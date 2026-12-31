@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { useTranslation } from '@/i18n';
 
 import styles from './library-v2-page.module.css';
 import { LibraryToolDialog } from './tool-dialog';
@@ -37,6 +38,7 @@ export function StrayTracksModal({
   onClose: () => void;
   onRemoved: () => void;
 }) {
+  const { t } = useTranslation();
   const [tracks, setTracks] = useState<StrayTrack[] | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [error, setError] = useState('');
@@ -53,12 +55,18 @@ export function StrayTracksModal({
         setTracks(list);
         setPicked(new Set(list.map((t) => t.id)));
       } catch {
-        if (live) setError("Couldn't read the tracklist. Try again in a moment.");
+        if (live)
+          setError(
+            t('library.stray.readFailed', {
+              defaultValue: "Couldn't read the tracklist. Try again in a moment.",
+            }),
+          );
       }
     })();
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [url]);
 
   const remove = async () => {
@@ -68,15 +76,29 @@ export function StrayTracksModal({
         apiClient.post(url, { json: { track_ids: [...picked] } }),
       );
       if (!answer.success) {
-        setError(answer.error || 'Nothing was removed.');
+        setError(
+          answer.error ||
+            t('library.stray.nothingRemoved', { defaultValue: 'Nothing was removed.' }),
+        );
         return;
       }
       const n = answer.removed ?? 0;
-      window.showToast?.(`Removed ${n} leftover song${n === 1 ? '' : 's'}`, 'success');
+      window.showToast?.(
+        t('library.stray.removedSongs', {
+          count: n,
+          defaultValue_one: 'Removed {{count}} leftover song',
+          defaultValue_other: 'Removed {{count}} leftover songs',
+        }),
+        'success',
+      );
       onRemoved();
       onClose();
     } catch {
-      setError('That did not go through. Try again in a moment.');
+      setError(
+        t('library.stray.removeFailed', {
+          defaultValue: 'That did not go through. Try again in a moment.',
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -93,7 +115,9 @@ export function StrayTracksModal({
   const footer = (
     <div className={styles.modalActions}>
       <button type="button" className={styles.btnGhost} onClick={onClose}>
-        {tracks?.length ? 'Cancel' : 'Close'}
+        {tracks?.length
+          ? t('common.action.cancel', { defaultValue: 'Cancel' })
+          : t('common.action.close', { defaultValue: 'Close' })}
       </button>
       {tracks?.length ? (
         <button
@@ -103,7 +127,11 @@ export function StrayTracksModal({
           disabled={busy || picked.size === 0}
           onClick={() => void remove()}
         >
-          Remove {picked.size} song{picked.size === 1 ? '' : 's'}
+          {t('library.stray.removeButton', {
+            count: picked.size,
+            defaultValue_one: 'Remove {{count}} song',
+            defaultValue_other: 'Remove {{count}} songs',
+          })}
         </button>
       ) : null}
     </div>
@@ -111,21 +139,31 @@ export function StrayTracksModal({
 
   return (
     <LibraryToolDialog
-      title="Clean up the tracklist"
-      description={`Songs ${albumTitle} holds that its release doesn't, left from earlier matches. A song with a file, or one you hearted, is never one of them.`}
+      title={t('library.stray.title', { defaultValue: 'Clean up the tracklist' })}
+      description={t('library.stray.description', {
+        defaultValue:
+          "Songs {{album}} holds that its release doesn't, left from earlier matches. A song with a file, or one you hearted, is never one of them.",
+        album: albumTitle,
+      })}
       footer={footer}
       onClose={onClose}
       fitContent
     >
       {error ? <div className={styles.searchError}>{error}</div> : null}
-      {tracks === null && !error ? <div className={styles.inlineLoading}>Checking…</div> : null}
+      {tracks === null && !error ? (
+        <div className={styles.inlineLoading}>
+          {t('library.stray.checking', { defaultValue: 'Checking…' })}
+        </div>
+      ) : null}
       {tracks?.length === 0 ? (
         <div className={styles.inlineLoading}>
-          Nothing to clean up: every song here is in the release.
+          {t('library.stray.empty', {
+            defaultValue: 'Nothing to clean up: every song here is in the release.',
+          })}
         </div>
       ) : null}
       {tracks?.length ? (
-        <ul aria-label="Leftover songs">
+        <ul aria-label={t('library.stray.leftoverAria', { defaultValue: 'Leftover songs' })}>
           {tracks.map((t) => (
             <li key={t.id}>
               <label>

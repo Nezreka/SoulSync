@@ -23,6 +23,8 @@ function setup(opts: {
   moreShuffled?: EngineDeps['moreShuffled'];
   prepare?: EngineDeps['prepare'];
   passedOver?: EngineDeps['passedOver'];
+  mediaSession?: MediaSession;
+  iosPlays?: () => void;
 }) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const saves: { id: string; position: number; finished: boolean }[] = [];
@@ -49,7 +51,8 @@ function setup(opts: {
     passedOver: opts.passedOver,
     store: { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v) },
     now: () => now,
-    mediaSession: null,
+    mediaSession: opts.mediaSession ?? null,
+    iosPlays: opts.iosPlays,
     setInterval: (fn) => intervals.push(fn),
     clearInterval: () => undefined,
   };
@@ -229,6 +232,36 @@ describe('player engine', () => {
     expect(t.engine.getState().sleep).toBeNull();
   });
 
+  it('gets quieter in the last half minute, and is back at its volume once it stopped', async () => {
+    const t = setup({});
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    t.engine.setVolume(0.8);
+    t.engine.setSleep(15);
+    t.advance(14.5 * 60_000);
+    el.tick(5);
+    expect(el.volume).toBeCloseTo(0.8);
+    t.advance(15_000);
+    el.tick(6);
+    // half the way there sounds half as loud
+    expect(el.volume).toBeCloseTo(0.2);
+    expect(t.engine.getState().volume).toBe(0.8);
+    t.advance(10_000);
+    el.tick(7);
+    expect(el.volume).toBeLessThan(0.03);
+    // the slider still works, and turning the timer off is heard at once
+    t.engine.setVolume(0.4);
+    expect(el.volume).toBeLessThan(0.02);
+    t.engine.setSleep(null);
+    expect(el.volume).toBeCloseTo(0.4);
+    t.engine.setSleep(5);
+    t.advance(5 * 60_000);
+    el.tick(8);
+    expect(el.paused).toBe(true);
+    expect(el.volume).toBeCloseTo(0.4);
+  });
+
   it('a newer play wins over a slow older one', async () => {
     let release: (p: Playable) => void = () => undefined;
     const t = setup({});
@@ -335,6 +368,52 @@ describe('converted video', () => {
     expect(el.src).toBe('/t/movie/1?q=original&part=7&t=1260.30');
     el.tick(1);
     expect(t.engine.getState().position).toBe(1261);
+  });
+
+  const inPieces: Playable = {
+    ...converted,
+    url: '/t/movie/1/index.m3u8?q=original&part=7&ct=a',
+  };
+
+  it('in pieces (safari): resumed and skipped inside the one list, never a new stream', async () => {
+    const t = setup({ saved: { position: 600, finished: false }, playable: () => inPieces });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    expect(el.src).toBe(inPieces.url);
+    expect(el.currentTime).toBe(600);
+    el.tick(601);
+    expect(t.engine.getState().position).toBe(601);
+    t.engine.seek(5000);
+    await settle();
+    expect(el.src).toBe(inPieces.url);
+    expect(el.currentTime).toBe(5000);
+    el.tick(5001);
+    expect(t.engine.getState().position).toBe(5001);
+  });
+
+  it('in pieces: one that never came is asked for again once, then it says so', async () => {
+    let asked = 0;
+    const t = setup({
+      playable: () => ({ ...inPieces, url: `/t/movie/1/index.m3u8?ct=${++asked}` }),
+    });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(900);
+    el.emit('error');
+    await t.flush();
+    expect(asked).toBe(2);
+    expect(el.src).toBe('/t/movie/1/index.m3u8?ct=2');
+    expect(el.currentTime).toBe(900);
+    expect(t.engine.getState().status).toBe('playing');
+    el.emit('error');
+    await t.flush();
+    expect(asked).toBe(2);
+    const s = t.engine.getState();
+    expect(s.status).toBe('error');
+    // the words for what it was doing don't stay under the error
+    expect(s.phase).toBeNull();
   });
 
   it('a skip counts from the spot that was asked for, not from the keyframe before it', async () => {
@@ -692,6 +771,32 @@ describe('tracks', () => {
   const playable = (_i: PlayItem, _q?: string, pick?: TrackPick) => ({
     url: `/s?audio=${pick?.audio ?? 0}&burn=${pick?.burn ?? ''}`,
     duration: 100,
+  });
+
+  it("starts with the server's pick, and tells it what somebody picks", async () => {
+    const said: unknown[] = [];
+    const t = setup({
+      tracks: { ...tracks, pick: { audio: 1, subtitle: 's1', by_hand: false } },
+      playable,
+    });
+    const deps = (t.engine as unknown as { deps: EngineDeps }).deps;
+    deps.saveTrackPick = async (item, pick) => void said.push([item.id, pick]);
+    // what this browser picked once, for some other film
+    t.store.set('audioLang', 'en');
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    await t.flush();
+    expect(t.media.video!.src).toBe('/s?audio=1&burn=1');
+    expect(t.engine.getState().subtitle).toBe('s1');
+    t.engine.setAudioTrack(0);
+    t.engine.setSubtitle(null);
+    await t.flush();
+    expect(said).toEqual([
+      ['1', { audio: 0 }],
+      ['1', { subtitle: null }],
+    ]);
+    expect(t.media.video!.src).toBe('/s?audio=0&burn=');
+    expect([t.store.get('audioLang'), t.store.get('subLang')]).toEqual(['', '']);
   });
 
   it('starts on the saved language and draws text subtitles itself', async () => {
@@ -1917,6 +2022,25 @@ describe("songs that aren't in the library", () => {
     });
   });
 
+  it('an advert that is gone does not stop a channel, and nobody is told', async () => {
+    const t = world(['ad']);
+    const video = (type: 'commercial' | 'episode', id: string): PlayItem => ({
+      type,
+      id,
+      title: id,
+    });
+    t.engine.playItems([video('commercial', 'ad'), video('episode', 'e2')], 0, { live: true });
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['e2', 'playing']);
+    expect(t.passed).toEqual([]);
+    // away from a channel it says what's wrong
+    t.engine.playItems([video('commercial', 'ad'), video('episode', 'e2')]);
+    await t.flush();
+    await t.flush();
+    expect(now(t)).toEqual(['ad', 'error']);
+  });
+
   it('a song of yours that fails still says so instead of being passed over', async () => {
     const t = world(['a']);
     t.engine.playItems([track('a'), track('b')]);
@@ -1950,5 +2074,57 @@ describe("songs that aren't in the library", () => {
       t.media.audio!.tick(12);
     }
     expect(heard).toEqual(['a false']);
+  });
+});
+
+describe('iOS media controls', () => {
+  it('refreshes track actions and clears seek buttons when audio plays', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const iosPlays = vi.fn();
+    const t = setup({ mediaSession, iosPlays });
+    t.engine.playItems([track('1'), track('2')]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.audio!.emit('playing');
+    expect(iosPlays).toHaveBeenCalled();
+    expect(setActionHandler).toHaveBeenCalledWith('nexttrack', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('previoustrack', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', null);
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', null);
+  });
+
+  it('keeps seek controls for video on iOS', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.video!.emit('playing');
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
+  });
+
+  it("a podcast keeps its skip buttons on an iphone's lock screen", async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession, iosPlays: vi.fn() });
+    t.engine.playItems([{ type: 'podcast_episode', id: 'p1', title: 'An episode' }]);
+    await t.flush();
+    setActionHandler.mockClear();
+    t.media.audio!.emit('playing');
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
+  });
+
+  it('leaves seek controls enabled on other platforms', async () => {
+    const setActionHandler = vi.fn();
+    const mediaSession = { setActionHandler } as unknown as MediaSession;
+    const t = setup({ mediaSession });
+    t.engine.playItems([track('1')]);
+    await t.flush();
+    expect(setActionHandler).toHaveBeenCalledWith('seekforward', expect.any(Function));
+    expect(setActionHandler).toHaveBeenCalledWith('seekbackward', expect.any(Function));
   });
 });

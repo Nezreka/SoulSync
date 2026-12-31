@@ -31,8 +31,6 @@ _FEAT = re.compile(r"\s*(?:[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\
                    r"|\s(?:feat\.?|ft\.?|featuring)\s.*$)", re.IGNORECASE)
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 _SPACES = re.compile(r"\s+")
-# a song's length on the album against the one asked for
-DURATION_SLACK_MS = 4000
 
 
 def norm(text: Any) -> str:
@@ -103,7 +101,8 @@ def pick_album(albums: Iterable[Any], artist: str, album_title: str,
 
 
 def _close(a_ms: Optional[int], b_ms: Optional[int]) -> bool:
-    return not a_ms or not b_ms or abs(int(a_ms) - int(b_ms)) <= DURATION_SLACK_MS
+    from core.matching.recording_length import durations_compatible
+    return durations_compatible(a_ms, b_ms)
 
 
 def _track_ms(track: Any) -> Optional[int]:

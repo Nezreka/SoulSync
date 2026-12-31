@@ -11,6 +11,7 @@
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import css from '../ui/settings.module.css';
 import {
   VideoImport,
   VideoNaming,
@@ -353,6 +354,17 @@ describe('the fields', () => {
     typeAndLeave(el('vo-yt-follow-count'), '12');
     await waitFor(() => expect(posts()).toHaveLength(1));
     expect(posts()[0].youtube_follow_count).toBe('12');
+  });
+
+  it('a video card keeps the gap to the cards beside it', async () => {
+    render(<YoutubeFollowCount />);
+    const card = await waitFor(() => {
+      const found = document.querySelector('[data-card="YouTube"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    // the wrapper sits between the cards, so it carries the spacing hook
+    expect(card.parentElement).toHaveClass(css.stack);
   });
 });
 

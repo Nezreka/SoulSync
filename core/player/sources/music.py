@@ -129,7 +129,8 @@ def _from_files(files, track_id: int) -> Optional[Source]:
                 extra={
                     "audio": _audio_info(fmt, bitrate, sample_rate, bit_depth, size_bytes, quality_tier)
                 },
-                private={"file_id": file_id, "track_id": track_id},
+                private={"file_id": file_id, "track_id": track_id,
+                         "song_facts": (file_id, fmt, bitrate, sample_rate, bit_depth, size_bytes, quality_tier)},
             )
     return None
 
@@ -239,6 +240,7 @@ def locate(item_id: str) -> Source:
                 "via": config_manager.get_active_media_server(),
                 "audio": _audio_info(fmt0, br0, sr0, bd0, sz0, qt0),
             },
-            private={"file_id": fid0, "track_id": track_id},
+            private={"file_id": fid0, "track_id": track_id,
+                     "song_facts": (fid0, fmt0, br0, sr0, bd0, sz0, qt0)},
         )
     raise Refused(404, "no_file", "SoulSync can't reach that track's file.")

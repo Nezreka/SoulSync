@@ -3,7 +3,7 @@ import json
 import os
 import sqlite3
 import time
-from typing import Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 from cryptography.fernet import Fernet, InvalidToken
 from pathlib import Path
 from core.imports.album_types import (
@@ -94,13 +94,16 @@ class ConfigManager:
         # Spotify
         'spotify.client_id',
         'spotify.client_secret',
+        'spotify.token_info',        # full dict (access/refresh tokens)
         # Tidal
         'tidal.client_id',
         'tidal.client_secret',
         'tidal_tokens',              # full dict (access/refresh tokens)
         'tidal_download.session',    # full dict (access/refresh/expiry)
+        'tidal_download.play_session',  # a second login, only for playing (#2994)
         # Qobuz
         'qobuz.session',             # full dict (app_id, app_secret, user_auth_token)
+        'qobuz.play_session',        # a second login, only for playing (#2994)
         # Media servers
         'plex.token',
         'jellyfin.api_key',
@@ -109,6 +112,7 @@ class ConfigManager:
         # Download sources
         'soulseek.api_key',
         'deezer_download.arl',
+        'deezer_download.play_arl',  # a second login, only for playing (#2994)
         'soundcloud_download.oauth_token',
         'lidarr_download.api_key',
         'prowlarr.api_key',
@@ -580,6 +584,14 @@ class ConfigManager:
         default_audiobook_path = "/app/audiobooks" if is_docker else "./audiobooks"
         return {
             "active_media_server": "plex",
+            "hear": {
+                # fingerprints for Hear. None: nobody chose, so on once
+                # MetaSync is connected, unless the library is a big one
+                # (core/hear/worker.py)
+                "compute_enabled": None,
+                # may it ask the others when your own library doesn't have it
+                "network_ask_enabled": False
+            },
             "spotify": {
                 "client_id": "",
                 "client_secret": "",
@@ -636,6 +648,8 @@ class ConfigManager:
                 "download_path": "./downloads",
                 "transfer_path": "./Transfer",
                 "max_peer_queue": 0,
+                # a folder that misses a song of the album is passed over
+                "whole_release_only": False,
                 # Measured transfer speed, not the peer's advertised upload
                 # speed. Opt in explicitly; 0 also disables fallback.
                 "observed_speed_fallback_enabled": False,
@@ -674,6 +688,8 @@ class ConfigManager:
                 # here starts at most one track every N minutes; a track only it
                 # has waits for it. Empty = no cooldowns (the default).
                 "cooldown_minutes": {},
+                # songs you don't own play from the server's own qobuz, tidal or deezer login when it has one (#2994)
+                "play_from_own_login": True,
                 "stream_source": "youtube",  # Options: "youtube" (instant, default), "active" (use download source; falls back to youtube if soulseek), "deezer_preview" (30s deezer clip, youtube when there is none)
                 # Album-bundle (torrent / usenet single-source) poll tuning.
                 # Downloader is polled every N seconds until the release
@@ -824,6 +840,8 @@ class ConfigManager:
             # ai clients over /mcp, with an api key. off by default
             "mcp": {
                 "enabled": False,
+                # may a client delete files. a person turns it on, no key can
+                "allow_delete": False,
             },
             "lidarr_download": {
                 "url": "",
@@ -1092,6 +1110,9 @@ class ConfigManager:
                 # free high-res sources: Apple/iTunes, Deezer, CAA, TheAudioDB).
                 # Resolved + walked with fallback by core/metadata/art_sources.py.
                 "album_art_order": ["itunes", "deezer", "caa", "audiodb"],
+                # whose picture an artist gets, best first. empty: the first
+                # one found stays (core/library2/artist_pictures.py, #3027)
+                "artist_art_order": [],
                 # Maximum pixel dimension for embedded cover art (folder cover.jpg
                 # keeps full resolution). 0 disables downscaling.
                 "embed_art_max_size": 1400,
@@ -1753,8 +1774,18 @@ class ConfigManager:
                 continue
             leaf = keys[-1]
             if leaf in parent and parent[leaf] not in (None, '', {}, [], 0, False):
-                parent[leaf] = self.REDACTED_SENTINEL
+                # one we can't read isn't saved as far as anyone can tell
+                parent[leaf] = '' if self._unreadable(parent[leaf]) else self.REDACTED_SENTINEL
         return data
+
+    @staticmethod
+    def _unreadable(value: Any) -> bool:
+        """still locked after loading: its key file is gone or another one's"""
+        return isinstance(value, str) and value.startswith('gAAAAA')
+
+    def unreadable_secrets(self) -> List[str]:
+        """the saved logins this install can't unlock, by path"""
+        return sorted(path for path in self._SENSITIVE_PATHS if self._unreadable(self.get(path)))
 
     def set(self, key: str, value: Any):
         # Never let a bulk/settings save blank out a stored secret. Two ways it
@@ -1778,7 +1809,8 @@ class ConfigManager:
         config = self.config_data
 
         for k in keys[:-1]:
-            if k not in config:
+            # an emptied secret leaves '' where its dict was (an import writes into it)
+            if not isinstance(config.get(k), dict):
                 config[k] = {}
             config = config[k]
 

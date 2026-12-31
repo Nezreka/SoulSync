@@ -75,6 +75,53 @@ def _rows(order):
     return [{"rank": i, "title": t, "artist": "A", "album": None, "image": None} for i, t in enumerate(order, 1)]
 
 
+class StyleHttp(FakeHttp):
+    """deezer's genre charts and itunes' list per country and genre"""
+    def get(self, url, timeout=None, headers=None):
+        if "api.deezer.com/chart/" in url:
+            self.urls.append(url)
+            if "/albums" in url:
+                return Res({"data": [{"id": 7, "title": "Big LP", "artist": {"name": "Star"}, "cover_medium": "http://c"}]})
+            return Res({"data": [{"id": 70, "title": "Loud Song", "artist": {"name": "Star"},
+                                  "album": {"id": 7, "title": "Big LP", "cover_medium": "http://c"}}]})
+        if "itunes.apple.com" in url:
+            self.urls.append(url)
+            entry = {"im:name": {"label": "Local Song"}, "im:artist": {"label": "Local Star"},
+                     "im:collection": {"im:name": {"label": "Local LP"}},
+                     "im:image": [{"label": "http://i/55x55bb.png"}, {"label": "http://i/170x170bb.png"}],
+                     "id": {"label": "http://x", "attributes": {"im:id": "42"}}}
+            return Res({"feed": {"entry": entry if "genre=18" in url else [entry]}})
+        return super().get(url, timeout, headers)
+
+
+def test_the_world_is_deezers_for_songs_and_albums_and_never_apples_us_list():
+    http = StyleHttp()
+    assert C.fetch("world", "songs", http)[0::2] == ("deezer", "15")
+    src, rows, _ = C.fetch("world", "albums", http)
+    assert src == "deezer" and rows[0]["title"] == "Big LP" and rows[0]["album_id"] == "7"
+    # deezer down: no chart, rather than the american one under the world's name
+    assert C.fetch("world", "songs", DeezerDown())[1] == []
+
+
+def test_a_style_is_deezers_for_the_world_and_itunes_for_a_country():
+    http = StyleHttp()
+    src, rows, pid = C.fetch(C.chart_key("world", "rock"), "songs", http)
+    assert (src, pid, rows[0]["title"]) == ("deezer", None, "Loud Song")
+    assert "/chart/152/tracks" in http.urls[-1]
+    src, rows, _ = C.fetch(C.chart_key("fr", "rock"), "songs", http)
+    assert src == "itunes" and "/fr/rss/topsongs/" in http.urls[-1] and "genre=21" in http.urls[-1]
+    assert rows == [{"rank": 1, "title": "Local Song", "artist": "Local Star", "album": "Local LP",
+                     "image": "http://i/300x300bb.png", "apple_id": "42"}]
+    # a list of one comes without the list
+    src, rows, _ = C.fetch(C.chart_key("fr", "rap"), "albums", http)
+    assert "topalbums" in http.urls[-1] and [r["album"] for r in rows] == ["Local Song"]
+
+
+def test_the_world_leads_the_countries(monkeypatch):
+    monkeypatch.setattr(C, "_warm_deezer_lists", lambda http=None: None)
+    assert [r["code"] for r in C.regions(http=None)][:2] == ["world", "dz"]
+
+
 def test_movement_new_back_peak_and_days_at_one():
     conn = sqlite3.connect(":memory:")
     C.store(conn, "fr", "songs", "deezer", _rows(["x", "y", "z"]), "11", day="2026-11-28")
@@ -203,8 +250,27 @@ def test_the_chart_route_and_saving_it_as_a_playlist(client):
     assert [t["track_name"] for t in tracks] == ["One"]
 
 
+def test_a_style_is_its_own_chart_and_can_not_be_kept(client, monkeypatch):
+    http, mdb = client
+    monkeypatch.setattr(C, "refresh_if_stale", lambda *a, **k: False)
+    with mdb._get_connection() as conn:
+        C.store(conn, "fr", "songs", "deezer", [{"rank": 1, "title": "All", "artist": "A"}], "11", day="2026-11-30")
+        C.store(conn, "fr:rock", "songs", "itunes", [{"rank": 1, "title": "Loud", "artist": "B"}], None,
+                day="2026-11-30")
+        conn.commit()
+    body = http.get('/api/discover/charts?region=fr&style=rock').get_json()
+    assert [r["title"] for r in body["rows"]] == ["Loud"]
+    assert (body["region"], body["style"], body["country"]) == ("fr", "rock", "France")
+    assert body["source"] == "itunes" and not body["can_save"]
+    assert [r["title"] for r in http.get('/api/discover/charts?region=fr').get_json()["rows"]] == ["All"]
+    assert http.get('/api/discover/charts?region=fr&style=polka').status_code == 400
+    styles = http.get('/api/discover/charts/regions').get_json()["styles"]
+    assert {"id": "rock", "name": "Rock"} in styles
+
+
 def test_the_region_routes(client):
     http, _ = client
+    assert http.put('/api/discover/charts/region', json={"region": "world"}).get_json()["region"] == "world"
     assert http.put('/api/discover/charts/region', json={"region": "de"}).get_json()["region"] == "de"
     assert http.put('/api/discover/charts/region', json={"region": "zz"}).status_code == 400
     body = http.get('/api/discover/charts/regions').get_json()

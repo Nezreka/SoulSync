@@ -407,3 +407,69 @@ def test_pause_and_resume_land_in_the_api_monitor_events(clock):
     outage.resume("evt")
     kinds = [e["event"] for e in api_call_tracker.get_events(since=0) if e["service"] == "evt"]
     assert kinds[-2:] == ["outage_pause", "outage_resume"]
+
+
+# ── a page instead of data ──
+
+def _answer(url, kind="text/html; charset=utf-8", status=200):
+    r = requests.Response()
+    r.status_code, r.url, r.headers["Content-Type"] = status, url, kind
+    return r
+
+
+LB = "https://api.listenbrainz.org/1/user/x/similar-users"
+
+
+def test_a_browser_check_is_a_no_and_the_service_is_left_alone(clock):
+    asked = []
+    page = _answer(LB)
+    assert outage.call("listenbrainz", lambda: asked.append(1) or page) is page
+    for _ in range(5):
+        with pytest.raises(outage.ServicePausedError, match="asks for a browser"):
+            outage.call("listenbrainz", lambda: asked.append(1))
+    assert len(asked) == 1
+    # one try after the pause, and twice the wait when it still says no
+    first = outage.get("listenbrainz").snapshot()["seconds_left"]
+    clock.tick(first + 1)
+    outage.call("listenbrainz", lambda: page)
+    assert outage.get("listenbrainz").snapshot()["seconds_left"] == first * 2
+    clock.tick(first * 2 + 1)
+    outage.call("listenbrainz", lambda: _answer(LB, "application/json"))
+    assert not outage.blocked("listenbrainz")
+
+
+@pytest.mark.parametrize("answer", [
+    _answer("https://my-koito.example/1/validate-token"),      # somebody's own server
+    _answer("https://notlistenbrainz.org/1/x"),
+    _answer(LB, status=404),
+    _answer(LB, kind="application/json"),
+])
+def test_other_pages_mean_nothing(clock, answer):
+    outage.call("listenbrainz", lambda: answer)
+    assert not outage.blocked("listenbrainz")
+
+
+def test_a_session_hears_it_too(clock):
+    class Inner(BaseAdapter):
+        def send(self, request, **kwargs):
+            return _answer(request.url)
+
+        def close(self):
+            pass
+    session = requests.Session()
+    session.mount("https://", Inner())
+    outage.guard_session(session, "musicbrainz")
+    session.get("https://musicbrainz.org/ws/2/artist?query=x")
+    assert outage.blocked("musicbrainz")
+
+
+def test_a_job_that_counts_failures_hears_of_a_pause():
+    """no request goes out to a paused service, so nothing else would count"""
+    from core.lookup_failures import watch_lookup_failures
+    b = _breaker()
+    b._open, b._until = True, outage._now() + 60
+    for ask in (b.check, b.acquire):
+        with watch_lookup_failures() as health:
+            with pytest.raises(outage.ServicePausedError):
+                ask()
+        assert health.count == 1

@@ -18,6 +18,7 @@ from core.metadata.release_dates import discogs_release_date
 from typing import List, Dict, Any, Optional
 from dataclasses import dataclass
 from functools import wraps
+from core.lookup_failures import REFUSED, report_lookup_failure
 from core.outage import blocked as outage_blocked, guard_session
 from core.http_error_status import http_error_status
 from utils.logging_config import get_logger
@@ -555,6 +556,10 @@ class DiscogsClient:
     @rate_limited
     def _api_get(self, endpoint: str, params: Dict = None) -> Optional[Dict]:
         """Make a GET request to the Discogs API."""
+        # discogs answers everything but a search without a token
+        if endpoint == '/database/search' and not self.token:
+            report_lookup_failure(REFUSED)
+            return None
         try:
             url = f"{self.BASE_URL}{endpoint}" if endpoint.startswith('/') else endpoint
             resp = self.session.get(url, params=params, timeout=15)

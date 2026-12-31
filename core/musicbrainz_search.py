@@ -1345,6 +1345,9 @@ class MusicBrainzSearchClient:
         artists_raw = _extract_artist_credit(release.get('artist-credit', []))
         if not artists_raw and rg_fallback:
             artists_raw = _extract_artist_credit(rg_fallback.get('artist-credit', []))
+        artist_ids = {credit['artist'].get('name'): str(credit['artist'].get('id') or '')
+                      for held in (rg_fallback, release) for credit in (held or {}).get('artist-credit') or []
+                      if isinstance(credit, dict) and isinstance(credit.get('artist'), dict)}
         release_date = release.get('date', '') or ''
         if not release_date and rg_fallback:
             release_date = rg_fallback.get('first-release-date', '') or ''
@@ -1401,7 +1404,8 @@ class MusicBrainzSearchClient:
             'id': release_mbid,
             'musicbrainz_release_id': release_mbid,
             'name': title,
-            'artists': [{'name': a, 'id': ''} for a in (artists_raw or ['Unknown Artist'])],
+            # with their ids: without one the album's own stood in for it (#3172)
+            'artists': [{'name': a, 'id': artist_ids.get(a, '')} for a in (artists_raw or ['Unknown Artist'])],
             'release_date': release_date,
             'total_tracks': total_tracks,
             'album_type': album_type,

@@ -8,7 +8,8 @@ together). this picks:
 1. the best copy it can play as it is: a codec it plays, no taller than its
    screen, a bitrate its connection carries (with room to spare). no
    conversion at all, which is what a server should do first: plex mostly
-   converts the 4k file instead
+   converts the 4k file instead. a taller copy whose sound alone it can't
+   play goes first: the picture stays as it is, the sound costs nothing
 2. else the copy that needs the least converting (the shortest one at or
    above the target), converted to the rung the screen and the connection
    allow (1080p, 720p, 480p; 2160p too when the conversion is HEVC: a
@@ -206,10 +207,26 @@ class Choice:
         return out
 
 
+def spoken_in(versions: List[Dict[str, Any]], language: Any) -> List[Dict[str, Any]]:
+    """the copies to choose from for someone who listens in ``language``: with
+    one that is known to have it, those known not to have it step back. a copy
+    nobody looked into, or whose tracks don't say, stays"""
+    from core.player.track_choice import base
+    want = base(language)
+
+    def has(v):
+        said = [base(x) for x in str(v.get("audio_languages") or "").split(",")]
+        return True if want in said else None if None in said else False
+    if not want or not any(has(v) for v in versions):
+        return versions
+    return [v for v in versions if has(v) is not False]
+
+
 def choose(versions: List[Dict[str, Any]], caps: Caps,
-           too_slow: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Choice:
+           too_slow: Optional[Callable[[Dict[str, Any]], bool]] = None, sound: bool = True) -> Choice:
     """too_slow(version): this server couldn't convert that kind of 4K copy
-    at 4K fast enough lately (core/player/pace): it converts at 1080p"""
+    at 4K fast enough lately (core/player/pace): it converts at 1080p.
+    sound: this server can convert sound at all (it has ffmpeg)"""
     if not versions:
         return Choice(None, "original", False, "nothing to choose from")
     target = target_height(caps)
@@ -229,7 +246,11 @@ def choose(versions: List[Dict[str, Any]], caps: Caps,
         within = [v for v in direct if not target or (v.get("height") or 0) <= target + 40]
         best = (max(within, key=lambda v: (v.get("height") or 0, -(bitrate_kbps(v) or 0))) if within
                 else min(direct, key=lambda v: v.get("height") or 0))
-        return Choice(best, "original", False, "plays as it is")
+        taller = [v for v in versions if sound and within and video_plays_as_is(v, caps) and carried(v)
+                  and (best.get("height") or 0) + 40 < (v.get("height") or 0) <= (target or 9999) + 40]
+        if not taller:
+            return Choice(best, "original", False, "plays as it is")
+        versions = taller
     # 2. convert: rank copies at or above the target rung by conversion cost
     #    (quality floor: a copy below the target rung is only eligible when
     #    no copy at or above it exists). cost classes:

@@ -16,6 +16,7 @@
  * the Settings sources model (SETTINGS_PORT.md step 7b) and is imported.
  */
 
+import { whenSettingsShow } from '@/features/settings/shell';
 import { HYBRID_SOURCES } from '@/features/settings/tabs/sources-model';
 
 import { escapeHtml, toast } from './html';
@@ -512,9 +513,10 @@ export function openServiceSwitchSettings(kind: string): void {
   if (!target) return;
   closeServiceSwitchModal();
   window.navigateToPage?.('settings');
-  window.setTimeout(() => {
+  // the page keeps the tab until it's on screen, the rest waits for it
+  window.switchSettingsTab?.(target.tab);
+  whenSettingsShow(() => {
     try {
-      window.switchSettingsTab?.(target.tab);
       target.side();
     } catch {
       /* best effort: the page is still open on settings */
@@ -527,7 +529,7 @@ export function openServiceSwitchSettings(kind: string): void {
       spot.classList.add('ss-landed');
       window.setTimeout(() => spot.classList.remove('ss-landed'), 2200);
     }, 140);
-  }, 80);
+  });
 }
 
 export async function setActiveSource(kind: string, id: string): Promise<void> {

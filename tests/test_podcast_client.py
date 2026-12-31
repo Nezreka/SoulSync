@@ -295,6 +295,18 @@ class TestSanitizeFilename:
         result = sanitize_filename("A" * 300)
         assert len(result) <= 180
 
+    def test_long_name_fits_the_filesystem_in_bytes(self):
+        # Linux limits a name to 255 bytes. A Korean character takes 3, so the
+        # title of a daily news podcast could not be created at all.
+        title = "[뉴스브리핑] (1) 한은 '전면전' 선언 / (2) 여야 대치 장기화 / " * 6
+        result = sanitize_filename(title)
+        assert len((result + " (1)-thumb.jpeg").encode("utf-8")) <= 255
+        assert title.replace("/", "_").startswith(result)
+
+    def test_accented_name_that_fits_is_not_cut(self):
+        title = "é" * 100
+        assert sanitize_filename(title) == title
+
     def test_trailing_dots_stripped(self):
         result = sanitize_filename("Episode 1...")
         assert not result.endswith(".")
@@ -866,4 +878,17 @@ class TestRenderPodcastPathTemplate:
         )
         assert folders == []
         assert filename == "Quick Takes - Solo Episode"
+
+    def test_slash_in_a_title_does_not_make_folders(self):
+        from core.podcast_download_client import render_podcast_path_template
+        ep = _make_episode(title="12/21: What went wrong in Dallas?")
+        folders, filename = render_podcast_path_template(None, ep, show_title="First Take")
+        assert folders == ["First Take"]
+        assert filename == "12_21_ What went wrong in Dallas"
+
+        folders, filename = render_podcast_path_template(
+            "${show}/$title", ep, show_title="106.7 The Fan/The Team 980",
+        )
+        assert folders == ["106.7 The Fan_The Team 980"]
+        assert filename == "12_21_ What went wrong in Dallas"
 

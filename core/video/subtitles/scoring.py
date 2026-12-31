@@ -5,7 +5,7 @@ timed for THIS exact release), then filename/release-name similarity, then
 download count as a tiebreaker. A minimum-score threshold gates downloads — below
 it, the candidate is treated as a miss.
 
-Pure functions; no network, no DB. Isolated: stdlib only.
+Pure functions. The optional native scorer has a standard library fallback.
 """
 
 from __future__ import annotations
@@ -13,7 +13,8 @@ from __future__ import annotations
 import math
 import os
 import re
-from difflib import SequenceMatcher
+
+from core.acceleration import ratio
 
 # Score components. A hash match alone (100) always clears the default threshold;
 # a filename similarity of ~0.5 with decent downloads also clears it; weak
@@ -116,7 +117,7 @@ def filename_similarity(a: str, b: str) -> float:
         return 0.0
     if na == nb:
         return 1.0
-    return SequenceMatcher(None, na, nb).ratio()
+    return ratio(na, nb)
 
 
 def download_count_bonus(download_count: int | None) -> float:

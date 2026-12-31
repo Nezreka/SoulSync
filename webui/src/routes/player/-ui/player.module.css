@@ -196,7 +196,7 @@
 }
 
 .navLink[data-current='true'] {
-  background: var(--elev-a10);
+  background: var(--line-a10);
   color: var(--pl-text);
 }
 
@@ -360,6 +360,8 @@
   padding: calc(var(--u) * 1) var(--pl-gutter);
   border-bottom: 1px solid transparent;
   background: linear-gradient(180deg, rgba(var(--pl-ink-rgb), 0.92), rgba(var(--pl-ink-rgb), 0));
+  /* or the shade starts over under the border: a dark line across a banner */
+  background-origin: border-box;
   transition:
     background var(--dur-base) ease,
     border-color var(--dur-base) ease;
@@ -371,6 +373,19 @@
 .header[data-scrolled='true'] {
   border-bottom-color: var(--pl-line);
   background: var(--pl-bg);
+}
+
+/* over a page with colours of its own (a friend's profile), light or dark: no
+   shade, and what's up here stands on its own ground */
+.main:has([data-dressed]) > .header:not([data-scrolled='true']) {
+  background: none;
+}
+
+.main:has([data-dressed]) > .header:not([data-scrolled='true']) .headerEnd {
+  border-radius: var(--radius-pill);
+  background: rgba(var(--pl-0f121c-rgb), 0.72);
+  box-shadow: 0 0 0 calc(var(--u) * 0.35) rgba(var(--pl-0f121c-rgb), 0.72);
+  backdrop-filter: blur(16px);
 }
 
 .page {
@@ -998,9 +1013,9 @@
 }
 
 .searchLinkBtn[data-primary='true'] {
-  border-color: var(--pl-accent);
-  background: var(--pl-accent);
-  color: var(--pl-bg);
+  border-color: var(--accent);
+  background: var(--accent);
+  color: rgb(var(--on-accent-rgb));
 }
 
 .searchLinkBtn:disabled {
@@ -1416,7 +1431,7 @@
 }
 
 .btnPrimary:hover {
-  background: var(--elev-a85);
+  background: color-mix(in srgb, var(--pl-text) 85%, transparent);
 }
 
 /* play affordances before playback exists: laid out, visibly not live */
@@ -1645,7 +1660,8 @@
       transparent 55%
     ),
     linear-gradient(150deg, hsl(var(--fb-hue) 45% 30%), hsl(calc(var(--fb-hue) + 25) 55% 14%));
-  color: var(--fg-a85);
+  /* white in the light theme too: the colour behind it stays dark */
+  color: rgba(var(--white-rgb), 0.85);
 }
 
 .artFallbackText {
@@ -1683,6 +1699,37 @@
 }
 
 /* another copy is 4K: a small tag on the art's top corner */
+/* the friend a card's music is at. a round card (an artist) has no corner */
+.cardFrom {
+  position: absolute;
+  z-index: 1;
+  top: calc(var(--u) * 0.45);
+  left: calc(var(--u) * 0.45);
+  max-width: calc(100% - var(--u) * 0.9);
+  overflow: hidden;
+  padding: calc(var(--u) * 0.22) calc(var(--u) * 0.5);
+  border-radius: var(--radius-pill);
+  background: var(--black-a75);
+  box-shadow: inset 0 0 0 1px var(--line-a25);
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.66);
+  font-weight: 700;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardFrom[data-away] {
+  color: var(--pl-text-3);
+}
+
+[data-round='true'] .cardFrom {
+  top: auto;
+  bottom: calc(var(--u) * 0.45);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 .cardChip {
   position: absolute;
   z-index: 1;
@@ -2952,6 +2999,12 @@
   white-space: nowrap;
 }
 
+/* the one whose details are open under the row (#3190) */
+.guideProgram[aria-expanded='true'] {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .guideProgramSub {
   overflow: hidden;
   color: var(--pl-text-3);
@@ -2966,7 +3019,7 @@
   bottom: 0;
   z-index: 0;
   width: 1px;
-  background: var(--elev-a06);
+  background: var(--line-a06);
   pointer-events: none;
 }
 
@@ -3005,6 +3058,10 @@
   background: var(--accent);
   box-shadow: 0 0 calc(var(--u) * 0.6) rgba(var(--accent-rgb), 0.7);
   pointer-events: none;
+}
+
+.guide[data-now-behind] .guideNow {
+  visibility: hidden;
 }
 
 .guideNow::before {
@@ -3074,7 +3131,7 @@
 }
 
 .timeNav .btn[aria-pressed='true'] {
-  background: var(--elev-a20);
+  background: var(--line-a20);
 }
 
 .onNow {
@@ -5449,6 +5506,10 @@ a.crewRow:hover {
   font-size: calc(var(--u) * 0.68);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+.tabBadge {
+  margin-left: calc(var(--u) * 0.45);
 }
 
 .side[data-collapsed='true'] .navBadge {

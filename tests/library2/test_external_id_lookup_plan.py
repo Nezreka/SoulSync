@@ -31,16 +31,18 @@ def db(tmp_path):
     (table, provider) for table, providers in LOOKUPS.items() for provider in providers])
 def test_the_lookup_reads_through_an_index(db, monkeypatch, table, provider):
     statements: list = []
-    real_get = type(db)._get_connection
+    real_get = db._get_connection
 
-    def traced(self, *a, **k):
-        conn = real_get(self, *a, **k)
+    def traced(*a, **k):
+        conn = real_get(*a, **k)
         conn.set_trace_callback(statements.append)
         return conn
 
-    monkeypatch.setattr(type(db), "_get_connection", traced)
+    # on this db alone. on the class it also heard a worker another test left
+    # running, and that one's query was judged in the lookup's place
+    monkeypatch.setattr(db, "_get_connection", traced)
     db.api_lookup_by_external_id(table, provider, "some-id")
-    monkeypatch.setattr(type(db), "_get_connection", real_get)
+    monkeypatch.setattr(db, "_get_connection", real_get)
 
     lookups = [s for s in statements if s.lstrip().upper().startswith("SELECT")
                and f"lib2_{table} e" in s]

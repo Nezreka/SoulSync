@@ -63,7 +63,7 @@ describe('ImportFileTab — upload zone', () => {
         'error',
       ),
     );
-    expect(screen.getByText('Drop your file here')).toBeInTheDocument();
+    expect(screen.getByText('Drop your files here')).toBeInTheDocument();
   });
 
   it('drag-over toggles the drag-over class (19-20)', () => {
@@ -308,7 +308,7 @@ describe('ImportFileTab — submit', () => {
     expect(toast).toHaveBeenCalledWith('Imported "My Import" with 1 tracks', 'success');
     expect(onImported).toHaveBeenCalledOnce();
     // Cleared back to the upload zone with an empty name (412-421).
-    expect(screen.getByText('Drop your file here')).toBeInTheDocument();
+    expect(screen.getByText('Drop your files here')).toBeInTheDocument();
   });
 
   it('the import button is disabled until a name is typed (36-38, 336-337)', async () => {
@@ -343,7 +343,7 @@ describe('ImportFileTab — submit', () => {
     dropFile('mine.csv', 'Title,Artist\nS,A');
     await waitFor(() => expect(screen.getByText('mine.csv')).toBeInTheDocument());
     fireEvent.click(screen.getByTitle('Clear and start over'));
-    expect(screen.getByText('Drop your file here')).toBeInTheDocument();
+    expect(screen.getByText('Drop your files here')).toBeInTheDocument();
     expect(document.querySelector('#import-file-preview-section')).toBeNull();
   });
 });

@@ -103,3 +103,47 @@ def test_a_copy_whose_quality_is_not_known_is_left_for_the_import_to_measure():
     assert U.candidate_refusal(_basis(), _candidate("peer", "mp3", None), now=NOW) is None
     # and with nothing to compare against, nothing is refused
     assert U.candidate_refusal(None, _candidate("peer", "mp3", 64), now=NOW) is None
+
+
+def _cd_file(*targets):
+    """a 16-bit FLAC, wanted in 24-bit"""
+    from core.quality.model import rank_candidate
+    targets = list(targets) or [
+        QualityTarget(label="FLAC 24", format="flac", bit_depth=24),
+        QualityTarget(label="FLAC 16", format="flac", bit_depth=16),
+        QualityTarget(label="MP3 320", format="mp3", min_bitrate=320)]
+    have = AudioQuality(format="flac", bit_depth=16, sample_rate=44100, bitrate=900)
+    return {"targets": targets, "rank": rank_candidate(have, targets)[0], "score": have.tier_score(),
+            "quality": have, "source": "peer", "added": None}
+
+
+def test_a_lossy_copy_that_no_bitrate_could_save_is_not_downloaded():
+    """#3175: an mp3 that lists no bitrate was fetched for a FLAC, an album at a time"""
+    no_better = "no better than the file you have"
+    for fmt in ("mp3", "aac", "ogg", "opus"):
+        assert U.candidate_refusal(_cd_file(), _candidate("usenet", fmt), now=NOW) == no_better
+    # a profile that puts mp3 first may still want it
+    mp3_first = _cd_file(QualityTarget(label="MP3 320", format="mp3", min_bitrate=320),
+                         QualityTarget(label="FLAC", format="flac"))
+    assert U.candidate_refusal(mp3_first, _candidate("usenet", "mp3"), now=NOW) is None
+    # the same codec at its best already
+    assert U.candidate_refusal(_basis("mp3", 320), _candidate("usenet", "mp3"), now=NOW) == no_better
+
+
+def test_what_a_release_measured_counts_before_what_its_title_says():
+    cd = AudioQuality(format="flac", bit_depth=16, sample_rate=44100)
+    hires = AudioQuality(format="flac", bit_depth=24, sample_rate=96000)
+    unknown, says_24 = _candidate("usenet"), _candidate("usenet")
+    says_24.audio_quality = hires
+    fetched = "fetched before, no better than the file you have"
+    assert U.candidate_refusal(_cd_file(), unknown, measured=cd, now=NOW) == fetched
+    assert U.candidate_refusal(_cd_file(), says_24, measured=cd, now=NOW) == fetched
+    assert U.candidate_refusal(_cd_file(), unknown, measured=hires, now=NOW) is None
+    # no better for that song, but it is for one whose file is an mp3
+    assert U.candidate_refusal(_basis(), unknown, measured=cd, now=NOW) is None
+
+
+def test_which_candidates_only_a_download_can_tell():
+    assert U.needs_measuring(_candidate("usenet")) and U.needs_measuring(_candidate("usenet", "mp3"))
+    assert not U.needs_measuring(_candidate("usenet", "mp3", 320))
+    assert not U.needs_measuring(_candidate("usenet", "flac"))

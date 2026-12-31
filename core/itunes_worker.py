@@ -1,8 +1,7 @@
 import json
-import re
 import threading
 import time
-from difflib import SequenceMatcher
+from core.acceleration import ratio as sequence_ratio
 from types import SimpleNamespace
 from typing import Optional, Dict, Any, List
 from datetime import datetime, timedelta
@@ -13,23 +12,19 @@ from database.music_database import MusicDatabase
 from core.itunes_client import iTunesClient
 from core import outage
 from core.item_clock import ItemClock
+from core.library2.batch_match import match_albums, match_tracks
 from core.worker_utils import (
-    album_current_id,
-    artist_name_matches,
+    bare_name,
     idle_backoff_seconds,
     interruptible_sleep,
-    pick_album_match,
-    pick_artist_by_catalog,
-    release_titles,
 )
-from core.library2.hand_back import hand_back
-from core.library2.ours import Ours
+from core.library2.hand_back import hand_back, refused_ids
+from core.library2.ours import Ours, said
 from core.library2.worker_support import (
     MATCHED,
-    accept_artist_match,
     honor_stored_match,
     is_a_strangers,
-    owned_album_titles,
+    match_artist,
 )
 
 logger = get_logger("itunes_worker")
@@ -46,6 +41,8 @@ class iTunesWorker:
 
     iTunes _lookup() calls are NOT rate-limited, so batch operations are fast.
     Only _search() calls are rate-limited (~20/min, 3s between calls).
+
+    Which match it may take: docs/library-v2-data-flow.md, "Is this really it?".
     """
 
     # timed, for the tasks view (core/item_clock.py)
@@ -285,61 +282,18 @@ class iTunesWorker:
             if conn:
                 conn.close()
 
+    def _artist_by_id(self, itunes_id: str) -> Optional[SimpleNamespace]:
+        """no picture: apple has none of artists and sends an album cover"""
+        found = self.client.get_artist(itunes_id)
+        return SimpleNamespace(id=itunes_id, image_url=None, genres=found.get('genres')) if found else None
+
     def _process_artist(self, item: Dict[str, Any]):
         artist_id = item['id']
         artist_name = item['name']
 
-        existing_id = self._get_existing_id('artist', artist_id)
-        if existing_id:
-            logger.debug(f"Preserving existing iTunes ID for artist '{artist_name}': {existing_id}")
-            self._mark_status('artist', artist_id, 'matched')
-            return
-
-        results = self.client.search_artists(artist_name, limit=5)
-        if not results:
-            self._mark_status('artist', artist_id, 'not_found')
-            self.stats['not_found'] += 1
-            logger.debug(f"No iTunes results for artist '{artist_name}'")
-            return
-
-        # Candidates clearing the name gate (results are source-ranked, so [0] is
-        # the legacy "first passing" pick), then disambiguate same-name artists by
-        # which one's catalog overlaps the albums this library owns.
-        gated = [a for a in results if artist_name_matches(artist_name, a.name)]
-        conn = self.db._get_connection()
-        try:
-            _owned = owned_album_titles(conn, artist_id)
-        finally:
-            conn.close()
-        chosen, _overlap = pick_artist_by_catalog(
-            gated,
-            _owned,
-            lambda a: release_titles(self.client.get_artist_albums(a.id)),
-        )
-
-        if chosen:
-            conn = self.db._get_connection()
-            try:
-                ok, reason = accept_artist_match(
-                    conn, 'itunes', chosen.id, artist_id,
-                    artist_name, chosen.name,
-                )
-            finally:
-                conn.close()
-            if ok:
-                if not self._is_itunes_id(chosen.id):
-                    logger.warning(f"Rejecting non-iTunes ID '{chosen.id}' for artist '{artist_name}'")
-                    self._mark_status('artist', artist_id, 'error')
-                    self.stats['errors'] += 1
-                    return
-                self._update_artist(artist_id, chosen)
-                self.stats['matched'] += 1
-                logger.info(f"Matched artist '{artist_name}' -> iTunes ID: {chosen.id}")
-                return
-
-        self._mark_status('artist', artist_id, 'not_found')
-        self.stats['not_found'] += 1
-        logger.debug(f"Name mismatch for artist '{artist_name}' (best: '{results[0].name}')")
+        match_artist(self, 'itunes', artist_id, artist_name, client=self.client, read=self._artist_by_id, whole=True,
+                     search=lambda name: [hit for hit in self.client.search_artists(name, limit=5) or ()
+                                          if self._is_itunes_id(hit.id)])
 
     # ── Album batch processing ─────────────────────────────────────────
 
@@ -360,9 +314,9 @@ class iTunesWorker:
             return
 
         if not itunes_albums:
+            # the ones that came with an id are still asked for by it
             logger.debug(f"No iTunes albums for artist '{artist_name}'")
-            self._mark_artist_albums_not_found(artist_id)
-            return
+            itunes_albums = []
 
         # Validate that we got iTunes albums, not some other format
         if itunes_albums and not self._is_itunes_id(itunes_albums[0].id):
@@ -375,24 +329,7 @@ class iTunesWorker:
         if not db_albums:
             return
 
-        matched_count = 0
-        for db_album in db_albums:
-            db_id, db_title = db_album['id'], db_album['title']
-            best_match = pick_album_match(
-                db_title, itunes_albums, self._name_similarity, self.name_similarity_threshold,
-                current_id=album_current_id(getattr(self, 'db', None), db_id, 'itunes'))
-
-            if best_match:
-                self._update_album(db_id, best_match)
-                self.stats['matched'] += 1
-                matched_count += 1
-                logger.info(f"Batch matched album '{db_title}' -> iTunes ID: {best_match.id}")
-            else:
-                self._mark_status('album', db_id, 'not_found')
-                self.stats['not_found'] += 1
-
-            interruptible_sleep(self._stop_event, self.batch_inter_item_sleep)
-
+        matched_count = match_albums(self, 'itunes', db_albums, itunes_albums)
         logger.info(f"Album batch for '{artist_name}': {matched_count}/{len(db_albums)} matched")
 
     # ── Track batch processing ─────────────────────────────────────────
@@ -435,42 +372,7 @@ class iTunesWorker:
         if not db_tracks:
             return
 
-        matched_count = 0
-        for db_track in db_tracks:
-            db_id = db_track['id']
-            db_title = db_track['title']
-            db_track_number = db_track.get('track_number')
-            best_match = None
-
-            # Strategy A: track_number match + name verification
-            if db_track_number:
-                for it_track in itunes_tracks:
-                    it_num = it_track.get('track_number')
-                    if it_num and it_num == db_track_number:
-                        it_name = it_track.get('name', '')
-                        if self._name_matches(db_title, it_name):
-                            best_match = it_track
-                            break
-
-            # Strategy B: pure name match fallback
-            if not best_match:
-                for it_track in itunes_tracks:
-                    it_name = it_track.get('name', '')
-                    if self._name_matches(db_title, it_name):
-                        best_match = it_track
-                        break
-
-            if best_match:
-                self._update_track(db_id, best_match)
-                self.stats['matched'] += 1
-                matched_count += 1
-                logger.info(f"Batch matched track '{db_title}' -> iTunes ID: {best_match.get('id')}")
-            else:
-                self._mark_status('track', db_id, 'not_found')
-                self.stats['not_found'] += 1
-
-            interruptible_sleep(self._stop_event, self.batch_inter_item_sleep)
-
+        matched_count = match_tracks(self, 'itunes', db_tracks, itunes_tracks)
         logger.info(f"Track batch for '{album_name}': {matched_count}/{len(db_tracks)} matched")
 
     # ── Individual fallback processing ─────────────────────────────────
@@ -641,11 +543,12 @@ class iTunesWorker:
         backfill = {}
         if 'explicit' in track_data:
             backfill['explicit'] = 1 if track_data['explicit'] else 0
-        self._write('track', track_id, track_data.get('id', ''), backfill=backfill)
+        self._write('track', track_id, track_data.get('id', ''), backfill=backfill,
+                    payload=said(track_data, track_data.get('id', '')))
 
     def _update_track_from_search(self, track_id: int, track_obj):
         """Store iTunes metadata for a track (from Track dataclass, individual search)"""
-        self._write('track', track_id, track_obj.id)
+        self._write('track', track_id, track_obj.id, payload=said(track_obj, track_obj.id))
 
     def _write(self, entity_type: str, entity_id: int, provider_id,
                backfill: Optional[Dict[str, Any]] = None,
@@ -815,12 +718,7 @@ class iTunesWorker:
     # ── Name matching ──────────────────────────────────────────────────
 
     def _normalize_name(self, name: str) -> str:
-        name = name.lower().strip()
-        name = re.sub(r'\s*\(.*?\)\s*', ' ', name)
-        name = re.sub(r'\s+[-–—]\s+.*$', '', name)
-        name = re.sub(r'[^\w\s]', '', name)
-        name = re.sub(r'\s+', ' ', name).strip()
-        return name
+        return bare_name(name)
 
     def _name_similarity(self, query_name: str, result_name: str) -> float:
         # names that differ by a number are other releases: 'Group Therapy 702'
@@ -836,7 +734,7 @@ class iTunesWorker:
             raw_q = (query_name or '').strip().lower()
             raw_r = (result_name or '').strip().lower()
             return 1.0 if raw_q and raw_q == raw_r else 0.0
-        similarity = SequenceMatcher(None, norm_query, norm_result).ratio()
+        similarity = sequence_ratio(norm_query, norm_result)
         logger.debug(f"Name similarity: '{query_name}' vs '{result_name}' = {similarity:.2f}")
         return similarity
 

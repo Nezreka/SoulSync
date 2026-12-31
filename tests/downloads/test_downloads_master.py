@@ -1258,6 +1258,35 @@ def test_hybrid_album_bundle_falls_through_torrent_to_usenet(monkeypatch):
     assert batch['album_bundle_error'] is None
 
 
+@pytest.mark.parametrize('order', [['torrent', 'usenet'], ['soulseek', 'usenet']])
+@pytest.mark.parametrize('fallback', [True, False])
+def test_an_album_cancelled_while_it_comes_down_stays_cancelled(monkeypatch, order, fallback):
+    """it used to go back to analysis and start again song by song"""
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: _FakeDB())
+    stamped = []
+    monkeypatch.setattr('core.wishlist.processing.record_failed_attempts_for_tracks',
+                        lambda *a, **k: stamped.append(a))
+
+    class _Cancelled(_FakeAlbumBundleSoulseek):
+        def download_album_to_staging(self, *args, **kwargs):
+            download_batches['B-stop']['phase'] = 'cancelled'
+            return super().download_album_to_staging(*args, **kwargs)
+
+    first = _Cancelled({'success': False, 'fallback': fallback, 'error': 'gone'})
+    second = _FakeAlbumBundleSoulseek()
+    deps = _build_deps(
+        config=_FakeConfig({'download_source.mode': 'hybrid', 'download_source.hybrid_order': order}),
+        soulseek=_FakePluginWrapper({order[0]: first, 'usenet': second}),
+    )
+    _seed_batch('B-stop', is_album_download=True, album_context={'name': 'Test Album', 'total_tracks': 1},
+                artist_context={'name': 'Artist'})
+    mw.run_full_missing_tracks_process(
+        'B-stop', 'album:1', [{'name': 'T1', 'artists': ['Artist'], 'track_number': 1}], deps)
+    assert len(first.calls) == 1 and second.calls == []
+    assert download_batches['B-stop']['phase'] == 'cancelled'
+    assert not download_batches['B-stop'].get('queue') and stamped == []
+
+
 def test_hybrid_album_bundle_skips_unconfigured_middle_source(monkeypatch):
     """A registered client without setup cannot terminate later fallbacks."""
     db = _FakeDB()
@@ -1427,7 +1456,7 @@ def test_album_bundle_receives_batch_quality_profile(monkeypatch):
 
     mw.run_full_missing_tracks_process('B-quality', 'album:1', tracks, deps)
 
-    assert plugin.calls[0][3] == {'quality_profile_id': 37}
+    assert plugin.calls[0][3]['quality_profile_id'] == 37
 
 
 def test_album_bundle_fallback_clears_private_staging(monkeypatch):
@@ -1821,7 +1850,13 @@ def test_album_bundle_passes_the_expected_release_duration(monkeypatch):
 
     mw.run_full_missing_tracks_process('B-duration', 'album:1', tracks, deps)
 
-    assert plugin.calls[0][3] == {'expected_duration_seconds': 405}
+    given = plugin.calls[0][3]
+    still_wanted = given.pop('still_wanted')
+    assert given == {'expected_duration_seconds': 405}
+    # and a usenet album can ask whether it was cancelled before it tries another release (#3192)
+    assert still_wanted() is True
+    download_batches['B-duration']['phase'] = 'cancelled'
+    assert still_wanted() is False
 
 
 def test_a_track_list_without_durations_says_nothing_about_length():

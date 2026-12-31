@@ -43,7 +43,7 @@ def service():
     svc.get_artist_aliases = MagicMock(return_value=[])
     svc._check_cache = MagicMock(return_value=None)
     svc._save_to_cache = MagicMock()
-    svc._persist_artist_identity = MagicMock()
+    svc._persist_artist_aliases = MagicMock()
     return svc
 
 
@@ -150,7 +150,7 @@ def test_successful_lookup_is_persisted_to_the_catalogue(service):
     aliases = service.lookup_artist_aliases("Sawano Hiroyuki")
 
     assert "澤野弘之" in aliases
-    service._persist_artist_identity.assert_called_once_with(
+    service._persist_artist_aliases.assert_called_once_with(
         "Sawano Hiroyuki", "mbid-sawano", ["澤野弘之", "Sawano, Hiroyuki"])
 
 
@@ -162,7 +162,7 @@ def test_populated_aliases_short_circuit_before_any_write_back(service):
     assert service.lookup_artist_aliases("Sawano Hiroyuki") == [
         "澤野弘之", "Sawano, Hiroyuki"]
     service.mb_client.search_artist.assert_not_called()
-    service._persist_artist_identity.assert_not_called()
+    service._persist_artist_aliases.assert_not_called()
     service._save_to_cache.assert_not_called()
 
 
@@ -171,7 +171,7 @@ def test_write_back_failure_never_costs_the_caller_its_aliases(service):
         {"id": "mbid-sawano", "name": "Sawano Hiroyuki", "score": 100},
     ]
     service.resolve_artist_aliases = MagicMock(return_value=["澤野弘之"])
-    service._persist_artist_identity.side_effect = RuntimeError("db is locked")
+    service._persist_artist_aliases.side_effect = RuntimeError("db is locked")
 
     assert service.lookup_artist_aliases("Sawano Hiroyuki") == ["澤野弘之"]
 
@@ -228,22 +228,13 @@ def _stored(db_path, artist_id):
     return mbid, json.loads(aliases) if aliases else []
 
 
-def test_write_back_stores_identity_on_an_unmatched_artist(tmp_path):
+def test_a_name_gives_no_artist_an_id(tmp_path):
+    """the name was all this had to go by, and it wrote the id with it. whose
+    page it is, the artist step of the worker finds out"""
     svc, db_path = _artist_row_service(tmp_path, "Sawano Hiroyuki")
 
-    svc._persist_artist_identity("Sawano Hiroyuki", "mbid-sawano", ["澤野弘之"])
-
-    mbid, aliases = _stored(db_path, 1)
-    assert mbid == "mbid-sawano"
-    assert aliases == ["澤野弘之"]
-
-
-def test_a_conflicting_mbid_writes_neither_id_nor_its_aliases(tmp_path):
-    # 'mbid-taken' belongs to another artist, so the name search landed on the
-    # wrong entity — and its alias list is just as wrong as its id.
-    svc, db_path = _artist_row_service(tmp_path, "Sawano Hiroyuki")
-
-    svc._persist_artist_identity("Sawano Hiroyuki", "mbid-taken", ["Someone Else"])
+    svc._persist_artist_aliases("Sawano Hiroyuki", "mbid-sawano", ["澤野弘之"])
+    svc._persist_artist_aliases("Sawano Hiroyuki", "mbid-taken", ["Someone Else"])
 
     assert _stored(db_path, 1) == (None, [])
 
@@ -253,7 +244,7 @@ def test_an_artist_matched_to_a_different_mbid_keeps_its_own_aliases(tmp_path):
         tmp_path, "Sawano Hiroyuki", mbid="mbid-already-set",
         aliases=["澤野弘之"])
 
-    svc._persist_artist_identity("Sawano Hiroyuki", "mbid-other", ["Wrong Person"])
+    svc._persist_artist_aliases("Sawano Hiroyuki", "mbid-other", ["Wrong Person"])
 
     mbid, aliases = _stored(db_path, 1)
     assert mbid == "mbid-already-set"
@@ -264,7 +255,7 @@ def test_the_same_mbid_refreshes_the_alias_list(tmp_path):
     svc, db_path = _artist_row_service(
         tmp_path, "Sawano Hiroyuki", mbid="mbid-sawano", aliases=["澤野弘之"])
 
-    svc._persist_artist_identity(
+    svc._persist_artist_aliases(
         "Sawano Hiroyuki", "mbid-sawano", ["澤野弘之", "さわの ひろゆき"])
 
     _mbid, aliases = _stored(db_path, 1)
@@ -520,25 +511,16 @@ def test_same_name_rows_agreeing_on_one_mbid_still_settle_it(tmp_path):
     assert svc._artist_row_mbid("Sawano Hiroyuki") == "mbid-sawano"
 
 
-def test_write_back_refuses_when_one_of_the_rows_names_another_identity(tmp_path):
+def test_write_back_goes_to_the_rows_of_that_very_artist(tmp_path):
     svc, db_path = _rows_service(tmp_path, [
         (1, "Rone", None),
         (2, "Rone", "mbid-rone-us"),
+        (3, "Rone", "mbid-rone-fr"),
+        (4, "RONE", "mbid-rone-fr"),
     ])
 
-    svc._persist_artist_identity("Rone", "mbid-rone-fr", ["Erwan Castex"])
+    svc._persist_artist_aliases("Rone", "mbid-rone-fr", ["Erwan Castex"])
 
     assert _stored(db_path, 1) == (None, [])
-    assert _stored(db_path, 2)[0] == "mbid-rone-us"
-
-
-def test_write_back_reaches_every_row_the_name_addresses(tmp_path):
-    svc, db_path = _rows_service(tmp_path, [
-        (1, "Sawano Hiroyuki", None),
-        (2, "Sawano Hiroyuki", None),
-    ])
-
-    svc._persist_artist_identity("Sawano Hiroyuki", "mbid-sawano", ["澤野弘之"])
-
-    assert _stored(db_path, 1) == ("mbid-sawano", ["澤野弘之"])
-    assert _stored(db_path, 2) == ("mbid-sawano", ["澤野弘之"])
+    assert _stored(db_path, 2) == ("mbid-rone-us", [])
+    assert _stored(db_path, 3) == _stored(db_path, 4) == ("mbid-rone-fr", ["Erwan Castex"])

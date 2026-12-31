@@ -7,6 +7,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { PeopleData } from './data';
 import type { PermMap, PermValue } from './types';
 
@@ -18,16 +20,50 @@ import css from './people.module.css';
 import { useDryRun } from './use-dry-run';
 
 const PANE_SUB: Record<string, string> = {
-  general: 'What members may do with their own account, at most.',
-  movies: 'What any member may do with movies, at most.',
-  tv: 'What any member may do with shows, at most.',
-  music: 'What any member may do with music, at most.',
-  books: 'What any member may do with audiobooks and podcasts, at most.',
-  requests: 'How far any member can go with requests.',
-  admin: 'These belong to admins. Members get them only where you allow it here.',
+  get general() {
+    return i18nT('settings.people.policy.subGeneral', {
+      defaultValue: 'What members may do with their own account, at most.',
+    });
+  },
+  get movies() {
+    return i18nT('settings.people.policy.subMovies', {
+      defaultValue: 'What any member may do with movies, at most.',
+    });
+  },
+  get tv() {
+    return i18nT('settings.people.policy.subTv', {
+      defaultValue: 'What any member may do with shows, at most.',
+    });
+  },
+  get anime() {
+    return i18nT('settings.people.policy.subAnime', {
+      defaultValue: 'What any member may do with anime, at most.',
+    });
+  },
+  get music() {
+    return i18nT('settings.people.policy.subMusic', {
+      defaultValue: 'What any member may do with music, at most.',
+    });
+  },
+  get books() {
+    return i18nT('settings.people.policy.subBooks', {
+      defaultValue: 'What any member may do with audiobooks and podcasts, at most.',
+    });
+  },
+  get requests() {
+    return i18nT('settings.people.policy.subRequests', {
+      defaultValue: 'How far any member can go with requests.',
+    });
+  },
+  get admin() {
+    return i18nT('settings.people.policy.subAdmin', {
+      defaultValue: 'These belong to admins. Members get them only where you allow it here.',
+    });
+  },
 };
 
 export function PolicyScreen({ data, onSaved }: { data: PeopleData; onSaved: () => void }) {
+  const { t } = useTranslation();
   const { catalogue } = data;
   const categories = useMemo(() => categoriesFor(catalogue, 'P'), [catalogue]);
   const [category, setCategory] = useState(() =>
@@ -72,7 +108,10 @@ export function PolicyScreen({ data, onSaved }: { data: PeopleData; onSaved: () 
       setSaveError(r.message);
       return;
     }
-    window.showToast?.('Policy saved', 'success');
+    window.showToast?.(
+      t('settings.people.policy.saved', { defaultValue: 'Policy saved' }),
+      'success',
+    );
     onSaved();
   };
 
@@ -80,14 +119,17 @@ export function PolicyScreen({ data, onSaved }: { data: PeopleData; onSaved: () 
   return (
     <div className={css.split}>
       <Rail
-        label="Policy categories"
+        label={t('settings.people.policy.railLabel', { defaultValue: 'Policy categories' })}
         idPrefix="ppl-pol"
         categories={categories}
         current={current.id}
         marked={limited}
-        markTitle="Limited here"
+        markTitle={t('settings.people.policy.limitedHere', { defaultValue: 'Limited here' })}
         onSelect={setCategory}
-        note="Sidebar and look aren't here: they only change what shows, never what someone may do."
+        note={t('settings.people.policy.railNote', {
+          defaultValue:
+            "Sidebar and look aren't here: they only change what shows, never what someone may do.",
+        })}
       />
       <div
         id="ppl-pol-pane"
@@ -98,9 +140,15 @@ export function PolicyScreen({ data, onSaved }: { data: PeopleData; onSaved: () 
         <div className={css.note}>
           <Icon name="admin" />
           <span>
-            <b>The most any member can ever have.</b> Templates and personal changes stay inside
-            these limits, and nothing here can be turned back on for one person. Admins are never
-            limited.
+            <b>
+              {t('settings.people.policy.maxTitle', {
+                defaultValue: 'The most any member can ever have.',
+              })}
+            </b>
+            {t('settings.people.policy.maxBody', {
+              defaultValue:
+                ' Templates and personal changes stay inside these limits, and nothing here can be turned back on for one person. Admins are never limited.',
+            })}
           </span>
         </div>
         <div className={css.paneHead}>
@@ -127,7 +175,7 @@ export function PolicyScreen({ data, onSaved }: { data: PeopleData; onSaved: () 
           scope="policy"
           error={saveError ?? dry.error}
           saving={saving}
-          saveLabel="Save policy"
+          saveLabel={t('settings.people.policy.savePolicy', { defaultValue: 'Save policy' })}
           onDiscard={() => {
             setSaveError(null);
             setDraft(data.policy);

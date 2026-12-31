@@ -1,6 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ArtApplyOutcome, ArtKind } from '../-library-v2.api';
 import type { LibraryV2ArtCandidate } from '../-library-v2.types';
 
@@ -24,17 +26,45 @@ import { LibraryToolDialog } from './tool-dialog';
  *  triggered. */
 function applyErrorMessage(caught: unknown, subject: 'cover' | 'photo'): string {
   if (caught instanceof Error && caught.name === 'TimeoutError') {
-    return `The server is taking unusually long to apply this ${subject}. It may still complete — reopen this dialog in a moment to check before retrying.`;
+    return subject === 'cover'
+      ? i18nT('library.artPicker.slowApplyCover', {
+          defaultValue:
+            'The server is taking unusually long to apply this cover. It may still complete — reopen this dialog in a moment to check before retrying.',
+        })
+      : i18nT('library.artPicker.slowApplyPhoto', {
+          defaultValue:
+            'The server is taking unusually long to apply this photo. It may still complete — reopen this dialog in a moment to check before retrying.',
+        });
   }
-  return caught instanceof Error ? caught.message : `Failed to apply ${subject}`;
+  if (caught instanceof Error) return caught.message;
+  return subject === 'cover'
+    ? i18nT('library.artPicker.applyFailedCover', { defaultValue: 'Failed to apply cover' })
+    : i18nT('library.artPicker.applyFailedPhoto', { defaultValue: 'Failed to apply photo' });
 }
 
 /** What the pick reached, in words (3.6.1's picker said so). */
 export function artAppliedMessage(outcome: ArtApplyOutcome, subject: 'cover' | 'photo'): string {
-  const reached = [`${subject === 'cover' ? 'Cover' : 'Photo'} updated in SoulSync`];
-  if (outcome.server_updated) reached.push('on your media server');
-  if (outcome.cover_written) reached.push('as cover.jpg in the album folder');
-  if (outcome.disk_written) reached.push('as artist.jpg in the artist folder');
+  const reached = [
+    subject === 'cover'
+      ? i18nT('library.artPicker.coverUpdated', { defaultValue: 'Cover updated in SoulSync' })
+      : i18nT('library.artPicker.photoUpdated', { defaultValue: 'Photo updated in SoulSync' }),
+  ];
+  if (outcome.server_updated)
+    reached.push(
+      i18nT('library.artPicker.onMediaServer', { defaultValue: 'on your media server' }),
+    );
+  if (outcome.cover_written)
+    reached.push(
+      i18nT('library.artPicker.asCoverFile', {
+        defaultValue: 'as cover.jpg in the album folder',
+      }),
+    );
+  if (outcome.disk_written)
+    reached.push(
+      i18nT('library.artPicker.asArtistFile', {
+        defaultValue: 'as artist.jpg in the artist folder',
+      }),
+    );
   let message = reached.join(', ');
   if (outcome.disk_skipped) message += `. ${outcome.disk_skipped}`;
   return message;
@@ -70,13 +100,29 @@ function PasteImageUrl({
       <input
         className={styles.searchInput}
         type="url"
-        placeholder={`…or paste an image URL for the ${subject}`}
-        aria-label={`Image URL for the ${subject}`}
+        placeholder={
+          subject === 'cover'
+            ? i18nT('library.artPicker.pastePlaceholderCover', {
+                defaultValue: '…or paste an image URL for the cover',
+              })
+            : i18nT('library.artPicker.pastePlaceholderPhoto', {
+                defaultValue: '…or paste an image URL for the photo',
+              })
+        }
+        aria-label={
+          subject === 'cover'
+            ? i18nT('library.artPicker.pasteAriaCover', {
+                defaultValue: 'Image URL for the cover',
+              })
+            : i18nT('library.artPicker.pasteAriaPhoto', {
+                defaultValue: 'Image URL for the photo',
+              })
+        }
         value={url}
         onChange={(event) => setUrl(event.target.value)}
       />
       <button type="submit" className={styles.btnGhost} disabled={!valid || disabled}>
-        Use this URL
+        {i18nT('library.artPicker.useThisUrl', { defaultValue: 'Use this URL' })}
       </button>
     </form>
   );
@@ -100,6 +146,7 @@ function RevertToOriginal({
   onDone: () => void;
   onError: (message: string) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const kept = useQuery({
     queryKey: [...LIBRARY_V2_QUERY_KEY, 'art-original', kind, id],
@@ -113,22 +160,36 @@ function RevertToOriginal({
       type="button"
       className={styles.btnGhost}
       disabled={disabled || busy}
-      title="Put back the image this had before it was first changed, on disk and on your media server"
+      title={t('library.artPicker.revertTitle', {
+        defaultValue:
+          'Put back the image this had before it was first changed, on disk and on your media server',
+      })}
       onClick={() => {
         setBusy(true);
         revertArtToOriginal(kind, id)
           .then(async () => {
             await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-            window.showToast?.('Back to the original', 'success');
+            window.showToast?.(
+              t('library.artPicker.backToOriginal', { defaultValue: 'Back to the original' }),
+              'success',
+            );
             onDone();
           })
           .catch((e: unknown) => {
-            onError(e instanceof Error ? e.message : "Couldn't put the original back");
+            onError(
+              e instanceof Error
+                ? e.message
+                : t('library.artPicker.revertFailed', {
+                    defaultValue: "Couldn't put the original back",
+                  }),
+            );
             setBusy(false);
           });
       }}
     >
-      {busy ? 'Reverting…' : 'Revert to original'}
+      {busy
+        ? t('library.artPicker.reverting', { defaultValue: 'Reverting…' })
+        : t('library.artPicker.revertToOriginal', { defaultValue: 'Revert to original' })}
     </button>
   );
 }
@@ -145,6 +206,7 @@ export function AlbumArtPickerModal({
   /** after a pick landed: the Tools page closes the cover finding it came from */
   onApplied?: (outcome: ArtApplyOutcome) => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // iss27-03: a 5-minute server cache can pin a partial result from a
   // transient provider hiccup — bumping this forces `?refresh=1`, a fresh
@@ -188,7 +250,13 @@ export function AlbumArtPickerModal({
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Failed to release cover art');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : t('library.artPicker.releaseCoverFailed', {
+              defaultValue: 'Failed to release cover art',
+            }),
+      );
       setReleasing(false);
     }
   }
@@ -200,8 +268,13 @@ export function AlbumArtPickerModal({
 
   return (
     <LibraryToolDialog
-      title={`Change Cover — ${albumTitle}`}
-      description="Select an image to apply it. Your choice is kept on refresh."
+      title={t('library.artPicker.changeCoverTitle', {
+        defaultValue: 'Change Cover — {{album}}',
+        album: albumTitle,
+      })}
+      description={t('library.artPicker.pickerDescription', {
+        defaultValue: 'Select an image to apply it. Your choice is kept on refresh.',
+      })}
       onClose={onClose}
       fitContent
       footer={
@@ -210,10 +283,14 @@ export function AlbumArtPickerModal({
             type="button"
             className={styles.btnGhost}
             disabled={busyUrl !== null || releasing}
-            title="Stop overriding this cover and follow automatic/server artwork again"
+            title={t('library.artPicker.releaseCoverTitle', {
+              defaultValue: 'Stop overriding this cover and follow automatic/server artwork again',
+            })}
             onClick={() => void release()}
           >
-            {releasing ? 'Releasing…' : 'Use server art'}
+            {releasing
+              ? t('library.artPicker.releasing', { defaultValue: 'Releasing…' })
+              : t('library.artPicker.useServerArt', { defaultValue: 'Use server art' })}
           </button>
           <RevertToOriginal
             kind="album"
@@ -223,17 +300,25 @@ export function AlbumArtPickerModal({
             onError={setError}
           />
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       }
     >
       <div className={styles.previewToolbar}>
-        <span className={styles.previewQuiet}>{candidates.length} image options</span>
+        <span className={styles.previewQuiet}>
+          {t('library.artPicker.imageOptions', {
+            count: candidates.length,
+            defaultValue_one: '{{count}} image option',
+            defaultValue_other: '{{count}} image options',
+          })}
+        </span>
         <button
           type="button"
           className={styles.btnGhost}
-          title="Refresh — re-query every provider instead of the cached result"
+          title={t('library.artPicker.refreshTitle', {
+            defaultValue: 'Refresh — re-query every provider instead of the cached result',
+          })}
           disabled={optionsQuery.isFetching}
           onClick={() => {
             // review 4 R4-E-5: a fresh query gives a failed image another try
@@ -241,7 +326,9 @@ export function AlbumArtPickerModal({
             setRefreshNonce((n) => n + 1);
           }}
         >
-          {optionsQuery.isFetching ? 'Refreshing…' : 'Refresh images'}
+          {optionsQuery.isFetching
+            ? t('library.artPicker.refreshing', { defaultValue: 'Refreshing…' })
+            : t('library.artPicker.refreshImages', { defaultValue: 'Refresh images' })}
         </button>
       </div>
       <PasteImageUrl
@@ -253,15 +340,19 @@ export function AlbumArtPickerModal({
 
       <div className={styles.resultsWrap}>
         {optionsQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Fetching candidate covers…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.artPicker.fetchingCovers', { defaultValue: 'Fetching candidate covers…' })}
+          </div>
         ) : optionsQuery.isError ? (
           <div className={styles.searchError}>
             {optionsQuery.error instanceof Error
               ? optionsQuery.error.message
-              : 'Failed to load covers'}
+              : t('library.artPicker.failedCovers', { defaultValue: 'Failed to load covers' })}
           </div>
         ) : candidates.length === 0 ? (
-          <div className={styles.inlineLoading}>No alternate covers found.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.artPicker.noCovers', { defaultValue: 'No alternate covers found.' })}
+          </div>
         ) : (
           <div className={styles.artPickerGrid}>
             {candidates.map((c, i) => (
@@ -293,6 +384,7 @@ export function ArtistImagePickerModal({
   artistName: string;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   // iss27-03: see the matching comment in AlbumArtPickerModal above.
   const [refreshNonce, setRefreshNonce] = useState(0);
@@ -330,7 +422,13 @@ export function ArtistImagePickerModal({
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onClose();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Failed to release artist photo');
+      setError(
+        caught instanceof Error
+          ? caught.message
+          : t('library.artPicker.releasePhotoFailed', {
+              defaultValue: 'Failed to release artist photo',
+            }),
+      );
       setReleasing(false);
     }
   }
@@ -340,8 +438,13 @@ export function ArtistImagePickerModal({
 
   return (
     <LibraryToolDialog
-      title={`Change Photo — ${artistName}`}
-      description="Select an image to apply it. Your choice is kept on refresh."
+      title={t('library.artPicker.changePhotoTitle', {
+        defaultValue: 'Change Photo — {{artist}}',
+        artist: artistName,
+      })}
+      description={t('library.artPicker.pickerDescription', {
+        defaultValue: 'Select an image to apply it. Your choice is kept on refresh.',
+      })}
       onClose={onClose}
       fitContent
       footer={
@@ -351,16 +454,22 @@ export function ArtistImagePickerModal({
             href={`/api/library/v2/artwork/artist/${artistId}`}
             download={`${artistName}.jpg`}
           >
-            Download current photo
+            {t('library.artPicker.downloadCurrentPhoto', {
+              defaultValue: 'Download current photo',
+            })}
           </a>
           <button
             type="button"
             className={styles.btnGhost}
             disabled={busyUrl !== null || releasing}
-            title="Stop overriding this photo and follow automatic/server artwork again"
+            title={t('library.artPicker.releasePhotoTitle', {
+              defaultValue: 'Stop overriding this photo and follow automatic/server artwork again',
+            })}
             onClick={() => void release()}
           >
-            {releasing ? 'Releasing…' : 'Use server art'}
+            {releasing
+              ? t('library.artPicker.releasing', { defaultValue: 'Releasing…' })
+              : t('library.artPicker.useServerArt', { defaultValue: 'Use server art' })}
           </button>
           <RevertToOriginal
             kind="artist"
@@ -370,17 +479,25 @@ export function ArtistImagePickerModal({
             onError={setError}
           />
           <button type="button" className={styles.btnGhost} onClick={onClose}>
-            Cancel
+            {t('common.action.cancel', { defaultValue: 'Cancel' })}
           </button>
         </div>
       }
     >
       <div className={styles.previewToolbar}>
-        <span className={styles.previewQuiet}>{candidates.length} image options</span>
+        <span className={styles.previewQuiet}>
+          {t('library.artPicker.imageOptions', {
+            count: candidates.length,
+            defaultValue_one: '{{count}} image option',
+            defaultValue_other: '{{count}} image options',
+          })}
+        </span>
         <button
           type="button"
           className={styles.btnGhost}
-          title="Refresh — re-query every provider instead of the cached result"
+          title={t('library.artPicker.refreshTitle', {
+            defaultValue: 'Refresh — re-query every provider instead of the cached result',
+          })}
           disabled={optionsQuery.isFetching}
           onClick={() => {
             // review 4 R4-E-5: a fresh query gives a failed image another try
@@ -388,7 +505,9 @@ export function ArtistImagePickerModal({
             setRefreshNonce((n) => n + 1);
           }}
         >
-          {optionsQuery.isFetching ? 'Refreshing…' : 'Refresh images'}
+          {optionsQuery.isFetching
+            ? t('library.artPicker.refreshing', { defaultValue: 'Refreshing…' })
+            : t('library.artPicker.refreshImages', { defaultValue: 'Refresh images' })}
         </button>
       </div>
       <PasteImageUrl
@@ -400,15 +519,19 @@ export function ArtistImagePickerModal({
 
       <div className={styles.resultsWrap}>
         {optionsQuery.isLoading ? (
-          <div className={styles.inlineLoading}>Fetching candidate photos…</div>
+          <div className={styles.inlineLoading}>
+            {t('library.artPicker.fetchingPhotos', { defaultValue: 'Fetching candidate photos…' })}
+          </div>
         ) : optionsQuery.isError ? (
           <div className={styles.searchError}>
             {optionsQuery.error instanceof Error
               ? optionsQuery.error.message
-              : 'Failed to load photos'}
+              : t('library.artPicker.failedPhotos', { defaultValue: 'Failed to load photos' })}
           </div>
         ) : candidates.length === 0 ? (
-          <div className={styles.inlineLoading}>No alternate photos found.</div>
+          <div className={styles.inlineLoading}>
+            {t('library.artPicker.noPhotos', { defaultValue: 'No alternate photos found.' })}
+          </div>
         ) : (
           <div className={styles.artPickerGrid}>
             {candidates.map((c, i) => (
@@ -444,22 +567,45 @@ function ArtPickerCard({
   onPick: () => void;
   onBroken?: () => void;
 }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
       className={styles.artPickerCard}
       disabled={disabled}
-      title={`Use this ${subject} from ${candidate.source}`}
+      title={
+        subject === 'photo'
+          ? t('library.artPicker.useThisPhotoFrom', {
+              defaultValue: 'Use this photo from {{source}}',
+              source: candidate.source,
+            })
+          : t('library.artPicker.useThisCoverFrom', {
+              defaultValue: 'Use this cover from {{source}}',
+              source: candidate.source,
+            })
+      }
       onClick={onPick}
     >
       <img
         className={styles.artPickerImg}
         src={candidate.url}
-        alt={`${subject === 'photo' ? 'Photo' : 'Cover'} option from ${candidate.source}`}
+        alt={
+          subject === 'photo'
+            ? t('library.artPicker.photoOptionFrom', {
+                defaultValue: 'Photo option from {{source}}',
+                source: candidate.source,
+              })
+            : t('library.artPicker.coverOptionFrom', {
+                defaultValue: 'Cover option from {{source}}',
+                source: candidate.source,
+              })
+        }
         loading="lazy"
         onError={onBroken}
       />
-      <span className={styles.artPickerBadge}>{busy ? 'Applying…' : candidate.source}</span>
+      <span className={styles.artPickerBadge}>
+        {busy ? t('library.artPicker.applying', { defaultValue: 'Applying…' }) : candidate.source}
+      </span>
     </button>
   );
 }

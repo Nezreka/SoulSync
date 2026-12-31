@@ -48,7 +48,7 @@ def test_a_background_enrich_fills_a_row_with_no_title_or_length():
     assert _row(conn) == ("Come Together - Remastered 2009", 259000, 82.0)
 
 
-def test_full_retag_still_takes_the_providers_values():
+def test_full_retag_takes_the_providers_spelling_and_not_its_length():
     conn = _conn("Come Together", 258000)
     _apply_descriptive_metadata(conn, "track", 1, _provider())
-    assert _row(conn) == ("Come Together - Remastered 2009", 259000, 82.0)
+    assert _row(conn) == ("Come Together - Remastered 2009", 258000, 82.0)

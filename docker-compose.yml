@@ -114,6 +114,7 @@ services:
       # here, like a separate "Movies 4K" library in Plex. Uncomment to use:
       # - ./Movies-4K:/media/movies-4k
       # - ./TV-4K:/media/tv-4k
+      # - ./Anime-4K:/media/anime-4k
       # Multiple movie / TV drives: give EVERY mount a UNIQUE container path.
       # Mounts do not merge: do NOT bind several drives to /media/movies or /media/tv.
       # Replace the host paths below with your real folders, then uncomment:
@@ -235,9 +236,31 @@ services:
   #     - ./downloads:/app/downloads
   #   restart: unless-stopped
 
+  # MetaSync: charts from other servers, shared playlists, friends with a server
+  # of their own. optional, so it only starts when you ask for it:
+  #   docker compose --profile metasync up -d
+  # then open http://your-server:8790 and set its password. SoulSync finds it by
+  # itself: Settings > Connections > MetaSync > Connect. it sends nothing and
+  # joins nothing until you say so there.
+  metasync:
+    image: boulderbadgedad/metasync:latest
+    container_name: soulsync-metasync
+    profiles: ["metasync"]
+    environment:
+      - SOULSYNC_URL=http://soulsync:8008
+    ports:
+      - "8790:8790"
+    volumes:
+      - metasync_data:/data
+    depends_on:
+      - soulsync
+    restart: unless-stopped
+
 # Named volumes for persistent data
 volumes:
   soulsync_database:
+    driver: local
+  metasync_data:
     driver: local
 
 # Optional: Add external network for communication with other containers

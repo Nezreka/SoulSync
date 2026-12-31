@@ -21,6 +21,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core import outage, sides
 from core.item_clock import item_timing
+from core.tasks_i18n import task_text as _t
 from utils.logging_config import get_logger
 
 logger = get_logger("tasks")
@@ -76,8 +77,8 @@ def _epoch(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         return float(value) or None
     try:
-        text = str(value).replace('Z', '+00:00')
-        dt = datetime.fromisoformat(text)
+        stamp = str(value).replace('Z', '+00:00')
+        dt = datetime.fromisoformat(stamp)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.timestamp()
@@ -149,7 +150,7 @@ def _item_worker_row(worker: Any, *, id: str, label: str, side: str, group: str,
     """a worker that walks a queue one item at a time."""
     if worker is None:
         return _row(id=id, label=label, side=side, group=group, state='failed',
-                    detail="didn't start, see the log")
+                    detail=_t('details.didntStart', "didn't start, see the log"))
     paused = bool(getattr(worker, 'paused', False))
     running = bool(getattr(worker, 'running', False))
     alive = _thread_alive(worker)
@@ -159,24 +160,26 @@ def _item_worker_row(worker: Any, *, id: str, label: str, side: str, group: str,
     row = _row(id=id, label=label, side=side, group=group,
                last_run=clock['last_done_at'], normal_seconds=clock['avg_seconds'])
     if running and alive is False:
-        row.update(state='failed', detail='its thread stopped')
+        row.update(state='failed', detail=_t('details.threadStopped', 'its thread stopped'))
     elif paused:
-        row.update(state='paused', detail='paused')
+        row.update(state='paused', detail=_t('details.paused', 'paused'))
     elif wait:
         row.update(state='paused', waiting_on=wait,
-                   detail=f"waiting for {wait['label']}")
+                   detail=_t('details.waitingForService', 'waiting for {{label}}',
+                             label=wait['label']))
     elif item is not None:
         row.update(state='running', detail=_item_text(item), started_at=clock['since'])
         if item_stuck(clock['since'], clock['avg_seconds'], now):
-            row.update(stuck=True, stuck_why='on one item far longer than usual')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.onOneItem', 'on one item far longer than usual'))
     elif not running:
-        row.update(state='idle', detail='not started yet')
+        row.update(state='idle', detail=_t('details.notStartedYet', 'not started yet'))
     else:
-        row.update(state='idle', detail='nothing to do')
+        row.update(state='idle', detail=_t('details.nothingToDo', 'nothing to do'))
     if paused:
-        row['controls'] = [_control('Resume', resume_url)]
+        row['controls'] = [_control(_t('controls.resume', 'Resume'), resume_url)]
     else:
-        row['controls'] = [_control('Pause', pause_url)]
+        row['controls'] = [_control(_t('controls.pause', 'Pause'), pause_url)]
     return row
 
 
@@ -203,7 +206,8 @@ def _music_repair(now: float) -> List[Dict[str, Any]]:
     # a job that runs next to the others (core/repair_side_lane)
     lane = getattr(worker, '_side_lane', None)
     if lane is not None and getattr(lane, '_current_job_id', None):
-        rows += [{**row, 'id': 'repair:side', 'label': 'Library maintenance (alongside)'}
+        rows += [{**row, 'id': 'repair:side',
+                  'label': _t('labels.libraryMaintenanceAlongside', 'Library maintenance (alongside)')}
                  for row in _repair_lane(lane, now)]
     return rows
 
@@ -212,7 +216,8 @@ def _repair_lane(worker, now: float) -> List[Dict[str, Any]]:
     job_id = getattr(worker, '_current_job_id', None)
     enabled = bool(getattr(worker, 'enabled', False))
     alive = _thread_alive(worker)
-    row = _row(id='repair', label='Library maintenance', side='music', group='Maintenance')
+    row = _row(id='repair', label=_t('labels.libraryMaintenance', 'Library maintenance'),
+               side='music', group='Maintenance')
     if job_id:
         started = getattr(worker, '_current_job_started', None)
         last = None
@@ -227,19 +232,23 @@ def _repair_lane(worker, now: float) -> List[Dict[str, Any]]:
         progress = dict(getattr(worker, '_current_progress', {}) or {})
         detail = getattr(worker, '_current_job_name', None) or job_id
         if progress.get('total'):
-            detail += f" ({progress.get('scanned', 0)} of {progress['total']})"
+            detail += _t('details.progressCount', ' ({{done}} of {{total}})',
+                         done=progress.get('scanned', 0), total=progress['total'])
         row.update(state='running', detail=detail, started_at=started, normal_seconds=normal,
-                   controls=[_control('Stop', f'/api/repair/jobs/{job_id}/stop')])
+                   controls=[_control(_t('controls.stop', 'Stop'),
+                                      f'/api/repair/jobs/{job_id}/stop')])
         if run_stuck(started, normal, now):
-            row.update(stuck=True, stuck_why='this run has gone far longer than the last one')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.runLongerThanLast',
+                                    'this run has gone far longer than the last one'))
     elif getattr(worker, 'running', False) and alive is False:
-        row.update(state='failed', detail='its thread stopped')
+        row.update(state='failed', detail=_t('details.threadStopped', 'its thread stopped'))
     elif not enabled:
-        row.update(state='paused', detail='switched off',
-                   controls=[_control('Resume', '/api/repair/resume')])
+        row.update(state='paused', detail=_t('details.switchedOff', 'switched off'),
+                   controls=[_control(_t('controls.resume', 'Resume'), '/api/repair/resume')])
     else:
-        row.update(state='idle', detail='waiting for the next job',
-                   controls=[_control('Pause', '/api/repair/pause')])
+        row.update(state='idle', detail=_t('details.waitingForNextJob', 'waiting for the next job'),
+                   controls=[_control(_t('controls.pause', 'Pause'), '/api/repair/pause')])
     return [row]
 
 
@@ -250,7 +259,8 @@ def _video_repair(now: float) -> List[Dict[str, Any]]:
         return []
     job_id = getattr(worker, '_current_job_id', None)
     paused = bool(getattr(worker, '_paused', False))
-    row = _row(id='video-repair', label='Video maintenance', side='video', group='Maintenance')
+    row = _row(id='video-repair', label=_t('labels.videoMaintenance', 'Video maintenance'),
+               side='video', group='Maintenance')
     if job_id:
         state = (getattr(worker, '_states', {}) or {}).get(job_id) or {}
         started = state.get('started_at')
@@ -263,20 +273,24 @@ def _video_repair(now: float) -> List[Dict[str, Any]]:
             normal = None
         detail = state.get('display_name') or job_id
         if state.get('total'):
-            detail += f" ({state.get('processed', 0)} of {state['total']})"
+            detail += _t('details.progressCount', ' ({{done}} of {{total}})',
+                         done=state.get('processed', 0), total=state['total'])
         row.update(state='running', detail=detail, started_at=started, normal_seconds=normal,
-                   controls=[_control('Stop', f'/api/video/repair/jobs/{job_id}/stop')])
+                   controls=[_control(_t('controls.stop', 'Stop'),
+                                      f'/api/video/repair/jobs/{job_id}/stop')])
         if run_stuck(started, normal, now):
-            row.update(stuck=True, stuck_why='this run has gone far longer than the last one')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.runLongerThanLast',
+                                    'this run has gone far longer than the last one'))
     elif paused:
-        row.update(state='paused', detail='paused',
-                   controls=[_control('Resume', '/api/video/repair/resume')])
+        row.update(state='paused', detail=_t('details.paused', 'paused'),
+                   controls=[_control(_t('controls.resume', 'Resume'), '/api/video/repair/resume')])
     else:
         finished = [s.get('finished_at') for s in (getattr(worker, '_states', {}) or {}).values()
                     if s.get('finished_at')]
-        row.update(state='idle', detail='waiting for the next job',
+        row.update(state='idle', detail=_t('details.waitingForNextJob', 'waiting for the next job'),
                    last_run=max(finished) if finished else None,
-                   controls=[_control('Pause', '/api/video/repair/pause')])
+                   controls=[_control(_t('controls.pause', 'Pause'), '/api/video/repair/pause')])
     return [row]
 
 
@@ -304,14 +318,17 @@ def _youtube_dates(now: float) -> List[Dict[str, Any]]:
         return []
     stats = enricher.stats()
     current = (stats.get('current_item') or {}).get('name') if stats.get('current_item') else None
-    row = _row(id='video-enrichment:youtube', label='YouTube dates', side='video', group='Enrichment')
+    row = _row(id='video-enrichment:youtube', label=_t('labels.youtubeDates', 'YouTube dates'),
+               side='video', group='Enrichment')
     if stats.get('paused'):
-        row.update(state='paused', detail='paused',
-                   controls=[_control('Resume', '/api/video/enrichment/youtube/resume')])
+        row.update(state='paused', detail=_t('details.paused', 'paused'),
+                   controls=[_control(_t('controls.resume', 'Resume'),
+                                      '/api/video/enrichment/youtube/resume')])
     else:
         row.update(state='running' if current else 'idle',
-                   detail=current or 'nothing to do',
-                   controls=[_control('Pause', '/api/video/enrichment/youtube/pause')])
+                   detail=current or _t('details.nothingToDo', 'nothing to do'),
+                   controls=[_control(_t('controls.pause', 'Pause'),
+                                      '/api/video/enrichment/youtube/pause')])
     return [row]
 
 
@@ -321,19 +338,24 @@ def _markers(now: float) -> List[Dict[str, Any]]:
     if job is None:
         return []
     current = getattr(job, 'current', None) or None
-    row = _row(id='video-markers', label='Skip markers', side='video', group='Library')
+    row = _row(id='video-markers', label=_t('labels.skipMarkers', 'Skip markers'),
+               side='video', group='Library')
     if getattr(job, 'paused', False):
-        row.update(state='paused', detail='paused')
+        row.update(state='paused', detail=_t('details.paused', 'paused'))
     elif current:
         started = current.get('started') if isinstance(current, dict) else None
         row.update(state='running', started_at=started,
-                   detail=str(current.get('kind') or 'a file') if isinstance(current, dict) else 'a file')
+                   detail=str(current.get('kind') or _t('details.aFile', 'a file'))
+                   if isinstance(current, dict) else _t('details.aFile', 'a file'))
         if item_stuck(started, None, now):
-            row.update(stuck=True, stuck_why='on one file far longer than usual')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.onOneFile', 'on one file far longer than usual'))
     else:
-        row.update(state='idle', detail=getattr(job, 'waiting', None) or 'nothing to do')
+        row.update(state='idle',
+                   detail=getattr(job, 'waiting', None) or _t('details.nothingToDo', 'nothing to do'))
     if getattr(job, 'last_error', None) and row['state'] != 'running':
-        row['detail'] = f"{row['detail']}, last error: {job.last_error}"
+        row['detail'] = str(row['detail']) + _t('details.lastErrorSuffix',
+                                                ', last error: {{error}}', error=job.last_error)
     return [row]
 
 
@@ -357,11 +379,15 @@ def _automations(now: float) -> List[Dict[str, Any]]:
         detail = state.get('phase') or ''
         if state.get('current_item'):
             detail = f"{detail}: {state['current_item']}" if detail else str(state['current_item'])
-        row = _row(id=f'automation:{aid}', label=state.get('automation_name') or f'Automation {aid}',
+        row = _row(id=f'automation:{aid}',
+                   label=state.get('automation_name') or _t('labels.automation',
+                                                            'Automation {{aid}}', aid=aid),
                    side='music', group='Automations', state='running', detail=detail,
                    started_at=started, normal_seconds=normal)
         if run_stuck(started, normal, now):
-            row.update(stuck=True, stuck_why='running far longer than its usual run')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.runningLongerThanUsual',
+                                    'running far longer than its usual run'))
         rows.append(row)
     return rows
 
@@ -370,21 +396,25 @@ def _database_update(now: float) -> List[Dict[str, Any]]:
     state = _get('db_update_state')
     if not isinstance(state, dict):
         return []
-    row = _row(id='database-update', label='Database update', side='music', group='Library')
+    row = _row(id='database-update', label=_t('labels.databaseUpdate', 'Database update'),
+               side='music', group='Library')
     status = state.get('status')
     if status == 'running':
         beat = state.get('last_progress_at') or None
-        detail = state.get('phase') or 'running'
+        detail = state.get('phase') or _t('details.running', 'running')
         if state.get('total'):
-            detail += f" ({state.get('processed', 0)} of {state['total']})"
+            detail += _t('details.progressCount', ' ({{done}} of {{total}})',
+                         done=state.get('processed', 0), total=state['total'])
         row.update(state='running', detail=detail,
-                   controls=[_control('Stop', '/api/database/update/stop')])
+                   controls=[_control(_t('controls.stop', 'Stop'), '/api/database/update/stop')])
         if beat and now - beat > HEARTBEAT_STUCK:
-            row.update(stuck=True, stuck_why='no progress for 15 minutes')
+            row.update(stuck=True, stuck_why=_t('stuck.noProgress15Min', 'no progress for 15 minutes'))
     elif status == 'error':
-        row.update(state='failed', detail=state.get('error_message') or 'failed')
+        row.update(state='failed', detail=state.get('error_message') or _t('details.failed', 'failed'))
     else:
-        row.update(state='idle', detail='finished' if status == 'finished' else 'not running')
+        row.update(state='idle',
+                   detail=_t('details.finished', 'finished') if status == 'finished'
+                   else _t('details.notRunning', 'not running'))
     return [row]
 
 
@@ -392,22 +422,24 @@ def _metadata_update(now: float) -> List[Dict[str, Any]]:
     state = _get('metadata_update_state')
     if not isinstance(state, dict):
         return []
-    row = _row(id='metadata-update', label='Metadata update', side='music', group='Library',
-               last_run=_epoch(state.get('completed_at')))
+    row = _row(id='metadata-update', label=_t('labels.metadataUpdate', 'Metadata update'),
+               side='music', group='Library', last_run=_epoch(state.get('completed_at')))
     status = state.get('status')
     if status in ('running', 'stopping'):
         started = _epoch(state.get('started_at'))
-        detail = state.get('current_artist') or 'running'
+        detail = state.get('current_artist') or _t('details.running', 'running')
         if state.get('total'):
-            detail += f" ({state.get('processed', 0)} of {state['total']})"
+            detail += _t('details.progressCount', ' ({{done}} of {{total}})',
+                         done=state.get('processed', 0), total=state['total'])
         row.update(state='running', detail=detail, started_at=started,
-                   controls=[] if status == 'stopping' else [_control('Stop', '/api/metadata/stop')])
+                   controls=[] if status == 'stopping'
+                   else [_control(_t('controls.stop', 'Stop'), '/api/metadata/stop')])
         if run_stuck(started, None, now):
-            row.update(stuck=True, stuck_why='running for over 6 hours')
+            row.update(stuck=True, stuck_why=_t('stuck.runningOver6Hours', 'running for over 6 hours'))
     elif status == 'error':
-        row.update(state='failed', detail=state.get('error') or 'failed')
+        row.update(state='failed', detail=state.get('error') or _t('details.failed', 'failed'))
     else:
-        row.update(state='idle', detail='not running')
+        row.update(state='idle', detail=_t('details.notRunning', 'not running'))
     return [row]
 
 
@@ -431,17 +463,21 @@ def _simple_workers(now: float) -> List[Dict[str, Any]]:
         rows.append(_row(
             id='hydrabase', label='Hydrabase', side='music', group='Enrichment',
             state='paused' if paused else ('running' if queued else 'idle'),
-            detail='paused' if paused else (f'{queued} queued' if queued else 'nothing to do'),
-            controls=[_control('Resume', '/api/hydrabase-worker/resume')] if paused
-            else [_control('Pause', '/api/hydrabase-worker/pause')]))
+            detail=_t('details.paused', 'paused') if paused
+            else (_t('details.queued', '{{count}} queued', count=queued) if queued
+                  else _t('details.nothingToDo', 'nothing to do')),
+            controls=[_control(_t('controls.resume', 'Resume'), '/api/hydrabase-worker/resume')]
+            if paused else [_control(_t('controls.pause', 'Pause'), '/api/hydrabase-worker/pause')]))
     stats = _get('listening_stats_worker')
     if stats is not None:
         paused = bool(getattr(stats, 'paused', False))
         item = getattr(stats, 'current_item', None)
         rows.append(_row(
-            id='listening-stats', label='Listening stats', side='music', group='Library',
+            id='listening-stats', label=_t('labels.listeningStats', 'Listening stats'),
+            side='music', group='Library',
             state='paused' if paused else ('running' if item else 'idle'),
-            detail='paused' if paused else (_item_text(item) or 'nothing to do')))
+            detail=_t('details.paused', 'paused') if paused
+            else (_item_text(item) or _t('details.nothingToDo', 'nothing to do'))))
     try:
         from core.library2.loudness_worker import get_worker
         loud = get_worker()
@@ -455,10 +491,12 @@ def _simple_workers(now: float) -> List[Dict[str, Any]]:
         except Exception:   # noqa: BLE001
             off = False
         rows.append(_row(
-            id='loudness', label='Loudness', side='music', group='Library',
+            id='loudness', label=_t('labels.loudness', 'Loudness'), side='music', group='Library',
             state='paused' if paused else ('running' if album else 'idle'),
-            detail='paused' if paused else (_item_text(album) or (
-                'turned off in Settings' if off else 'nothing to do'))))
+            detail=_t('details.paused', 'paused') if paused
+            else (_item_text(album) or (
+                _t('details.turnedOffInSettings', 'turned off in Settings') if off
+                else _t('details.nothingToDo', 'nothing to do')))))
     auto = _get('auto_import_worker')
     if auto is not None:
         try:
@@ -467,9 +505,11 @@ def _simple_workers(now: float) -> List[Dict[str, Any]]:
             st = {}
         busy = st.get('current_status') in ('scanning', 'processing')
         rows.append(_row(
-            id='auto-import', label='Auto import', side='music', group='Library',
+            id='auto-import', label=_t('labels.autoImport', 'Auto import'), side='music',
+            group='Library',
             state='paused' if st.get('paused') else ('running' if busy else 'idle'),
-            detail=st.get('current_folder') or st.get('current_status') or 'watching',
+            detail=st.get('current_folder') or st.get('current_status')
+            or _t('details.watching', 'watching'),
             last_run=_epoch(st.get('last_scan_time'))))
     return rows
 
@@ -480,18 +520,22 @@ def _flags(now: float) -> List[Dict[str, Any]]:
     if not isinstance(flags, dict):
         return []
     rows = []
-    for key, label in (('wishlist', 'Wishlist processing'), ('watchlist', 'Watchlist scan')):
+    for key, label in (('wishlist', _t('labels.wishlistProcessing', 'Wishlist processing')),
+                       ('watchlist', _t('labels.watchlistScan', 'Watchlist scan'))):
         f = flags.get(key) or {}
         active = bool(f.get('active'))
         since = f.get('since') or None
         life = f.get('alive_at') or since
         row = _row(id=key, label=label, side='music', group='Automations',
                    state='running' if active else 'idle',
-                   detail='running' if active else 'not running',
+                   detail=_t('details.running', 'running') if active
+                   else _t('details.notRunning', 'not running'),
                    started_at=since if active else None)
         if active and life and now - life > HEARTBEAT_STUCK:
-            row.update(stuck=True, stuck_why='no sign of life for 15 minutes',
-                       controls=[_control('Clear stuck', '/api/system/tasks/clear-stuck')])
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.noSignOfLife15Min', 'no sign of life for 15 minutes'),
+                       controls=[_control(_t('controls.clearStuck', 'Clear stuck'),
+                                          '/api/system/tasks/clear-stuck')])
         rows.append(row)
     return rows
 
@@ -502,18 +546,21 @@ def _video_scan(now: float) -> List[Dict[str, Any]]:
     if scanner is None:
         return []
     st = scanner.get_status()
-    row = _row(id='video-scan', label='Video library scan', side='video', group='Library',
-               last_run=_epoch(st.get('finished_at')))
+    row = _row(id='video-scan', label=_t('labels.videoLibraryScan', 'Video library scan'),
+               side='video', group='Library', last_run=_epoch(st.get('finished_at')))
     if st.get('state') == 'scanning':
         started = _epoch(st.get('started_at'))
-        row.update(state='running', detail=st.get('phase') or 'scanning', started_at=started,
-                   controls=[_control('Stop', '/api/video/scan/stop')])
+        row.update(state='running',
+                   detail=st.get('phase') or _t('details.scanning', 'scanning'),
+                   started_at=started,
+                   controls=[_control(_t('controls.stop', 'Stop'), '/api/video/scan/stop')])
         if run_stuck(started, None, now):
-            row.update(stuck=True, stuck_why='scanning for over 6 hours')
+            row.update(stuck=True, stuck_why=_t('stuck.scanningOver6Hours',
+                                                'scanning for over 6 hours'))
     elif st.get('state') == 'error':
-        row.update(state='failed', detail=st.get('error') or 'failed')
+        row.update(state='failed', detail=st.get('error') or _t('details.failed', 'failed'))
     else:
-        row.update(state='idle', detail='not scanning')
+        row.update(state='idle', detail=_t('details.notScanning', 'not scanning'))
     return [row]
 
 
@@ -522,9 +569,11 @@ def _ai_subtitles(now: float) -> List[Dict[str, Any]]:
     if not getattr(aq, '_started', False):
         return []
     current = (getattr(aq, '_current', {}) or {}).get('id')
-    return [_row(id='ai-subtitles', label='AI subtitles', side='video', group='Library',
+    return [_row(id='ai-subtitles', label=_t('labels.aiSubtitles', 'AI subtitles'), side='video',
+                 group='Library',
                  state='running' if current else 'idle',
-                 detail=f'job {current}' if current else 'nothing queued')]
+                 detail=_t('details.job', 'job {{id}}', id=current) if current
+                 else _t('details.nothingQueued', 'nothing queued'))]
 
 
 def _analysis_child(now: float) -> List[Dict[str, Any]]:
@@ -532,19 +581,26 @@ def _analysis_child(now: float) -> List[Dict[str, Any]]:
     st = isolated.status()
     if not st['alive'] and not st['last_done_at']:
         return []
-    row = _row(id='analysis-process', label='Audio analysis process', side='music',
-               group='Processes', last_run=st['last_done_at'], normal_seconds=st['last_took'],
-               memory_bytes=st['rss_bytes'])
+    row = _row(id='analysis-process',
+               label=_t('labels.audioAnalysisProcess', 'Audio analysis process'),
+               side='music', group='Processes', last_run=st['last_done_at'],
+               normal_seconds=st['last_took'], memory_bytes=st['rss_bytes'])
     if st['current']:
         row.update(state='running', detail=st['current'], started_at=st['started_at'])
         if item_stuck(st['started_at'], st['last_took'], now):
-            row.update(stuck=True, stuck_why='on one file far longer than usual')
+            row.update(stuck=True,
+                       stuck_why=_t('stuck.onOneFile', 'on one file far longer than usual'))
     elif st['alive']:
         idle_exit = st['idle_exit_seconds']
-        row.update(state='idle', detail=f"pid {st['pid']}, exits after {int(idle_exit // 60)} min idle"
-                   if idle_exit else f"pid {st['pid']}")
+        row.update(state='idle',
+                   detail=_t('details.pidIdleExit',
+                             'pid {{pid}}, exits after {{minutes}} min idle',
+                             pid=st['pid'], minutes=int(idle_exit // 60))
+                   if idle_exit
+                   else _t('details.pid', 'pid {{pid}}', pid=st['pid']))
     else:
-        row.update(state='idle', detail='exited, starts again on the next file')
+        row.update(state='idle',
+                   detail=_t('details.exited', 'exited, starts again on the next file'))
     return [row]
 
 
@@ -555,22 +611,31 @@ def _download_cooldowns(now: float) -> List[Dict[str, Any]]:
     rows = []
     for snap in source_cooldown.snapshot(now):
         waiting = snap['waiting'] + snap['running']
-        line = f"{waiting} waiting" if waiting else 'nothing waiting'
+        line = (_t('details.waitingCount', '{{count}} waiting', count=waiting) if waiting
+                else _t('details.nothingWaiting', 'nothing waiting'))
         every = snap['minutes']
-        pace = (f"one track every {int(every)} min" if every and every == int(every)
-                else f"one track every {every:g} min" if every else 'cooldown off, draining the queue')
-        row = _row(id=f"cooldown-{snap['source']}", label=f"{snap['label']} download cooldown",
+        if every:
+            step = int(every) if every == int(every) else f'{every:g}'
+            pace = _t('details.everyTrackMin', 'one track every {{minutes}} min', minutes=step)
+        else:
+            pace = _t('details.cooldownOffDraining', 'cooldown off, draining the queue')
+        row = _row(id=f"cooldown-{snap['source']}",
+                   label=_t('labels.downloadCooldown', '{{name}} download cooldown',
+                            name=snap['label']),
                    side='music', group='Downloads', last_run=snap['last_start_at'])
         if snap['cooling']:
             # the outage breaker's shape, so the page says "Waiting ... until"
-            row.update(state='paused', detail=f"cooling down, {line}",
+            row.update(state='paused',
+                       detail=_t('details.coolingDown', 'cooling down, {{line}}', line=line),
                        waiting_on={'service': snap['source'], 'label': snap['label'],
                                    'state': 'paused', 'paused': True,
                                    'paused_until': snap['cooling_until'],
                                    'seconds_left': snap['seconds_left'],
                                    'reason': pace, 'failures_in_a_row': 0})
         elif snap['running']:
-            row.update(state='running', detail=f"retrying a waiting track, {line}")
+            row.update(state='running',
+                       detail=_t('details.retryingWaitingTrack',
+                                 'retrying a waiting track, {{line}}', line=line))
         else:
             row.update(state='idle', detail=f"{pace}, {line}")
         rows.append(row)
@@ -596,11 +661,18 @@ _VIDEO_MODULES = {
 }
 
 
+# music's own rows (#3051)
+_MUSIC_SOURCES = (_music_enrichment, _simple_workers, _music_repair, _flags, _database_update,
+                  _metadata_update, _analysis_child)
+
+
 def _rows_of(source: Callable[[float], List[Dict[str, Any]]], now: float) -> List[Dict[str, Any]]:
     """one source's rows. a side that's off for the whole server has none (it
     sat here as idle, #2973), but for something still finishing its last run;
     and a module it never loaded isn't loaded for the asking (#2783)"""
     module = _VIDEO_MODULES.get(source)
+    if source in _MUSIC_SOURCES and sides.is_off('music'):
+        return [row for row in source(now) if row['state'] == 'running']
     if module is None or not sides.is_off('video'):
         return source(now)
     if module not in sys.modules:

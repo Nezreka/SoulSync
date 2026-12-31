@@ -1147,7 +1147,9 @@ def test_metadata_gap_scanner_covers_v2_only_track(
         lambda primary: ["spotify"],
     )
     fake_mb = SimpleNamespace(
-        search_recording=lambda title, artist_name=None, limit=1: [{"id": "mb-999"}]
+        search_recording=lambda title, artist_name=None, limit=1, **_: [
+            {"id": "mb-999", "title": title, "score": 100,
+             "artist-credit": [{"name": artist_name, "artist": {"id": "a", "name": artist_name}}]}]
     )
     findings = []
     context = JobContext(
@@ -1196,7 +1198,9 @@ def test_metadata_gap_scanner_covers_v2_track_on_unmigrated_legacy_schema(
         lambda primary: ["spotify"],
     )
     fake_mb = SimpleNamespace(
-        search_recording=lambda title, artist_name=None, limit=1: [{"id": "mb-999"}]
+        search_recording=lambda title, artist_name=None, limit=1, **_: [
+            {"id": "mb-999", "title": title, "score": 100,
+             "artist-credit": [{"name": artist_name, "artist": {"id": "a", "name": artist_name}}]}]
     )
     findings = []
     context = JobContext(

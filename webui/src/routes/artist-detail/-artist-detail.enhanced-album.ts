@@ -1,5 +1,7 @@
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { EnhancedAlbum, EnhancedTrack } from './-artist-detail.enhanced';
 
 import { extractFormat, formatDurationMs } from './-artist-detail.enhanced';
@@ -124,7 +126,17 @@ export function albumIdBadges(album: EnhancedAlbum): AlbumIdBadge[] {
         url,
         className: `enhanced-id-badge ${serviceBadgeClass(field.svc)}`,
         // A badge with no link says so by omitting the "click to open" hint.
-        title: url ? `${field.label}: ${id} (click to open)` : `${field.label}: ${id}`,
+        title: url
+          ? i18nT('artist.enhancedAlbum.badgeOpenTitle', {
+              defaultValue: '{{label}}: {{id}} (click to open)',
+              label: field.label,
+              id,
+            })
+          : i18nT('artist.enhancedAlbum.badgeTitle', {
+              defaultValue: '{{label}}: {{id}}',
+              label: field.label,
+              id,
+            }),
       };
     });
 }
@@ -211,8 +223,14 @@ export function albumMatchChips(album: EnhancedAlbum): AlbumMatchChip[] {
     const state =
       status === 'matched' ? 'matched' : status === 'not_found' ? 'not-found' : 'pending';
     const tip: string[] = [];
-    if (attempted) tip.push(`Last: ${new Date(String(attempted)).toLocaleString()}`);
-    tip.push('Click to rematch');
+    if (attempted)
+      tip.push(
+        i18nT('artist.meta.chipLast', {
+          defaultValue: 'Last: {{when}}',
+          when: new Date(String(attempted)).toLocaleString(dateLocale()),
+        }),
+      );
+    tip.push(i18nT('artist.meta.chipRematch', { defaultValue: 'Click to rematch' }));
     return {
       service: service.svc,
       label: service.label,
@@ -359,10 +377,34 @@ export function expandedHeaderDetails(album: EnhancedAlbum, rows: EnhancedTrack[
   );
   const missingCount = rows.filter((row) => (row as MissingTrackRow)._missingExpected).length;
 
-  if (album._canonicalTracksLoading) details.push('checking tracklist');
-  if (expectedCount > ownedCount) details.push(`${ownedCount}/${expectedCount} tracks`);
-  else details.push(`${ownedCount} track${ownedCount !== 1 ? 's' : ''}`);
-  if (missingCount > 0) details.push(`${missingCount} missing`);
+  if (album._canonicalTracksLoading)
+    details.push(
+      i18nT('artist.enhancedAlbum.checkingTracklist', { defaultValue: 'checking tracklist' }),
+    );
+  if (expectedCount > ownedCount)
+    details.push(
+      i18nT('artist.enhancedAlbum.ownedOfExpected', {
+        defaultValue: '{{owned}}/{{expected}} tracks',
+        owned: ownedCount,
+        expected: expectedCount,
+      }),
+    );
+  else
+    details.push(
+      i18nT('artist.enhancedAlbum.trackCount', {
+        count: ownedCount,
+        defaultValue_one: '{{count}} track',
+        defaultValue_other: '{{count}} tracks',
+      }),
+    );
+  if (missingCount > 0)
+    details.push(
+      i18nT('artist.enhancedAlbum.missingCount', {
+        count: missingCount,
+        defaultValue_one: '{{count}} missing',
+        defaultValue_other: '{{count}} missing',
+      }),
+    );
 
   let durationMs = 0;
   for (const track of album.tracks ?? []) durationMs += track.duration || 0;
@@ -391,24 +433,53 @@ export interface AlbumMetaField {
  */
 export function albumMetaFields(album: EnhancedAlbum): AlbumMetaField[] {
   return [
-    { key: 'title', label: 'Title', value: String(album.title || '') },
-    { key: 'year', label: 'Year', value: String(album.year || ''), type: 'number' },
+    {
+      key: 'title',
+      label: i18nT('artist.enhancedAlbum.fieldTitle', { defaultValue: 'Title' }),
+      value: String(album.title || ''),
+    },
+    {
+      key: 'year',
+      label: i18nT('artist.enhancedAlbum.fieldYear', { defaultValue: 'Year' }),
+      value: String(album.year || ''),
+      type: 'number',
+    },
     {
       key: 'release_date',
-      label: 'Release Date',
+      label: i18nT('artist.enhancedAlbum.fieldReleaseDate', { defaultValue: 'Release Date' }),
       value: String(album.release_date || ''),
       placeholder: 'YYYY-MM-DD',
     },
     {
       key: 'genres',
-      label: 'Genres',
+      label: i18nT('artist.enhancedAlbum.fieldGenres', { defaultValue: 'Genres' }),
       value: Array.isArray(album.genres) ? album.genres.join(', ') : String(album.genres || ''),
     },
-    { key: 'label', label: 'Label', value: String(album.label || '') },
-    { key: 'style', label: 'Style', value: String(album.style || '') },
-    { key: 'mood', label: 'Mood', value: String(album.mood || '') },
-    { key: 'record_type', label: 'Type', value: String(album.record_type || 'album') },
-    { key: 'explicit', label: 'Explicit', value: album.explicit ? '1' : '0' },
+    {
+      key: 'label',
+      label: i18nT('artist.enhancedAlbum.fieldLabel', { defaultValue: 'Label' }),
+      value: String(album.label || ''),
+    },
+    {
+      key: 'style',
+      label: i18nT('artist.enhancedAlbum.fieldStyle', { defaultValue: 'Style' }),
+      value: String(album.style || ''),
+    },
+    {
+      key: 'mood',
+      label: i18nT('artist.enhancedAlbum.fieldMood', { defaultValue: 'Mood' }),
+      value: String(album.mood || ''),
+    },
+    {
+      key: 'record_type',
+      label: i18nT('artist.enhancedAlbum.fieldType', { defaultValue: 'Type' }),
+      value: String(album.record_type || 'album'),
+    },
+    {
+      key: 'explicit',
+      label: i18nT('artist.enhancedAlbum.fieldExplicit', { defaultValue: 'Explicit' }),
+      value: album.explicit ? '1' : '0',
+    },
   ];
 }
 
@@ -628,7 +699,12 @@ export async function loadCanonicalTracks(
     const response = await fetch(`/api/album/${encodeURIComponent(canonical.id)}/tracks?${params}`);
     const data = await response.json();
     if (!response.ok || !data.success) {
-      throw new Error(data.error || 'Failed to load canonical tracklist');
+      throw new Error(
+        data.error ||
+          i18nT('artist.enhancedAlbum.canonicalLoadFailed', {
+            defaultValue: 'Failed to load canonical tracklist',
+          }),
+      );
     }
     const canonicalTracks = normalizeCanonicalTracks(
       Array.isArray(data.tracks) ? data.tracks : [],
@@ -680,7 +756,12 @@ export function trackMatchChips(track: EnhancedTrack): TrackMatchChip[] {
       label: service.label,
       matched,
       className: `enhanced-track-match-chip ${matched ? 'matched' : 'not-found'}`,
-      title: matched ? `${service.svc}: ${id}` : `${service.svc}: no match`,
+      title: matched
+        ? `${service.svc}: ${id}`
+        : i18nT('artist.enhancedAlbum.trackChipNoMatch', {
+            defaultValue: '{{service}}: no match',
+            service: service.svc,
+          }),
     };
   });
 }
@@ -705,14 +786,40 @@ export function trackColumns(admin: boolean): TrackColumn[] {
   return [
     { label: '', cls: 'col-play' },
     { label: '#', cls: 'col-num', sortField: 'track_number' },
-    { label: 'Disc', cls: 'col-disc', sortField: 'disc_number' },
-    { label: 'Title', cls: 'col-title', sortField: 'title' },
-    { label: 'Time', cls: 'col-duration', sortField: 'duration' },
-    { label: 'Format', cls: 'col-format', sortField: 'format' },
-    { label: 'Bitrate', cls: 'col-bitrate', sortField: 'bitrate' },
+    {
+      label: i18nT('artist.enhancedAlbum.columnDisc', { defaultValue: 'Disc' }),
+      cls: 'col-disc',
+      sortField: 'disc_number',
+    },
+    {
+      label: i18nT('artist.enhancedAlbum.columnTitle', { defaultValue: 'Title' }),
+      cls: 'col-title',
+      sortField: 'title',
+    },
+    {
+      label: i18nT('artist.enhancedAlbum.columnTime', { defaultValue: 'Time' }),
+      cls: 'col-duration',
+      sortField: 'duration',
+    },
+    {
+      label: i18nT('artist.enhancedAlbum.columnFormat', { defaultValue: 'Format' }),
+      cls: 'col-format',
+      sortField: 'format',
+    },
+    {
+      label: i18nT('artist.enhancedAlbum.columnBitrate', { defaultValue: 'Bitrate' }),
+      cls: 'col-bitrate',
+      sortField: 'bitrate',
+    },
     { label: 'BPM', cls: 'col-bpm', sortField: 'bpm' },
-    { label: 'File', cls: 'col-path' },
-    { label: 'Sources', cls: 'col-match' },
+    {
+      label: i18nT('artist.enhancedAlbum.columnFile', { defaultValue: 'File' }),
+      cls: 'col-path',
+    },
+    {
+      label: i18nT('artist.enhancedAlbum.columnSources', { defaultValue: 'Sources' }),
+      cls: 'col-match',
+    },
     { label: '', cls: 'col-queue' },
     admin ? { label: '', cls: 'col-delete' } : { label: '', cls: 'col-report' },
     { label: '', cls: 'col-mobile-actions' },
@@ -793,14 +900,18 @@ export function formatTrackBitrate(track: BitrateTrack): string {
 export function trackBitrateTitle(track: BitrateTrack): string | undefined {
   const value = Number(track.bitrate) || 0;
   if (value <= 0) return undefined;
-  if (trackIsVbr(track)) return 'Average bitrate (VBR)';
+  if (trackIsVbr(track))
+    return i18nT('artist.enhancedAlbum.averageBitrate', { defaultValue: 'Average bitrate (VBR)' });
   return undefined;
 }
 
 /** The base name of the file, or a "missing" note for an unowned row. */
 export function trackFileName(track: EnhancedTrack): string {
   const path = track.file_path || '-';
-  if ((track as { _missingExpected?: boolean })._missingExpected) return 'Missing from library';
+  if ((track as { _missingExpected?: boolean })._missingExpected)
+    return i18nT('artist.enhancedAlbum.missingFromLibrary', {
+      defaultValue: 'Missing from library',
+    });
   return path !== '-' ? String(path).split(/[\\/]/).pop() || '-' : '-';
 }
 

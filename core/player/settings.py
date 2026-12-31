@@ -114,9 +114,33 @@ def _db(lo: float, hi: float) -> Callable[[Any], float]:
     return clean
 
 
+def _language(v: Any) -> Any:
+    """a language code, or None for the one that goes without saying"""
+    from core.player.track_choice import base
+    if v in (None, ""):
+        return None
+    code = base(v) if isinstance(v, str) else None
+    if not code:
+        raise SettingsError("expected a language code like en")
+    return code
+
+
+def _audio_language(v: Any) -> Any:
+    from core.player.track_choice import FILE
+    return FILE if v == FILE else _language(v)
+
+
+def _subtitles(v: Any) -> str:
+    from core.player.track_choice import SUBTITLE_MODES
+    if isinstance(v, str) and v.strip().lower() in SUBTITLE_MODES:
+        return v.strip().lower()
+    raise SettingsError(f"expected one of {', '.join(SUBTITLE_MODES)}")
+
+
 # a place in the player's sidebar: one of its pages ("/player/movies") or a
-# library with a page of its own ("lib:5")
-_NAV_ID = re.compile(r"^(?:/player(?:/[a-z][a-z-]{0,30}){0,3}|lib:\d{1,9})$")
+# library with a page of its own ("lib:5"), or a plugin's page ("plug:artist-news")
+_PLUGIN = r"[a-z0-9][a-z0-9_-]{1,39}"
+_NAV_ID = re.compile(rf"^(?:/player(?:/[a-z][a-z-]{{0,30}}){{0,3}}|lib:\d{{1,9}}|plug:{_PLUGIN})$")
 MAX_NAV_IDS = 80
 
 
@@ -129,7 +153,7 @@ def _nav_ids(v: Any) -> list:
     out, seen = [], set()
     for item in v:
         if not isinstance(item, str) or not _NAV_ID.match(item):
-            raise SettingsError("expected sidebar places like /player/movies or lib:5")
+            raise SettingsError("expected sidebar places like /player/movies, lib:5 or plug:artist-news")
         if item not in seen:
             seen.add(item)
             out.append(item)
@@ -143,6 +167,12 @@ def _nav_hidden(v: Any) -> list:
     return out
 
 
+def _plugin_ids(v: Any) -> list:
+    if not isinstance(v, list) or len(v) > 20 or not all(isinstance(x, str) and re.fullmatch(_PLUGIN, x) for x in v):
+        raise SettingsError("expected a list of at most 20 plugins")
+    return list(dict.fromkeys(v))
+
+
 # key: (default, cleaner, what it does)
 SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "share_activity": (True, _bool,
@@ -151,9 +181,18 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
     "keep_music_going": (True, _bool,
                          "music goes on with songs like the last ones when the queue runs out"),
     "play_missing_songs": (True, _bool,
-                           "songs in a playlist or mix that aren't in the library are found online and played"),
+                           "songs of an album, artist, playlist or mix that aren't in the library are found online and played"),
     "still_watching_after": (3, _int(0, 20),
                              "episodes in a row nobody touched before asking (0: never ask)"),
+    # core/player/track_choice.py picks with these three. None: never chosen,
+    # and its settled() says what that means here
+    "audio_language": (None, _audio_language,
+                       "the language films and shows start in when the file has it (en, de ...), "
+                       "or file: whatever the file starts with"),
+    "subtitle_language": (None, _language,
+                          "the language of the subtitles; the audio's until you pick another"),
+    "subtitles": ("auto", _subtitles,
+                  "auto: on when it's spoken in another language; always; or off"),
     "skip_intro": ("ask", _skip_mode,
                    "an intro: a Skip intro button (ask), skipped on its own (auto), or nothing (never)"),
     "skip_credits": ("ask", _skip_mode,
@@ -202,6 +241,7 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                       "the order of the places in the sidebar; any not listed keep their usual place"),
     "sidebar_hidden": ([], _nav_hidden,
                        "places left out of the sidebar (they still open from a link or search)"),
+    "sidebar_plugins": ([], _plugin_ids, "plugins whose page has a place of its own in the sidebar"),
 }
 
 

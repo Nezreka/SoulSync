@@ -47,6 +47,7 @@ function mockAccount({
   >,
   weather = WEATHER_OFF as Record<string, unknown>,
   perms = MEMBER_PERMS as Record<string, unknown>,
+  anime = false,
   asks = {} as Record<string, unknown>,
   privacy = { share_listening: false, asked: false, private_session: false } as Record<
     string,
@@ -60,6 +61,7 @@ function mockAccount({
         profile_id: 7,
         is_admin: isAdmin,
         source: 'template',
+        anime,
         effective: perms,
         summary: { sentence: 'You use music.', lines: [], never: [] },
       }),
@@ -950,6 +952,39 @@ describe('What you can do', () => {
     await opened();
     await vi.waitFor(() => expect(row('requests')).toContain('moderator'));
     expect(row('requests')).toContain('you answer everyone’s asks but your own');
+  });
+
+  it('anime gets its own row, limit and asks used once the anime rows count', async () => {
+    const perms = {
+      ...MEMBER_PERMS,
+      'tv.get': 'ask',
+      'tv.request_limit': { n: 0, days: 7 },
+      'anime.access': true,
+      'anime.get': 'ask',
+      'anime.max_rating': 'PG',
+      'anime.request_limit': { n: 1, days: 7 },
+    };
+    mockAccount({
+      perms,
+      anime: true,
+      asks: { anime: { kind: 'anime', limit: 1, days: 7, used: 1, remaining: 0 } },
+    });
+    await opened();
+    await vi.waitFor(() => expect(row('anime')).toContain('1 ask a week, 1 used'));
+    expect(row('anime')).toContain('Anime');
+    expect(row('anime')).toContain('Ask for it and an admin approves');
+    expect(row('anime')).toContain('up to TV-PG');
+    expect(row('requests')).toContain('1 anime ask a week');
+    expect(document.querySelector('#ma-cando [data-can="anime"] svg')).not.toBeNull();
+
+    // the same map before there is an anime side: no anime anywhere
+    closeMyAccountsModal();
+    mockAccount({ perms, anime: false });
+    await opened();
+    await vi.waitFor(() => expect(card()).not.toBeNull());
+    await vi.waitFor(() => expect(row('tv')).toContain('Ask for it'));
+    expect(document.querySelector('#ma-cando [data-can="anime"]')).toBeNull();
+    expect(card().textContent).not.toContain('anime');
   });
 
   it('see everyone’s, without answering', async () => {

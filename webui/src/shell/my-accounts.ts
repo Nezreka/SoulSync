@@ -409,7 +409,8 @@ async function _maLoadCanDo(): Promise<void> {
     _ma.features = f ? { requestable: f.requestable ?? [], pending: f.pending ?? [] } : null;
   }
   if (LIMIT_KINDS.some((k) => requestLimit(perms, k))) {
-    // music, movies and TV each count on their own (/api/profiles/me/asks)
+    // music, movies, TV and anime each count on their own (/api/profiles/me/asks;
+    // anime only once the anime rows count)
     const q = await _maJson<{ asks?: Partial<Record<LimitKind, { used?: number }>> }>(
       '/api/profiles/me/asks',
     );
@@ -586,6 +587,9 @@ const _CAN_ICONS: Record<CanDoRow['id'], string> = {
   movies:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 9h5M17 9h5M2 15h5M17 15h5"/></svg>',
   tv: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M17 2l-5 5-5-5"/></svg>',
+  // the People editor's anime mark: a screen with a small sparkle
+  anime:
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="m12 9.5 1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z"/></svg>',
   books:
     '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>',
   requests:

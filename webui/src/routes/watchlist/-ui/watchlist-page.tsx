@@ -5,7 +5,9 @@ import { createPortal } from 'react-dom';
 
 import { AudiobookRouteBadge } from '@/features/audiobook-routes/audiobook-route-badge';
 import { useRoutedArtists } from '@/features/audiobook-routes/audiobook-routes.queries';
-import { useFeatureOn } from '@/platform/features';
+import { SearchProblem, SearchProblemText } from '@/features/match-search/search-problem';
+import { dateLocale, t as i18nT, useTranslation } from '@/i18n';
+import { useFeatureOn, useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useProfile, useReactPageShell } from '@/platform/shell/route-controllers';
 import { removeWithUndo, useRemoved } from '@/platform/undo';
@@ -33,13 +35,11 @@ import {
 } from '../-watchlist.api';
 import {
   artistPills,
+  formatRelativeScanTime,
   hasCustomRules,
   artistSourceKeys,
   batchSelectionState,
   filterArtists,
-  formatArtistCount,
-  formatCountdown,
-  formatRelativeScanTime,
   primaryArtistId,
   selectedVisibleIds,
   sortArtists,
@@ -66,20 +66,30 @@ import { WatchlistLabelsTab } from './watchlist-labels-tab';
 import { WatchlistPodcastsTab } from './watchlist-podcasts-tab';
 import { WatchlistScanDeck } from './watchlist-scan-deck';
 
-const SORT_LABELS: Record<(typeof WATCHLIST_SORT_VALUES)[number], string> = {
-  'name-asc': 'Name A-Z',
-  'name-desc': 'Name Z-A',
-  'scan-oldest': 'Oldest Scanned',
-  'scan-newest': 'Recently Scanned',
-  'added-newest': 'Recently Added',
-};
+/** The sort menu label, read at render so it follows the language. */
+function sortLabel(sort: (typeof WATCHLIST_SORT_VALUES)[number]): string {
+  switch (sort) {
+    case 'name-asc':
+      return i18nT('watchlist.page.sort.nameAsc', { defaultValue: 'Name A-Z' });
+    case 'name-desc':
+      return i18nT('watchlist.page.sort.nameDesc', { defaultValue: 'Name Z-A' });
+    case 'scan-oldest':
+      return i18nT('watchlist.page.sort.scanOldest', { defaultValue: 'Oldest Scanned' });
+    case 'scan-newest':
+      return i18nT('watchlist.page.sort.scanNewest', { defaultValue: 'Recently Scanned' });
+    case 'added-newest':
+      return i18nT('watchlist.page.sort.addedNewest', { defaultValue: 'Recently Added' });
+    default:
+      return '';
+  }
+}
 
 const ADD_PROVIDER_OPTIONS = [
-  { value: 'deezer', label: 'Search Deezer' },
-  { value: 'spotify', label: 'Search Spotify' },
-  { value: 'itunes', label: 'Search Apple Music' },
-  { value: 'discogs', label: 'Search Discogs' },
-  { value: 'musicbrainz', label: 'Search MusicBrainz' },
+  { value: 'deezer', label: 'Deezer' },
+  { value: 'spotify', label: 'Spotify' },
+  { value: 'itunes', label: 'Apple Music' },
+  { value: 'discogs', label: 'Discogs' },
+  { value: 'musicbrainz', label: 'MusicBrainz' },
 ] as const;
 
 function daysSince(iso: string | null | undefined): number | null {
@@ -89,13 +99,14 @@ function daysSince(iso: string | null | undefined): number | null {
 }
 
 function providerLabel(source: string | null | undefined): string {
-  if (!source) return 'Watchlist';
+  if (!source) return i18nT('watchlist.page.provider.fallback', { defaultValue: 'Watchlist' });
   const match = ADD_PROVIDER_OPTIONS.find((option) => option.value === source);
-  return match?.label.replace(/^Search /, '') ?? source;
+  return match?.label ?? source;
 }
 
 export function WatchlistPage() {
   useReactPageShell('watchlist');
+  const { t } = useTranslation();
 
   const { profileId } = useProfile();
   const search = Route.useSearch();
@@ -218,15 +229,24 @@ export function WatchlistPage() {
     [artists],
   );
 
-  const isLabelsTab = search.tab === 'labels';
   // podcasts / audiobooks switched off (#1909) drop their tab. one this
   // profile can't use at all (#2166) is gone even by link: the artists show
   const podcastsAllowed = useHasAccess('podcasts');
   const audiobooksAllowed = useHasAccess('books');
   const podcastsOn = useFeatureOn('podcasts') && podcastsAllowed;
   const audiobooksOn = useFeatureOn('audiobooks') && audiobooksAllowed;
-  const isPodcastsTab = search.tab === 'podcasts' && podcastsAllowed;
-  const isAudiobooksTab = search.tab === 'audiobooks' && audiobooksAllowed;
+  // music off for the whole server (#3051): the artists and labels go, and
+  // the first list that's left opens
+  const musicOff = useSideOff('music');
+  const tab =
+    musicOff && (search.tab === 'artists' || search.tab === 'labels')
+      ? podcastsOn
+        ? 'podcasts'
+        : 'audiobooks'
+      : search.tab;
+  const isLabelsTab = tab === 'labels';
+  const isPodcastsTab = tab === 'podcasts' && podcastsAllowed;
+  const isAudiobooksTab = tab === 'audiobooks' && audiobooksAllowed;
 
   // The header chip counts labels or podcasts while their tab is open.
   // `enabled` keeps inactive tabs from paying for unnecessary round trips.
@@ -241,10 +261,26 @@ export function WatchlistPage() {
   const labelCount = labelsQuery.data?.length ?? 0;
   const podcastCount = podcastsQuery.data?.length ?? 0;
   const headerCount = isLabelsTab
-    ? `${labelCount} label${labelCount !== 1 ? 's' : ''}`
+    ? t('watchlist.page.header.labelCount', {
+        count: labelCount,
+        defaultValue_one: '{{count}} label',
+        defaultValue_other: '{{count}} labels',
+      })
     : isPodcastsTab
-      ? `${podcastCount} podcast${podcastCount !== 1 ? 's' : ''}`
-      : formatArtistCount(count);
+      ? t('watchlist.page.header.podcastCount', {
+          count: podcastCount,
+          defaultValue_one: '{{count}} podcast',
+          defaultValue_other: '{{count}} podcasts',
+        })
+      : musicOff
+        ? t('watchlist.page.header.booksFollowed', {
+            defaultValue: 'New books by the authors and series you follow',
+          })
+        : t('watchlist.page.header.artistCount', {
+            count,
+            defaultValue_one: '{{count}} artist',
+            defaultValue_other: '{{count}} artists',
+          });
 
   const selection = useMemo(
     () => batchSelectionState(visibleArtists, selectedIds),
@@ -305,15 +341,32 @@ export function WatchlistPage() {
     onError: (error: Error) =>
       // The vanilla path used a raw alert() here; toast matches the rest of
       // the page and the project's no-alert rule.
-      window.showToast?.(`Error starting scan: ${error.message}`, 'error'),
+      window.showToast?.(
+        t('watchlist.page.toast.scanStartError', {
+          defaultValue: 'Error starting scan: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const cancelScan = useMutation({
     mutationFn: () => cancelWatchlistScan(),
     onSuccess: () =>
-      window.showToast?.('Cancel request sent — scan will stop after current artist', 'info'),
+      window.showToast?.(
+        t('watchlist.page.toast.scanCancelSent', {
+          defaultValue: 'Cancel request sent — scan will stop after current artist',
+        }),
+        'info',
+      ),
     onError: (error: Error) =>
-      window.showToast?.(`Error cancelling scan: ${error.message}`, 'error'),
+      window.showToast?.(
+        t('watchlist.page.toast.scanCancelError', {
+          defaultValue: 'Error cancelling scan: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   // Similar-artists update: kicked off here, then polled until it reports done.
@@ -328,22 +381,37 @@ export function WatchlistPage() {
     if (status === 'completed') {
       setSimilarRunning(false);
       window.showToast?.(
-        `Updated similar artists for ${similarStatus.data?.artists_processed || 0} artists!`,
+        t('watchlist.page.toast.similarDone', {
+          count: similarStatus.data?.artists_processed || 0,
+          defaultValue: 'Updated similar artists for {{count}} artists!',
+        }),
         'success',
       );
     } else if (status === 'error') {
       setSimilarRunning(false);
-      window.showToast?.('Error updating similar artists', 'error');
+      window.showToast?.(
+        t('watchlist.page.toast.similarError', { defaultValue: 'Error updating similar artists' }),
+        'error',
+      );
     }
-  }, [similarRunning, similarStatus.data?.status, similarStatus.data?.artists_processed]);
+  }, [similarRunning, similarStatus.data?.status, similarStatus.data?.artists_processed, t]);
 
   const startSimilar = useMutation({
     mutationFn: () => startSimilarArtistsUpdate(),
     onSuccess: () => {
       setSimilarRunning(true);
-      window.showToast?.('Updating similar artists in background...', 'success');
+      window.showToast?.(
+        t('watchlist.page.toast.similarStarted', {
+          defaultValue: 'Updating similar artists in background...',
+        }),
+        'success',
+      );
     },
-    onError: (error: Error) => window.showToast?.(`Error: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        t('watchlist.page.toast.error', { defaultValue: 'Error: {{error}}', error: error.message }),
+        'error',
+      ),
   });
 
   const batchRemove = useMutation({
@@ -351,11 +419,21 @@ export function WatchlistPage() {
     onSuccess: async (result) => {
       setSelectedIds(new Set());
       if (result.timedOut) {
-        const plural = (n: number) => `${n} artist${n !== 1 ? 's' : ''}`;
         window.showToast?.(
           result.pending > 0
-            ? `Removed ${plural(result.removed)} so far, ${result.pending} still going. Refresh in a minute.`
-            : `Removed ${plural(result.removed)} from your watchlist`,
+            ? t('watchlist.page.toast.batchRemovePending', {
+                count: result.removed,
+                pending: result.pending,
+                defaultValue_one:
+                  'Removed {{count}} artist so far, {{pending}} still going. Refresh in a minute.',
+                defaultValue_other:
+                  'Removed {{count}} artists so far, {{pending}} still going. Refresh in a minute.',
+              })
+            : t('watchlist.page.toast.batchRemoveDone', {
+                count: result.removed,
+                defaultValue_one: 'Removed {{count}} artist from your watchlist',
+                defaultValue_other: 'Removed {{count}} artists from your watchlist',
+              }),
           result.pending > 0 ? 'info' : 'success',
         );
       }
@@ -373,14 +451,26 @@ export function WatchlistPage() {
       if (artistIds.length === 1) return;
       // The vanilla path used a raw alert() here; the app's toast is the
       // house style and matches every other error in this page.
-      window.showToast?.(`Error removing artists: ${error.message}`, 'error');
+      window.showToast?.(
+        t('watchlist.page.toast.removeError', {
+          defaultValue: 'Error removing artists: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      );
     },
   });
 
   const addArtist = useMutation({
     mutationFn: addWatchlistArtist,
     onSuccess: async (_ignored, input) => {
-      window.showToast?.(`Added ${input.artistName} to watchlist`, 'success');
+      window.showToast?.(
+        t('watchlist.page.toast.artistAdded', {
+          defaultValue: 'Added {{name}} to watchlist',
+          name: input.artistName,
+        }),
+        'success',
+      );
       await queryClient.invalidateQueries({ queryKey: WATCHLIST_QUERY_KEY });
       try {
         window.updateWatchlistButtonCount?.();
@@ -388,7 +478,14 @@ export function WatchlistPage() {
         /* non-fatal */
       }
     },
-    onError: (error: Error) => window.showToast?.(`Error adding artist: ${error.message}`, 'error'),
+    onError: (error: Error) =>
+      window.showToast?.(
+        t('watchlist.page.toast.addError', {
+          defaultValue: 'Error adding artist: {{error}}',
+          error: error.message,
+        }),
+        'error',
+      ),
   });
 
   const onBatchRemove = async () => {
@@ -396,9 +493,13 @@ export function WatchlistPage() {
     if (ids.length === 0) return;
 
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Remove Artists',
-      message: `Remove ${ids.length} artist${ids.length !== 1 ? 's' : ''} from your watchlist?`,
-      confirmText: 'Remove',
+      title: t('watchlist.page.confirm.removeTitle', { defaultValue: 'Remove Artists' }),
+      message: t('watchlist.page.confirm.removeMessage', {
+        count: ids.length,
+        defaultValue_one: 'Remove {{count}} artist from your watchlist?',
+        defaultValue_other: 'Remove {{count}} artists from your watchlist?',
+      }),
+      confirmText: t('watchlist.page.confirm.removeConfirm', { defaultValue: 'Remove' }),
       destructive: true,
     });
     if (confirmed === false) return;
@@ -409,7 +510,10 @@ export function WatchlistPage() {
     removeWithUndo({
       scope: WATCHED_ARTISTS,
       ids: [artistId],
-      message: `Removed ${artistName} from your watchlist`,
+      message: t('watchlist.page.toast.removedOne', {
+        defaultValue: 'Removed {{name}} from your watchlist',
+        name: artistName,
+      }),
       commit: () => batchRemove.mutateAsync([artistId]),
     });
 
@@ -423,11 +527,27 @@ export function WatchlistPage() {
   const picking = pickMode || selection.selectedCount > 0;
   const nextScan = nextScanText(countdown);
   const showFilters: { id: AttentionFilterKey; label: string; count: number }[] = [
-    { id: 'all', label: 'All', count },
-    { id: 'fresh', label: 'New releases', count: recentReleases.length },
-    { id: 'never', label: 'Never scanned', count: neverScanned },
-    { id: 'stale', label: 'Not scanned in 30 days', count: staleArtists },
-    { id: 'custom', label: 'Own rules', count: customRuleArtists },
+    { id: 'all', label: t('watchlist.page.filter.all', { defaultValue: 'All' }), count },
+    {
+      id: 'fresh',
+      label: t('watchlist.page.filter.fresh', { defaultValue: 'New releases' }),
+      count: recentReleases.length,
+    },
+    {
+      id: 'never',
+      label: t('watchlist.page.filter.never', { defaultValue: 'Never scanned' }),
+      count: neverScanned,
+    },
+    {
+      id: 'stale',
+      label: t('watchlist.page.filter.stale', { defaultValue: 'Not scanned in 30 days' }),
+      count: staleArtists,
+    },
+    {
+      id: 'custom',
+      label: t('watchlist.page.filter.custom', { defaultValue: 'Own rules' }),
+      count: customRuleArtists,
+    },
   ];
   const openArtistByName = (name: string | null | undefined) => {
     const match = artists.find(
@@ -445,19 +565,36 @@ export function WatchlistPage() {
     label: string;
     count?: number;
   }[] = [
-    { id: 'artists', label: 'Artists', count },
-    { id: 'labels', label: 'Labels', count: labelsQuery.data ? labelCount : undefined },
+    ...(musicOff
+      ? []
+      : [
+          {
+            id: 'artists' as const,
+            label: t('watchlist.page.tabs.artists', { defaultValue: 'Artists' }),
+            count,
+          },
+          {
+            id: 'labels' as const,
+            label: t('watchlist.page.tabs.labels', { defaultValue: 'Labels' }),
+            count: labelsQuery.data ? labelCount : undefined,
+          },
+        ]),
     ...(podcastsOn || isPodcastsTab
       ? [
           {
             id: 'podcasts' as const,
-            label: 'Podcasts',
+            label: t('watchlist.page.tabs.podcasts', { defaultValue: 'Podcasts' }),
             count: podcastsQuery.data ? podcastCount : undefined,
           },
         ]
       : []),
     ...(audiobooksOn || isAudiobooksTab
-      ? [{ id: 'audiobooks' as const, label: 'Audiobooks' }]
+      ? [
+          {
+            id: 'audiobooks' as const,
+            label: t('watchlist.page.tabs.audiobooks', { defaultValue: 'Audiobooks' }),
+          },
+        ]
       : []),
   ];
 
@@ -466,7 +603,9 @@ export function WatchlistPage() {
       <div className="pgf-page pgf-page--plain">
         <header className={home.top}>
           <div className={home.topText}>
-            <h1 className="pgf-title">Watchlist</h1>
+            <h1 className="pgf-title">
+              {t('watchlist.page.title', { defaultValue: 'Watchlist' })}
+            </h1>
             {/* one line that says where things stand: what is watched, when the
               next scan runs, what the last one found */}
             <p className="pgf-status">{headerCount}</p>
@@ -474,124 +613,119 @@ export function WatchlistPage() {
 
           {/* #1822: one loud action. scan is why you come here; adding an artist
             is the other everyday job. everything monthly sits in Tools. */}
-          <div className={home.topActions}>
-            {/* Origins, History and Blocklist open modals owned by other vanilla
+          {musicOff ? null : (
+            <div className={home.topActions}>
+              {/* Origins, History and Blocklist open modals owned by other vanilla
               files (origin-history.js, watchlist-history.js, blocklist.js) and
               shared with other pages, so they are invoked as globals. */}
-            <ActionMenu
-              className="wl-more-menu"
-              align="right"
-              items={[
-                {
-                  key: 'similar',
-                  label: toolLabel(
-                    similarRunning ? 'Updating similar artists…' : 'Update similar artists',
-                    'Refresh who sounds like the artists you watch.',
-                  ),
-                  disabled: similarRunning || startSimilar.isPending || isScanning,
-                  onSelect: () => startSimilar.mutate(),
-                },
-                {
-                  key: 'settings',
-                  label: toolLabel(
-                    'Watchlist defaults',
-                    'The rules every artist follows by default.',
-                  ),
-                  onSelect: () =>
-                    void navigate({ search: (prev) => ({ ...prev, settings: true }) }),
-                },
-                {
-                  key: 'origins',
-                  label: toolLabel('Download origins', 'Every track your watchlist downloaded.'),
-                  title: 'See every track your watchlist downloaded',
-                  onSelect: () => window.openDownloadOriginsModal?.('watchlist'),
-                },
-                {
-                  key: 'history',
-                  label: toolLabel(
-                    'Scan history',
-                    'Past scans and what each added to the wishlist.',
-                  ),
-                  title: 'Every past scan and the tracks it added to the wishlist',
-                  onSelect: () => window.openWatchlistHistoryModal?.(),
-                },
-                {
-                  key: 'blocklist',
-                  label: toolLabel('Blocklist', 'Artists, albums or tracks never to download.'),
-                  title: 'Block artists, albums or tracks from ever being downloaded',
-                  onSelect: () => window.openBlocklistModal?.('artist'),
-                },
-              ]}
-              trigger={(props) => (
-                <button
-                  type="button"
-                  className={home.tools}
-                  title="Similar artists, defaults, origins, history, blocklist"
-                  {...props}
-                  ref={props.ref as (el: HTMLButtonElement | null) => void}
-                >
-                  <svg
-                    viewBox="0 0 24 24"
-                    width="18"
-                    height="18"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    aria-hidden="true"
+              <ActionMenu
+                className="wl-more-menu"
+                align="right"
+                items={[
+                  {
+                    key: 'similar',
+                    label: toolLabel(
+                      similarRunning
+                        ? t('watchlist.page.tools.similarUpdating', {
+                            defaultValue: 'Updating similar artists…',
+                          })
+                        : t('watchlist.page.tools.similarUpdate', {
+                            defaultValue: 'Update similar artists',
+                          }),
+                      t('watchlist.page.tools.similarDesc', {
+                        defaultValue: 'Refresh who sounds like the artists you watch.',
+                      }),
+                    ),
+                    disabled: similarRunning || startSimilar.isPending || isScanning,
+                    onSelect: () => startSimilar.mutate(),
+                  },
+                  {
+                    key: 'settings',
+                    label: toolLabel(
+                      t('watchlist.page.tools.defaults', { defaultValue: 'Watchlist defaults' }),
+                      t('watchlist.page.tools.defaultsDesc', {
+                        defaultValue: 'The rules every artist follows by default.',
+                      }),
+                    ),
+                    onSelect: () =>
+                      void navigate({ search: (prev) => ({ ...prev, settings: true }) }),
+                  },
+                  {
+                    key: 'origins',
+                    label: toolLabel(
+                      t('watchlist.page.tools.origins', { defaultValue: 'Download origins' }),
+                      t('watchlist.page.tools.originsDesc', {
+                        defaultValue: 'Every track your watchlist downloaded.',
+                      }),
+                    ),
+                    title: t('watchlist.page.tools.originsTitle', {
+                      defaultValue: 'See every track your watchlist downloaded',
+                    }),
+                    onSelect: () => window.openDownloadOriginsModal?.('watchlist'),
+                  },
+                  {
+                    key: 'history',
+                    label: toolLabel(
+                      t('watchlist.page.tools.history', { defaultValue: 'Scan history' }),
+                      t('watchlist.page.tools.historyDesc', {
+                        defaultValue: 'Past scans and what each added to the wishlist.',
+                      }),
+                    ),
+                    title: t('watchlist.page.tools.historyTitle', {
+                      defaultValue: 'Every past scan and the tracks it added to the wishlist',
+                    }),
+                    onSelect: () => window.openWatchlistHistoryModal?.(),
+                  },
+                  {
+                    key: 'blocklist',
+                    label: toolLabel(
+                      t('watchlist.page.tools.blocklist', { defaultValue: 'Blocklist' }),
+                      t('watchlist.page.tools.blocklistDesc', {
+                        defaultValue: 'Artists, albums or tracks never to download.',
+                      }),
+                    ),
+                    title: t('watchlist.page.tools.blocklistTitle', {
+                      defaultValue: 'Block artists, albums or tracks from ever being downloaded',
+                    }),
+                    onSelect: () => window.openBlocklistModal?.('artist'),
+                  },
+                ]}
+                trigger={(props) => (
+                  <button
+                    type="button"
+                    className={home.tools}
+                    title={t('watchlist.page.tools.triggerTitle', {
+                      defaultValue: 'Similar artists, defaults, origins, history, blocklist',
+                    })}
+                    {...props}
+                    ref={props.ref as (el: HTMLButtonElement | null) => void}
                   >
-                    <path d="M4 7h10" />
-                    <path d="M18 7h2" />
-                    <circle cx="16" cy="7" r="2" />
-                    <path d="M4 17h4" />
-                    <path d="M12 17h8" />
-                    <circle cx="10" cy="17" r="2" />
-                  </svg>
-                  Tools
-                </button>
-              )}
-            />
-            <button
-              type="button"
-              className={home.ghost}
-              aria-expanded={isAddArtistOpen}
-              onClick={() => setIsAddArtistOpen(true)}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.6"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14" />
-                <path d="M5 12h14" />
-              </svg>
-              Add artist
-            </button>
-            {isScanning ? (
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="18"
+                      height="18"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 7h10" />
+                      <path d="M18 7h2" />
+                      <circle cx="16" cy="7" r="2" />
+                      <path d="M4 17h4" />
+                      <path d="M12 17h8" />
+                      <circle cx="10" cy="17" r="2" />
+                    </svg>
+                    {t('watchlist.page.tools.button', { defaultValue: 'Tools' })}
+                  </button>
+                )}
+              />
               <button
                 type="button"
                 className={home.ghost}
-                disabled={cancelScan.isPending}
-                onClick={() => cancelScan.mutate()}
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                  <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
-                </svg>
-                {cancelScan.isPending ? 'Stopping…' : 'Stop scan'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className={home.cta}
-                // Also blocked while similar-artists runs: both drive the same worker.
-                disabled={startScan.isPending || similarRunning}
-                title="Check every watched artist for new releases"
-                onClick={() => startScan.mutate()}
+                aria-expanded={isAddArtistOpen}
+                onClick={() => setIsAddArtistOpen(true)}
               >
                 <svg
                   width="16"
@@ -599,24 +733,67 @@ export function WatchlistPage() {
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2.5"
+                  strokeWidth="2.6"
                   strokeLinecap="round"
-                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
-                  <path d="M4 4v4h4" />
-                  <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
-                  <path d="M20 20v-4h-4" />
+                  <path d="M12 5v14" />
+                  <path d="M5 12h14" />
                 </svg>
-                {startScan.isPending
-                  ? 'Starting…'
-                  : similarRunning
-                    ? 'Updating similar artists…'
-                    : 'Scan now'}
+                {t('watchlist.page.addArtist', { defaultValue: 'Add artist' })}
               </button>
-            )}
-          </div>
+              {isScanning ? (
+                <button
+                  type="button"
+                  className={home.ghost}
+                  disabled={cancelScan.isPending}
+                  onClick={() => cancelScan.mutate()}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="1" y="1" width="10" height="10" rx="2" fill="currentColor" />
+                  </svg>
+                  {cancelScan.isPending
+                    ? t('watchlist.page.stop.stopping', { defaultValue: 'Stopping…' })
+                    : t('watchlist.page.stop.button', { defaultValue: 'Stop scan' })}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className={home.cta}
+                  // Also blocked while similar-artists runs: both drive the same worker.
+                  disabled={startScan.isPending || similarRunning}
+                  title={t('watchlist.page.scan.title', {
+                    defaultValue: 'Check every watched artist for new releases',
+                  })}
+                  onClick={() => startScan.mutate()}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M20 11a8 8 0 0 0-14.3-4.9L4 8" />
+                    <path d="M4 4v4h4" />
+                    <path d="M4 13a8 8 0 0 0 14.3 4.9L20 16" />
+                    <path d="M20 20v-4h-4" />
+                  </svg>
+                  {startScan.isPending
+                    ? t('watchlist.page.scan.starting', { defaultValue: 'Starting…' })
+                    : similarRunning
+                      ? t('watchlist.page.tools.similarUpdating', {
+                          defaultValue: 'Updating similar artists…',
+                        })
+                      : t('watchlist.page.scan.button', { defaultValue: 'Scan now' })}
+                </button>
+              )}
+            </div>
+          )}
         </header>
 
         {isAddArtistOpen ? (
@@ -657,25 +834,31 @@ export function WatchlistPage() {
           ) : null}
         </div>
 
-        <div className={home.pills} role="tablist" aria-label="Watchlist sections">
-          {sectionTabs.map((tab) => (
+        <div
+          className={home.pills}
+          role="tablist"
+          aria-label={t('watchlist.page.tabs.aria', { defaultValue: 'Watchlist sections' })}
+        >
+          {sectionTabs.map((item) => (
             <button
-              key={tab.id}
+              key={item.id}
               type="button"
               role="tab"
-              aria-selected={search.tab === tab.id}
-              className={`${home.pill}${search.tab === tab.id ? ` ${home.pillOn}` : ''}`}
-              onClick={() => setTab(tab.id)}
+              aria-selected={tab === item.id}
+              className={`${home.pill}${tab === item.id ? ` ${home.pillOn}` : ''}`}
+              onClick={() => setTab(item.id)}
             >
-              {tab.label}
-              {tab.count !== undefined ? <span className={home.pillCount}>{tab.count}</span> : null}
+              {item.label}
+              {item.count !== undefined ? (
+                <span className={home.pillCount}>{item.count}</span>
+              ) : null}
             </button>
           ))}
         </div>
 
         {/* live while a scan runs, on every section: a scan covers artists and
           labels alike. where things stand belongs with the artists. */}
-        {isScanning || (search.tab === 'artists' && count > 0) ? (
+        {!musicOff && (isScanning || (tab === 'artists' && count > 0)) ? (
           <WatchlistScanDeck
             frame={scanStatus ?? null}
             lastRun={lastRunQuery.data ?? null}
@@ -712,10 +895,16 @@ export function WatchlistPage() {
             <section className={home.sect}>
               <div className={home.sectHead}>
                 <div className={home.sectHeadText}>
-                  <h3 className={home.sectTitle}>Your artists</h3>
+                  <h3 className={home.sectTitle}>
+                    {t('watchlist.page.section.yourArtists', { defaultValue: 'Your artists' })}
+                  </h3>
                   <span className={home.sectCount}>
                     {search.q.trim() || attentionFilter !== 'all'
-                      ? `${visibleArtists.length} of ${count}`
+                      ? t('watchlist.page.section.ofCount', {
+                          defaultValue: '{{visible}} of {{total}}',
+                          visible: visibleArtists.length,
+                          total: count,
+                        })
                       : count}
                   </span>
                 </div>
@@ -738,8 +927,12 @@ export function WatchlistPage() {
                   </svg>
                   <input
                     type="search"
-                    aria-label="Filter watchlist"
-                    placeholder="Find an artist"
+                    aria-label={t('watchlist.page.search.aria', {
+                      defaultValue: 'Filter watchlist',
+                    })}
+                    placeholder={t('watchlist.page.search.placeholder', {
+                      defaultValue: 'Find an artist',
+                    })}
                     value={search.q}
                     onChange={(event) =>
                       void navigate({
@@ -749,7 +942,11 @@ export function WatchlistPage() {
                     }
                   />
                 </label>
-                <div className={home.chips} role="group" aria-label="Show">
+                <div
+                  className={home.chips}
+                  role="group"
+                  aria-label={t('watchlist.page.filter.aria', { defaultValue: 'Show' })}
+                >
                   {showFilters
                     // an empty filter is still offered while it is the one picked
                     .filter(
@@ -780,7 +977,7 @@ export function WatchlistPage() {
                     aria-expanded={viewOpen}
                     onClick={() => setViewOpen((v) => !v)}
                   >
-                    {SORT_LABELS[search.sort]}
+                    {sortLabel(search.sort)}
                     <svg
                       width="14"
                       height="14"
@@ -800,12 +997,16 @@ export function WatchlistPage() {
                       <button
                         type="button"
                         className={home.menuScrim}
-                        aria-label="Close menu"
+                        aria-label={t('watchlist.page.sort.closeMenu', {
+                          defaultValue: 'Close menu',
+                        })}
                         tabIndex={-1}
                         onClick={() => setViewOpen(false)}
                       />
                       <div className={home.menu} role="menu">
-                        <div className={home.menuHead}>Sort by</div>
+                        <div className={home.menuHead}>
+                          {t('watchlist.page.sort.by', { defaultValue: 'Sort by' })}
+                        </div>
                         {WATCHLIST_SORT_VALUES.map((value) => (
                           <button
                             key={value}
@@ -818,7 +1019,7 @@ export function WatchlistPage() {
                               void navigate({ search: (prev) => ({ ...prev, sort: value }) });
                             }}
                           >
-                            <span>{SORT_LABELS[value]}</span>
+                            <span>{sortLabel(value)}</span>
                           </button>
                         ))}
                       </div>
@@ -832,16 +1033,18 @@ export function WatchlistPage() {
                       indeterminate={selection.indeterminate}
                       onChange={toggleSelectAll}
                     />
-                    Select all
+                    {t('watchlist.page.select.all', { defaultValue: 'Select all' })}
                   </label>
                 ) : (
                   <button
                     type="button"
                     className={home.txt}
-                    aria-label="Select artists"
+                    aria-label={t('watchlist.page.select.artists', {
+                      defaultValue: 'Select artists',
+                    })}
                     onClick={() => setPickMode(true)}
                   >
-                    Select
+                    {t('watchlist.page.select.trigger', { defaultValue: 'Select' })}
                   </button>
                 )}
               </div>
@@ -850,8 +1053,13 @@ export function WatchlistPage() {
                 <div className={home.empty}>
                   <p className={home.emptyText}>
                     {search.q.trim()
-                      ? `No artist matches “${search.q.trim()}”.`
-                      : 'Nobody here right now.'}
+                      ? t('watchlist.page.empty.noMatch', {
+                          defaultValue: 'No artist matches “{{query}}”.',
+                          query: search.q.trim(),
+                        })
+                      : t('watchlist.page.empty.nobody', {
+                          defaultValue: 'Nobody here right now.',
+                        })}
                   </p>
                 </div>
               ) : (
@@ -900,14 +1108,27 @@ export function WatchlistPage() {
 
             {/* the batch bar only once something is picked (#1909) */}
             {picking ? (
-              <div className={home.selbar} role="toolbar" aria-label="Selected artists">
-                <b>{`${selection.selectedCount} selected`}</b>
+              <div
+                className={home.selbar}
+                role="toolbar"
+                aria-label={t('watchlist.page.batch.aria', { defaultValue: 'Selected artists' })}
+              >
+                <b>
+                  {t('watchlist.page.batch.selected', {
+                    count: selection.selectedCount,
+                    defaultValue: '{{count}} selected',
+                  })}
+                </b>
                 <button
                   type="button"
                   className={home.sb}
                   onClick={() => toggleSelectAll(!selection.allSelected)}
                 >
-                  {selection.allSelected ? 'Clear visible' : 'Select all visible'}
+                  {selection.allSelected
+                    ? t('watchlist.page.batch.clearVisible', { defaultValue: 'Clear visible' })
+                    : t('watchlist.page.batch.selectAllVisible', {
+                        defaultValue: 'Select all visible',
+                      })}
                 </button>
                 <button
                   type="button"
@@ -915,7 +1136,7 @@ export function WatchlistPage() {
                   disabled={batchRemove.isPending || selection.selectedCount === 0}
                   onClick={() => void onBatchRemove()}
                 >
-                  Remove Selected
+                  {t('watchlist.page.batch.remove', { defaultValue: 'Remove Selected' })}
                 </button>
                 <button
                   type="button"
@@ -925,7 +1146,7 @@ export function WatchlistPage() {
                     setPickMode(false);
                   }}
                 >
-                  Done
+                  {t('watchlist.page.batch.done', { defaultValue: 'Done' })}
                 </button>
               </div>
             ) : null}
@@ -948,8 +1169,30 @@ function toolLabel(name: string, desc: string) {
 
 /** "next scan in 5h 19m", or '' when nothing is scheduled. */
 function nextScanText(seconds: number): string {
-  const text = formatCountdown(seconds);
-  return text.endsWith('--') ? '' : text.replace(/^Next Auto: /, 'in ');
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (hrs > 0) {
+    return i18nT('watchlist.page.nextScan.inHours', {
+      defaultValue: 'in {{hours}}h {{minutes}}m',
+      hours: hrs,
+      minutes: pad(mins),
+    });
+  }
+  if (mins > 0) {
+    return i18nT('watchlist.page.nextScan.inMinutes', {
+      defaultValue: 'in {{minutes}}m {{seconds}}s',
+      minutes: mins,
+      seconds: pad(secs),
+    });
+  }
+  return i18nT('watchlist.page.nextScan.inSeconds', {
+    defaultValue: 'in {{seconds}}s',
+    seconds: secs,
+  });
 }
 
 interface WatchlistArtistCardProps {
@@ -980,6 +1223,7 @@ function WatchlistArtistCard({
   onOpenDetail,
   onRemove,
 }: WatchlistArtistCardProps) {
+  const { t } = useTranslation();
   const pills = artistPills(artist);
   const sources = artistSourceKeys(artist);
   const artistId = primaryArtistId(artist);
@@ -991,25 +1235,48 @@ function WatchlistArtistCard({
   const days = daysSince(artist.last_scan_timestamp);
   const scanWarn = days === null || days >= 30;
   const added = artist.date_added
-    ? `Added ${new Date(artist.date_added).toLocaleDateString()}`
-    : 'Added date unknown';
+    ? t('watchlist.page.card.added', {
+        defaultValue: 'Added {{date}}',
+        date: new Date(artist.date_added).toLocaleDateString(dateLocale()),
+      })
+    : t('watchlist.page.card.addedUnknown', { defaultValue: 'Added date unknown' });
   const scanText = formatRelativeScanTime(artist.last_scan_timestamp);
   const notes: { key: string; text: string; className: string }[] = [];
   if (showAdded) notes.push({ key: 'added', text: added, className: home.quiet });
-  if (found) notes.push({ key: 'found', text: `New: ${found}`, className: home.noteNew });
+  if (found) {
+    notes.push({
+      key: 'found',
+      text: t('watchlist.page.card.newRelease', { defaultValue: 'New: {{title}}', title: found }),
+      className: home.noteNew,
+    });
+  }
   if (scanWarn) notes.push({ key: 'scan', text: scanText, className: home.warn });
   if (pills.length === 0) {
-    notes.push({ key: 'types', text: 'No release types', className: home.warn });
+    notes.push({
+      key: 'types',
+      text: t('watchlist.page.card.noReleaseTypes', { defaultValue: 'No release types' }),
+      className: home.warn,
+    });
   }
-  if (custom)
-    notes.push({ key: 'custom', text: 'Own rules', className: `wl-custom ${home.quiet}` });
+  if (custom) {
+    notes.push({
+      key: 'custom',
+      text: t('watchlist.page.filter.custom', { defaultValue: 'Own rules' }),
+      className: `wl-custom ${home.quiet}`,
+    });
+  }
   const tooltip = [
     artist.artist_name,
     scanText,
-    pills.length > 0 ? pills.map((pill) => pill.label).join(', ') : 'No release types',
+    pills.length > 0
+      ? pills.map((pill) => pill.label).join(', ')
+      : t('watchlist.page.card.noReleaseTypes', { defaultValue: 'No release types' }),
     sources.length > 0
-      ? `Matched on ${sources.map((key) => WATCHLIST_SOURCE_BADGES[key].label).join(', ')}`
-      : 'Not matched on any source',
+      ? t('watchlist.page.card.matchedOn', {
+          defaultValue: 'Matched on {{sources}}',
+          sources: sources.map((key) => WATCHLIST_SOURCE_BADGES[key].label).join(', '),
+        })
+      : t('watchlist.page.card.notMatched', { defaultValue: 'Not matched on any source' }),
     added,
   ].join('\n');
 
@@ -1075,7 +1342,10 @@ function WatchlistArtistCard({
           type="checkbox"
           checked={selected}
           onChange={onToggleSelect}
-          aria-label={`Select ${artist.artist_name}`}
+          aria-label={t('watchlist.page.card.selectAria', {
+            defaultValue: 'Select {{name}}',
+            name: artist.artist_name,
+          })}
         />
         <svg
           width="14"
@@ -1095,8 +1365,11 @@ function WatchlistArtistCard({
         ref={menuButtonRef}
         type="button"
         className={home.kebab}
-        aria-label={`More actions for ${artist.artist_name}`}
-        title="More actions"
+        aria-label={t('watchlist.page.card.moreAria', {
+          defaultValue: 'More actions for {{name}}',
+          name: artist.artist_name,
+        })}
+        title={t('watchlist.page.card.moreTitle', { defaultValue: 'More actions' })}
         aria-expanded={menuOpen}
         onClick={(event) => {
           event.stopPropagation();
@@ -1131,7 +1404,10 @@ function WatchlistArtistCard({
               className={home.floatMenu}
               style={{ top: menuPosition.top, right: menuPosition.right }}
               role="menu"
-              aria-label={`Actions for ${artist.artist_name}`}
+              aria-label={t('watchlist.page.card.actionsAria', {
+                defaultValue: 'Actions for {{name}}',
+                name: artist.artist_name,
+              })}
               onClick={(event) => event.stopPropagation()}
             >
               <button
@@ -1140,7 +1416,7 @@ function WatchlistArtistCard({
                 className={home.menuItem}
                 onClick={() => runMenuAction(onOpenDetail)}
               >
-                Open
+                {t('watchlist.page.card.open', { defaultValue: 'Open' })}
               </button>
               <button
                 type="button"
@@ -1148,7 +1424,7 @@ function WatchlistArtistCard({
                 className={home.menuItem}
                 onClick={() => runMenuAction(onOpenConfig)}
               >
-                Edit rules
+                {t('watchlist.page.card.editRules', { defaultValue: 'Edit rules' })}
               </button>
               <button
                 type="button"
@@ -1156,7 +1432,9 @@ function WatchlistArtistCard({
                 className={home.menuItem}
                 onClick={() => runMenuAction(onToggleSelect)}
               >
-                {selected ? 'Clear selection' : 'Select for batch'}
+                {selected
+                  ? t('watchlist.page.card.clearSelection', { defaultValue: 'Clear selection' })
+                  : t('watchlist.page.card.selectForBatch', { defaultValue: 'Select for batch' })}
               </button>
               <div className={home.menuSep} />
               <button
@@ -1165,7 +1443,9 @@ function WatchlistArtistCard({
                 className={`${home.menuItem} ${home.menuItemDanger}`}
                 onClick={() => runMenuAction(onRemove)}
               >
-                Remove from watchlist
+                {t('watchlist.page.card.removeFromWatchlist', {
+                  defaultValue: 'Remove from watchlist',
+                })}
               </button>
             </div>,
             document.body,
@@ -1194,6 +1474,7 @@ function WatchlistAddArtistSheet({
   adding: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [provider, setProvider] =
     useState<(typeof ADD_PROVIDER_OPTIONS)[number]['value']>('deezer');
@@ -1240,17 +1521,24 @@ function WatchlistAddArtistSheet({
       <button
         type="button"
         className={home.scrim}
-        aria-label="Close add artist"
+        aria-label={t('watchlist.page.add.closeAria', { defaultValue: 'Close add artist' })}
         tabIndex={-1}
         onClick={onClose}
       />
-      <div className={home.sheet} role="dialog" aria-modal="true" aria-label="Add an artist">
+      <div
+        className={home.sheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('watchlist.page.add.title', { defaultValue: 'Add an artist' })}
+      >
         <div className={home.sheetHead}>
-          <h3 className={home.sheetTitle}>Add an artist</h3>
+          <h3 className={home.sheetTitle}>
+            {t('watchlist.page.add.title', { defaultValue: 'Add an artist' })}
+          </h3>
           <button
             type="button"
             className={`${home.iconBtn} ${home.iconBtnSm}`}
-            aria-label="Close"
+            aria-label={t('common.action.close', { defaultValue: 'Close' })}
             onClick={onClose}
           >
             <svg
@@ -1268,7 +1556,11 @@ function WatchlistAddArtistSheet({
             </svg>
           </button>
         </div>
-        <div className={home.providers} role="radiogroup" aria-label="Provider">
+        <div
+          className={home.providers}
+          role="radiogroup"
+          aria-label={t('watchlist.page.add.providerAria', { defaultValue: 'Provider' })}
+        >
           {ADD_PROVIDER_OPTIONS.map((option) => {
             const on = provider === option.value;
             const mark = PROVIDER_MARKS[option.value];
@@ -1304,16 +1596,21 @@ function WatchlistAddArtistSheet({
           <input
             type="text"
             autoFocus
-            aria-label="Artist to watch"
+            aria-label={t('watchlist.page.add.inputAria', { defaultValue: 'Artist to watch' })}
             value={query}
-            placeholder={`Search ${providerLabel(provider)} for an artist`}
+            placeholder={t('watchlist.page.add.placeholder', {
+              defaultValue: 'Search {{provider}} for an artist',
+              provider: providerLabel(provider),
+            })}
             onChange={(event) => setQuery(event.target.value)}
           />
           {query ? (
             <button
               type="button"
               className={`${home.iconBtn} ${home.iconBtnSm}`}
-              aria-label="Clear artist search"
+              aria-label={t('watchlist.page.add.clearAria', {
+                defaultValue: 'Clear artist search',
+              })}
               onClick={() => setQuery('')}
             >
               ×
@@ -1322,15 +1619,30 @@ function WatchlistAddArtistSheet({
         </label>
         <p className={home.hint} aria-live="polite">
           {searching
-            ? `Searching ${providerLabel(provider)}…`
+            ? t('watchlist.page.add.searching', {
+                defaultValue: 'Searching {{provider}}…',
+                provider: providerLabel(provider),
+              })
             : debouncedQuery
-              ? `${results.length} found`
-              : 'Type 2 or more letters.'}
+              ? t('watchlist.page.add.found', {
+                  count: results.length,
+                  defaultValue: '{{count}} found',
+                })
+              : t('watchlist.page.add.hint', { defaultValue: 'Type 2 or more letters.' })}
         </p>
         {showResults ? (
           <div className={home.results}>
             {resultsQuery.isError ? (
-              <p className={home.hint}>Could not search {providerLabel(provider)}.</p>
+              <p className={home.hint}>
+                {resultsQuery.error instanceof SearchProblem ? (
+                  <SearchProblemText problem={resultsQuery.error} />
+                ) : (
+                  t('watchlist.page.add.searchFailed', {
+                    defaultValue: 'Could not search {{provider}}.',
+                    provider: providerLabel(provider),
+                  })
+                )}
+              </p>
             ) : results.length > 0 ? (
               results.slice(0, 8).map((result) => (
                 <div key={`${provider}-${result.id}`} className={home.result}>
@@ -1354,12 +1666,19 @@ function WatchlistAddArtistSheet({
                     disabled={adding}
                     onClick={() => onAddArtist(result.id, result.name, provider)}
                   >
-                    {adding ? 'Adding' : 'Add'}
+                    {adding
+                      ? t('watchlist.page.add.adding', { defaultValue: 'Adding' })
+                      : t('watchlist.page.add.add', { defaultValue: 'Add' })}
                   </button>
                 </div>
               ))
             ) : searching ? null : (
-              <p className={home.hint}>No artists found for “{debouncedQuery}”.</p>
+              <p className={home.hint}>
+                {t('watchlist.page.add.noResults', {
+                  defaultValue: 'No artists found for “{{query}}”.',
+                  query: debouncedQuery,
+                })}
+              </p>
             )}
           </div>
         ) : null}
@@ -1387,12 +1706,24 @@ async function playLibraryAlbum(
         image_url: row.image_url || fallbackImage || null,
       }));
     if (!tracks.length) {
-      window.showToast?.(`No playable tracks in ${title}`, 'info');
+      window.showToast?.(
+        i18nT('watchlist.page.play.noTracks', {
+          defaultValue: 'No playable tracks in {{title}}',
+          title,
+        }),
+        'info',
+      );
       return;
     }
     await window.playTrackList?.(tracks, title);
   } catch {
-    window.showToast?.(`Could not play ${title}`, 'error');
+    window.showToast?.(
+      i18nT('watchlist.page.play.failed', {
+        defaultValue: 'Could not play {{title}}',
+        title,
+      }),
+      'error',
+    );
   }
 }
 
@@ -1402,7 +1733,7 @@ function shortDate(iso: string | null | undefined): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString(dateLocale(), {
     month: 'short',
     day: 'numeric',
     ...(sameYear ? {} : { year: 'numeric' }),
@@ -1422,17 +1753,27 @@ function WatchlistFoundShelf({
   onOpenArtist: (artistName: string | null | undefined) => void;
   onShowAll: () => void;
 }) {
+  const { t } = useTranslation();
   if (releases.length === 0) return null;
 
   return (
-    <section className={home.sect} aria-label="Found by your watchlist">
+    <section
+      className={home.sect}
+      aria-label={t('watchlist.page.found.title', { defaultValue: 'Found by your watchlist' })}
+    >
       <div className={home.sectHead}>
         <div className={home.sectHeadText}>
-          <h3 className={home.sectTitle}>Found by your watchlist</h3>
-          <p className={home.sectSub}>New music your scans added to the wishlist.</p>
+          <h3 className={home.sectTitle}>
+            {t('watchlist.page.found.title', { defaultValue: 'Found by your watchlist' })}
+          </h3>
+          <p className={home.sectSub}>
+            {t('watchlist.page.found.sub', {
+              defaultValue: 'New music your scans added to the wishlist.',
+            })}
+          </p>
         </div>
         <button type="button" className={home.txt} onClick={onShowAll}>
-          Show all
+          {t('watchlist.page.found.showAll', { defaultValue: 'Show all' })}
         </button>
       </div>
       <div className={home.shelf}>
@@ -1446,8 +1787,15 @@ function WatchlistFoundShelf({
                 className={home.releaseHit}
                 aria-label={
                   owned
-                    ? `Play ${release.album_name} by ${release.artist_name}`
-                    : `Open ${release.artist_name}`
+                    ? t('watchlist.page.found.playAria', {
+                        defaultValue: 'Play {{album}} by {{artist}}',
+                        album: release.album_name,
+                        artist: release.artist_name,
+                      })
+                    : t('watchlist.page.release.openAria', {
+                        defaultValue: 'Open {{name}}',
+                        name: release.artist_name,
+                      })
                 }
                 title={release.tracks.join('\n') || undefined}
                 onClick={() =>
@@ -1465,7 +1813,9 @@ function WatchlistFoundShelf({
                   <ReleaseCover url={release.album_image_url} />
                   {owned ? (
                     <>
-                      <span className={home.releaseOwned}>In library</span>
+                      <span className={home.releaseOwned}>
+                        {t('watchlist.page.release.inLibrary', { defaultValue: 'In library' })}
+                      </span>
                       <span className={home.releasePlay} aria-hidden="true">
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
                           <path d="M8 5.5v13a1 1 0 0 0 1.5.86l11-6.5a1 1 0 0 0 0-1.72l-11-6.5A1 1 0 0 0 8 5.5z" />
@@ -1484,7 +1834,11 @@ function WatchlistFoundShelf({
                 {release.artist_name}
               </button>
               <div className={home.metaNew}>
-                {`${release.track_count} track${release.track_count === 1 ? '' : 's'}`}
+                {t('watchlist.page.release.trackCount', {
+                  count: release.track_count,
+                  defaultValue_one: '{{count}} track',
+                  defaultValue_other: '{{count}} tracks',
+                })}
                 {shortDate(release.found_at) ? ` · ${shortDate(release.found_at)}` : ''}
               </div>
             </div>
@@ -1504,17 +1858,31 @@ function WatchlistRecentReleasesShelf({
   loading: boolean;
   onOpenArtist: (artistName: string | null | undefined) => void;
 }) {
+  const { t } = useTranslation();
   // nothing to show yet: no heading that says Loading and then vanishes when
   // there were none (the page jumped, and the screenshot raced it)
   if (releases.length === 0) return null;
 
   return (
-    <section className={home.sect} aria-label="New releases from your artists">
+    <section
+      className={home.sect}
+      aria-label={t('watchlist.page.recent.title', {
+        defaultValue: 'New releases from your artists',
+      })}
+    >
       <div className={home.sectHead}>
         <div className={home.sectHeadText}>
-          <h3 className={home.sectTitle}>New releases from your artists</h3>
+          <h3 className={home.sectTitle}>
+            {t('watchlist.page.recent.title', {
+              defaultValue: 'New releases from your artists',
+            })}
+          </h3>
           <p className={home.sectSub}>
-            {loading ? 'Loading…' : 'The latest releases the watchlist has seen.'}
+            {loading
+              ? t('watchlist.page.recent.loading', { defaultValue: 'Loading…' })
+              : t('watchlist.page.recent.sub', {
+                  defaultValue: 'The latest releases the watchlist has seen.',
+                })}
           </p>
         </div>
       </div>
@@ -1525,16 +1893,28 @@ function WatchlistRecentReleasesShelf({
               key={`${release.artist_name ?? ''}-${release.album_name}-${index}`}
               type="button"
               className={home.release}
-              title={`Open ${release.artist_name || 'this artist'}`}
+              title={t('watchlist.page.release.openAria', {
+                defaultValue: 'Open {{name}}',
+                name:
+                  release.artist_name ||
+                  t('watchlist.page.recent.thisArtist', {
+                    defaultValue: 'this artist',
+                  }),
+              })}
               onClick={() => onOpenArtist(release.artist_name)}
             >
               <div className={home.releaseArt}>
                 <ReleaseCover url={release.album_cover_url} />
-                {release.owned ? <span className={home.releaseOwned}>In library</span> : null}
+                {release.owned ? (
+                  <span className={home.releaseOwned}>
+                    {t('watchlist.page.release.inLibrary', { defaultValue: 'In library' })}
+                  </span>
+                ) : null}
               </div>
               <div className={home.name}>{release.album_name}</div>
               <div className={home.meta}>
-                {release.artist_name || 'Unknown artist'}
+                {release.artist_name ||
+                  t('watchlist.page.recent.unknownArtist', { defaultValue: 'Unknown artist' })}
                 {release.release_date ? ` · ${release.release_date}` : ''}
               </div>
             </button>
@@ -1560,6 +1940,7 @@ function SelectAllCheckbox({
   indeterminate: boolean;
   onChange: (checked: boolean) => void;
 }) {
+  const { t } = useTranslation();
   const ref = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -1572,7 +1953,9 @@ function SelectAllCheckbox({
       type="checkbox"
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
-      aria-label="Select all visible artists"
+      aria-label={t('watchlist.page.select.allVisibleAria', {
+        defaultValue: 'Select all visible artists',
+      })}
     />
   );
 }
@@ -1652,6 +2035,7 @@ function ReleaseCover({ url }: { url: string | null | undefined }) {
 }
 
 function WatchlistEmptyState({ onAddArtist }: { onAddArtist: () => void }) {
+  const { t } = useTranslation();
   const navigate = useNavigate();
 
   return (
@@ -1669,13 +2053,17 @@ function WatchlistEmptyState({ onAddArtist }: { onAddArtist: () => void }) {
           <circle cx="12" cy="12" r="3" />
         </svg>
       </span>
-      <h3 className={home.emptyTitle}>Your watchlist is empty</h3>
+      <h3 className={home.emptyTitle}>
+        {t('watchlist.page.empty.title', { defaultValue: 'Your watchlist is empty' })}
+      </h3>
       <p className={home.emptyText}>
-        Watch an artist and SoulSync checks them for new releases on every scan.
+        {t('watchlist.page.empty.body', {
+          defaultValue: 'Watch an artist and SoulSync checks them for new releases on every scan.',
+        })}
       </p>
       <div className={home.emptyActions}>
         <button type="button" className={home.cta} onClick={onAddArtist}>
-          Add artist
+          {t('watchlist.page.addArtist', { defaultValue: 'Add artist' })}
         </button>
         {/* Search is still a legacy page, so this goes out as an href and lands
             on the splat route, which hands off to the vanilla renderer. */}
@@ -1684,7 +2072,7 @@ function WatchlistEmptyState({ onAddArtist }: { onAddArtist: () => void }) {
           type="button"
           onClick={() => void navigate({ href: '/search' })}
         >
-          Open Search
+          {t('watchlist.page.empty.openSearch', { defaultValue: 'Open Search' })}
         </button>
       </div>
     </div>

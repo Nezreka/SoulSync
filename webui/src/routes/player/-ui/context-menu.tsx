@@ -12,16 +12,18 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 
 import { type LeftOutThing, useLeftOut } from '@/features/left-out/left-out';
 import { currentPlace } from '@/platform/place';
-import { usePermOn } from '@/platform/shell/my-permissions';
+import { useMyPermissions, usePermOn } from '@/platform/shell/my-permissions';
 
 import type { PlayItem } from '../-engine/types';
 import type { DownloadItemType } from '../-lib/downloads';
 import type { ShareItem } from '../-player.types';
 
 import { resumeFrom } from '../-engine/resume';
-import { listeningRoom } from '../-lib/listening';
+import { addSongs, listeningRoom, playsElsewhere } from '../-lib/listening';
+import { usePlaysMissing } from '../-lib/missing-songs';
 import { GROUP_OF, offlineSettingsQuery, type GroupType } from '../-lib/offline';
 import { albumItems, bookItem, episodeItems, movieItem } from '../-lib/play-items';
+import { pressedOn, useMyPlugins } from '../-lib/plugins';
 import { radioSetOf } from '../-lib/radio';
 import { backdropUrl } from '../-lib/rails';
 import { SHARE_LINKS_PERMISSION, shareLinkFor } from '../-lib/share-links';
@@ -51,19 +53,25 @@ import {
   MoreIcon,
   PeopleIcon,
   PlayIcon,
+  PuzzleIcon,
   PlusIcon,
   SendIcon,
   ShuffleIcon,
   SparkIcon,
+  TagIcon,
   TasteIcon,
   WatchlistIcon,
   XIcon,
 } from './icons';
 import { openItemInfo } from './item-info';
 import { openAddToPlaylist } from './music/add-to-playlist';
+import { useFavorite } from './music/favorites';
+import { openInPicard } from './music/picard-sheet';
 import { openAdventure, startRadio, startSetRadio } from './music/sonic-adventure';
+import { fetchAlbumQueue } from './playback/album-queue';
 import { StartOverIcon } from './playback/icons';
 import { getEngine, playFromStart, playInto, playItems } from './playback/use-player';
+import { pressPlugin } from './plugins/action-sheet';
 import { openRateSheet, RATEABLE } from './ratings/rate-sheet';
 import { FlagIcon, ReportIssueDialog, type ReportTarget } from './report-issue';
 import { openShareLink } from './share-link';
@@ -124,6 +132,8 @@ export interface ContextMenuTarget {
   owned?: boolean;
   /** Optional request action for missing/unowned items */
   onRequest?: () => void;
+  /** what that is called, when it isn't a request */
+  requestLabel?: string;
   /** Extra card-specific actions (e.g. Remove from Continue Watching) */
   extraActions?: ContextMenuExtraAction[];
   /** what the Info sheet asks about, when it isn't the kind and id above */
@@ -235,6 +245,13 @@ export function infoFor(target: ContextMenuTarget): { type: InfoItemType; id: st
   return type ? { type, id: target.id } : null;
 }
 
+/** the album or artist a card is about, to mark as a favorite */
+function favoriteThing(target: ContextMenuTarget): { kind: 'album' | 'artist'; id: number } | null {
+  if (target.kind === 'album') return { kind: 'album', id: Number(target.id) };
+  const artist = target.href?.match(/\/player\/music\/artist\/(\d+)$/)?.[1];
+  return artist && target.kind === 'other' ? { kind: 'artist', id: Number(artist) } : null;
+}
+
 /** the song "don't learn my taste from this" is about, when the menu knows it by name */
 function tasteThing(target: ContextMenuTarget): LeftOutThing | null {
   if (target.kind === 'track' && target.song?.artist)
@@ -322,15 +339,16 @@ export function inferContextTargetFromCard(
   ) {
     kind = 'show';
     id = id ?? String(card.preview?.id ?? href.match(/\/player\/tv\/(\d+)/)?.[1] ?? '');
-  } else if (card.play?.kind === 'album' || /\/player\/music\/album\/(\d+)/.test(href)) {
-    kind = 'album';
-    id = String(card.play?.id ?? href.match(/\/player\/music\/album\/(\d+)/)?.[1] ?? id ?? '');
   } else if (card.source?.itemType === 'track') {
+    // before its album: a song's card links there
     kind = 'track';
     if (id) {
       downloadType = 'track';
       downloadId = id;
     }
+  } else if (card.play?.kind === 'album' || /\/player\/music\/album\/(\d+)/.test(href)) {
+    kind = 'album';
+    id = String(card.play?.id ?? href.match(/\/player\/music\/album\/(\d+)/)?.[1] ?? id ?? '');
   } else if (
     card.source?.itemType === 'audiobook' ||
     /\/player\/audiobooks\/([^/?#]+)/.test(href)
@@ -454,9 +472,15 @@ export function ContextMenuHost() {
   const downloadsOff = !!offline.data && !offline.data.allow_downloads && !offline.data.is_admin;
   const social = useSocial();
   const copying = useCopying();
+  const plugins = useMyPlugins();
   // your own taste: not in a friend's place
   const taste = useLeftOut(target && !currentPlace() ? tasteThing(target) : null);
   const canShareLinks = usePermOn(SHARE_LINKS_PERMISSION);
+  const { isAdmin } = useMyPermissions();
+  const playsMissing = usePlaysMissing();
+  // an album's or artist's own page has the button already
+  const marked = target && !target.page ? favoriteThing(target) : null;
+  const favorite = useFavorite(marked?.kind ?? null, marked?.id ?? null);
   // its saved place, for "Play from beginning"
   const own = target ? progressItemFor(target) : null;
   const saved = useQuery({
@@ -601,9 +625,8 @@ export function ContextMenuHost() {
         }
       }
       if (target.kind === 'album' && Number.isFinite(idNum)) {
-        const album = await qc.fetchQuery(albumQuery(idNum));
+        const { album, items } = await fetchAlbumQueue(qc, idNum);
         if (!album) throw new Error('album not found');
-        const items = albumItems(album);
         if (items.length) {
           playItems(items, shuffle ? Math.floor(Math.random() * items.length) : 0);
           if (shuffle) getEngine().toggleShuffle();
@@ -634,6 +657,31 @@ export function ContextMenuHost() {
     }
   };
 
+  /** for the jukebox: the song, or everything in an album or a playlist */
+  const runJukebox = async () => {
+    if (target.kind === 'track' && target.id) {
+      closeAndReturn();
+      void addSongs([{ type: 'track', id: target.id, title: target.title }], 'end');
+      return;
+    }
+    if (target.kind !== 'album') {
+      void playInto(
+        (songs) => void addSongs(songs, 'end'),
+        () => runPlay(false),
+      );
+      return;
+    }
+    setBusyMsg('Adding to the jukebox…');
+    try {
+      const { items: songs } = await fetchAlbumQueue(qc, Number(target.id));
+      closeAndReturn();
+      void addSongs(songs, 'end');
+    } catch {
+      setBusyMsg(null);
+      setStatusNote("Couldn't load the album");
+    }
+  };
+
   const runQueue = async () => {
     if (target.onQueue) {
       closeAndReturn();
@@ -644,9 +692,8 @@ export function ContextMenuHost() {
     setBusyMsg('Adding to queue…');
     try {
       if (target.kind === 'album' && Number.isFinite(idNum)) {
-        const album = await qc.fetchQuery(albumQuery(idNum));
+        const { album, items } = await fetchAlbumQueue(qc, idNum);
         if (!album) throw new Error('album not found');
-        const items = albumItems(album);
         if (items.length) {
           getEngine().append(items);
           closeContextMenu();
@@ -725,10 +772,14 @@ export function ContextMenuHost() {
 
   const isOwned = target.owned !== false;
   // a song that isn't in the library plays too, when its list says how
-  const plays = isOwned || (target.kind === 'track' && !!target.onPlay);
+  const plays =
+    isOwned ||
+    (target.kind === 'track' && !!target.onPlay) ||
+    (target.kind === 'album' && playsMissing);
   const info = infoFor(target);
   const download = downloadsOff ? null : downloadFor(target);
   const report = target.report ?? null;
+  const musicId = target.kind === 'album' || target.kind === 'track' ? Number(target.id) || 0 : 0;
 
   const canPlayDirect =
     !target.page &&
@@ -767,7 +818,7 @@ export function ContextMenuHost() {
       keepOpen: true,
     });
   }
-  if (!target.page && isOwned && target.kind === 'album') {
+  if (!target.page && plays && target.kind === 'album') {
     items.push({
       key: 'shuffle',
       label: 'Shuffle album',
@@ -833,6 +884,22 @@ export function ContextMenuHost() {
           ),
         keepOpen: true,
       });
+  }
+  // a jukebox on somebody else's device: this player's own queue is another list
+  const jukebox = listeningRoom()?.party;
+  const adds = jukebox && playsElsewhere(jukebox) ? jukebox.music?.can_add : 'no';
+  const picks =
+    isOwned &&
+    !target.page &&
+    ((target.kind === 'track' && !!target.id) || target.kind === 'album' || !!radioFrom);
+  if (picks && (adds === 'yes' || adds === 'suggest')) {
+    items.push({
+      key: 'jukebox',
+      label: adds === 'yes' ? 'Add to the jukebox' : 'Suggest for the jukebox',
+      icon: <PeopleIcon />,
+      run: () => runJukebox(),
+      keepOpen: true,
+    });
   }
   if (canQueue) {
     items.push({
@@ -925,11 +992,20 @@ export function ContextMenuHost() {
       run: () => openRateSheet(rate),
     });
   }
+  if (favorite.offered) {
+    items.push({
+      key: 'favorite',
+      label: favorite.on ? 'Remove from Favorites' : 'Add to Favorites',
+      icon: <HeartIcon filled={favorite.on} />,
+      run: () => void favorite.toggle(),
+      keepOpen: true,
+    });
+  }
   if (!isOwned && target.onRequest) {
     const fn = target.onRequest;
     items.push({
       key: 'request',
-      label: `Request ${KIND_LABELS[target.kind].toLowerCase()}`,
+      label: target.requestLabel ?? `Request ${KIND_LABELS[target.kind].toLowerCase()}`,
       icon: <PlusIcon />,
       tone: 'accent',
       run: fn,
@@ -1010,6 +1086,18 @@ export function ContextMenuHost() {
       run: () => void taste.toggle(),
     });
   }
+  if (isAdmin && isOwned && !currentPlace() && musicId) {
+    items.push({
+      key: 'picard',
+      label: 'Open in Picard',
+      icon: <TagIcon />,
+      run: () =>
+        openInPicard({
+          title: target.title,
+          ...(target.kind === 'album' ? { album_id: musicId } : { track_ids: [musicId] }),
+        }),
+    });
+  }
   if (report) {
     items.push({
       key: 'report',
@@ -1027,6 +1115,18 @@ export function ContextMenuHost() {
       run: () => void navigate({ to: to as '/player' }),
     });
   }
+  // what plugins add for one of these
+  const on = plugins.length ? pressedOn(target) : null;
+  for (const plugin of on ? plugins : [])
+    for (const action of plugin.actions) {
+      if (!on || !action.on.includes(on.kind)) continue;
+      items.push({
+        key: `plugin:${plugin.id}:${action.name}`,
+        label: action.label,
+        icon: <PuzzleIcon />,
+        run: () => pressPlugin(plugin.id, { ...action, action: action.name }, on),
+      });
+    }
   for (const act of target.extraActions ?? []) {
     items.push({
       key: `extra:${act.label}`,

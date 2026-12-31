@@ -1,16 +1,22 @@
 /**
- * what someone with a one-time link sees: what was shared and one button.
- * pressing Play uses the link up and hands this tab the player, the same one
- * SoulSync has, with only the shared titles in it.
+ * what someone with a share link sees: what was shared and one button.
+ * pressing Play uses a one-time link up and hands this tab the player, the
+ * same one SoulSync has, with only the shared titles in it. a playlist link
+ * stands too: Play starts a day of listening and the link is still
+ * there tomorrow, and a mirror playlist link has no Play at all, only the
+ * list of its songs. a listening party's link asks for a name and leads into
+ * the room (party-room.tsx).
  */
 
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 
 import type { PlayItem } from '@/routes/player/-engine/types';
 
 import { visitPositions } from '@/routes/player/-engine/browser';
 import { clock } from '@/routes/player/-engine/timeline';
-import { PlayIcon } from '@/routes/player/-ui/icons';
+import { formatBytes } from '@/routes/player/-lib/downloads';
+import { DownloadIcon, PlayIcon } from '@/routes/player/-ui/icons';
 import { NoticeHost } from '@/routes/player/-ui/notice';
 import { FourKAskHost } from '@/routes/player/-ui/playback/fourk-ask';
 import { MusicView } from '@/routes/player/-ui/playback/music-view';
@@ -25,11 +31,15 @@ import {
 import { VideoPlayer } from '@/routes/player/-ui/playback/video-player';
 import player from '@/routes/player/-ui/player.module.css';
 
+import { PartyRoom } from './party-room';
 import s from './share-page.module.css';
 import {
   comeBack,
+  forgetVisit,
+  linkFiles,
   lookAtLink,
   openLink,
+  saveFile,
   type ShareCard,
   ShareError,
   type ShareVisitAnswer,
@@ -37,11 +47,23 @@ import {
 
 type View =
   | { at: 'loading' }
-  | { at: 'closed'; words: string; retry: boolean }
+  | { at: 'closed'; words: string; retry: boolean; title?: string }
   | { at: 'door'; card: ShareCard }
   | { at: 'in'; visit: ShareVisitAnswer };
 
-const AUDIO = new Set(['album', 'track']);
+const AUDIO = new Set(['album', 'track', 'playlist', 'party']);
+/** nothing's wrong with the link: the same again in a moment may work */
+const FOR_NOW = new Set(['offline', 'failed', 'slow_down', 'full', 'pin']);
+const goneFor = (e: unknown) => !(e instanceof ShareError && FOR_NOW.has(e.code));
+const NAME_KEY = 'soulsync.share.name';
+
+function nameBefore(): string {
+  try {
+    return localStorage.getItem(NAME_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 /**
  * the browser lets sound start only from a click, and Play has to ask the
@@ -58,13 +80,38 @@ export function SharePage({ token }: { token: string }) {
 
   const load = useCallback(async () => {
     setView({ at: 'loading' });
+    const closed = (e: unknown) =>
+      setView({ at: 'closed', words: (e as Error).message, retry: !goneFor(e) });
+    let visit: ShareVisitAnswer | null = null;
     try {
-      const visit = await comeBack(token);
-      setView(visit ? { at: 'in', visit } : { at: 'door', card: await lookAtLink(token) });
+      visit = await comeBack(token);
     } catch (e) {
-      const offline =
-        e instanceof ShareError && ['offline', 'failed', 'slow_down'].includes(e.code);
-      setView({ at: 'closed', words: (e as Error).message, retry: offline });
+      if (e instanceof ShareError && e.code === 'over') {
+        // a standing link's day ran out but the link itself stands: back to
+        // the door. anything else that has ended stays ended, in its own words
+        try {
+          const card = await lookAtLink(token);
+          if (card.kind === 'playlist' || card.kind === 'party') {
+            setView({ at: 'door', card });
+            return;
+          }
+        } catch {
+          /* the look said no too */
+        }
+        closed(e);
+        return;
+      }
+      closed(e);
+      return;
+    }
+    if (visit) {
+      setView({ at: 'in', visit });
+      return;
+    }
+    try {
+      setView({ at: 'door', card: await lookAtLink(token) });
+    } catch (e) {
+      closed(e);
     }
   }, [token]);
   useEffect(() => void load(), [load]);
@@ -74,17 +121,31 @@ export function SharePage({ token }: { token: string }) {
     if (card) document.title = card.title;
   }, [card]);
 
-  const enter = async () => {
+  /** out of the listening party. without words they left by themselves */
+  const partyOver = useCallback(
+    (words?: string) => {
+      forgetVisit(token);
+      getEngine().stop();
+      if (words) setView({ at: 'closed', title: words, words: '', retry: false });
+      else void load();
+    },
+    [token, load],
+  );
+
+  const enter = async (name?: string, pin?: string) => {
     setBusy(true);
     setProblem(null);
     allowSound();
     try {
-      const visit = await openLink(token);
+      const visit = await openLink(token, name, pin);
       setView({ at: 'in', visit });
-      playItems(visit.items);
+      if (!visit.room) playItems(visit.items);
     } catch (e) {
-      const gone = e instanceof ShareError && !['offline', 'failed', 'slow_down'].includes(e.code);
-      if (gone) setView({ at: 'closed', words: (e as Error).message, retry: false });
+      // the PIN was turned on after this page came up
+      if (e instanceof ShareError && e.code === 'pin')
+        setView((was) => (was.at === 'door' ? { ...was, card: { ...was.card, pin: true } } : was));
+      if (e instanceof ShareError && goneFor(e))
+        setView({ at: 'closed', words: (e as Error).message, retry: false });
       else setProblem((e as Error).message);
     } finally {
       setBusy(false);
@@ -98,8 +159,8 @@ export function SharePage({ token }: { token: string }) {
       ) : null}
       {view.at === 'closed' ? (
         <div className={s.closed} role="alert">
-          <h1 className={s.closedTitle}>Nothing to play here</h1>
-          <p className={s.words}>{view.words}</p>
+          <h1 className={s.closedTitle}>{view.title ?? 'Nothing to play here'}</h1>
+          {view.words ? <p className={s.words}>{view.words}</p> : null}
           {view.retry ? (
             <button type="button" className={s.quiet} onClick={() => void load()}>
               Try again
@@ -107,7 +168,31 @@ export function SharePage({ token }: { token: string }) {
           ) : null}
         </div>
       ) : null}
-      {view.at === 'door' ? (
+      {view.at === 'door' && view.card.kind === 'playlist' && view.card.mode === 'mirror' ? (
+        <ListOnly card={view.card} />
+      ) : null}
+      {view.at === 'door' && view.card.kind === 'party' ? (
+        <Hero card={view.card}>
+          <NameForm
+            busy={busy}
+            pin={!!view.card.pin}
+            onJoin={(name, pin) => void enter(name, pin)}
+          />
+          {problem ? (
+            <p className={s.problem} role="alert">
+              {problem}
+            </p>
+          ) : null}
+          <p className={s.note}>
+            You'll hear what everyone in the room hears, at the same moment. They see the name you
+            type here.
+            {view.card.pin ? ' The PIN comes from whoever sent you the link.' : null}
+          </p>
+        </Hero>
+      ) : null}
+      {view.at === 'door' &&
+      view.card.kind !== 'party' &&
+      !(view.card.kind === 'playlist' && view.card.mode === 'mirror') ? (
         <Hero card={view.card}>
           <button type="button" className={s.play} onClick={() => void enter()} disabled={busy}>
             <PlayIcon />
@@ -118,14 +203,80 @@ export function SharePage({ token }: { token: string }) {
               {problem}
             </p>
           ) : null}
-          <p className={s.note}>
-            This link opens once. After you press Play you have 24 hours, as many times as you like,
-            as long as this tab stays open.
-          </p>
+          {view.card.kind === 'playlist' ? (
+            <p className={s.note}>
+              This link stays live. Pressing Play gives you 24 hours, and when they're up you can
+              open it again, as long as it stands.
+            </p>
+          ) : (
+            <p className={s.note}>
+              This link opens once. After you press Play you have 24 hours, as many times as you
+              like, as long as this tab stays open.
+            </p>
+          )}
         </Hero>
       ) : null}
-      {view.at === 'in' ? <Inside visit={view.visit} /> : null}
+      {view.at === 'in' && view.visit.room ? (
+        <PartyRoom entered={view.visit.room} onOut={partyOver} />
+      ) : null}
+      {view.at === 'in' && !view.visit.room ? <Inside visit={view.visit} /> : null}
     </Frame>
+  );
+}
+
+function NameForm({
+  busy,
+  pin,
+  onJoin,
+}: {
+  busy: boolean;
+  /** it also wants the party's four digits */
+  pin: boolean;
+  onJoin: (name: string, pin?: string) => void;
+}) {
+  const [name, setName] = useState(nameBefore);
+  const [digits, setDigits] = useState('');
+  const ready = !!name.trim() && (!pin || digits.length === 4);
+  const join = (ev: FormEvent) => {
+    ev.preventDefault();
+    if (busy || !ready) return;
+    try {
+      localStorage.setItem(NAME_KEY, name.trim());
+    } catch {
+      /* no storage: they type it again next time */
+    }
+    onJoin(name.trim(), pin ? digits : undefined);
+  };
+  return (
+    <form className={s.join} onSubmit={join}>
+      <input
+        className={s.name}
+        value={name}
+        maxLength={24}
+        aria-label="Your name"
+        placeholder="Your name"
+        autoComplete="nickname"
+        enterKeyHint="go"
+        onChange={(ev) => setName(ev.target.value)}
+      />
+      {pin ? (
+        <input
+          className={`${s.name} ${s.pin}`}
+          value={digits}
+          maxLength={4}
+          inputMode="numeric"
+          autoComplete="off"
+          aria-label="PIN"
+          placeholder="PIN"
+          enterKeyHint="go"
+          onChange={(ev) => setDigits(ev.target.value.replace(/\D/g, ''))}
+        />
+      ) : null}
+      <button type="submit" className={s.play} disabled={busy || !ready}>
+        <PlayIcon />
+        {busy ? 'Opening…' : 'Join'}
+      </button>
+    </form>
   );
 }
 
@@ -170,16 +321,59 @@ function seasonOf(item: PlayItem | undefined): string | null {
 
 function Hero({ card, children }: { card: ShareCard; children: ReactNode }) {
   return (
-    <section className={s.hero} data-square={AUDIO.has(card.kind) ? 'true' : undefined}>
+    <section
+      className={s.hero}
+      data-square={AUDIO.has(card.kind) ? 'true' : undefined}
+      data-bare={card.kind === 'party' ? 'true' : undefined}
+    >
       {card.art ? <Picture className={s.art} src={card.art} /> : null}
       <div className={s.text}>
-        {card.by ? <p className={s.by}>{card.by} shared this with you</p> : null}
+        {card.by ? (
+          <p className={s.by}>
+            {card.kind === 'party'
+              ? `${card.by} invited you to listen together`
+              : `${card.by} shared this with you`}
+          </p>
+        ) : null}
         <h1 className={s.title}>{card.title}</h1>
         {card.subtitle ? <p className={s.sub}>{card.subtitle}</p> : null}
         {card.overview ? <p className={s.overview}>{card.overview}</p> : null}
         {children}
       </div>
     </section>
+  );
+}
+
+/** a mirror playlist link: the songs to read, and nothing to press */
+function ListOnly({ card }: { card: ShareCard }) {
+  const tracks = card.tracks ?? [];
+  return (
+    <>
+      <Hero card={card}>
+        <p className={s.note}>
+          This playlist is shared as a list: the songs are here to see, and nothing plays from this
+          server.
+        </p>
+      </Hero>
+      {tracks.length ? (
+        <ol className={s.list} aria-label="The songs in this playlist">
+          {tracks.map((t, index) => (
+            <li key={index} className={`${s.row} ${s.rowPlain}`}>
+              <span className={s.number}>{index + 1}</span>
+              <span className={s.rowText}>
+                <span className={s.rowTitle}>{t.title}</span>
+                {t.artist ? (
+                  <span className={s.rowSub}>
+                    {t.album ? `${t.artist} · ${t.album}` : t.artist}
+                  </span>
+                ) : null}
+              </span>
+              <span className={s.rowTime}>{t.duration_ms ? clock(t.duration_ms / 1000) : ''}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+    </>
   );
 }
 
@@ -205,6 +399,15 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
     items.findIndex((i) => !seen(i)?.finished),
   );
   const begun = items.some((i) => seen(i));
+  const files = useQuery({
+    queryKey: ['share-files'],
+    queryFn: linkFiles,
+    enabled: !!visit.files,
+    staleTime: Infinity,
+  });
+  const save = useMutation({ mutationFn: saveFile });
+  const whole = files.data?.all ?? files.data?.songs[0];
+  const fileOf = new Map(files.data?.songs.map((f) => [String(f.id), f]));
   const play = (index: number) => {
     const same = state.item && items[index] && state.item.id === items[index].id;
     if (same) setOpen(true);
@@ -221,16 +424,41 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
           <PlayIcon />
           {state.item ? 'Back to it' : begun ? 'Keep going' : 'Play'}
         </button>
-        <p className={s.note}>
-          Yours until {untilWords(visit.watch_until)}. Keep this tab open: closing it ends the link.
-        </p>
+        {whole ? (
+          <button
+            type="button"
+            className={s.save}
+            disabled={save.isPending}
+            onClick={() => save.mutate(whole.url)}
+          >
+            <DownloadIcon />
+            {files.data?.all ? 'Download all' : 'Download'} · {formatBytes(whole.size)}
+          </button>
+        ) : null}
+        {save.error || files.error ? (
+          <p className={`${s.note} ${s.problem}`} role="alert">
+            {(save.error ?? files.error)?.message}
+          </p>
+        ) : null}
+        {visit.kind === 'playlist' ? (
+          <p className={s.note}>
+            Yours until {untilWords(visit.watch_until)}. The link stays live: when your day is up,
+            open it again and press Play.
+          </p>
+        ) : (
+          <p className={s.note}>
+            Yours until {untilWords(visit.watch_until)}. Keep this tab open: closing it ends the
+            link.
+          </p>
+        )}
       </Hero>
       {items.length > 1 ? (
         <ol className={s.list} aria-label="What's in this link">
           {items.map((item, index) => {
             const season = visit.kind === 'show' ? seasonOf(item) : null;
+            const file = item.type === 'track' ? fileOf.get(String(item.id)) : undefined;
             return (
-              <li key={`${item.type}:${item.id}`}>
+              <li key={`${item.type}:${item.id}`} className={s.item}>
                 {season && season !== seasonOf(items[index - 1]) ? (
                   <h2 className={s.season}>{season}</h2>
                 ) : null}
@@ -256,6 +484,18 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
                   </span>
                   <span className={s.rowTime}>{item.duration ? clock(item.duration) : ''}</span>
                 </button>
+                {file ? (
+                  <button
+                    type="button"
+                    className={s.get}
+                    aria-label={`Download ${item.title}`}
+                    title={`Download · ${formatBytes(file.size)}`}
+                    disabled={save.isPending}
+                    onClick={() => save.mutate(file.url)}
+                  >
+                    <DownloadIcon />
+                  </button>
+                ) : null}
               </li>
             );
           })}

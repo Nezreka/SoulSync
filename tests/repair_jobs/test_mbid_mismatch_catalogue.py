@@ -7,6 +7,8 @@ import json
 from contextlib import closing
 from types import SimpleNamespace
 
+import pytest
+
 from core.library2.schema import ensure_library_v2_schema
 from core.repair_jobs import mbid_mismatch_detector as detector
 from core.repair_jobs.base import JobContext
@@ -61,6 +63,37 @@ def test_a_recording_id_pointing_elsewhere_is_a_finding_and_asked_once(tmp_path)
 def test_a_matching_recording_id_is_quiet(tmp_path):
     db = _db(tmp_path, ids=(None, None, None))
     assert _scan(db, [], {'title': 'Song 1', 'artist-credit': []}) == []
+
+
+@pytest.mark.parametrize('held, answered', [
+    ('Enemy - From the series Arcane League of Legends', 'Enemy'),
+    ('Enemy', 'Enemy - From the series Arcane League of Legends'),
+    ('モ　ミ　ア　ゲ　ヲ　シ　ャ　カ　ア　ゲ　ヲ feat. ずんだもん', 'モ ミ ア ゲ ヲ シ ャ カ ア ゲ ヲ'),
+    ('Go ft. Somebody With A Long Name', 'Go'),
+    ('Go featuring Somebody With A Long Name', 'Go'),
+    ('Go feat. Somebody - Radio Edit', 'Go'),
+    ('夜に駆ける feat. Somebody With A Long Name', 'Yoru ni Kakeru feat. Somebody With A Long Name'),
+    ('夜（Extended Special Version）', '夜'),
+])
+def test_a_title_written_longer_or_with_wide_spaces_is_quiet(tmp_path, held, answered):
+    """#3032: right ids were findings, and the fix deletes the id"""
+    db = _db(tmp_path, ids=(None, None, None))
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_tracks SET title=? WHERE id=1", (held,))
+    assert _scan(db, [], {'title': answered, 'artist-credit': []}) == []
+
+
+@pytest.mark.parametrize('held, answered', [
+    ('Enemy - From the series Arcane League of Legends', 'Bones'),
+    ('Bones feat. JID', 'Enemy'),
+    ('Suite - Prelude in the old style', 'Suite - Gigue'),
+    ('Left', 'Swift'),
+])
+def test_another_song_is_still_a_finding(tmp_path, held, answered):
+    db = _db(tmp_path, ids=(None, None, None))
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_tracks SET title=? WHERE id=1", (held,))
+    assert [f['finding_type'] for f in _scan(db, [], {'title': answered, 'artist-credit': []})] == ['mbid_mismatch']
 
 
 def test_the_file_with_another_release_id_than_the_library_is_named(tmp_path):

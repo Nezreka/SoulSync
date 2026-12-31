@@ -23,6 +23,7 @@ source, leaving the handler responsible only for:
 
 from __future__ import annotations
 
+import json
 import time
 from typing import Any, Dict, List, Optional
 
@@ -32,8 +33,10 @@ from core.playlists.source_refs import URL_BACKED_SOURCES, require_refresh_url
 from core.playlists.sources import PlaylistDetail, to_mirror_track_dict
 from core.personalized import recipe_playlist
 from core.playlists import auto_identify, smart, source_state
+from core.playlists.sources.plugin import ref_of
 from core.playlists.user_playlists import has_upstream
 from core.playlists.sources.base import (
+    SOURCE_PLUGIN,
     SOURCE_SPOTIFY,
     SOURCE_SPOTIFY_PUBLIC,
     SOURCE_TIDAL,
@@ -442,6 +445,9 @@ def _fetch_detail(
             source, pl.get('description', ''), pl.get('name', '')
         )
 
+    if source == SOURCE_PLUGIN:
+        playlist_input = ref_of(pl.get('profile_id'), playlist_input)
+
     # Spotify-public refresh: prefer the authenticated Spotify API
     # when the user is signed in. Better album art, matches the
     # pre-extraction handler. Falls through to the public scraper on
@@ -511,6 +517,24 @@ def _try_spotify_authed_for_public(
         return None
 
 
+def _keeps_its_match(track: Dict[str, Any], old: Any) -> bool:
+    """the song's match from before stays, and what the source says now goes:
+    when you picked it by hand, or when the source has only a spotify id to
+    start looking from. both used to be lost on every refresh"""
+    if 'extra_data' not in track:
+        return True
+
+    def read(extra):
+        try:
+            extra = json.loads(extra) if isinstance(extra, str) else extra
+        except ValueError:
+            extra = None
+        return extra if isinstance(extra, dict) else {}
+    new = read(track['extra_data'])
+    hint = 'spotify_hint' in new and not new.get('discovered') and set(new) <= {'discovered', 'spotify_hint'}
+    return hint or bool(read(old).get('manual_match'))
+
+
 def _commit_refresh(
     pl: Dict[str, Any],
     source: str,
@@ -551,7 +575,7 @@ def _commit_refresh(
     )
     for t in tracks:
         sid = t.get('source_track_id', '')
-        if sid and sid in old_extra_map and 'extra_data' not in t:
+        if sid and sid in old_extra_map and _keeps_its_match(t, old_extra_map[sid]):
             t['extra_data'] = old_extra_map[sid]
 
     saved_id = db.mirror_playlist(

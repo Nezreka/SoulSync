@@ -9,6 +9,7 @@ from typing import List, Dict, Optional
 from datetime import datetime
 from pathlib import Path
 from utils.logging_config import get_logger
+from core import listenbrainz_neighbours
 from core.listenbrainz_client import ListenBrainzClient
 import requests
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -146,6 +147,13 @@ class ListenBrainzManager:
             except Exception as e:
                 logger.error(f"Error updating {playlist_type} playlists: {e}")
 
+        # and one listenbrainz doesn't make: what listeners like you play
+        try:
+            summary["neighbours"] = {"updated": 0, "skipped": 0, "new": 0}
+            summary["neighbours"][listenbrainz_neighbours.update(self)] += 1
+        except Exception as e:
+            logger.error(f"Error updating the music neighbours: {e}")
+
         # Cleanup old playlists (keep only 4 most recent per type)
         self._cleanup_old_playlists()
 
@@ -180,6 +188,10 @@ class ListenBrainzManager:
 
         if not playlist_mbid:
             return {"success": False, "error": "No playlist_mbid provided"}
+
+        if playlist_mbid == listenbrainz_neighbours.PLAYLIST_ID:
+            return {"success": True, "result": listenbrainz_neighbours.update(self),
+                    "playlist_mbid": playlist_mbid, "playlist_type": listenbrainz_neighbours.TYPE}
 
         conn = self._get_db_connection()
         try:
@@ -366,9 +378,10 @@ class ListenBrainzManager:
                 cursor.execute("""
                     UPDATE listenbrainz_playlists
                     SET title = ?, creator = ?, track_count = ?, source_created = ?,
-                        last_updated = CURRENT_TIMESTAMP
+                        annotation_data = ?, last_updated = CURRENT_TIMESTAMP
                     WHERE id = ?
-                """, (title, creator, len(rows), _source_created(playlist), playlist_id))
+                """, (title, creator, len(rows), _source_created(playlist),
+                      json.dumps(playlist.get('annotation', {})), playlist_id))
                 result_type = "updated"
             else:
                 cursor.execute("""

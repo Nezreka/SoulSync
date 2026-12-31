@@ -7,6 +7,8 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { useNav } from '../../nav';
 import { Card, Note, Row } from '../../ui';
 import { getIdentity, type ServerIdentity } from './api';
@@ -37,26 +39,40 @@ export function useServerIdentity(load = true) {
 
 /** the card. `load` defaults to "System › Security is open" */
 export function ServerFingerprint({ load }: { load?: boolean }) {
+  const { t } = useTranslation();
   const state = useNav();
   const open = load ?? (state.tab === 'advanced' && state.view === 'security');
   const { identity, error } = useServerIdentity(open);
   return (
     <Card
-      title="Server identity"
+      title={t('settings.devices.fingerprint.title', { defaultValue: 'Server identity' })}
       hint={
         <>
-          From the <code>server_key</code> file next to the database. A database backup holds it
-          too, so keep backups private and never run a restored copy next to the original.
+          {t('settings.devices.fingerprint.hintFrom', { defaultValue: 'From the ' })}
+          <code>server_key</code>
+          {t('settings.devices.fingerprint.hintRest', {
+            defaultValue:
+              ' file next to the database. A database backup holds it too, so keep backups private and never run a restored copy next to the original.',
+          })}
         </>
       }
     >
       <Row
         id="security-server-fingerprint"
-        label="Server fingerprint"
-        help="A paired app shows the same 12 characters, so you can check it found this server."
+        label={t('settings.devices.fingerprint.label', { defaultValue: 'Server fingerprint' })}
+        help={t('settings.devices.fingerprint.help', {
+          defaultValue:
+            'A paired app shows the same 12 characters, so you can check it found this server.',
+        })}
       >
         {identity ? (
-          <code className={css.mono} title={`Lookup ID ${identity.lookup_id}`}>
+          <code
+            className={css.mono}
+            title={t('settings.devices.fingerprint.lookupId', {
+              defaultValue: 'Lookup ID {{id}}',
+              id: identity.lookup_id,
+            })}
+          >
             {groupFingerprint(identity.fingerprint)}
           </code>
         ) : null}

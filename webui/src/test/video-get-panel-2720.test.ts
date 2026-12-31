@@ -26,31 +26,20 @@ function movieDialog(canGet = true) {
 }
 
 describe('movie Get panel (#2720)', () => {
-  it('offers Add as a real button that keeps the dialog open', async () => {
+  it('has one button that adds to the wishlist, the footer’s (#3007)', async () => {
     const { open, fetch } = movieDialog();
     const dialog = open({ wish: null, download: null });
-    const add = await vi.waitFor(() => {
-      const b = dialog.querySelector<HTMLButtonElement>('[data-vgm-plan-add]');
-      expect(b).not.toBeNull();
-      return b!;
-    });
-    expect(add.tagName).toBe('BUTTON');
+    const plan = dialog.querySelector('[data-vgm-plan]')!;
+    await vi.waitFor(() => expect(plan.textContent).toContain('Ready to get'));
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(plan.querySelector('button, .vgm-plan-metric')).toBeNull();
+    const adds = [...dialog.querySelectorAll('button')].filter((b) =>
+      /wishlist/i.test(b.textContent),
+    );
+    expect(adds).toHaveLength(1);
     fetch.mockResolvedValueOnce(Response.json({ success: true }));
-    fetch.mockResolvedValueOnce(
-      Response.json({
-        success: true,
-        movies: [9],
-        movie_state: { wish: { status: 'wanted', attempts: 0 } },
-      }),
-    );
-    add.click();
-    await vi.waitFor(() =>
-      expect(dialog.querySelector('[data-vgm-plan]')!.textContent).toContain('On Wishlist'),
-    );
-    expect(fetch.mock.calls[2][0]).toBe('/api/video/wishlist/add');
-    expect(dialog.isConnected).toBe(true);
-    expect(dialog.querySelector('[data-vgm-plan-add]')).toBeNull();
-    expect(dialog.querySelector<HTMLButtonElement>('[data-vgm-wishlist]')!.disabled).toBe(true);
+    adds[0].click();
+    await vi.waitFor(() => expect(fetch.mock.calls[2]?.[0]).toBe('/api/video/wishlist/add'));
   });
 
   it('shows download progress', async () => {
@@ -97,6 +86,5 @@ describe('movie Get panel (#2720)', () => {
     const member = movieDialog(false).open(failed, true);
     await vi.waitFor(() => expect(member.textContent).toContain('Download failed'));
     expect(member.querySelector('[data-vgm-plan-retry]')).toBeNull();
-    expect(member.querySelector('[data-vgm-plan-add]')).toBeNull();
   });
 });

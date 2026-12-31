@@ -2,6 +2,8 @@ import { queryOptions } from '@tanstack/react-query';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { normalizeStatuses, type ReleaseStatus } from '@/components/release-statuses';
+import { searchFailure, type SearchRefusal } from '@/features/match-search/search-problem';
+import { t as i18nT } from '@/i18n';
 
 import type {
   WatchlistFoundRelease,
@@ -119,7 +121,10 @@ export interface WatchlistCount {
 export async function fetchWatchlistCount(): Promise<WatchlistCount> {
   const payload = await readJson<WatchlistCountResponse>(apiClient.get('watchlist/count'));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load watchlist count');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadCountFailed', { defaultValue: 'Failed to load watchlist count' }),
+    );
   }
   return {
     count: payload.count ?? 0,
@@ -130,7 +135,10 @@ export async function fetchWatchlistCount(): Promise<WatchlistCount> {
 export async function fetchWatchlistArtists(): Promise<WatchlistArtist[]> {
   const payload = await readJson<WatchlistArtistsResponse>(apiClient.get('watchlist/artists'));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load watchlist');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadArtistsFailed', { defaultValue: 'Failed to load watchlist' }),
+    );
   }
   return payload.artists ?? [];
 }
@@ -140,7 +148,12 @@ export async function fetchWatchlistScanStatus(): Promise<WatchlistScanStatusRes
     apiClient.get('watchlist/scan/status'),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load scan status');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadScanStatusFailed', {
+          defaultValue: 'Failed to load scan status',
+        }),
+    );
   }
   return payload;
 }
@@ -198,7 +211,12 @@ export async function fetchWatchlistLabels(): Promise<WatchlistLabel[]> {
 export async function fetchWatchlistPodcasts(): Promise<WatchlistPodcast[]> {
   const payload = await readJson<WatchlistPodcastsResponse>(apiClient.get('podcasts/watchlist'));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load watchlist podcasts');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadPodcastsFailed', {
+          defaultValue: 'Failed to load watchlist podcasts',
+        }),
+    );
   }
   return payload.podcasts ?? [];
 }
@@ -210,7 +228,12 @@ export async function fetchWatchlistRecentReleases(
     apiClient.get(`watchlist/recent-releases?limit=${encodeURIComponent(String(limit))}`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load recent watchlist releases');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadRecentReleasesFailed', {
+          defaultValue: 'Failed to load recent watchlist releases',
+        }),
+    );
   }
   return payload.releases ?? [];
 }
@@ -222,7 +245,12 @@ export async function fetchWatchlistFound(limit = 24): Promise<WatchlistFoundRel
     releases?: WatchlistFoundRelease[];
   }>(apiClient.get(`watchlist/found?limit=${encodeURIComponent(String(limit))}`));
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load what the watchlist found');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadFoundFailed', {
+          defaultValue: 'Failed to load what the watchlist found',
+        }),
+    );
   }
   return payload.releases ?? [];
 }
@@ -233,7 +261,10 @@ export async function fetchWatchlistLastRun(): Promise<WatchlistScanRun | null> 
     apiClient.get('watchlist/scan/history?limit=1'),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load the last scan');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadLastScanFailed', { defaultValue: 'Failed to load the last scan' }),
+    );
   }
   return payload.runs?.[0] ?? null;
 }
@@ -257,7 +288,12 @@ export async function removeWatchlistArtist(artistId: string): Promise<void> {
   const payload = await readJson<SuccessResponse>(
     apiClient.post('watchlist/remove', { json: { artist_id: artistId }, keepalive: true }),
   );
-  assertSuccess(payload, 'Failed to remove artist from watchlist');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.removeArtistFailed', {
+      defaultValue: 'Failed to remove artist from watchlist',
+    }),
+  );
 }
 
 // a big library takes the server a while to unwatch many artists at once;
@@ -284,7 +320,12 @@ export async function removeWatchlistArtistsBatch(
         keepalive: artistIds.length === 1,
       }),
     );
-    assertSuccess(payload, 'Failed to remove artists from watchlist');
+    assertSuccess(
+      payload,
+      i18nT('watchlist.api.removeArtistsFailed', {
+        defaultValue: 'Failed to remove artists from watchlist',
+      }),
+    );
     return { removed: payload.removed ?? artistIds.length, pending: 0, timedOut: false };
   } catch (error) {
     if (!(error instanceof Error && error.name === 'TimeoutError')) throw error;
@@ -312,24 +353,38 @@ export async function addWatchlistArtist(input: {
       },
     }),
   );
-  assertSuccess(payload, 'Failed to add artist to watchlist');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.addArtistFailed', { defaultValue: 'Failed to add artist to watchlist' }),
+  );
 }
 
 export async function startWatchlistScan(): Promise<void> {
   const payload = await readJson<SuccessResponse>(apiClient.post('watchlist/scan'));
-  assertSuccess(payload, 'Failed to start watchlist scan');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.startScanFailed', { defaultValue: 'Failed to start watchlist scan' }),
+  );
 }
 
 export async function cancelWatchlistScan(): Promise<void> {
   const payload = await readJson<SuccessResponse>(apiClient.post('watchlist/scan/cancel'));
-  assertSuccess(payload, 'Failed to cancel watchlist scan');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.cancelScanFailed', { defaultValue: 'Failed to cancel watchlist scan' }),
+  );
 }
 
 export async function startSimilarArtistsUpdate(): Promise<void> {
   const payload = await readJson<SuccessResponse>(
     apiClient.post('watchlist/update-similar-artists'),
   );
-  assertSuccess(payload, 'Failed to update similar artists');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.updateSimilarArtistsFailed', {
+      defaultValue: 'Failed to update similar artists',
+    }),
+  );
 }
 
 export interface SimilarArtistsStatus {
@@ -361,7 +416,12 @@ export async function saveWatchlistGlobalConfig(
   if (!payload.success) {
     // The server rejects a config with every release type off; surface that
     // message rather than a generic one, it is the only way the user learns why.
-    throw new Error(payload.error || 'Failed to save global watchlist settings');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.saveGlobalConfigFailed', {
+          defaultValue: 'Failed to save global watchlist settings',
+        }),
+    );
   }
   // The save echo carries the stored row; run the same defaults pass so an
   // old server's echo can't strip the new keys out of the cached config.
@@ -373,7 +433,12 @@ export async function resetWatchlistToDefaults(): Promise<number> {
   const payload = await readJson<{ success: boolean; reset?: number; error?: string }>(
     apiClient.post('watchlist/reset-to-defaults'),
   );
-  if (!payload.success) throw new Error(payload.error || 'Failed to reset artists');
+  if (!payload.success) {
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.resetArtistsFailed', { defaultValue: 'Failed to reset artists' }),
+    );
+  }
   return payload.reset ?? 0;
 }
 
@@ -384,7 +449,12 @@ export async function fetchWatchlistArtistConfig(
     apiClient.get(`watchlist/artist/${encodeURIComponent(artistId)}/config`),
   );
   if (!payload.success) {
-    throw new Error(payload.error || 'Failed to load artist configuration');
+    throw new Error(
+      payload.error ||
+        i18nT('watchlist.api.loadArtistConfigFailed', {
+          defaultValue: 'Failed to load artist configuration',
+        }),
+    );
   }
   return payload;
 }
@@ -426,7 +496,12 @@ export async function saveWatchlistArtistConfig(
   const payload = await readJson<SuccessResponse>(
     apiClient.post(`watchlist/artist/${encodeURIComponent(artistId)}/config`, { json: update }),
   );
-  assertSuccess(payload, 'Failed to save artist preferences');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.saveArtistConfigFailed', {
+      defaultValue: 'Failed to save artist preferences',
+    }),
+  );
 }
 
 /**
@@ -445,7 +520,12 @@ export async function linkWatchlistProvider(
       json: { provider, provider_id: providerId },
     }),
   );
-  assertSuccess(payload, providerId ? 'Failed to link' : 'Failed to clear');
+  assertSuccess(
+    payload,
+    providerId
+      ? i18nT('watchlist.api.linkFailed', { defaultValue: 'Failed to link' })
+      : i18nT('watchlist.api.clearFailed', { defaultValue: 'Failed to clear' }),
+  );
 }
 
 /** Search one provider for artists to link against. */
@@ -453,17 +533,17 @@ export async function searchProviderArtists(
   service: string,
   query: string,
 ): Promise<ProviderSearchResult[]> {
-  const payload = await readJson<{
-    success?: boolean;
-    error?: string;
-    results?: ProviderSearchResult[];
-  }>(
+  const payload = await readJson<SearchRefusal & { results?: ProviderSearchResult[] }>(
     apiClient.post('library/search-service', {
       json: { service, entity_type: 'artist', query },
     }),
   );
   if (payload.success === false) {
-    throw new Error(payload.error || 'Search failed');
+    throw searchFailure(
+      payload,
+      service,
+      i18nT('watchlist.api.searchFailed', { defaultValue: 'Search failed' }),
+    );
   }
   return payload.results ?? [];
 }
@@ -474,7 +554,12 @@ export async function setWatchlistLabelBacklog(mbid: string, backlog: boolean): 
       json: { musicbrainz_label_id: mbid, backlog },
     }),
   );
-  assertSuccess(payload, 'Failed to update label backlog');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.updateLabelBacklogFailed', {
+      defaultValue: 'Failed to update label backlog',
+    }),
+  );
 }
 
 export async function removeWatchlistLabel(mbid: string): Promise<void> {
@@ -484,7 +569,10 @@ export async function removeWatchlistLabel(mbid: string): Promise<void> {
       keepalive: true,
     }),
   );
-  assertSuccess(payload, 'Failed to unfollow label');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.unfollowLabelFailed', { defaultValue: 'Failed to unfollow label' }),
+  );
 }
 
 export async function removeWatchlistPodcast(
@@ -497,7 +585,12 @@ export async function removeWatchlistPodcast(
       keepalive: true,
     }),
   );
-  assertSuccess(payload, 'Failed to remove podcast from watchlist');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.removePodcastFailed', {
+      defaultValue: 'Failed to remove podcast from watchlist',
+    }),
+  );
 }
 
 export async function updateWatchlistPodcastSettings(
@@ -515,5 +608,10 @@ export async function updateWatchlistPodcastSettings(
       },
     }),
   );
-  assertSuccess(payload, 'Failed to update podcast settings');
+  assertSuccess(
+    payload,
+    i18nT('watchlist.api.updatePodcastSettingsFailed', {
+      defaultValue: 'Failed to update podcast settings',
+    }),
+  );
 }

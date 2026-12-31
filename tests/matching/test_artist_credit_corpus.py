@@ -186,6 +186,10 @@ CORPUS = [
     ("M|O|O|N", {}, ["M|O|O|N"], "Nezreka's 2nd review of #2153, 2"),
     ("FUJI||||||||||TA", {}, ["FUJI||||||||||TA"], "Nezreka's 2nd review of #2153, 2"),
     ("Mimosa | Moize", {}, ["Mimosa", "Moize"], "Nezreka's 2nd review of #2153, 2"),
+    # how Navidrome writes a song's artists; an unspaced one is part of the name
+    ("2Pac • Outlawz", {}, ["2Pac", "Outlawz"], "#3038"),
+    ("Tyler, The Creator • Kali Uchis", {}, ["Tyler, The Creator", "Kali Uchis"], "#3038"),
+    ("A•B", {}, ["A•B"], "#3038"),
     ("Tyler, The Creator feat. Kali Uchis", {}, ["Tyler, The Creator", "Kali Uchis"],
      "Nezreka's review, 2"),
     ("Earth, Wind & Fire feat. The Emotions", {}, ["Earth, Wind & Fire", "The Emotions"],
@@ -267,6 +271,11 @@ def test_a_lookup_that_fails_never_decides():
     ("A feat. B", ["marker"]), ("A x B", ["marker"]), ("A × B", ["marker"]),
     ("A, B", ["comma"]), ("A & B", ["amp"]), ("A and B", ["amp"]), ("A + B", ["amp"]),
     ("Lil Nas X", []), ("A X B", []), ("A, & B", ["comma"]),
+    # inside brackets nothing cuts, outside of them everything does (#3042)
+    ("A (B x C)", []), ("A [B feat. C]", []), ("A (B, C & D)", []), ("A（B × C）", []),
+    ("A (B x C) x D", ["marker"]), ("A (B) x C (D)", ["marker"]), ("A (B [C; D]; E); F", ["hard"]),
+    # a bracket without its partner protects nothing
+    ("A (B x C", ["marker"]), ("A) x B", ["marker"]), ("A (B x C [D; E]", ["marker"]),
 ])
 def test_each_separator_has_its_strength(credit, kinds):
     assert [kind for kind, _raw in tokens(credit)[1]] == kinds
@@ -658,6 +667,7 @@ def test_a_hostile_library_cuts_no_word_joined_band(band):
     ("A × B", ["A", "B"]),
     ("K/DA; League Of Legends", ["K/DA", "League Of Legends"]),
     ("A | B", ["A", "B"]),
+    ("A • B", ["A", "B"]),
     ("Lil Nas X", ["Lil Nas X"]),
     ("Earth, Wind & Fire", ["Earth, Wind & Fire"]),
     ("1788-L, Deathpact", ["1788-L, Deathpact"]),
@@ -668,6 +678,8 @@ def test_a_hostile_library_cuts_no_word_joined_band(band):
     ("MAN WITH A MISSION", ["MAN WITH A MISSION"]),
     ("Bear vs. Shark", ["Bear vs. Shark"]),
     ("Tyler, The Creator feat. Kali Uchis", ["Tyler, The Creator", "Kali Uchis"]),
+    ("Storyteller (GAiA x cosMo@Bousou P)", ["Storyteller (GAiA x cosMo@Bousou P)"]),
+    ("Name (A feat. B) feat. C", ["Name (A feat. B)", "C"]),
     # an x never makes a piece that holds a comma (Nezreka's 4th review, 2)
     ("Marshmello, SOB x RBE", ["Marshmello, SOB x RBE"]),
     ("Zhu, partywithray, Truth x Lies", ["Zhu, partywithray, Truth x Lies"]),

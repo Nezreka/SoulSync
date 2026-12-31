@@ -87,7 +87,7 @@
         // tab-refocus listener below repaint INSTANTLY on the moments that
         // actually matter.
         pollTimer = setInterval(function () {
-            if (onVideoSide() && !document.hidden) fetchStatus();
+            if (onVideoSide() && !document.hidden && !window.managerCovered?.()) fetchStatus();
         }, 60000);
         // Refresh the instant the shell flips to the video side (don't wait a minute).
         try {
@@ -97,6 +97,7 @@
         document.addEventListener('visibilitychange', function () {
             if (!document.hidden && onVideoSide()) fetchStatus();
         });
+        window.addEventListener('ss:manager-covered', function (e) { if (!e.detail && onVideoSide()) fetchStatus(); });
     }
 
     // ── the switch modal (reuses the .ss-* styling from service-switch.css) ──────
@@ -256,9 +257,9 @@
     window._vssOpenSettings = function (kind) {
         closeVideoServiceSwitchModal();
         if (typeof navigateToPage === 'function') navigateToPage('settings');
-        setTimeout(function () {
+        if (typeof switchSettingsTab === 'function') switchSettingsTab(kind === 'server' ? 'connections' : 'downloads');
+        whenSettingsShow(function () {
             try {
-                if (typeof switchSettingsTab === 'function') switchSettingsTab(kind === 'server' ? 'connections' : 'downloads');
                 if (kind === 'server' && typeof window.switchServiceKind === 'function') window.switchServiceKind('video');
                 if (kind === 'download' && typeof window.switchDownloadChain === 'function') window.switchDownloadChain('video');
             } catch (e) { /* best effort: settings is open either way */ }
@@ -270,7 +271,7 @@
                 spot.classList.add('ss-landed');
                 setTimeout(function () { spot.classList.remove('ss-landed'); }, 2200);
             }, 140);
-        }, 80);
+        });
     };
 
     window.openVideoServiceSwitchModal = function (tab) {
