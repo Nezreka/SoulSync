@@ -229,6 +229,22 @@
           "unlinked": "{{name}} unlinked"
         }
       },
+      "link": {
+        "approve": "Let it in",
+        "asks": "{{name}} wants to join",
+        "deny": "Not mine",
+        "doneJoined": "{{name}} is linked and signs in by itself.",
+        "donePicks": "{{name}} is linked. Now pick a profile on its screen.",
+        "fingerprint": "The fingerprint it shows should be {{code}}.",
+        "go": "Link it",
+        "help": "Pick \"Sign in with a code\" in the SoulSync app on it, then type the code it shows.",
+        "joinsAs": "It signs in as {{name}}.",
+        "label": "A TV or phone that shows a code",
+        "onlyYours": "Only let in a device you're looking at.",
+        "ownHelp": "Anyone who may use the apps can let in a TV or phone themselves, and it signs in as them. Off, only admins can.",
+        "ownLabel": "Let people link their own devices",
+        "picks": "It picks its profile on its own screen."
+      },
       "list": {
         "bulk": {
           "clear": "Clear",

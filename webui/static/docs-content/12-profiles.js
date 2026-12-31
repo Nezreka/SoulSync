@@ -633,17 +633,17 @@ The code is checked on this server, never stored as itself, and pairing only wor
 
 Typing 16 characters on a TV remote is a chore, so a TV (or a phone) can go the other way: choose **Sign in with a code** in the app and it shows a short code like \`ABC-123\`.
 
-1. In the player, open **Settings > Link a device** on your phone or computer and type that code.
-2. SoulSync shows the device's name and app. Approve it only if it's the device in front of you, or press **Not mine**. Approving asks you to confirm it's you, like other big changes.
+1. Type that code in one of three places: **Settings > Devices > Paired devices** in the manager, **Settings > Link a device** in the web player, or **Settings > Link a device** in the SoulSync app on a phone that's already paired.
+2. SoulSync shows the device's name and app. Approve it only if it's the device in front of you, or press **Not mine**. Approving asks you to confirm it's you, like other big changes. On a phone that's your PIN or password, when your profile has one.
 3. The device checks this server's fingerprint and finishes on its own screen.
 
 The short code lasts 10 minutes. Five codes that don't work in an hour stop that profile from trying for a while. Your server has to be connected to connect.ssync.net for this; the app's code never reaches your server any other way, and the answer is sealed for that one device, so the service can't read it.
 
-**Let people link their own devices** (in the same place, for admins) is off by default. Off: only admins link devices this way, and the device picks its profile as with any code. On: everyone with **Use music apps** can link their own TV or phone, and it joins as them, with no profile to pick.
+**Let people link their own devices** (under the code in the manager, for admins) is off by default. Off: only admins link devices this way, and the device picks its profile as with any code. On: everyone with **Use music apps** can link their own TV or phone, and it joins as them, with no profile to pick.
 
 ## What a paired device can do
 
-It acts as the profile it picked, **only to listen**: browse the library, play, lyrics, artwork, scrobbles and play history, favorites, playlists and the queue. Never settings, downloads, people, API keys or anything for admins, even when the profile is an admin's. Every part of SoulSync a device can reach is on a short list; everything else turns it away.
+It acts as the profile it picked, **only to listen**: browse the library, play, lyrics, artwork, scrobbles and play history, favorites, playlists and the queue. It can also let in another device by the code on its screen, with your PIN or password. Never settings, downloads, people, API keys or anything for admins, even when the profile is an admin's. Every part of SoulSync a device can reach is on a short list; everything else turns it away.
 
 **Use music apps** is a permission (see [What each permission does](#docs/prof-permissions)). It is on for admins and members and off on the **Kids** template. A profile without it doesn't appear in the app's list, and turning it off stops a device that already picked that profile.
 

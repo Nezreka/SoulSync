@@ -300,6 +300,8 @@
         "devices": {
           "addADevice": "Добавить устройство",
           "howDevicesReachThisServerFromOutsideHint": "как устройства достигают этот сервер снаружи",
+          "linkByCode": "Связать телевизор по коду с его экрана",
+          "linkByCodeHint": "введите шесть символов, которые показывает телевизор или телефон",
           "musicAppsConvertToMp3OrOpusAndPlayThroughPlexJelHint": "музыкальные приложения: конвертировать в mp3 или opus и воспроизводить через plex, jellyfin или navidrome",
           "musicAppsHowManySongsConvertTogetherOnePastThatWHint": "музыкальные приложения: сколько песен преобразуются вместе, следующая за этим ждёт своей очереди",
           "pairAPhoneCarOrSpeakerAppWithACodeHint": "сопрячь телефон, автомобиль или приложение колонки с кодом",

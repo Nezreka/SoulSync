@@ -44,7 +44,9 @@ export async function call<T>(path: string, init?: RequestInit): Promise<Result<
     body = {};
   }
   if (!response.ok || body.success === false) {
+    // the pairing routes send a name for the machine and the words beside it
     const message =
+      (typeof body.message === 'string' && body.message) ||
       (typeof body.error === 'string' && body.error) ||
       FALLBACK[response.status] ||
       i18nT('settings.devices.api.fallbackUnknown', {
@@ -169,6 +171,47 @@ export const createCode = (note: string) =>
 
 export const cancelCode = (id: number) =>
   call<unknown>(`/api/devices/codes/${id}`, { method: 'DELETE' });
+
+// ── a device that shows a short code (ABC-123) ──
+
+export interface LinkStatus {
+  available: boolean;
+  allowed: boolean;
+  /** why it's not available, in the server's words */
+  words: string | null;
+  fingerprint: string | null;
+  own_devices: boolean;
+}
+
+export interface LinkClaim {
+  claim_id: string;
+  device_name: string;
+  app: string;
+  app_version: string;
+  /** it joins as you, instead of picking its profile itself */
+  binds_profile: boolean;
+}
+
+export const getLinking = (signal?: AbortSignal) =>
+  call<LinkStatus>('/api/devices/link', { signal });
+
+export const claimLink = (code: string) =>
+  call<{ claim: LinkClaim; profile_name: string | null }>(
+    '/api/devices/link/claim',
+    json('POST', { code }),
+  );
+
+export const approveLink = (claimId: string) =>
+  call<{ device_name: string; binds_profile: boolean }>(
+    `/api/devices/link/${encodeURIComponent(claimId)}/approve`,
+    { method: 'POST' },
+  );
+
+export const denyLink = (claimId: string) =>
+  call<unknown>(`/api/devices/link/${encodeURIComponent(claimId)}/deny`, { method: 'POST' });
+
+export const setOwnDevices = (own_devices: boolean) =>
+  call<{ own_devices: boolean }>('/api/devices/link/settings', json('PUT', { own_devices }));
 
 // ── this server: addresses and reachability ──
 
