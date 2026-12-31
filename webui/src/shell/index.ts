@@ -101,6 +101,7 @@ import {
   setWeatherPreview,
   weatherPreviewPresets,
 } from './sidebar-weather';
+import { startSocialBadge } from './social-badge';
 import { installStepUp } from './step-up';
 import { closeTrackDetail, openTrackDetail } from './track-detail';
 import {
@@ -221,6 +222,7 @@ installMyPermissions();
 // the Settings page's keyboard, and password managers kept off its fields
 startSettingsShell();
 startDiscoverInboxBadge();
+startSocialBadge();
 // sidebar counts read 18,467, not a squeezed 18467 (#2822)
 installNavBadges();
 initSidebarWeather();

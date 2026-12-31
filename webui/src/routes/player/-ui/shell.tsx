@@ -27,6 +27,7 @@ import {
   watchingNowQuery,
   type PlayerAccentColor,
 } from '../-player.api';
+import { unreadQuery } from '../social/-messages.api';
 import { PlayerSetupHost } from './player-setup';
 
 export const ACCENT_PALETTE: Record<PlayerAccentColor, { rgb: string; lightRgb: string }> = {
@@ -169,12 +170,15 @@ function MoreSheet({
   entries,
   homes = [],
   watching,
+  written,
   onClose,
 }: {
   entries: NavEntry[];
   /** home video libraries: on a phone they're reached from here */
   homes?: PlayerLibrary[];
   watching: number;
+  /** messages from friends you haven't read */
+  written: number;
   onClose: () => void;
 }) {
   const pathname = useRouterState({ select: (r) => r.location.pathname });
@@ -190,6 +194,9 @@ function MoreSheet({
           <Link key={e.to} to={e.to as '/player'} className={s.moreItem} data-nav>
             <span className={s.navIcon}>{e.icon}</span>
             <span>{e.label}</span>
+            {e.to === '/player/social' && written ? (
+              <span className={s.navBadge}>{written > 99 ? '99+' : written}</span>
+            ) : null}
             {e.to === '/player/watching' && watching ? (
               <span className={s.navBadge}>{watching}</span>
             ) : null}
@@ -284,6 +291,9 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
   const onSettings = pathname === '/player/settings' || pathname.startsWith('/player/settings/');
   // how many others are playing something right now
   const watching = useQuery(watchingNowQuery()).data?.sessions.filter((x) => !x.you).length ?? 0;
+  const written =
+    useQuery({ ...unreadQuery(), enabled: !!sections.friends && !sections.visiting }).data
+      ?.unread ?? 0;
   const [more, setMore] = useState(false);
   // libraries with a page of their own (none until an admin sets one up)
   const ownPages = (
@@ -358,6 +368,11 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
                   {item.library?.kind === 'home' ? <CamcorderIcon /> : item.entry.icon}
                 </span>
                 <span className={s.navLabel}>{item.label}</span>
+                {item.id === '/player/social' && written ? (
+                  <span className={s.navBadge} aria-label={`${written} unread`}>
+                    {written > 99 ? '99+' : written}
+                  </span>
+                ) : null}
                 {item.id === '/player/watching' && watching ? (
                   <span className={s.navBadge} aria-label={`${watching} playing`}>
                     {watching}
@@ -385,13 +400,14 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
           <MoreIcon />
         </span>
         <span className={s.navLabel}>More</span>
-        {watching ? <span className={s.navBadge}>{watching}</span> : null}
+        {watching || written ? <span className={s.navBadge}>{watching + written}</span> : null}
       </button>
       {more ? (
         <MoreSheet
           homes={ownPages.filter((lib) => lib.kind === 'home')}
           entries={entries.filter((e) => !e.tab)}
           watching={watching}
+          written={written}
           onClose={() => setMore(false)}
         />
       ) : null}

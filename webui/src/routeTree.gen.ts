@@ -85,6 +85,7 @@ import { Route as PlayerCollectionsIndexRouteImport } from './routes/player/coll
 import { Route as PlayerAudiobooksIndexRouteImport } from './routes/player/audiobooks/index'
 import { Route as GamesLibraryIndexRouteImport } from './routes/games/library/index'
 import { Route as GamesSystemIndexRouteImport } from './routes/games/$system.index'
+import { Route as SocialMessagesHandleRouteImport } from './routes/social/messages/$handle'
 import { Route as PlayerYoutubeChannelIdRouteImport } from './routes/player/youtube/$channelId'
 import { Route as PlayerTvShowIdRouteImport } from './routes/player/tv/$showId'
 import { Route as PlayerSocialHandleRouteImport } from './routes/player/social/$handle'
@@ -109,6 +110,7 @@ import { Route as AudiobooksAuthorNameRouteImport } from './routes/audiobooks/au
 import { Route as ArtistDetailSourceIdRouteImport } from './routes/artist-detail/$source/$id'
 import { Route as PlayerTvNetworkNameRouteImport } from './routes/player/tv/network.$name'
 import { Route as PlayerTitleKindTmdbIdRouteImport } from './routes/player/title.$kind.$tmdbId'
+import { Route as PlayerSocialMessagesHandleRouteImport } from './routes/player/social/messages/$handle'
 import { Route as PlayerMusicSharedFollowIdRouteImport } from './routes/player/music/shared.$followId'
 import { Route as PlayerMusicPlaylistPlaylistIdRouteImport } from './routes/player/music/playlist.$playlistId'
 import { Route as PlayerMusicLabelNameRouteImport } from './routes/player/music/label.$name'
@@ -506,6 +508,11 @@ const GamesSystemIndexRoute = GamesSystemIndexRouteImport.update({
   path: '/$system/',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const SocialMessagesHandleRoute = SocialMessagesHandleRouteImport.update({
+  id: '/social/messages/$handle',
+  path: '/social/messages/$handle',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayerYoutubeChannelIdRoute = PlayerYoutubeChannelIdRouteImport.update({
   id: '/youtube/$channelId',
   path: '/youtube/$channelId',
@@ -627,6 +634,12 @@ const PlayerTitleKindTmdbIdRoute = PlayerTitleKindTmdbIdRouteImport.update({
   path: '/title/$kind/$tmdbId',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerSocialMessagesHandleRoute =
+  PlayerSocialMessagesHandleRouteImport.update({
+    id: '/social/messages/$handle',
+    path: '/social/messages/$handle',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 const PlayerMusicSharedFollowIdRoute =
   PlayerMusicSharedFollowIdRouteImport.update({
     id: '/music/shared/$followId',
@@ -804,6 +817,7 @@ export interface FileRoutesByFullPath {
   '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
@@ -829,6 +843,7 @@ export interface FileRoutesByFullPath {
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
   '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -917,6 +932,7 @@ export interface FileRoutesByTo {
   '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system': typeof GamesSystemIndexRoute
   '/games/library': typeof GamesLibraryIndexRoute
   '/player/audiobooks': typeof PlayerAudiobooksIndexRoute
@@ -942,6 +958,7 @@ export interface FileRoutesByTo {
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
   '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -1036,6 +1053,7 @@ export interface FileRoutesById {
   '/player/social/$handle': typeof PlayerSocialHandleRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/social/messages/$handle': typeof SocialMessagesHandleRoute
   '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
@@ -1061,6 +1079,7 @@ export interface FileRoutesById {
   '/player/music/label/$name': typeof PlayerMusicLabelNameRoute
   '/player/music/playlist/$playlistId': typeof PlayerMusicPlaylistPlaylistIdRoute
   '/player/music/shared/$followId': typeof PlayerMusicSharedFollowIdRoute
+  '/player/social/messages/$handle': typeof PlayerSocialMessagesHandleRoute
   '/player/title/$kind/$tmdbId': typeof PlayerTitleKindTmdbIdRoute
   '/player/tv/network/$name': typeof PlayerTvNetworkNameRoute
   '/player/tv/$showId_/episode/$episodeId': typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -1156,6 +1175,7 @@ export interface FileRouteTypes {
     | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
@@ -1181,6 +1201,7 @@ export interface FileRouteTypes {
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
     | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
@@ -1269,6 +1290,7 @@ export interface FileRouteTypes {
     | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system'
     | '/games/library'
     | '/player/audiobooks'
@@ -1294,6 +1316,7 @@ export interface FileRouteTypes {
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
     | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId/episode/$episodeId'
@@ -1387,6 +1410,7 @@ export interface FileRouteTypes {
     | '/player/social/$handle'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/social/messages/$handle'
     | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
@@ -1412,6 +1436,7 @@ export interface FileRouteTypes {
     | '/player/music/label/$name'
     | '/player/music/playlist/$playlistId'
     | '/player/music/shared/$followId'
+    | '/player/social/messages/$handle'
     | '/player/title/$kind/$tmdbId'
     | '/player/tv/network/$name'
     | '/player/tv/$showId_/episode/$episodeId'
@@ -1454,6 +1479,7 @@ export interface RootRouteChildren {
   SocialHandleRoute: typeof SocialHandleRoute
   SocialIndexRoute: typeof SocialIndexRoute
   ArtistDetailSourceIdRoute: typeof ArtistDetailSourceIdRoute
+  SocialMessagesHandleRoute: typeof SocialMessagesHandleRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1990,6 +2016,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesSystemIndexRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/social/messages/$handle': {
+      id: '/social/messages/$handle'
+      path: '/social/messages/$handle'
+      fullPath: '/social/messages/$handle'
+      preLoaderRoute: typeof SocialMessagesHandleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/player/youtube/$channelId': {
       id: '/player/youtube/$channelId'
       path: '/youtube/$channelId'
@@ -2156,6 +2189,13 @@ declare module '@tanstack/react-router' {
       path: '/title/$kind/$tmdbId'
       fullPath: '/player/title/$kind/$tmdbId'
       preLoaderRoute: typeof PlayerTitleKindTmdbIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/social/messages/$handle': {
+      id: '/player/social/messages/$handle'
+      path: '/social/messages/$handle'
+      fullPath: '/player/social/messages/$handle'
+      preLoaderRoute: typeof PlayerSocialMessagesHandleRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
     '/player/music/shared/$followId': {
@@ -2407,6 +2447,7 @@ interface PlayerRouteRouteChildren {
   PlayerMusicLabelNameRoute: typeof PlayerMusicLabelNameRoute
   PlayerMusicPlaylistPlaylistIdRoute: typeof PlayerMusicPlaylistPlaylistIdRoute
   PlayerMusicSharedFollowIdRoute: typeof PlayerMusicSharedFollowIdRoute
+  PlayerSocialMessagesHandleRoute: typeof PlayerSocialMessagesHandleRoute
   PlayerTitleKindTmdbIdRoute: typeof PlayerTitleKindTmdbIdRoute
   PlayerTvNetworkNameRoute: typeof PlayerTvNetworkNameRoute
   PlayerTvShowIdEpisodeEpisodeIdRoute: typeof PlayerTvShowIdEpisodeEpisodeIdRoute
@@ -2463,6 +2504,7 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerMusicLabelNameRoute: PlayerMusicLabelNameRoute,
   PlayerMusicPlaylistPlaylistIdRoute: PlayerMusicPlaylistPlaylistIdRoute,
   PlayerMusicSharedFollowIdRoute: PlayerMusicSharedFollowIdRoute,
+  PlayerSocialMessagesHandleRoute: PlayerSocialMessagesHandleRoute,
   PlayerTitleKindTmdbIdRoute: PlayerTitleKindTmdbIdRoute,
   PlayerTvNetworkNameRoute: PlayerTvNetworkNameRoute,
   PlayerTvShowIdEpisodeEpisodeIdRoute: PlayerTvShowIdEpisodeEpisodeIdRoute,
@@ -2525,6 +2567,7 @@ const rootRouteChildren: RootRouteChildren = {
   SocialHandleRoute: SocialHandleRoute,
   SocialIndexRoute: SocialIndexRoute,
   ArtistDetailSourceIdRoute: ArtistDetailSourceIdRoute,
+  SocialMessagesHandleRoute: SocialMessagesHandleRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

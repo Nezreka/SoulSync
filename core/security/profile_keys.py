@@ -78,7 +78,8 @@ NOT_ASKS = frozenset({
 
 # never for a profile key, whatever its scope (except admin, which goes
 # everywhere an admin key from settings would not: see the module doc)
-NEVER_PREFIXES = ("/rest", "/api/devices/", "/api/v1/", "/mcp", "/lidarr/", "/api/seerr")
+NEVER_PREFIXES = ("/rest", "/api/devices/", "/api/v1/", "/mcp", "/lidarr/", "/api/seerr",
+                  "/api/social/messages")     # what friends write to each other
 
 # the /api/v1 routes a member's key may use (#3064): the least scope, and the
 # permission the web asks for the same thing. a route listed here has to read

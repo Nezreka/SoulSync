@@ -21,6 +21,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator, Optional
 
+from core.db_columns import add_columns
+
 TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_favorite_channels", "player_home_layout",
                         "player_watchlist", "player_settings", "player_track_picks", "player_eq_curves", "player_shared_skins", "player_notes",
                         "player_lineup", "player_reminders",
@@ -31,7 +33,8 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_
                         "player_notification_prefs", "player_video_playlists",
                         "player_ratings", "player_reviews", "player_review_helpful",
                         "player_rate_prompts", "player_watchlist_links", "player_watchlist_sync_state",
-                        "player_discord", "player_explore", "social_profiles_local")
+                        "player_discord", "player_explore", "social_profiles_local",
+                        "social_messages_local", "social_message_peers")
 
 # MetaSync Social (design-metasync-social.md §7.1): one row per SoulSync
 # profile that has touched Social. the row is created lazily by
@@ -40,7 +43,8 @@ TABLES_WITH_PROFILES = ("watch_progress", "player_continue_dismissals", "player_
 # owner keypair) lives here and nowhere else. owner_private_key_enc is
 # the Ed25519 seed encrypted with the server's Fernet key
 # (core/settings.py ConfigManager._encrypt_value), so a full-server
-# backup carries the identity with it.
+# backup carries the identity with it. enc_private_key_enc is the key for
+# messages with friends (core/social/messages.py), kept the same way.
 SOCIAL_PROFILE_COLUMNS = (
     "profile_id", "enabled", "profile_key", "sin_profile_id",
     "owner_private_key_enc", "owner_public_key", "handle", "display_name",
@@ -48,6 +52,7 @@ SOCIAL_PROFILE_COLUMNS = (
     "show_top_plays", "show_playlists", "friend_code",
     "accepted_friend_count", "last_synced_at", "last_error", "hidden_at",
     "template_id", "accent",
+    "enc_private_key_enc", "enc_public_key", "enc_key_history", "enc_key_out", "messages_on", "read_receipts",
 )
 
 _SOCIAL_UPDATABLE = frozenset(SOCIAL_PROFILE_COLUMNS) - {"profile_id"}
@@ -77,20 +82,27 @@ def ensure_social_tables(conn: sqlite3.Connection) -> None:
             last_error TEXT,
             hidden_at REAL,
             template_id TEXT,
-            accent TEXT
+            accent TEXT,
+            enc_private_key_enc TEXT,
+            enc_public_key TEXT,
+            enc_key_history TEXT,
+            enc_key_out TEXT,
+            messages_on INTEGER NOT NULL DEFAULT 0,
+            read_receipts INTEGER NOT NULL DEFAULT 1
         )""")
-    # a profile from before the page templates
-    have = {r[1] for r in conn.execute("PRAGMA table_info(social_profiles_local)")}
-    for column in ("template_id", "accent"):
-        if column not in have:
-            conn.execute(f"ALTER TABLE social_profiles_local ADD COLUMN {column} TEXT")
+    # a profile from before the page templates, or from before messages
+    add_columns(conn, "social_profiles_local", (
+        ("template_id", "TEXT"), ("accent", "TEXT"),
+        ("enc_private_key_enc", "TEXT"), ("enc_public_key", "TEXT"), ("enc_key_history", "TEXT"),
+        ("enc_key_out", "TEXT"), ("messages_on", "INTEGER NOT NULL DEFAULT 0"),
+        ("read_receipts", "INTEGER NOT NULL DEFAULT 1")))
 
 
 def _social_row(row: Optional[sqlite3.Row]) -> Optional[dict]:
     if row is None:
         return None
     out = dict(row)
-    for flag in ("enabled", "show_now_playing", "show_top_plays", "show_playlists"):
+    for flag in ("enabled", "show_now_playing", "show_top_plays", "show_playlists", "messages_on", "read_receipts"):
         out[flag] = bool(out.get(flag))
     return out
 

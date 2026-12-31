@@ -1,6 +1,13 @@
 // the route files read this one, and every page has those: nothing here may
 // import the page itself, or it's in the first load
-export const SOCIAL_TABS = ['friends', 'catalog', 'following', 'links', 'profile'] as const;
+export const SOCIAL_TABS = [
+  'friends',
+  'messages',
+  'catalog',
+  'following',
+  'links',
+  'profile',
+] as const;
 export type SocialTab = (typeof SOCIAL_TABS)[number];
 export type SocialMedia = 'video' | 'games';
 

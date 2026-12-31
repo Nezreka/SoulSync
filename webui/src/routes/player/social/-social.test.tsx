@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
+import { useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
@@ -15,13 +16,26 @@ vi.mock('@tanstack/react-router', async (original) => ({
   createFileRoute: () => (options: object) => ({
     options,
     useParams: () => ({ handle: 'nightowl' }),
-    useSearch: () => search,
+    useSearch: () => useSyncExternalStore(onSearch, () => search),
   }),
+  useNavigate: () => (to: { search: typeof search }) => {
+    search = to.search;
+    for (const tell of searching) tell();
+  },
   useRouteContext: () => ({ shell: { profile: { profileId: 4 } } }),
-  Link: ({ to, children }: Record<string, never>) => <a href={to}>{children}</a>,
+  Link: ({ to, children, 'aria-label': label }: Record<string, never>) => (
+    <a href={to} aria-label={label}>
+      {children}
+    </a>
+  ),
 }));
 const said: string[] = [];
-let search: { tab?: 'profile' } = {};
+let search: { tab?: 'profile' | 'messages' } = {};
+const searching = new Set<() => void>();
+const onSearch = (tell: () => void) => {
+  searching.add(tell);
+  return () => void searching.delete(tell);
+};
 let allowed = true;
 vi.mock('../-ui/sections', () => ({ useSections: () => ({ friends: allowed }) }));
 vi.mock('../-ui/notice', () => ({ notify: (text: string) => said.push(text) }));
@@ -66,6 +80,7 @@ let overview: SocialOverview;
 let view: SocialView;
 const sent: { path: string; body: Record<string, unknown> }[] = [];
 let answer: Record<string, unknown>;
+let unread: { on: boolean; unread: number };
 
 beforeEach(() => {
   said.length = 0;
@@ -73,6 +88,7 @@ beforeEach(() => {
   allowed = true;
   search = {};
   answer = { ok: true };
+  unread = { on: false, unread: 0 };
   overview = { ...EMPTY };
   view = {
     profile: person('nightowl') as SocialView['profile'],
@@ -83,6 +99,7 @@ beforeEach(() => {
   };
   server.use(
     http.get('/api/social/overview', () => HttpResponse.json({ success: true, ...overview })),
+    http.get('/api/social/messages/unread', () => HttpResponse.json(unread)),
     http.get('/api/social/view/:handle', () => HttpResponse.json({ success: true, ...view })),
     http.post('/api/social/*', async ({ request }) => {
       sent.push({
@@ -157,6 +174,43 @@ describe('friends', () => {
     const accept = await screen.findByRole('button', { name: 'Accept' });
     const friend = screen.getByText('@owl');
     expect(accept.compareDocumentPosition(friend)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('writing to a friend is offered when both of you have messages on', async () => {
+    unread = { on: true, unread: 0 };
+    overview = {
+      ...EMPTY,
+      profile: OWN,
+      friends: [person('owl', { enc_public_key: 'abc' }), person('quiet')],
+      household: [person('kitchen', { enc_public_key: 'abc' })],
+    };
+    overview.profile = { ...OWN, enc_public_key: 'abc' } as typeof overview.profile;
+    show(FriendsRoute);
+    expect(await screen.findByRole('link', { name: 'Message OWL' })).toHaveAttribute(
+      'href',
+      '/player/social/messages/owl',
+    );
+    // not somebody without them, not this house, and not yourself
+    expect(screen.getAllByRole('link', { name: /^Message / })).toHaveLength(1);
+  });
+
+  it('nobody is offered it while your own messages are off', async () => {
+    overview = {
+      ...EMPTY,
+      profile: OWN,
+      friends: [person('owl', { enc_public_key: 'abc' })],
+    };
+    show(FriendsRoute);
+    await screen.findByText('@owl');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('link', { name: 'Message OWL' })).toBeNull();
+  });
+
+  it('without metasync there is no word of messages', async () => {
+    overview = { ...EMPTY, configured: false };
+    show(FriendsRoute);
+    await screen.findByText('Friends on other servers need MetaSync');
+    expect(screen.queryByRole('tab', { name: /Messages/ })).toBeNull();
   });
 
   it("you can't ask yourself: your own name in a search leads to your page", async () => {

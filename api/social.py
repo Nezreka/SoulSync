@@ -26,6 +26,7 @@ from flask import Blueprint, g, jsonify, request
 
 from core.connect.device_access import device_playback
 from core.permissions import requires
+from core.social import boxes as MB
 from core.social import metasync_social as MS
 from core.social import looks, page, snapshots, telemetry
 from core.social.access import PERMISSION
@@ -180,6 +181,7 @@ def _friend_card(raw: Dict[str, Any], *, source: str,
     snap = raw.get("stats_snapshot") or profile.get("stats_snapshot")
     card["stats_snapshot"] = snap if isinstance(snap, dict) else None
     card["playlists"] = _playlists_view(raw.get("playlists") or profile.get("playlists"))
+    card["enc_public_key"] = MB.b64url(MB.public_bytes(profile.get("enc_public_key")) or b"") or None
     if my_snapshot is not None and card["stats_snapshot"]:
         card["taste_match"] = telemetry.taste_match(my_snapshot, card["stats_snapshot"])
     else:
