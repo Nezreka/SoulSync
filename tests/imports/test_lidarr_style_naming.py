@@ -504,7 +504,7 @@ def _bullet(docs, title):
 
 def test_the_docs_name_lidarrs_custom_artist_folder_format(monkeypatch):
     import core.settings
-    readme = (_ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (_ROOT / "docs" / "guides" / "music.md").read_text(encoding="utf-8")
     docs = _docs()
     # lidarr's default artist folder is {Artist Name}: the letter and "the" are its custom format
     assert "default folders" not in docs
