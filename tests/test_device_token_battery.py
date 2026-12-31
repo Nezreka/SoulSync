@@ -47,6 +47,8 @@ OPTED_IN = {
     "social.blend": A.PLAYBACK,
     "social.profile_save": A.PLAYBACK,
     "social.profile_rotate_code": A.PLAYBACK,
+    # whoever can make a page in the app can take it back there. google wants that too
+    "social.profile_delete": A.PLAYBACK,
     # messages with friends: the picked profile's own, whoever's phone it is
     "social_messages.conversations": A.PLAYBACK,
     "social_messages.unread": A.PLAYBACK,
