@@ -1456,7 +1456,7 @@ def test_album_bundle_receives_batch_quality_profile(monkeypatch):
 
     mw.run_full_missing_tracks_process('B-quality', 'album:1', tracks, deps)
 
-    assert plugin.calls[0][3] == {'quality_profile_id': 37}
+    assert plugin.calls[0][3]['quality_profile_id'] == 37
 
 
 def test_album_bundle_fallback_clears_private_staging(monkeypatch):
@@ -1850,7 +1850,13 @@ def test_album_bundle_passes_the_expected_release_duration(monkeypatch):
 
     mw.run_full_missing_tracks_process('B-duration', 'album:1', tracks, deps)
 
-    assert plugin.calls[0][3] == {'expected_duration_seconds': 405}
+    given = plugin.calls[0][3]
+    still_wanted = given.pop('still_wanted')
+    assert given == {'expected_duration_seconds': 405}
+    # and a usenet album can ask whether it was cancelled before it tries another release (#3192)
+    assert still_wanted() is True
+    download_batches['B-duration']['phase'] = 'cancelled'
+    assert still_wanted() is False
 
 
 def test_a_track_list_without_durations_says_nothing_about_length():

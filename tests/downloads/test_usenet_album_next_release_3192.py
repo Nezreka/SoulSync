@@ -164,15 +164,6 @@ def test_a_song_passes_the_broken_release_over_as_well(album, title):
     assert [is_candidate_blocked(failures._database(), song) for song in songs] == [True, False]
 
 
-def test_master_tells_usenet_when_an_album_was_cancelled():
-    import inspect
-
-    from core.downloads import master
-    source = inspect.getsource(master)
-    at = source.index("kwargs['still_wanted']")
-    assert "'usenet'" in source[at - 90:at]
-
-
 @pytest.mark.parametrize("status,state,error,removed", [
     ("FAILURE/PAR", "failed", "FAILURE/PAR", False),
     ("DELETED/MANUAL", "failed", "DELETED/MANUAL", True),
