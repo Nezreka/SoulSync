@@ -67,13 +67,16 @@
         "dismiss": "Dismiss",
         "fixMatch": "Fix match",
         "identify": "Identify",
-        "retry": "Retry"
+        "retry": "Retry",
+        "remove": "Remove",
+        "removeNamed": "Remove {{name}} from the import folder"
       },
       "bulk": {
         "approve": "Approve {{n}}",
         "dismiss": "Dismiss {{n}}",
         "importSingles": "Import {{n}} from tags",
-        "importSinglesHint": "Import these files as they are, tagged from what they carry"
+        "importSinglesHint": "Import these files as they are, tagged from what they carry",
+        "remove": "Remove {{n}}"
       },
       "clearHistory": "Clear history",
       "confirm": {
@@ -81,7 +84,11 @@
         "clearHistoryMessage": "Forget every imported, failed and dismissed record? Items still in the import folder are kept.",
         "dismissMany_one": "Dismiss 1 item? Its files stay in the import folder.",
         "dismissMany_other": "Dismiss {{count}} items? Their files stay in the import folder.",
-        "dismissOne": "Dismiss \"{{name}}\"? Its files stay in the import folder."
+        "dismissOne": "Dismiss \"{{name}}\"? Its files stay in the import folder.",
+        "removeTitle": "Remove from the import folder",
+        "removeOne": "Remove \"{{name}}\"? An admin can put it back from the deleted files on the Downloads page.",
+        "removeMany_one": "Remove {{count}} file{{name}}? An admin can put it back from the deleted files on the Downloads page.",
+        "removeMany_other": "Remove {{count}} files{{name}}? An admin can put them back from the deleted files on the Downloads page."
       },
       "describe": {
         "liveTrack": "Track {{index}}/{{total}}: {{name}}",
@@ -105,7 +112,9 @@
         "dismiss": "dismiss",
         "move": "move",
         "open": "open",
-        "tick": "tick"
+        "tick": "tick",
+        "remove": "remove",
+        "ticked": "for the ticked rows"
       },
       "outcome": {
         "alreadyInLibrary": "{{n}} already in library",
@@ -131,7 +140,8 @@
         "showFiles_one": "Show {{count}} file",
         "showFiles_other": "Show {{count}} files",
         "tagsSay": "tags say “{{name}}”",
-        "whatHappened": "What happened"
+        "whatHappened": "What happened",
+        "fromAlbum": "from “{{name}}”"
       },
       "scan": {
         "progress": "{{scanned}} of {{total}} files",
@@ -204,7 +214,11 @@
         "complete": "Import complete — nothing left to import",
         "dismissed_one": "Dismissed",
         "dismissed_other": "Dismissed {{count}}",
-        "retryQueued": "Will be looked at again on the next scan"
+        "retryQueued": "Will be looked at again on the next scan",
+        "removed_one": "Removed {{count}} file",
+        "removed_other": "Removed {{count}} files",
+        "removeImporting": "\"{{name}}\" is being imported right now, so it stayed",
+        "removeFailed": "Could not remove \"{{name}}\""
       },
       "trackOutcome": {
         "completed": "Imported",
@@ -376,7 +390,18 @@
         "unassignAria": "Unassign {{name}}",
         "unassignTitle": "Take this file off the track"
       },
-      "tracksAria": "Tracks"
+      "tracksAria": "Tracks",
+      "asSong": "Search for the song instead",
+      "asRelease": "Search for the release instead",
+      "ownTags": {
+        "instead": "Use their own tags",
+        "note_one": "No release picked: imported from its own tags",
+        "note_other": "No release picked: imported from their own tags",
+        "untitled_one": "{{count}} without a title goes by its file name",
+        "untitled_other": "{{count}} without a title go by their file names",
+        "import_one": "Import {{count}} file",
+        "import_other": "Import {{count}} files"
+      }
     },
     "page": {
       "refresh": "Refresh",

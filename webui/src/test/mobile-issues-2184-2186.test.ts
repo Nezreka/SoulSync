@@ -86,12 +86,9 @@ describe('#2185 import rows stay inside the card on a phone', () => {
     expect(narrow).toMatch(/\.rowSideTop,\s*\.rowActions\s*\{[^}]*flex-wrap:\s*wrap/);
   });
 
-  it('the invisible stand-ins go on narrow screens', () => {
-    expect(narrow).toMatch(/\.actionPlaceholder\s*\{[^}]*display:\s*none/);
-    // inline display would beat the class: the stand-in has to be styled by it
+  it('no room is held for a button the row does not have (#3184)', () => {
     const inbox = read('src/routes/import/-ui/inbox.tsx');
-    expect(inbox).toContain('className={styles.actionPlaceholder}');
-    expect(inbox).not.toMatch(/visibility:\s*'hidden',\s*display:\s*'inline-flex'/);
+    expect(`${inbox}${CSS}`).not.toMatch(/placeholder\b[^\n]*(variant|visibility)/i);
   });
 
   it('on a phone the side takes the full width under the art', () => {

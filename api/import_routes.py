@@ -379,6 +379,36 @@ def import_finished_clear():
     return _finished_job('finished-clear', files, work)
 
 
+@bp.route('/api/import/staging/remove', methods=['POST'])
+@requires("music.import")
+def import_staging_remove():
+    """take files out of the import folder, to the deleted files (#3184). a job:
+    an album on another drive takes longer than a request should."""
+    from core.downloads.near_misses import transfer_folder
+    from core.imports import staging_remove
+    from core.imports.jobs import import_jobs
+    from core.imports.routes import invalidate_staging_scan_cache
+    from core.imports.staging import get_staging_path
+    files = (request.get_json(silent=True) or {}).get('files')
+    if not isinstance(files, list) or not files or not all(isinstance(f, str) and f for f in files):
+        return jsonify(success=False, error='No files picked'), 400
+    if len(files) > staging_remove.MOST:
+        return jsonify(success=False, error=f'{staging_remove.MOST} files at a time'), 400
+    worker, progress = auto_import_worker, {'done': 0, 'total': len(files)}
+
+    def work():
+        try:
+            return {'success': True, **staging_remove.remove(
+                worker, get_staging_path(), transfer_folder(), files,
+                progress=lambda done, total: progress.update(done=done, total=total))}, 200
+        finally:
+            invalidate_staging_scan_cache()
+
+    payload, status = import_jobs.submit(
+        get_current_profile_id(), uuid.uuid4().hex, 'staging-remove', files, work, progress=progress)
+    return jsonify(payload), status
+
+
 @bp.route('/api/import/jobs/<job_id>', methods=['GET'])
 @requires("music.import")
 def import_job_status(job_id):

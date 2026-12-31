@@ -194,6 +194,17 @@ export async function clearFinishedFiles(
   return runImportJob<FinishedClearPayload>('import/finished/clear', { files }, watch);
 }
 
+export interface StagingRemovePayload extends JobAnswer {
+  removed: number;
+  /** what stayed, and why: gone | importing | failed */
+  kept: { name: string; why: string }[];
+}
+
+/** take files out of the import folder, to the deleted files (#3184) */
+export async function removeStagingFiles(files: string[]): Promise<StagingRemovePayload> {
+  return runImportJob<StagingRemovePayload>('import/staging/remove', { files });
+}
+
 export async function searchImportTracks(query: string): Promise<ImportTrackSearchPayload> {
   return readJson<ImportTrackSearchPayload>(
     apiClient.get('import/search/tracks', {

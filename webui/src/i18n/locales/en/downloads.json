@@ -1017,7 +1017,8 @@
       "verifyWordVerified": "verified",
       "whyHere": "Why it's here",
       "wrongSong": "Wrong song",
-      "wrongSongEllipsis": "Wrong song…"
+      "wrongSongEllipsis": "Wrong song…",
+      "deletedSourceImportFolder": "Removed on the Import page"
     },
     "row": {
       "actionCancelDownload": "Cancel download",

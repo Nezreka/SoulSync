@@ -79,10 +79,16 @@ describe('inboxActions', () => {
       'approve',
       'identify',
       'dismiss',
+      'remove',
     ]);
-    expect(inboxActions(item({ status: 'needs_identify' }))).toEqual(['identify', 'dismiss']);
-    expect(inboxActions(item({ status: 'failed' }))).toEqual(['retry', 'identify']);
-    expect(inboxActions(item({ status: 'waiting' }))).toEqual(['identify']);
+    expect(inboxActions(item({ status: 'needs_identify' }))).toEqual([
+      'identify',
+      'dismiss',
+      'remove',
+    ]);
+    expect(inboxActions(item({ status: 'failed' }))).toEqual(['retry', 'identify', 'remove']);
+    // a file added by mistake sits here with auto-import off (#3184)
+    expect(inboxActions(item({ status: 'waiting' }))).toEqual(['identify', 'remove']);
     expect(inboxActions(item({ status: 'importing' }))).toEqual([]);
   });
 

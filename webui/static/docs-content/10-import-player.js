@@ -40,7 +40,7 @@ The strip under the page header shows the folder, how many items and files are i
 | **Failed** | The import did not finish. Retry it, or fix the match. |
 | **Imported** / **Dismissed** | History. |
 
-**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve or dismiss several at once, or to import waiting singles straight from their own tags. **Show files** opens the per-file list with length, bitrate, and size.
+**Needs attention** is the default filter and shows only what needs a person. Tick rows to approve, dismiss or remove them, or to import what has no match straight from its own tags. The bin at the end of a row takes its files out of the import folder; they go to the deleted files, where an admin can put them back. Dismiss leaves the files where they are. The keys \`a\`, \`d\` and \`del\` answer for the ticked rows, or for the row \`j\`/\`k\` stand on. **Show files** opens the per-file list with length, bitrate, and size.
 
 Keyboard: \`j\`/\`k\` move, \`x\` tick, \`a\` approve, \`d\` dismiss, \`Enter\` opens the matcher.
 
@@ -107,7 +107,9 @@ Under the table, **before it imports**: where each file will land on your naming
             title: 'Singles',
             lede: 'Single files get the same matcher with track candidates instead of releases.',
             body: `
-A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import — or pick nothing and it imports from its own tags.
+A single file gets the same matcher with track candidates instead of releases. Pick the track it is and import, or pick nothing and it imports from its own tags. A song with an album tag opens on releases; **Search for the song instead** switches over.
+
+No catalogue has the release? Pick none: the right side lists the files with the tags they carry, and **Import** takes them in like that, as one album. With a release picked, **Use their own tags** gets you there.
 
 ![The matcher in singles mode with track candidates](imp-singles.jpg)
 `

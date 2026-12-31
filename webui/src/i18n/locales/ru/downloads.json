@@ -1129,7 +1129,8 @@
       "whyHere": "Почему он здесь",
       "wrongSong": "Не та песня",
       "wrongSongEllipsis": "Не та песня…",
-      "verifyWordUnknown": "неизвестно"
+      "verifyWordUnknown": "неизвестно",
+      "deletedSourceImportFolder": "Убрано на странице импорта"
     },
     "row": {
       "actionCancelDownload": "Отменить загрузку",

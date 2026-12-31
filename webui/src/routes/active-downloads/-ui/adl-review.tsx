@@ -1269,6 +1269,11 @@ function deletedSource(source: string | null, t: TFunction): string | null {
       return t('downloads.review.deletedSourceNearMiss', {
         defaultValue: 'Near-miss, cleared from Review',
       });
+    // taken out of the import folder by hand (#3184)
+    case 'import_folder':
+      return t('downloads.review.deletedSourceImportFolder', {
+        defaultValue: 'Removed on the Import page',
+      });
     // Review items past the "auto-reject after N days" setting
     case 'review_auto_reject':
       return t('downloads.review.deletedSourceReviewAutoReject', {
