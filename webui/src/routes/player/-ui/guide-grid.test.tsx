@@ -110,6 +110,53 @@ describe('the guide grid (#2709-#2713)', () => {
     ).toBe('400px');
   });
 
+  it("opens a program's details under its own channel, the other rows left alone (#3190)", () => {
+    const onPick = vi.fn();
+    const program = (key: string, start: number) => ({
+      key,
+      title: `Show ${key}`,
+      seconds: 3600,
+      href: '#',
+      kind: 'movie' as const,
+      start,
+      end: start + 3_600_000,
+    });
+    const schedules = new Map([
+      ['c1', [program('a', 0)]],
+      ['c2', [program('b', 0), program('c', 3_600_000)]],
+    ]) as never;
+    grid({
+      schedules,
+      onPick,
+      open: { channel: 'c2', start: 3_600_000 },
+      detail: <p>the details</p>,
+    });
+    const rows = screen.getAllByRole('row').map((row) => row.textContent ?? '');
+    const at = rows.findIndex((text) => text === 'the details');
+    expect(rows[at - 1]).toContain('Show c');
+    expect(rows[at + 1]).toContain('Channel 3');
+    const cell = (name: RegExp) => screen.getByRole('gridcell', { name });
+    expect(cell(/Show c/).getAttribute('aria-expanded')).toBe('true');
+    expect(cell(/Show b/).getAttribute('aria-expanded')).toBe('false');
+    expect(cell(/Show a/).getAttribute('aria-expanded')).toBe('false');
+    // a click, then a key: the page knows which, so focus goes along for the key only
+    fireEvent.click(cell(/Show b/), { detail: 1 });
+    fireEvent.click(cell(/Show b/), { detail: 0 });
+    expect(onPick.mock.calls.map((call) => call[2])).toEqual([false, true]);
+  });
+
+  it('the line of now goes when the hours are scrolled past it, not over the names', () => {
+    const { container } = grid({ now: 30 * 60_000 });
+    const box = container.querySelector<HTMLElement>('[role="grid"]')!;
+    expect(box).not.toHaveAttribute('data-now-behind');
+    box.scrollLeft = 400;
+    fireEvent.scroll(box);
+    expect(box).toHaveAttribute('data-now-behind');
+    box.scrollLeft = 0;
+    fireEvent.scroll(box);
+    expect(box).not.toHaveAttribute('data-now-behind');
+  });
+
   it('keeps the rows it has mounted when a star adds a channel (#2709)', async () => {
     // every batch of rows comes in at once: the sentinel is always in view
     class Seen {

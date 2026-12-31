@@ -85,6 +85,9 @@ export function useSpatialNav(rootRef: RefObject<HTMLElement | null>) {
           if (event.key === 'Escape') active?.blur();
           return;
         }
+        // something folded open in the page closes itself first (the guide's
+        // program details): back would leave the guide
+        if (root.querySelector('[data-takes-back]')) return;
         // a menu or dialog inside the app closes itself first
         if (event.key === 'Escape' && root.querySelector('[role="menu"], [role="dialog"]')) return;
         if (window.location.pathname.replace(/\/+$/, '').endsWith('/player')) return;
