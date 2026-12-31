@@ -32,7 +32,7 @@ OPTED_IN = {
     "friend_copies.friend_copying": A.PLAYBACK,
     "friend_copies.friend_copy": A.PLAYBACK,
     # the social page on a phone or a tv: always the profile the device picked,
-    # an admin's too. making and hiding your own page stays on the web
+    # an admin's too. deleting your own page stays on the web
     "social.overview": A.PLAYBACK,
     "social.view": A.PLAYBACK,
     "social.search": A.PLAYBACK,
@@ -40,6 +40,8 @@ OPTED_IN = {
     "social.friends_respond": A.PLAYBACK,
     "social.friends_remove": A.PLAYBACK,
     "social.blend": A.PLAYBACK,
+    "social.profile_save": A.PLAYBACK,
+    "social.profile_rotate_code": A.PLAYBACK,
     # public playlists: looking, and keeping one here. publishing is the web's
     "playlist_catalog.search": A.PLAYBACK,
     "playlist_catalog.entry_songs": A.PLAYBACK,

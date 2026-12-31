@@ -594,6 +594,7 @@ def _validate_save_fields(player_db, pid: int, fields: Dict[str, Any]) -> Option
 
 @bp.route("/api/social/profile/save", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def profile_save():
     body = _body()
     pid, err = _actor(body.get("profile_id"))
@@ -625,6 +626,7 @@ def profile_save():
 
 @bp.route("/api/social/profile/rotate-code", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def profile_rotate_code():
     pid, err = _actor(_body().get("profile_id"))
     if err is not None:

@@ -484,3 +484,7 @@ def test_a_phone_is_the_profile_it_picked_an_admins_too(rig, monkeypatch):
     monkeypatch.setattr(api_social.MS, "friend_respond", lambda db, config, pid, *a: asked.append(pid) or {"ok": True})
     assert client.post("/api/social/friends/respond", json={"profile_id": other, "friendship_id": "1", "action": "accept"}).status_code == 200
     assert asked == [me]
+    # its own page is made and changed there too, and nobody else's
+    said = client.post("/api/social/profile/save", json={"profile_id": other, "display_name": "Kitchen", "enabled": True}).get_json()
+    assert said["profile"]["handle"] == "me" and said["profile"]["display_name"] == "Kitchen"
+    assert player_db.get_social_profile(other)["display_name"] == "Mate"
