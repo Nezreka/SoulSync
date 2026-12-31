@@ -17,10 +17,10 @@ interface Parts {
 
 // words somebody can read in there. innerText alone counts a page that lies
 // under a rule hiding it: this said "drawn" to a logo that never went away
-const readable = (where: string) => `(() => {
+const readable = (where: string, letters = 40) => `(() => {
   const seen = { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true };
   return [...document.querySelectorAll('${where} :is(h1, h2, h3, p, button, a)')]
-    .filter((el) => el.checkVisibility(seen)).map((el) => el.innerText.trim()).join(' ').length > 40;
+    .filter((el) => el.checkVisibility(seen)).map((el) => el.innerText.trim()).join(' ').length > ${letters};
 })()`;
 
 const wait = (ms: number) => new Promise<void>((ok) => setTimeout(ok, ms));
@@ -64,6 +64,10 @@ export async function smoke(parts: Parts) {
     await wait(1500);
     await shot('3-setup');
     await run('window.closeSetupWizard()');
+    // a new server has the admin and a guest. picking one loads the page again,
+    // and the setup stays put off
+    await until('who is here', () => run(readable('#profile-picker-overlay', 15)), 60);
+    await run(`document.querySelector('#profile-picker-overlay .pf-tile').click()`);
     await until('the player is there to see', () => run(readable('[data-player-root]')), 90);
     await wait(9000);
     await shot('3-first-page');
