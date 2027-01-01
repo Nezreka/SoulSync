@@ -18631,6 +18631,7 @@ def _try_source_reuse(task_id, batch_id, track):
     Check batch's last_good_source for the current track before searching.
     Returns True if source reuse succeeded, False to fall through to normal search.
     """
+    from core.downloads import folder_reuse
     _sr = source_reuse_logger
     _sr.info(f"_try_source_reuse called: task={task_id}, batch={batch_id}, track={track.name}")
     if not batch_id:
@@ -18681,8 +18682,9 @@ def _try_source_reuse(task_id, batch_id, track):
         task = download_tasks.get(task_id, {})
         prev_username = task.get('username')
         prev_download_id = task.get('download_id')
+        had_one = folder_reuse.already_tried(task.get('used_sources'), source_username, source_tracks)
 
-    if prev_username and prev_download_id and prev_username == source_username:
+    if had_one or (prev_username and prev_download_id and prev_username == source_username):
         _sr.info(f"Task {task_id} already failed from source {source_key} — marking as failed")
         with tasks_lock:
             if batch_id in download_batches:
@@ -18696,20 +18698,12 @@ def _try_source_reuse(task_id, batch_id, track):
     _sr.info(f"Checking reused source for task {task_id}: {source_key}")
 
     # Score each folder track against current track
-    candidates = []
-    for folder_track in source_tracks:
-        confidence = matching_engine.calculate_slskd_match_confidence(track, folder_track)
-        _sr.info(f"  Match '{track.name}' vs '{folder_track.filename}' → confidence={confidence:.3f}")
-        if confidence >= 0.70:
-            folder_track.confidence = confidence
-            candidates.append(folder_track)
-
+    candidates = folder_reuse.files_for(matching_engine, track, source_tracks, _sr.info)
     if not candidates:
         _sr.info(f"No folder tracks matched above 0.70 for task {task_id}")
         return False
 
-    # Sort by confidence, filter by quality preference
-    candidates.sort(key=lambda c: c.confidence, reverse=True)
+    # best first already; filter by quality preference
     _sr.info(f"Found {len(candidates)} candidates above 0.70, best={candidates[0].confidence:.3f} ({candidates[0].filename})")
     slsk = download_orchestrator.client("soulseek") if hasattr(download_orchestrator, 'client') else download_orchestrator
     filtered = slsk.filter_results_by_quality_preference(candidates)
