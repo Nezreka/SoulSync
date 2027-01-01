@@ -263,6 +263,16 @@ def test_a_copy_of_a_song_in_the_queue_is_that_song(lib):
         assert sorted(ids) == [102, 103]
 
 
+def test_another_version_of_what_comes_later_is_no_sound_alike(lib):
+    lib.artist(1)
+    lib.artist(2, songs=2, titles=["Pulse", "Pulse (Remastered 2020)"])
+    lib.artist(3)
+    lib.sounds({1: [1, 0], 2: [1, 0.01], 3: [1, 1]})
+    for mode in ("twin", "bridge"):
+        for n in range(6):
+            assert _at(ask(lib, mode, [100, 200], n)) == {0: [3]}, mode
+
+
 def test_a_song_nobody_listened_to_goes_by_similar_artists(lib):
     for a in range(1, 4):
         lib.artist(a)
