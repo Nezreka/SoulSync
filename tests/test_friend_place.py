@@ -173,6 +173,17 @@ def test_the_name_the_friend_sees():
     assert hidden != P.viewer_name({"id": 5, "name": "Leo"}, tell=False)
 
 
+@pytest.mark.parametrize("name", ["Mia", "José", "Иван", "美咲 🎧", "100%25", "UTF-8''Mia"])
+def test_a_name_in_any_alphabet_gets_there(friend, monkeypatch, name):
+    seen, become = [], SH.become
+    monkeypatch.setattr(P, "viewer_name", lambda profile, *, tell: name)
+    monkeypatch.setattr(SH, "become", lambda *a, viewer, **k: (seen.append(viewer), become(*a, viewer=viewer, **k)))
+    r = _client().get(f"/api/friends/{friend['row']['id']}/api/player/libraries")
+    assert r.status_code == 200, r.data
+    friend["sent"][-1][1]["X-Friend-Viewer"].encode("latin-1")      # all a header can hold
+    assert seen == [name]
+
+
 def test_a_player_without_headers_plays_by_the_friends_token(friend):
     fid = friend["row"]["id"]
     anon = web_server.app.test_client()
