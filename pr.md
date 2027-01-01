@@ -8,6 +8,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 - **people open again (#3198).** a click on a person in settings > people shows what they may do, on a computer and on a phone. 3.8.0 loads the window for it only when it's needed, and the people page was the one place that didn't say so.
 - **songs with names in any alphabet download in music apps (#3200, thanks @Claniel).** a subsonic app got no answer for a file with japanese, chinese, korean or cyrillic letters in its name, or only a curly apostrophe. streaming always worked. old files with broken characters in their name download now too, and so does a playlist export named like that.
+- **a friend's server opens for every name (#3202, thanks @Claniel).** with a profile called Иван, 美咲 or Eliška it always said they aren't answering, and their songs in your own library didn't play. it works when the friend hasn't updated yet too.
 - **the setup scrolls on a phone**, and its colour dots are round there.
 
 ## pairing with a short code
@@ -30,6 +31,6 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 ## thanks
 
-pull requests from **@Claniel**, whose first one this is, and **@fenihx**, and the report from qfish on discord.
+pull requests from **@Claniel**, whose first two these are, and **@fenihx**, and the report from qfish on discord.
 
-tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. the downloads are not tried with a real music app yet.
+tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. the downloads are not tried with a real music app yet.

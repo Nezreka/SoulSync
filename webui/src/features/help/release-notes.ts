@@ -73,6 +73,7 @@ export const RELEASES: Release[] = [
       'Right beside it is the switch that lets everyone pair their own devices.',
       'A paired phone can delete the social page it made.',
       'Music apps that speak Subsonic can download songs with Japanese, Cyrillic or other letters in the file name, and ones with a curly apostrophe. Streaming them always worked. A playlist export named like that downloads too, thanks to @Claniel (#3200).',
+      "A friend's server opens whatever your own name is. With a name in Cyrillic, Japanese or other letters it always said they weren't answering, and their songs didn't play, thanks to @Claniel (#3202).",
       'The setup asks for your language on its first page, and until somebody picks one, SoulSync uses the one their browser asks for. Yours is in Settings, Appearance.',
       'The setup, Released, the label page, Server Activity, the Activity drawer, Customize and Active Sources are in Russian too, thanks to @fenihx (#3199).',
       'The setup scrolls properly on a phone.',
@@ -92,9 +93,9 @@ export const RELEASES: Release[] = [
         page: 'settings',
       },
       {
-        title: 'Downloads in any alphabet',
+        title: 'Names in any alphabet',
         icon: 'down',
-        desc: 'Music apps download songs with Japanese, Cyrillic or other letters in their name, thanks to @Claniel (#3200).',
+        desc: "Music apps download songs with Japanese, Cyrillic or other letters in their name, and a friend's server opens when your own name has them, thanks to @Claniel (#3200, #3202).",
       },
       {
         title: 'Your language from the start',
