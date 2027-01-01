@@ -221,6 +221,7 @@ def restore_entries(transfer_folder: str, ids: List[str]) -> Dict[str, Any]:
     clobber."""
     restored: List[str] = []
     errors: List[Dict[str, str]] = []
+    targets: Dict[str, str] = {}
     for entry_id in ids or []:
         resolved = _resolve_id(transfer_folder, entry_id)
         if not resolved:
@@ -247,8 +248,37 @@ def restore_entries(transfer_folder: str, ids: List[str]) -> Dict[str, Any]:
             _save_manifest(root, manifest)
         _prune_empty_dirs(os.path.dirname(abs_path), root)
         restored.append(entry_id)
+        targets[entry_id] = target
         logger.info("deleted-quarantine restore: %s -> %s", abs_path, target)
-    return {"restored": restored, "errors": errors}
+    return {"restored": restored, "errors": errors, "targets": targets}
+
+
+def bring_back_library_rows(conn, targets: Dict[str, str]) -> int:
+    """A restored file is the library's file again. The mover retired its
+    row (file_state 'deleted'), and no scan looks at retired rows, so the
+    track stayed without its file and could be downloaded again. The row
+    whose path is the restored file, at the size on disk, goes back to
+    active. Does not commit."""
+    from core.library2.track_files import elect_primary_file, set_file_state
+    back = 0
+    for target in (targets or {}).values():
+        try:
+            size = os.path.getsize(target)
+        except OSError:
+            continue
+        rows = conn.execute(
+            "SELECT id, track_id, size FROM lib2_track_files "
+            "WHERE path=? AND file_state='deleted'", (target,)).fetchall()
+        for file_id, track_id, stored_size in rows:
+            if stored_size not in (None, 0) and int(stored_size) != int(size):
+                continue      # another file once lived at this path
+            if set_file_state(conn, int(file_id), "active"):
+                back += 1
+                if track_id is not None:
+                    elect_primary_file(conn, int(track_id))
+                logger.info("deleted-quarantine restore: file row %s active again (%s)",
+                            file_id, target)
+    return back
 
 
 def purge_entries(transfer_folder: str, ids: Optional[List[str]] = None,
