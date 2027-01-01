@@ -10,6 +10,11 @@
   overflow-wrap: anywhere;
 }
 
+/* room for ABC-123 and no more */
+.shortCode {
+  width: 132px;
+}
+
 .shown {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 200px;

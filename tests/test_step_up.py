@@ -163,6 +163,7 @@ GATED = [
     ('DELETE', '/api/v1/profiles/<int:profile_id>'),
     ('POST', '/api/profiles/invites'),
     ('POST', '/api/devices/codes'),
+    ('POST', '/api/devices/link/<claim_id>/approve'),
     ('POST', '/api/devices/music-apps'),
     ('POST', '/api/profiles/<int:profile_id>/set-pin'),
     ('POST', '/api/profiles/<int:profile_id>/set-password'),

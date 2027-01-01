@@ -8,6 +8,8 @@ rows through the real current_restrictions() with only the load stubbed.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 from flask import Flask
 
@@ -160,7 +162,9 @@ def test_a_member_sees_only_their_own_history(client):
     c, db = client
     for owner, title in ((MEMBER, "Mine"), (ADMIN, "Admin's"), (None, "Automatic")):
         dl = db.get_video_download(_download(db, status="completed", owner=owner, title=title))
-        db.record_download_history({**dl, "status": "completed", "completed_at": "2026-11-17 10:00:00"})
+        db.record_download_history({**dl, "status": "completed",
+                                       # the history keeps one year
+                                       "completed_at": f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M:%S}"})
     body = c.get("/api/video/downloads/history", headers=_as(MEMBER)).get_json()
     assert [i["title"] for i in body["items"]] == ["Mine"]
     assert body["counts"]["total"] == 1
