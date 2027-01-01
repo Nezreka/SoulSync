@@ -347,12 +347,26 @@ def _core_words(title) -> set:
     return {w for w in normalize(head).split() if len(w) >= 5 and w not in _PLAIN_WORDS}
 
 
+def _all_words(title) -> set:
+    """every word of a title, brackets and dash tail included, at least five
+    letters and not a version word"""
+    from core.matching.audio_verification import normalize
+    return {w for w in normalize(re.sub(r'[()\[\]]', ' ', str(title or ''))).split()
+            if len(w) >= 5 and w not in _PLAIN_WORDS}
+
+
 def _share_a_word_or_part(expected_title, heard_title) -> bool:
     """"El Gran Baboomba" against "Il grande Baboomba", "Our Time / Everybody
     Says Don't" against "Our Time / Anyone Can Whistle": a word or a medley
-    part in common is a translation, a spelling or a medley, not other music"""
+    part in common is a translation, a spelling or a medley, not other music.
+    A word of one title's head may sit in the other's brackets: "Harbour
+    Lights: Dance of the Quiet Spirits" against "Melody (Dance of the Quiet
+    Spirits) from Harbour Lights" is one piece under two names"""
     from core.matching.audio_verification import normalize
     if _core_words(expected_title) & _core_words(heard_title):
+        return True
+    if (_core_words(expected_title) & _all_words(heard_title)
+            or _core_words(heard_title) & _all_words(expected_title)):
         return True
     parts = lambda t: {normalize(x) for x in str(t or '').split('/') if normalize(x)}  # noqa: E731
     a, b = parts(expected_title), parts(heard_title)

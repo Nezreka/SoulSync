@@ -246,10 +246,16 @@ def test_a_shared_word_is_not_the_same_artist_and_a_translation_is_not_another_s
     ("Loop One (Locked Groove)", "Other Tune (a cappella)", False),
     ("El Gran Tambor - english version", "Il grande Tambor", False),
     ("Our Song / First Medley Part", "Our Song / Another Part", False),
+    # one piece under two names, the words of one in the other's brackets
+    ("Harbour Lights: Dance of the Quiet Spirits (Arr. for Violin)",
+     "Melody (Dance of the Quiet Spirits) from Harbour Lights", False),
+    ("Melody (Dance of the Quiet Spirits) from Harbour Lights",
+     "Harbour Lights: Dance of the Quiet Spirits", False),
     # and other songs that stay clear
     ("Little Road (feat. Someone Else)", "Golden Morning", True),
     ("Paper Lights - Night Remix", "Quiet Harbour (reprise)", True),
     ("La Mañana", "Otro Lugar Lejos", True),
+    ("Rules (Someone Extended Remix)", "Call Me (Other Person Noir Mix)", True),
 ])
 def test_works_mixes_and_shared_words_are_not_clear(expected, heard, clear):
     from core.repair_jobs.acoustid_scanner import clear_rule_from, is_clear_case
