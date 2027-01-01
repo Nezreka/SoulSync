@@ -484,6 +484,13 @@ OPTED_IN = {
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
     "devices.device_sign_out": A.PLAYBACK,
+    # linking a tv by the code on its screen, from the phone in your hand. what
+    # it links can do no more than the phone itself, and approving asks for the
+    # profile's pin or password. the setting for everybody stays with admins
+    "devices.link_view": A.PLAYBACK,
+    "devices.link_claim": A.PLAYBACK,
+    "devices.link_approve": A.PLAYBACK,
+    "devices.link_deny": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
     "player.invite_to_watch_party": A.PLAYBACK,

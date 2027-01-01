@@ -739,14 +739,8 @@ def reauth_confirm():
     if _locked:
         return (jsonify({'success': False, 'error': _t('errors.tooManyAttempts', 'Too many attempts — please wait and try again')}),
                 429, {'Retry-After': str(_retry_after)})
-    ok = False
-    if password and step_up.PASSWORD in methods:
-        ok = database.verify_profile_password(pid, str(password))
-    elif pin and step_up.PIN in methods:
-        # verify_profile_pin says yes to a profile with no pin, so the method
-        # list (has_pin) has to be what let this through
-        ok = bool(profile.get('has_pin')) and database.verify_profile_pin(pid, str(pin))
-    else:
+    ok = step_up.prove(database, profile, methods, password=password, pin=pin)
+    if ok is None:
         choices = ', '.join(methods) or _t('signIn.nothingHere', 'nothing here')
         return jsonify({'success': False,
                         'error': _t('signIn.useOneOf', 'Use one of: {{methods}}', methods=choices),

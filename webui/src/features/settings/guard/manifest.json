@@ -12280,6 +12280,35 @@
       "asked": "guard-probe",
       "noSave": "a filter box over a list on the page: saves nothing (Enter in the genre box adds a genre, pinned by the genreWhitelist composite)"
     },
+    "#devices-short-code": {
+      "sel": "#devices-short-code",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "GUA-RDP",
+      "saves": null,
+      "asked": "guard-probe",
+      "noSave": "Link a device: the code on a TV's screen, looked up when Continue is pressed; nothing is saved"
+    },
+    "#devices-own-toggle": {
+      "sel": "#devices-own-toggle",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/devices/link/settings",
+            "body": "{\"own_devices\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
     "input[type=\"checkbox\"][aria-label=\"Tick every device on this page\"]": {
       "sel": "input[type=\"checkbox\"][aria-label=\"Tick every device on this page\"]",
       "weak": "context",
@@ -19143,6 +19172,20 @@
     },
     "#devices-add": {
       "id": "devices-add",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-paired \"Link it\"": {
+      "label": "Link it",
+      "anchor": "stg-view-devices-paired",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-view-devices-paired \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "stg-view-devices-paired",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

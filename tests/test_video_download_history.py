@@ -5,6 +5,7 @@ table survives the cleanup, so it's snapshotted at terminal status."""
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -16,14 +17,20 @@ def db(tmp_path):
     return VideoDatabase(database_path=str(tmp_path / "video_library.db"))
 
 
+def _on(day, clock="10:00:00"):
+    """a day in the last two months. the history keeps one year, so a date
+    written down here fell out of it when the year was over"""
+    return f"{datetime.now(timezone.utc) - timedelta(days=60 - day):%Y-%m-%d} {clock}"
+
+
 def _movie(**over):
     row = {"id": 1, "kind": "movie", "title": "Dune", "year": 2024, "status": "completed",
            "release_title": "Dune.2024.2160p.UHD.BluRay.x265-GRP", "source": "soulseek",
            "username": "bob", "filename": "Dune.2024.2160p.x265.mkv",
            "dest_path": "/movies/Dune (2024)/Dune (2024).mkv", "size_bytes": 9_000_000_000,
            "quality_label": "2160p", "media_id": "55", "media_source": "library",
-           "poster_url": "/p/dune.jpg", "created_at": "2026-06-20 10:00:00",
-           "completed_at": "2026-06-20 10:30:00"}
+           "poster_url": "/p/dune.jpg", "created_at": _on(20),
+           "completed_at": _on(20, "10:30:00")}
     row.update(over)
     return row
 
@@ -33,7 +40,7 @@ def _episode(**over):
            "release_title": "Severance.S02E05.1080p.WEB.h264", "source": "soulseek",
            "dest_path": "/tv/Severance/Season 02/Severance - S02E05.mkv", "size_bytes": 2_000_000_000,
            "search_ctx": json.dumps({"scope": "episode", "title": "Severance", "season": 2, "episode": 5}),
-           "media_id": "9", "media_source": "library", "completed_at": "2026-06-21 02:00:00"}
+           "media_id": "9", "media_source": "library", "completed_at": _on(21, "02:00:00")}
     row.update(over)
     return row
 
@@ -41,7 +48,7 @@ def _episode(**over):
 def _youtube(**over):
     row = {"id": 3, "kind": "youtube", "title": "Some Video", "status": "completed",
            "source": "youtube", "media_source": "youtube", "username": None,
-           "release_title": "Some Video", "completed_at": "2026-06-22 00:00:00"}
+           "release_title": "Some Video", "completed_at": _on(22, "00:00:00")}
     row.update(over)
     return row
 
@@ -106,10 +113,10 @@ def test_counts_only_count_completed(db):
 
 
 def test_latest_completed_download_is_the_probe_target(db):
-    db.record_download_history(_movie(id=1, completed_at="2026-06-20 10:30:00"))
+    db.record_download_history(_movie(id=1, completed_at=_on(20, "10:30:00")))
     db.record_download_history(_movie(id=4, title="Wicked",
                                       dest_path="/movies/Wicked (2024)/Wicked.mkv",
-                                      completed_at="2026-06-22 09:00:00"))
+                                      completed_at=_on(22, "09:00:00")))
     db.record_download_history(_episode())
     assert db.latest_completed_download("movie")["title"] == "Wicked"   # newest movie
     assert db.latest_completed_download("show")["title"] == "Severance"
@@ -118,9 +125,9 @@ def test_latest_completed_download_is_the_probe_target(db):
 
 def test_newest_first_ordering_in_the_feed(db):
     db.record_download_history(_movie(id=1, title="Old", dest_path="/m/old.mkv",
-                                      completed_at="2026-01-01 00:00:00"))
+                                      completed_at=_on(0)))
     db.record_download_history(_movie(id=2, title="New", dest_path="/m/new.mkv",
-                                      completed_at="2026-06-01 00:00:00"))
+                                      completed_at=_on(40)))
     titles = [i["title"] for i in db.query_download_history()["items"]]
     assert titles == ["New", "Old"]
 
@@ -132,10 +139,10 @@ def test_the_tv_probe_target_is_the_newest_episode_grab_not_an_old_pack(db):
     # single-episode grabs; the episodes stayed missing
     db.record_download_history(_episode(id=10, release_title="Show.S01.1080p.PACK",
                                         dest_path="/tv/Show/Season 01",
-                                        completed_at="2026-10-28 10:00:00"))
+                                        completed_at=_on(28)))
     db.record_download_history(_episode(id=11, kind="episode", title="Gabriel DropOut",
                                         dest_path="/tv/Gabriel DropOut/Season 01/e06.mkv",
-                                        completed_at="2026-10-31 12:00:00"))
+                                        completed_at=_on(31, "12:00:00")))
     latest = db.latest_completed_download("show")
     assert latest["title"] == "Gabriel DropOut" and latest["kind"] == "episode"
     assert db.latest_completed_download("movie") is None

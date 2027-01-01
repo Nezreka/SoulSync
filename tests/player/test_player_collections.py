@@ -177,8 +177,9 @@ def test_disabled_acquire_only_and_off_season_are_not_shown(db):
         definition={"acquire_only": True, "rules": [{"field": "studio", "op": "in", "value": ["A24"]}]})
     xmas = _studio(db, "Xmas", "A24")
     db.update_collection_definition(xmas, window_start="12-01", window_end="12-31")
-    coll.refresh(db)
     from datetime import date
+    # a shelf is only filled in its season, so the day counts here too
+    coll.refresh(db, today=date(2026, 12, 10))
     assert [c["name"] for c in coll.read(db, today=date(2026, 12, 10))["collections"]] == ["On", "Xmas"]
     assert [c["name"] for c in coll.read(db, today=date(2026, 7, 1))["collections"]] == ["On"]
 

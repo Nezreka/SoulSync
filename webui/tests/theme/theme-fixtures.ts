@@ -54,6 +54,17 @@ const IDENTITY = {
 
 const devices = [
   http.get('*/api/devices/identity', json({ success: true, ...IDENTITY })),
+  http.get(
+    '*/api/devices/link',
+    json({
+      success: true,
+      available: true,
+      allowed: true,
+      words: null,
+      fingerprint: IDENTITY.fingerprint,
+      own_devices: false,
+    }),
+  ),
   http.get('*/api/devices/server', () =>
     HttpResponse.json({
       success: true,

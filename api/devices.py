@@ -7,6 +7,7 @@ device mark (core.connect.device_access) as well as their inventory mark.
 
 from __future__ import annotations
 
+import functools
 import json
 import time
 
@@ -15,7 +16,7 @@ from flask import Blueprint, g, jsonify, request
 from core.connect.device_access import device_pick, device_playback
 from core.devices_i18n import _t
 from core.permissions import device_only, public, signed_in
-from core.security.rate_limit import AttemptLimiter
+from core.security.rate_limit import AttemptLimiter, TargetedLimiter
 from core.profile_context import admin_only
 from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
@@ -730,13 +731,89 @@ def _join_granted_profile(db, code_id, device_id, kind, now):
 
 # ── link a device by the code on its screen (DESIGN-CONNECT 11) ──────────
 
+# wrong pins and passwords a phone sends to approve another device. by the
+# phone, not its address: that one changes with every network
+_link_proof_limiter = TargetedLimiter(max_attempts=10, window_seconds=300)
+
+
+def _link_proof_methods(db, profile):
+    """what a phone has to send along to approve: [] when there's nothing to
+    ask, ["password"] or ["pin"], None when only a browser can do it (single
+    sign-on opens a page of its own)"""
+    from core.security import step_up
+    if not step_up.needs_proof(db, profile):
+        return []
+    ways = [m for m in step_up.methods_for(db, profile, config_manager) if m != step_up.OIDC]
+    return ways or None
+
+
+def _link_proof_refusal():
+    """a paired phone has no session to have confirmed anything in, so it sends
+    the pin or password with the approval. None when it may go on"""
+    from core.security import step_up
+    db = get_database()
+    profile, _is_admin, _own = _link_caller()
+    if not profile:
+        return _link_refused()
+    ways = _link_proof_methods(db, profile)
+    if ways == []:
+        return None
+    if ways is None:
+        return jsonify({"success": False, "error": "browser_only",
+                        "message": _t(
+                            "pairing.proofBrowserOnly",
+                            "You sign in through another page, so approve this one in a browser.")}), 403
+    who, target, now = f"device:{_device()['id']}", f"<link:{int(profile['id'])}>", time.time()
+    locked, retry = _link_proof_limiter.is_locked(who, target, now)
+    if locked:
+        return (jsonify({"success": False, "error": "rate_limited",
+                         "message": _t("pairing.tooManyAttempts",
+                                       "Too many attempts. Wait a moment and try again."),
+                         "retry_after_seconds": retry}), 429, {"Retry-After": str(retry)})
+    body = request.get_json(silent=True) or {}
+    right = step_up.prove(db, profile, ways, password=body.get("password"), pin=body.get("pin"))
+    if right:
+        _link_proof_limiter.record_success(who, target)
+        return None
+    if right is None:
+        return jsonify({"success": False, "error": "proof_required", "methods": ways,
+                        "message": _t("pairing.proofRequired", "Confirm it's you first.")}), 403
+    _link_proof_limiter.record_failure(who, target, now)
+    return jsonify({"success": False, "error": "proof_wrong", "methods": ways,
+                    "message": _t("pairing.proofWrong", "That isn't right. Try again.")}), 403
+
+
+def _confirmed(view_fn):
+    """recent_auth for a browser, the pin or password in the body for a phone"""
+    in_a_browser = recent_auth(view_fn)
+
+    @functools.wraps(in_a_browser)
+    def wrapper(*args, **kwargs):
+        if _device() is None:
+            return in_a_browser(*args, **kwargs)
+        refused = _link_proof_refusal()
+        return refused if refused is not None else view_fn(*args, **kwargs)
+    return wrapper
+
+
 def _link_caller():
-    """(profile, is_admin, own_devices) for the signed-in caller"""
+    """(profile, is_admin, own_devices) for the signed-in caller.
+
+    a paired phone counts as its profile here, an admin's too: what it links
+    can't do more than the phone itself, which may already switch to anybody
+    with their pin. a music app never links anything"""
     from core.connect import device_link as L
+    from core.connect import device_tokens as T
     from core.profile_context import get_current_profile_id, is_admin_request
     pid = get_current_profile_id()
     profile = get_database().get_profile(pid) if pid is not None else None
-    return profile, is_admin_request(), L.own_devices_on(config_manager.get)
+    is_admin = is_admin_request()
+    dev = _device()
+    if dev is not None:
+        if dev.get("kind") != T.KIND_PLAYER:
+            profile = None
+        is_admin = bool(profile and (profile.get("is_admin") or int(profile["id"]) == 1))
+    return profile, is_admin, L.own_devices_on(config_manager.get)
 
 
 def _link_refused():
@@ -748,6 +825,7 @@ def _link_refused():
 
 @bp.route("/api/devices/link", methods=["GET"])
 @signed_in
+@device_playback
 def link_view():
     """can this person link a device right now: the service has to offer
     short codes, and the caller has to be allowed to claim one"""
@@ -766,7 +844,10 @@ def link_view():
         fingerprint = _identity().fingerprint if allowed else None
     except Exception:  # noqa: BLE001 - a damaged key file: the page still loads
         fingerprint = None
+    # a phone asks for the pin or password itself, and has to know which
+    ways = _link_proof_methods(get_database(), profile) if allowed and _device() is not None else []
     return jsonify({"success": True, "available": available, "allowed": allowed, "words": words,
+                    "proof": "browser" if ways is None else (ways[0] if ways else None),
                     "fingerprint": fingerprint,
                     "binds_profile": L.binds_profile(own_devices=own),
                     "profile_name": (profile or {}).get("name"), "own_devices": own,
@@ -775,6 +856,7 @@ def link_view():
 
 @bp.route("/api/devices/link/claim", methods=["POST"])
 @signed_in
+@device_playback
 def link_claim():
     """{code} -> who is asking: the device name and app from the service,
     to approve or deny. every failure reads the same"""
@@ -813,7 +895,8 @@ def link_claim():
 
 @bp.route("/api/devices/link/<claim_id>/approve", methods=["POST"])
 @signed_in
-@recent_auth
+@device_playback
+@_confirmed
 def link_approve(claim_id):
     """mint the grant and send the sealed answer the device opens"""
     from core.connect import device_link as L
@@ -849,12 +932,14 @@ def link_approve(claim_id):
                             "pairing.connectionLost",
                             "Lost the connection to connect.ssync.net. "
                             "Start again on the device.")}), 503
-    _audit("device_linked", detail=f"{row['device_name']} ({row['app'] or 'app'})"[:80])
+    by = f", from {_device().get('name') or 'a phone'}" if _device() is not None else ""
+    _audit("device_linked", detail=f"{row['device_name']} ({row['app'] or 'app'}){by}"[:120])
     return jsonify({"success": True, "device_name": row["device_name"], "binds_profile": row["bind"]})
 
 
 @bp.route("/api/devices/link/<claim_id>/deny", methods=["POST"])
 @signed_in
+@device_playback
 def link_deny(claim_id):
     from core.connect import device_link as L
     from core.connect import rendezvous as RV
