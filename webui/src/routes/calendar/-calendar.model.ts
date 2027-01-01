@@ -8,7 +8,6 @@ import { dateLocale, t as i18nT } from '@/i18n';
 
 import type { AcqState, CalendarEpisode, CalendarView } from './-calendar.types';
 
-export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const WD_FULL = [
   'Sunday',
   'Monday',

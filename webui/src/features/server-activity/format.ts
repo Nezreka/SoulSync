@@ -21,8 +21,6 @@ import { dateLocale, getLanguage, t as i18nT } from '@/i18n';
 
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-/** the stats heatmap counts Monday as 0 */
-export const WEEKDAYS_MON = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const pad = (n: number) => (n < 10 ? '0' : '') + n;
@@ -58,13 +56,9 @@ function weekdayName(dayIndex: number, style: 'short' | 'long'): string {
   }
 }
 
-export function weekdayShort(dayIndex: number): string {
-  return weekdayName(dayIndex, 'short');
-}
-
 /** Monday is 0 on the stats heatmap */
 export function weekdayMon(index: number): string {
-  return weekdayName((index + 1) % 7, 'short');
+  return cap(weekdayName((index + 1) % 7, 'short'));
 }
 
 export function weekdayMonLong(index: number): string {
@@ -150,10 +144,6 @@ export function hoursNumber(hours: number): string {
   if (hours >= 100) return numberText(Math.round(hours));
   if (hours >= 10) return String(Math.round(hours));
   return String(Math.round(hours * 10) / 10);
-}
-
-export function count(n: number, one: string, many = one + 's'): string {
-  return `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 }
 
 export function playsCount(n: number): string {

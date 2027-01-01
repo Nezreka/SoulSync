@@ -18,7 +18,6 @@ import { load, peek } from './cache';
 import {
   METHOD_LABEL,
   RANGE_WORDS,
-  WEEKDAYS_MON,
   ago,
   awayPhrase,
   browserZone,
@@ -36,6 +35,7 @@ import {
   playsCount,
   rangeText,
   tracksCount,
+  weekdayMon,
 } from './format';
 import { ChartIcon } from './icons';
 import { openLink } from './links';
@@ -450,7 +450,7 @@ function DayChart({ stats }: { stats: StatsPayload }) {
                 )}
                 {i % every === 0 ? (
                   <text className={st.axis} x={bx + bw / 2} y={CH - 5} textAnchor="middle">
-                    {n <= 8 ? WEEKDAYS_MON[(stats.per_day[i]?.weekday ?? 0) % 7] : b.tick}
+                    {n <= 8 ? weekdayMon((stats.per_day[i]?.weekday ?? 0) % 7) : b.tick}
                   </text>
                 ) : null}
               </g>
@@ -593,7 +593,7 @@ function Heatmap({ stats }: { stats: StatsPayload }) {
         ))}
         {hm.cells.map((row, day) => [
           <span key={`d${day}`} className={st.heatY}>
-            {WEEKDAYS_MON[day]}
+            {weekdayMon(day)}
           </span>,
           ...row.map((hours, hour) => {
             const v = Math.min(1, hours / max);
@@ -603,7 +603,7 @@ function Heatmap({ stats }: { stats: StatsPayload }) {
                 className={st.heatCell}
                 title={t('serverActivity.stats.heatmap.cellTitle', {
                   defaultValue: '{{day}} {{hour}}: {{hours}}',
-                  day: WEEKDAYS_MON[day],
+                  day: weekdayMon(day),
                   hour: hourTick(hour),
                   hours: hoursShort(hours),
                 })}
