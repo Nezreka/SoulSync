@@ -197,7 +197,7 @@ def test_a_name_with_a_comma_is_looked_up_whole():
 def test_the_lookup_tries_the_whole_name_before_its_first_part(monkeypatch):
     asked = []
 
-    def lookup(_service, name):
+    def lookup(_service, name, _title=""):
         asked.append(name)
         return {"mbid": "m-ewf"} if name == "Earth, Wind & Fire" else None
 
@@ -206,7 +206,7 @@ def test_the_lookup_tries_the_whole_name_before_its_first_part(monkeypatch):
     assert asked == ["Earth, Wind & Fire"]
     asked.clear()
     monkeypatch.setattr(ms, "_cached_mb_artist",
-                        lambda _s, name: (asked.append(name), {"mbid": "m-a"} if name == "A" else None)[1])
+                        lambda _s, name, _title="": (asked.append(name), {"mbid": "m-a"} if name == "A" else None)[1])
     assert ms._resolve_mb_artist(object(), {"artist": "A, B"}, "x") == {"mbid": "m-a"}
     assert asked == ["A, B", "A"]
 
