@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from uuid import uuid4
 
 import pytest
+from werkzeug.http import parse_options_header
 from werkzeug.security import generate_password_hash
 
 web_server = pytest.importorskip("web_server")
@@ -349,6 +350,22 @@ def test_stream_raw_with_range(lib, env):
     r = call("download", creds, id="tr-%d" % lib["t1"])
     assert r.status_code == 200 and "attachment" in r.headers.get("Content-Disposition", "")
     assert body(call("stream", creds, id="tr-999999999"))["error"]["code"] == 70
+
+
+@pytest.mark.parametrize("name", ["01 - 夜に駆ける.mp3", "Группа крови.mp3", "Don’t Stop.mp3", "Señorita.mp3",
+                                  'The "Live" One.mp3'])
+def test_a_download_keeps_its_name_in_any_script(env, tmp_path, name):
+    pid, _ = env.profile()
+    app = env.app(pid)
+    path = tmp_path / name
+    path.write_bytes(b"ID3" + b"x" * 5000)
+    tid, _ = env.track("Any Script", path=str(path))
+    r = call("download", key(app), id="tr-%d" % tid)
+    assert r.status_code == 200 and r.data.startswith(b"ID3")
+    said = r.headers["Content-Disposition"]
+    said.encode("latin-1")  # gunicorn does this to every header and hangs up when it can't
+    how, options = parse_options_header(said)
+    assert how == "attachment" and options["filename"] == name
 
 
 def test_a_file_soulsync_cant_read_without_the_bridge_is_a_plain_error(env, monkeypatch):
