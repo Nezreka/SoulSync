@@ -117,6 +117,30 @@ def test_a_track_that_got_a_file_meanwhile_is_left_alone(tmp_path):
     assert _state(conn, file_id) == "deleted"
 
 
+def test_another_version_of_the_song_changes_nothing(tmp_path):
+    conn, original, file_id, _ = _setup(tmp_path)
+    assert watch.keep_original_if_heard_same(
+        conn, title="Right Song (Live)", artist="Some Band", message=MISMATCH) == []
+    assert not os.path.exists(original)
+
+
+def test_the_same_song_wanted_for_another_album_still_needs_its_file(tmp_path):
+    """the original comes back, but this download was for another track: it
+    isn't done, and the next source gets its turn"""
+    conn, original, file_id, track = _setup(tmp_path)
+    assert watch.keep_original_if_heard_same(
+        conn, title="Right Song (Long Mix)", artist="Some Band", message=MISMATCH,
+        track_id=track + 1) == []
+    assert os.path.isfile(original) and _state(conn, file_id) == "active"
+
+
+def test_the_track_a_download_is_for(tmp_path):
+    assert watch._wanted_track({"source_info": '{"lib2_track_id": 7}'}) == 7
+    assert watch._wanted_track({"source_info": {"lib2_track_id": "7"}}) == 7
+    assert watch._wanted_track({"name": "Right Song"}) is None
+    assert watch._wanted_track(None) is None
+
+
 def test_no_watch_table_is_nothing_to_do(tmp_path):
     conn = sqlite3.connect(tmp_path / "empty.db")
     assert watch.keep_original_if_heard_same(
@@ -197,9 +221,10 @@ def test_the_import_reports_a_download_heard_as_another_song(tmp_path, monkeypat
     """the pipeline's side: a mismatch quarantine is reported, a doubt is not"""
     seen = []
     monkeypatch.setattr(watch, "note_quarantined_download",
-                        lambda title, artist, message: seen.append((title, artist, message)) or [])
+                        lambda title, artist, message, track_info=None:
+                        seen.append((title, artist, message, track_info["name"])) or [])
     assert _import(tmp_path, monkeypatch, "fail", MISMATCH) == ["acoustid"]
-    assert seen == [("Right Song", "Some Band", MISMATCH)]
+    assert seen == [("Right Song", "Some Band", MISMATCH, "Right Song")]
     seen.clear()
     # a longer file AcoustID could not confirm is a doubt, not a hearing
     assert _import(tmp_path, monkeypatch, "skip", "not found", actual=264.3) == ["acoustid_unverified"]

@@ -253,6 +253,25 @@ def restore_entries(transfer_folder: str, ids: List[str]) -> Dict[str, Any]:
     return {"restored": restored, "errors": errors, "targets": targets}
 
 
+def _retired_rows_at(conn, target: str) -> list:
+    from core.library2.track_files import path_spellings
+    forms = path_spellings(target)
+    return [tuple(r) for r in conn.execute(
+        "SELECT id, track_id, size FROM lib2_track_files "
+        f"WHERE path IN ({','.join('?' * len(forms))}) AND file_state='deleted'", forms).fetchall()]
+
+
+def _is_the_file(stored: Any, target: str) -> bool:
+    """a path as the library wrote it is this very file on disk"""
+    def name(path: Any) -> str:
+        return str(path or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if name(stored) != name(target):
+        return False
+    from core.library2.paths import resolve_lib2_path
+    found = resolve_lib2_path(stored)
+    return bool(found) and os.path.realpath(found) == os.path.realpath(target)
+
+
 def bring_back_library_rows(conn, targets: Dict[str, str]) -> int:
     """A restored file is the library's file again. The mover retired its
     row (file_state 'deleted'), and no scan looks at retired rows, so the
@@ -261,14 +280,21 @@ def bring_back_library_rows(conn, targets: Dict[str, str]) -> int:
     active. Does not commit."""
     from core.library2.track_files import elect_primary_file, set_file_state
     back = 0
+    retired: Optional[list] = None
     for target in (targets or {}).values():
         try:
             size = os.path.getsize(target)
         except OSError:
             continue
-        rows = conn.execute(
-            "SELECT id, track_id, size FROM lib2_track_files "
-            "WHERE path=? AND file_state='deleted'", (target,)).fetchall()
+        rows = _retired_rows_at(conn, target)
+        if not rows:
+            # the library often knows a file by another path than the disk does
+            # (the server's mount, a docker volume). one walk for all of them
+            if retired is None:
+                retired = [tuple(r) for r in conn.execute(
+                    "SELECT id, track_id, size, path FROM lib2_track_files "
+                    "WHERE file_state='deleted'").fetchall()]
+            rows = [r[:3] for r in retired if _is_the_file(r[3], target)]
         for file_id, track_id, stored_size in rows:
             if stored_size not in (None, 0) and int(stored_size) != int(size):
                 continue      # another file once lived at this path

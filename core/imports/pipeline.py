@@ -2307,7 +2307,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                                     note_quarantined_download,
                                 )
                                 _back = note_quarantined_download(
-                                    expected_track, expected_artist, verification_msg)
+                                    expected_track, expected_artist, verification_msg,
+                                    context.get('track_info'))
                                 if _back:
                                     context['_acoustid_original_back'] = _back[0]
                             return

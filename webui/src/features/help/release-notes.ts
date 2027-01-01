@@ -76,7 +76,7 @@ export const RELEASES: Release[] = [
       'A Japanese album keeps its iTunes match, cover and genre when the store has its titles in English (#3209).',
       'iTunes gives albums their genre, and the preferred genre source counts for the enrichment workers too (#3211).',
       'A song by two or more artists that no Soulseek search brings up is searched once more by its artists alone (#3212).',
-      'The AcoustID Scanner can download a song again by itself when the file is clearly another song by the same artist, at most 25 a day. It is off by default, and the wrong file goes to the deleted-files folder. A scan that a restart cut off goes on where it was, thanks to @rogerr90 (#3219).',
+      'The AcoustID Scanner can download a song again by itself when the file is clearly another song by the same artist, at most 25 a day. It is off by default, and the wrong file goes to the deleted-files folder. If the new copy is heard as the same other song again, your old file comes back. A scan that a restart cut off goes on where it was, thanks to @rogerr90 (#3219, #3227).',
       "When MusicBrainz or another source is down, songs aren't marked as not found anymore. They are asked again once it is back, and so are the ones MusicBrainz never answered for in the last month (#3213).",
       'MusicBrainz finds the right one of several artists with the same name by the album or the song (#3216).',
       'A blank ISRC and blank source IDs in a file fill themselves like the other tags, and Undo takes them out again (#3218).',

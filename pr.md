@@ -36,7 +36,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **the same bad file isn't downloaded again from somebody else (#3210).** when a soulseek file was the wrong length or the wrong song, its copies from other users are skipped for that song. approving one lets them back in, and a file you pick by hand is always downloaded.
 
 - **a title soulseek never answers (#3212).** some titles get no results at all, whoever shares the song. a song by two or more artists is then searched once more by the artists alone.
-- **wrong songs can replace themselves (#3219, #3222, thanks @rogerr90).** the acoustid scanner can download a song again when the file is clearly another song by the same artist, at most 25 a day. it's off by default, the wrong file goes to the deleted-files folder, and locked or hand-tagged files and ones you approved are never touched. a scan that a restart cut off goes on where it was.
+- **wrong songs can replace themselves (#3219, #3222, #3227, thanks @rogerr90).** the acoustid scanner can download a song again when the file is clearly another song by the same artist, at most 25 a day. it's off by default, the wrong file goes to the deleted-files folder, and locked or hand-tagged files and ones you approved are never touched. when the new copy is heard as the same other song again, acoustid is the one that's wrong: your old file comes back and it stops looking. a scan that a restart cut off goes on where it was.
 
 ## tags
 

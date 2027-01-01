@@ -53,6 +53,25 @@ def test_the_restored_file_row_is_active_again(tmp_path):
     assert (state, primary) == ("active", 1)
 
 
+def test_a_row_written_for_another_mount_is_found(tmp_path, monkeypatch):
+    """the library has the path as the media server or the container sees it"""
+    conn = _conn(tmp_path)
+    result, original = _restore(tmp_path, "Artist/Album/01 - Song.mp3", b"abcd")
+    there, _ = _row(conn, "/data/music/Artist/Album/01 - Song.mp3", 4)
+    other, _ = _row(conn, "/data/music/Artist/Other Album/01 - Song.mp3", 4)
+    asked = []
+
+    def resolve(path, *_a, **_k):
+        asked.append(path)
+        return original if "/Album/" in path else None
+    monkeypatch.setattr("core.library2.paths.resolve_lib2_path", resolve)
+    _row(conn, "/data/music/Artist/Album/02 - Else.mp3", 4)
+    assert dq.bring_back_library_rows(conn, result["targets"]) == 1
+    states = dict(conn.execute("SELECT id, file_state FROM lib2_track_files").fetchall())
+    assert states[there] == "active" and states[other] == "deleted"
+    assert len(asked) == 2      # only the ones with that file name
+
+
 def test_a_row_for_another_file_at_that_path_stays_retired(tmp_path):
     conn = _conn(tmp_path)
     result, original = _restore(tmp_path, "Artist/Album/02 - Other.mp3", b"abcd")

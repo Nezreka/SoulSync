@@ -66,9 +66,12 @@ def record(conn, *, finding_id: int, track_id: Optional[int], expected_title: st
 
 
 def _same_song(watch_title, watch_artist, title, artist) -> bool:
-    from core.matching.audio_verification import normalize, similarity
+    from core.matching.audio_verification import _detect_title_version, normalize, similarity
     from core.repair_jobs.acoustid_scanner import _same_artist
     if not normalize(watch_title or '') or not normalize(title or ''):
+        return False
+    # without its brackets "Song (Live)" reads like "Song"
+    if _detect_title_version(watch_title) != _detect_title_version(title):
         return False
     if normalize(watch_title) != normalize(title) and similarity(watch_title, title) < 0.9:
         return False
@@ -110,12 +113,15 @@ def _entry_for(transfer_folder, original_path) -> Optional[str]:
 
 
 def keep_original_if_heard_same(conn, *, title: str, artist: str, message: str,
+                                track_id: Optional[int] = None,
                                 now: Optional[float] = None) -> list:
     """A download of ``title`` by ``artist`` was quarantined because AcoustID
     heard another recording (``message``). For each automatic re-download of
     that song heard as the same recording, whose track still has no file,
     bring the original back and dismiss its finding. Returns the paths that
-    came back. Commits. Never raises."""
+    came back and are what this download was for: the song can be on two
+    albums, and ``track_id`` is the library track it was wanted for, when the
+    download knows it. Commits. Never raises."""
     try:
         now = time.time() if now is None else now
         exists = conn.execute(
@@ -127,20 +133,21 @@ def keep_original_if_heard_same(conn, *, title: str, artist: str, message: str,
             f" original_path, transfer_folder FROM {TABLE} WHERE created_at >= ?",
             (now - KEEP_S,)).fetchall()
         back = []
-        for (finding_id, track_id, w_title, w_artist, heard, original,
+        for (finding_id, w_track, w_title, w_artist, heard, original,
              transfer) in (tuple(r) for r in rows):
             if not _same_song(w_title, w_artist, title, artist):
                 continue
             if not _heard_the_same(heard, message):
                 continue      # heard as yet another song: proves nothing
-            if _track_has_a_file(conn, track_id):
+            if _track_has_a_file(conn, w_track):
                 # a download already passed (or a person acted): nothing to undo
                 conn.execute(f"DELETE FROM {TABLE} WHERE finding_id=?", (finding_id,))
                 conn.commit()
                 continue
             restored = _restore(conn, finding_id, original, transfer)
             if restored:
-                back.append(restored)
+                if track_id is None or w_track is None or int(track_id) == int(w_track):
+                    back.append(restored)
                 logger.info(
                     'AcoustID re-download of "%s" by %s was heard as "%s" again: AcoustID\'s '
                     'data for this song looks off, the original file is back (finding %s)',
@@ -177,15 +184,28 @@ def _restore(conn, finding_id, original, transfer) -> str:
     return str(next(iter(targets.values())))
 
 
-def note_quarantined_download(title: Any, artist: Any, message: Any) -> list:
+def _wanted_track(track_info: Any) -> Optional[int]:
+    """the library track a download was wanted for, None when it doesn't say"""
+    from core.downloads.origin import _parse_source_info
+    if not isinstance(track_info, dict):
+        return None
+    source = _parse_source_info(track_info.get('source_info'))
+    try:
+        return int(source.get('lib2_track_id') or track_info.get('lib2_track_id') or 0) or None
+    except (TypeError, ValueError):
+        return None
+
+
+def note_quarantined_download(title: Any, artist: Any, message: Any, track_info: Any = None) -> list:
     """The import pipeline's hook: its own connection, never raises. Returns
-    the paths of the originals that came back."""
+    the paths of the originals that came back and are what it was for."""
     try:
         from contextlib import closing
         from database.music_database import get_database
         with closing(get_database()._get_connection()) as conn:
             return keep_original_if_heard_same(
-                conn, title=str(title or ''), artist=str(artist or ''), message=str(message or ''))
+                conn, title=str(title or ''), artist=str(artist or ''), message=str(message or ''),
+                track_id=_wanted_track(track_info))
     except Exception as exc:  # noqa: BLE001
         logger.warning("AcoustID re-download check skipped: %s", exc)
         return []
