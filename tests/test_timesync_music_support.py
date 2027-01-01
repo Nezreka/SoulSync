@@ -88,20 +88,120 @@ def test_beatmap_from_synthetic_120bpm_pcm():
     assert len(bm["onsets"]["mid"]) >= 4
 
 
-def test_beatmap_fallback_and_cache(tmp_path):
-    BM.set_root(tmp_path / "beatmaps")
-    try:
-        fb = BM.bpm_fallback(7, 128.0, 30.0)
-        assert fb["source"] == "bpm"
-        assert fb["bpm"] == 128.0
-        assert len(fb["beats"]) > 60
+def _clicks(bpm, offset, seconds):
+    sr = BM.SR
+    y = 0.02 * np.random.default_rng(1).standard_normal(int(sr * seconds)).astype(np.float32)
+    at, k = offset, 0
+    while at < seconds - 0.2:
+        for freq, amp in ((70.0, 0.8), (5200.0, 0.4))[:1 + k % 2]:
+            t = np.arange(int(0.08 * sr)) / sr
+            pos = int(at * sr)
+            y[pos:pos + t.size] += (amp * np.exp(-t * 45.0) * np.sin(2 * np.pi * freq * t)).astype(np.float32)
+        k += 1
+        at = offset + k * 60.0 / bpm
+    return y
 
-        # Non-existent path safely falls back instead of raising.
-        missing = BM.for_file(9, str(tmp_path / "missing.flac"), bpm_hint=110.0, duration=20.0)
-        assert missing["source"] == "bpm"
-        assert missing["bpm"] == 110.0
-    finally:
-        BM.set_root(None)
+
+@pytest.mark.parametrize("bpm,hint", [(123.77, None), (123.77, 124.0), (87.31, None), (171.4, 171.0)])
+def test_the_grid_is_still_on_the_beat_at_the_end_of_the_song(bpm, hint):
+    """a tag says 124 for 123.77. four minutes later that's most of a beat"""
+    bm = BM.build_from_pcm(1, _clicks(bpm, 0.37, 240.0), bpm_hint=hint)
+    assert abs(bm["bpm"] - bpm) < 0.02
+    real = 0.37 + np.arange(0, 800) * 60.0 / bpm
+    off = [np.min(np.abs(real - b)) for b in bm["beats"] if 1 < b < 235]
+    assert max(off) < 0.02, "20 ms is nothing a hand can feel"
+    early = [float(real[np.argmin(np.abs(real - o))] - o) for o in bm["onsets"]["low"]]
+    assert abs(np.median(early)) < 0.02, "every note came 33 ms early"
+
+
+def test_a_song_is_looked_at_in_pieces_and_it_makes_no_difference(monkeypatch):
+    y = _clicks(120.0, 0.1, 30.0)
+    monkeypatch.setattr(BM, "BLOCK", 10 ** 9)
+    whole = BM._stft_band_flux(y)
+    monkeypatch.setattr(BM, "BLOCK", 100)
+    for a, b in zip(whole, BM._stft_band_flux(y), strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5)
+
+
+@pytest.fixture
+def maps(tmp_path):
+    BM.set_root(tmp_path / "beatmaps")
+    BM._failed.clear()
+    yield tmp_path / "beatmaps"
+    BM.set_root(None)
+    BM._failed.clear()
+
+
+def test_a_beatmap_is_worked_out_once(maps, tmp_path, monkeypatch):
+    from core.analysis import features
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"x")
+    reads = []
+    monkeypatch.setattr(features, "_decode", lambda path, **k: reads.append(k) or _clicks(120.0, 0.25, 20.0))
+    first = BM.for_file(7, str(song), duration=20.0)
+    assert first["source"] == "analysis"
+    assert BM.for_file(8, str(song), duration=20.0) == {**first, "track_id": 8}
+    assert len(reads) == 1
+    # somebody waits: not held back with the background's work
+    assert reads[0]["runner"] is features._plain
+
+
+def test_a_song_that_could_not_be_read_is_tried_again_later(maps, tmp_path, monkeypatch):
+    from core.analysis import features
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"x")
+    reads = []
+
+    def asleep(path, **_k):
+        reads.append(path)
+        raise TimeoutError("the drive")
+
+    monkeypatch.setattr(features, "_decode", asleep)
+    for _ in range(3):
+        assert BM.for_file(7, str(song), bpm_hint=110.0, duration=20.0)["source"] == "bpm"
+    assert len(reads) == 1 and not list(maps.glob("*.json")), "a plain grid isn't kept"
+    monkeypatch.setattr(features, "_decode", lambda path, **k: _clicks(110.0, 0.25, 20.0))
+    BM._failed.clear()      # ten minutes later
+    assert BM.for_file(7, str(song), bpm_hint=110.0, duration=20.0)["source"] == "analysis"
+    gone = BM.for_file(9, str(tmp_path / "missing.flac"), bpm_hint=128.0, duration=30.0)
+    assert (gone["source"], gone["bpm"], len(gone["beats"]) > 60) == ("bpm", 128.0, True)
+
+
+def test_only_the_last_ones_are_kept(maps, monkeypatch):
+    import os
+    monkeypatch.setattr(BM, "KEEP", 2)
+    for n in range(4):
+        BM._keep(maps / f"{n}.json", {"version": BM.VERSION})
+        os.utime(maps / f"{n}.json", (1000 + n, 1000 + n))
+    BM._keep(maps / "new.json", {"version": BM.VERSION})
+    assert sorted(p.name for p in maps.iterdir()) == ["3.json", "new.json"]
+
+
+def test_the_route_takes_the_tempo_soulsync_knows(monkeypatch, tmp_path):
+    import sqlite3
+
+    from flask import Flask
+
+    import api.player_stream as S
+    import database.music_database as mdb
+    from core.player import playable
+    from core.player.playable import Source
+    path = tmp_path / "db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""CREATE TABLE lib2_tracks (id INTEGER PRIMARY KEY, bpm REAL);
+            CREATE TABLE lib2_music_analysis (track_id INTEGER, bpm REAL, error TEXT);
+            INSERT INTO lib2_tracks VALUES (1, 124), (2, NULL), (3, 0);
+            INSERT INTO lib2_music_analysis VALUES (1, 62, NULL), (2, 99.5, NULL), (3, 88, 'no');""")
+    monkeypatch.setattr(mdb, "get_database", lambda: SimpleNamespace(_get_connection=lambda: sqlite3.connect(path)))
+    monkeypatch.setattr(playable, "resolve", lambda t, i, part=None: Source("file", "audio/flac", path="x", duration=9.0))
+    asked = []
+    monkeypatch.setattr(BM, "for_file", lambda tid, p, **k: asked.append(k["bpm_hint"]) or BM.bpm_fallback(tid, 100, 9))
+    app = Flask(__name__)
+    app.register_blueprint(S.create_blueprint())
+    for n in (1, 2, 3):
+        body = app.test_client().get(f"/api/player/beatmap/track/{n}").get_json()
+        assert body["success"] and body["track_id"] == n
+    assert asked == [124.0, 99.5, None]
 
 
 def test_share_link_visit_routes_include_beatmap():

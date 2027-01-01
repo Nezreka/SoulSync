@@ -103,15 +103,11 @@ _CLEAN_ONLY_APPS = frozenset({"timesync"})
 def _is_clean_only_device() -> bool:
     """Apps in ``_CLEAN_ONLY_APPS`` (e.g. TimeSync) are unconditionally
     non-explicit regardless of the paired profile's settings."""
-    try:
-        from flask import g, has_request_context
-        if has_request_context():
-            dev = getattr(g, "device", None) or {}
-            if str(dev.get("app") or "").strip().lower() in _CLEAN_ONLY_APPS:
-                return True
-    except Exception:  # noqa: BLE001
-        pass
-    return False
+    from flask import g, has_request_context
+    if not has_request_context():
+        return False
+    dev = getattr(g, "device", None) or {}
+    return str(dev.get("app") or "").strip().lower() in _CLEAN_ONLY_APPS
 
 
 def hides_explicit() -> bool:

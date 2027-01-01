@@ -241,15 +241,16 @@ def wanted_format(request: Any) -> str:
     return fmt if fmt in FORMATS else ""
 
 
-def mp3_plan(ext: str, facts: Optional[Facts], kbps: int = MP3_DEFAULT_KBPS) -> Plan:
-    """plan for a client that needs MP3 (e.g. Godot AudioStreamMP3).
-    returns NATIVE if the file is already stereo/mono MP3 without an explicit
-    bitrate reduction; otherwise converts once to cached MP3."""
+def mp3_plan(ext: str, facts: Optional[Facts], kbps: int = MP3_DEFAULT_KBPS, *, size: int = 0) -> Plan:
+    """plan for a client that needs MP3 (e.g. Godot AudioStreamMP3). a stereo
+    or mono MP3 is NATIVE; with its ``size`` only when it isn't much bigger
+    than ``kbps`` asks for. everything else is converted once and kept."""
     ext = (ext or "").lower()
     target_kbps = kbps if kbps in MP3_BITRATES else MP3_DEFAULT_KBPS
     codec = (facts.codec if facts else "").lower()
     if ext == ".mp3" and (not codec or codec == "mp3") and (not facts or facts.channels <= 2):
-        return NATIVE
+        if not (size and smaller(facts, size, target_kbps).needed):
+            return NATIVE
     rate = 0
     if facts and facts.rate > 48000:
         rate = 44100 if facts.rate % 44100 == 0 else 48000
@@ -491,18 +492,19 @@ class Song:
         return bool(self.out) and self.out.is_file()
 
 
-def look_mp3(path: str, kbps: int = MP3_DEFAULT_KBPS) -> Song:
+def look_mp3(path: str, kbps: int = 0) -> Song:
     """the MP3 copy of this file for clients that only decode MP3/Ogg/WAV
-    (such as TimeSync/Godot). ``plan.needed`` False when already native MP3."""
+    (such as TimeSync/Godot). ``plan.needed`` False when it's an MP3 already.
+    ``kbps``: asked for outright, so a big MP3 is made smaller too"""
     ext = os.path.splitext(path)[1].lower()
-    target_kbps = kbps if kbps in MP3_BITRATES else MP3_DEFAULT_KBPS
     try:
         st = os.stat(path)
     except OSError:
         return Song(path, NATIVE)
     key = _key(path, st.st_size, st.st_mtime_ns)
     facts = _facts(path, st.st_size, st.st_mtime_ns, key)
-    plan = mp3_plan(ext, facts if facts and facts.codec else None, target_kbps)
+    plan = mp3_plan(ext, facts if facts and facts.codec else None, kbps or MP3_DEFAULT_KBPS,
+                    size=st.st_size if kbps else 0)
     if not plan.needed:
         return Song(path, plan)
     cache_key = f"{key}-mp3-{plan.kbps}"

@@ -1,7 +1,9 @@
 """Cached rhythm beatmap and 3-band onset extraction for music games (TimeSync).
 
 Computes once per audio file using ffmpeg + numpy (no extra dependencies) and
-caches a compact JSON file under ``<song_cache_root>/../beatmaps/``.
+caches a compact JSON file under ``<song_cache_root>/../beatmaps/``, the last
+``KEEP`` of them. a song that couldn't be read gets a plain grid, and that one
+isn't kept: the drive may have been asleep.
 
 Payload schema::
 
@@ -29,6 +31,8 @@ import json
 import math
 import os
 import threading
+import time
+import weakref
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -39,6 +43,10 @@ from utils.logging_config import get_logger
 logger = get_logger("player.beatmap")
 
 VERSION = 1
+KEEP = 2000                 # about 30 KB each
+FAILED_FOR_S = 600.0        # a file that couldn't be read isn't tried on every ask
+AT_ONCE = 2                 # a party asks for its next song all together
+BLOCK = 2048                # frames looked at in one go: a whole song took a gigabyte
 SR = 22050
 N_FFT = 1024
 HOP = 256  # ~86.13 Hz frame rate (~11.6 ms resolution)
@@ -46,10 +54,15 @@ MAX_ANALYZE_S = 10 * 60  # cap full decode at 10 minutes
 MIN_BPM = 60.0
 MAX_BPM = 200.0
 SECTION_SECONDS = 12.0
+# a hit shows in a frame before the frame's middle gets there: the window's far
+# edge has it first. measured on clicks; without it every note came this early
+HEARD_S = 0.033
 
 _root_override: Optional[Path] = None
-_build_locks: Dict[str, threading.Lock] = {}
+_build_locks: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
 _locks_guard = threading.Lock()
+_room = threading.BoundedSemaphore(AT_ONCE)
+_failed: Dict[str, float] = {}
 
 
 def root() -> Path:
@@ -122,25 +135,57 @@ def _stft_band_flux(samples: np.ndarray, sr: int = SR) -> Tuple[np.ndarray, np.n
         empty = np.zeros(1, dtype=np.float32)
         return empty, empty, empty, empty
     frames = 1 + (n - N_FFT) // HOP
-    stride = samples.strides[0]
-    windowed = np.lib.stride_tricks.as_strided(
-        samples, shape=(frames, N_FFT), strides=(stride * HOP, stride)
-    )
+    windowed = np.lib.stride_tricks.sliding_window_view(samples, N_FFT)[::HOP][:frames]
     hann = np.hanning(N_FFT).astype(np.float32)
-    spec = np.abs(np.fft.rfft(windowed * hann, axis=1)).astype(np.float32)
-    rms = np.sqrt(np.mean(windowed * windowed, axis=1) + 1e-12).astype(np.float32)
-
     freqs = np.fft.rfftfreq(N_FFT, d=1.0 / sr)
-    low_m = (freqs >= 20.0) & (freqs < 200.0)
-    mid_m = (freqs >= 200.0) & (freqs < 2500.0)
-    high_m = (freqs >= 2500.0) & (freqs <= 8000.0)
+    bands = [np.flatnonzero((freqs >= lo) & (freqs < hi))
+             for lo, hi in ((20.0, 200.0), (200.0, 2500.0), (2500.0, 8000.01))]
+    flux = [np.empty(frames, dtype=np.float32) for _ in bands]
+    rms = np.empty(frames, dtype=np.float32)
+    last: List[Optional[np.ndarray]] = [None] * len(bands)
+    for at in range(0, frames, BLOCK):
+        part = windowed[at:at + BLOCK]
+        spec = np.abs(np.fft.rfft(part * hann, axis=1))
+        rms[at:at + BLOCK] = np.sqrt(np.mean(part * part, axis=1) + 1e-12)
+        for i, mask in enumerate(bands):
+            band = np.log1p(spec[:, mask] * 10.0)
+            before = last[i] if last[i] is not None else band[:1]
+            flux[i][at:at + BLOCK] = np.maximum(np.diff(band, axis=0, prepend=before), 0.0).mean(axis=1)
+            last[i] = band[-1:]
+    return flux[0], flux[1], flux[2], rms
 
-    def _flux(mask: np.ndarray) -> np.ndarray:
-        band = np.log1p(spec[:, mask] * 10.0)
-        diff = np.diff(band, axis=0, prepend=band[:1])
-        return np.maximum(diff, 0.0).mean(axis=1).astype(np.float32)
 
-    return _flux(low_m), _flux(mid_m), _flux(high_m), rms
+def _on_the_grid(env: np.ndarray, fps: float, bpms: np.ndarray) -> Tuple[float, float]:
+    """(bpm, seconds to the first beat) of the even grid with the most going on
+    under it, over the whole song"""
+    # a hit is a frame or two wide and a hand is never that exact
+    soft = np.convolve(env - float(np.mean(env)), (0.25, 0.5, 1.0, 0.5, 0.25), mode="same")
+    best = (-np.inf, float(bpms[0]), 0.0)
+    for bpm in bpms:
+        step = 60.0 / float(bpm) * fps
+        count = int((env.size - 1) / step)
+        if count < 4:
+            continue
+        phases = np.arange(0.0, step, 1.0)
+        at = np.rint(phases[:, None] + step * np.arange(count)).astype(np.int64)
+        score = soft[np.minimum(at, env.size - 1)].mean(axis=1)
+        i = int(np.argmax(score))
+        if score[i] > best[0]:
+            best = (float(score[i]), float(bpm), float(phases[i]))
+    step = 60.0 / best[1]
+    return best[1], (best[2] / fps + HEARD_S) % step
+
+
+def _steady_grid(env: np.ndarray, fps: float, about: float) -> Tuple[float, float]:
+    """the tempo near ``about`` that stays on the beat to the end. a tag says
+    124 for 123.8, and a tempo read off whole frames is up to 1 % off: after
+    four minutes either is a beat away"""
+    # how far off it may be where the looking ends: a quarter beat, then a frame
+    beats = max(8.0, env.size / fps * about / 60.0)
+    coarse = np.arange(about * 0.985, about * 1.015, max(0.01, about * 0.25 / beats))
+    bpm, _ = _on_the_grid(env, fps, coarse)
+    near = about * 0.5 / beats
+    return _on_the_grid(env, fps, np.linspace(bpm - near, bpm + near, 41))
 
 
 def _estimate_bpm(env: np.ndarray, fps: float) -> float:
@@ -172,26 +217,6 @@ def _estimate_bpm(env: np.ndarray, fps: float) -> float:
     return _clamp_bpm((fps * 60.0) / best_lag) or 120.0
 
 
-def _estimate_offset(env: np.ndarray, fps: float, bpm: float) -> float:
-    """Find the phase offset (0..beat) that maximizes beat-aligned onset energy."""
-    beat_frames = (60.0 / bpm) * fps
-    if beat_frames < 2.0 or env.size < int(beat_frames * 4):
-        return 0.0
-    steps = max(16, int(round(beat_frames)))
-    best_phase = 0.0
-    best_score = -1.0
-    n = env.size
-    for s in range(steps):
-        phase = (s / steps) * beat_frames
-        idx = np.arange(phase, n, beat_frames, dtype=np.float32)
-        ii = np.clip(np.round(idx).astype(np.int32), 0, n - 1)
-        score = float(np.mean(env[ii]))
-        if score > best_score:
-            best_score = score
-            best_phase = phase
-    return round(best_phase / fps, 3)
-
-
 def _pick_peaks(flux: np.ndarray, fps: float, *, min_gap_s: float = 0.14,
                 thresh_k: float = 1.15, max_peaks: int = 1200) -> List[float]:
     """Adaptive local-mean peak picker for musical onsets."""
@@ -221,7 +246,7 @@ def _pick_peaks(flux: np.ndarray, fps: float, *, min_gap_s: float = 0.14,
         # Keep the strongest musical peaks when a track is very long/dense.
         strongest = sorted(peaks, key=lambda idx: float(flux[idx]), reverse=True)[:max_peaks]
         peaks = sorted(strongest)
-    return [round(i / fps, 3) for i in peaks]
+    return [round(i / fps + HEARD_S, 3) for i in peaks]
 
 
 def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
@@ -236,8 +261,8 @@ def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
     low, mid, high, rms = _stft_band_flux(arr, sr=sr)
     combined = (low * 1.3 + mid * 1.0 + high * 0.8).astype(np.float32)
 
-    bpm = _clamp_bpm(bpm_hint) or _estimate_bpm(combined, fps)
-    offset = _estimate_offset(combined, fps, bpm)
+    bpm, offset = _steady_grid(combined, fps, _clamp_bpm(bpm_hint) or _estimate_bpm(combined, fps))
+    bpm, offset = round(bpm, 3), round(offset, 3)
 
     step = 60.0 / bpm
     beats: List[float] = []
@@ -283,41 +308,54 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
         return bpm_fallback(track_id, bpm_hint, float(duration or 0.0))
 
     key = _cache_key(path, st.st_size, st.st_mtime_ns, bpm_hint)
-    cache_dir = root()
-    cache_file = cache_dir / f"{key}.json"
-    if cache_file.is_file():
-        try:
-            data = json.loads(cache_file.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and data.get("version") == VERSION:
-                data["track_id"] = int(track_id)
-                return data
-        except (OSError, ValueError):
-            pass
-
+    cache_file = root() / f"{key}.json"
+    kept = _kept(cache_file, track_id)
+    if kept is not None:
+        return kept
+    plain = bpm_fallback(track_id, bpm_hint, float(duration or 0.0))
     with _locks_guard:
-        lock = _build_locks.setdefault(key, threading.Lock())
+        lock = _build_locks.get(key)
+        if lock is None:
+            lock = _build_locks[key] = threading.Lock()
     with lock:
-        if cache_file.is_file():
-            try:
-                data = json.loads(cache_file.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("version") == VERSION:
-                    data["track_id"] = int(track_id)
-                    return data
-            except (OSError, ValueError):
-                pass
+        kept = _kept(cache_file, track_id)
+        if kept is not None:
+            return kept
+        if time.monotonic() - _failed.get(key, -FAILED_FOR_S) < FAILED_FOR_S:
+            return plain
         try:
-            from core.analysis.features import _decode
-            pcm = _decode(path, sr=SR, start=0.0, length=float(MAX_ANALYZE_S), timeout=60)
-            result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
+            from core.analysis import features
+            with _room:
+                # somebody waits for it, so it isn't held back like the
+                # background's own analysis
+                pcm = features._decode(path, sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
+                result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
         except Exception:  # noqa: BLE001 - never block rhythm gameplay on decode errors
-            logger.debug("beatmap analysis failed for %s; falling back to BPM grid", path, exc_info=True)
-            result = bpm_fallback(track_id, bpm_hint, float(duration or 0.0))
-
-        try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            tmp = cache_dir / f"{key}.{os.getpid()}.tmp"
-            tmp.write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
-            os.replace(tmp, cache_file)
-        except OSError:
-            logger.debug("beatmap cache write failed for %s", cache_file, exc_info=True)
+            logger.warning("couldn't read the beats of %s, it gets an even grid", path, exc_info=True)
+            if len(_failed) > 500:
+                _failed.clear()
+            _failed[key] = time.monotonic()
+            return plain
+        _keep(cache_file, result)
         return result
+
+
+def _kept(cache_file: Path, track_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        data = json.loads(cache_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {**data, "track_id": int(track_id)} if isinstance(data, dict) and data.get("version") == VERSION else None
+
+
+def _keep(cache_file: Path, result: Dict[str, Any]) -> None:
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = cache_file.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(result, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, cache_file)
+        kept = sorted(cache_file.parent.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in kept[KEEP:]:
+            old.unlink(missing_ok=True)
+    except OSError:
+        logger.debug("beatmap cache write failed for %s", cache_file, exc_info=True)

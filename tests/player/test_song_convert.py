@@ -603,6 +603,56 @@ def test_playable_offers_the_smaller_copy(client, loud, songs):
 
 
 @real
+@pytest.mark.parametrize("name,query,codec", [
+    ("alac", "format=mp3", "mp3"), ("aac", "format=mp3", "mp3"), ("loud", "format=mp3&kbps=128", "mp3"),
+    ("wma", "format=mp3&convert=1", "mp3"),
+])
+def test_who_asks_for_an_mp3_gets_one(client, loud, songs, tmp_path, name, query, codec):
+    """a game that only plays mp3 (TimeSync)"""
+    got = client.get(f"/api/player/stream/track/{name}?{query}")
+    assert got.status_code == 200 and got.headers["Content-Type"].startswith("audio/mpeg")
+    (tmp_path / "got").write_bytes(got.data)
+    facts = _probe(tmp_path / "got")
+    assert (facts["codec"], facts["channels"] if "channels" in facts else 2) == (codec, 2)
+    assert abs(facts["duration"] - SECONDS) < 0.2
+    part = client.get(f"/api/player/stream/track/{name}?{query}", headers={"Range": "bytes=10-19"})
+    assert part.status_code == 206 and part.data == got.data[10:20]
+
+
+@real
+def test_an_mp3_stays_as_it_is_and_a_smaller_one_is_still_an_mp3(client, songs, tmp_path, monkeypatch):
+    with open(songs["mp3"], "rb") as fh:
+        assert client.get("/api/player/stream/track/mp3?format=mp3").data == fh.read()
+    with open(songs["mp3"], "rb") as fh:    # 128 already: nothing to win
+        assert client.get("/api/player/stream/track/mp3?format=mp3&kbps=128").data == fh.read()
+    big = _make(tmp_path / "big.mp3", "-c:a", "libmp3lame", "-b:a", "320k")
+    monkeypatch.setattr(P, "resolve", lambda t, i, part=None: Source("file", "audio/mpeg", path=big, duration=SECONDS))
+    with open(big, "rb") as fh:
+        assert client.get("/api/player/stream/track/big?format=mp3").data == fh.read()
+    small = client.get("/api/player/stream/track/big?format=mp3&kbps=128")
+    # the aac copy everybody else gets for ?kbps= is no use to who can't play it
+    assert small.headers["Content-Type"].startswith("audio/mpeg")
+    assert len(small.data) < os.path.getsize(big) / 2
+    offer = client.get("/api/player/playable/track/big?format=mp3&kbps=128").get_json()
+    assert offer["url"].endswith("format=mp3&kbps=128") and offer["mime"] == "audio/mpeg"
+
+
+def test_no_ffmpeg_never_sends_what_an_mp3_player_cant_play(tmp_path, monkeypatch):
+    import api.player_stream as S
+    monkeypatch.setattr(SC, "available", lambda: False)
+    app = Flask(__name__)
+    app.register_blueprint(S.create_blueprint())
+    for name, status in (("song.flac", 503), ("song.mp3", 200)):
+        (tmp_path / name).write_bytes(b"x" * 64)
+        monkeypatch.setattr(P, "resolve", lambda t, i, part=None, name=name: Source(
+            "file", "audio/x", path=str(tmp_path / name), duration=SECONDS))
+        got = app.test_client().get("/api/player/stream/track/1?format=mp3")
+        assert got.status_code == status
+        if status == 503:
+            assert "ffmpeg" in got.get_json()["message"]
+
+
+@real
 def test_an_edited_file_drops_its_smaller_copies(client, loud, cache):
     old = SC.ready_path(SC.look_smaller(loud, 128), wait=60)
     subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-f", "lavfi", "-i",

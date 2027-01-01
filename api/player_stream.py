@@ -833,7 +833,7 @@ def _mp3_song(source, kbps: int = 0):
         return None
     try:
         from core.player import song_convert as SC
-        song = SC.look_mp3(source.path, kbps or SC.MP3_DEFAULT_KBPS) if SC.available() else None
+        song = SC.look_mp3(source.path, kbps) if SC.available() else None
     except Exception:  # noqa: BLE001 - fall back to native file if check fails
         logger.debug("couldn't plan mp3 conversion for %s", source.path, exc_info=True)
         return None
@@ -1299,11 +1299,15 @@ def track_beatmap(track_id):
     try:
         from database.music_database import get_database
         with get_database()._get_connection() as conn:
-            row = conn.execute("SELECT bpm FROM lib2_tracks WHERE id = ?", (int(track_id),)).fetchone()
-            if row and row[0] is not None:
-                bpm_hint = float(row[0])
-    except Exception:  # noqa: BLE001 - DB BPM hint is optional
-        logger.debug("couldn't read bpm hint for track %s", track_id, exc_info=True)
+            # its tag, else what the song analysis heard
+            for sql in ("SELECT bpm FROM lib2_tracks WHERE id = ?",
+                        "SELECT bpm FROM lib2_music_analysis WHERE track_id = ? AND error IS NULL"):
+                row = conn.execute(sql, (int(track_id),)).fetchone()
+                if row and row[0]:
+                    bpm_hint = float(row[0])
+                    break
+    except Exception:  # noqa: BLE001 - it's found in the sound then
+        logger.debug("couldn't read the bpm of track %s", track_id, exc_info=True)
     if source.mode == "file" and source.path:
         data = BM.for_file(track_id, source.path, bpm_hint=bpm_hint, duration=source.duration)
     else:
@@ -1376,18 +1380,20 @@ def _send_source(item_type, source):
     if source.mode == "file":
         path, mime = source.path, source.mime
         small = None
-        if item_type == "track":
-            from core.player import song_convert as SC
-            if SC.wanted_format(request) == "mp3":
-                mp3 = _mp3_song(source, SC.wanted_kbps(request))
-                if mp3 is not None:
-                    try:
-                        path, mime = str(SC.ready_path(mp3)), mp3.plan.mime
-                        small = mp3
-                    except SC.Failed as e:
-                        return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
-        if item_type == "track" and request.args.get("kbps") and small is None:
-            from core.player import song_convert as SC
+        from core.player import song_convert as SC
+        if item_type == "track" and SC.wanted_format(request) == "mp3":
+            # never the aac copy below, and never the file as it is: whoever
+            # asks for an mp3 can't play those
+            small = _mp3_song(source, SC.wanted_kbps(request))
+            if small is not None:
+                try:
+                    path, mime = str(SC.ready_path(small)), small.plan.mime
+                except SC.Failed as e:
+                    return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
+            elif not SC.available() and not str(path).lower().endswith(".mp3"):
+                return jsonify({"success": False, "error": "convert_failed",
+                                "message": "ffmpeg isn't installed on the server"}), 503
+        elif item_type == "track" and request.args.get("kbps"):
             small = _smaller_song(source, SC.wanted_kbps(request))
             if small is not None:
                 try:
@@ -1396,10 +1402,10 @@ def _send_source(item_type, source):
                     return _without_kbps()
             elif SC.wanted_kbps(request) and not SC.available():
                 return _without_kbps()
-        if item_type == "track" and request.args.get("convert") and small is None:
+        if (item_type == "track" and request.args.get("convert") and small is None
+                and not SC.wanted_format(request)):
             # a browser asked: a song it can't play comes from its converted
             # copy, made now if it isn't yet (the player says it's getting it ready)
-            from core.player import song_convert as SC
             song = _song_for_browser(source, SC.wants_mp4(request))
             if song is not None:
                 try:
