@@ -9,6 +9,7 @@ from database.music_database import MusicDatabase
 from core.musicbrainz_service import MusicBrainzService
 from core.worker_utils import interruptible_sleep
 from core import outage
+from core.lookup_failures import was_down, watched
 from core.library2.worker_support import match_artist
 from core.item_clock import ItemClock
 
@@ -136,6 +137,40 @@ def _album_titles_of_wishlist(conn, album: str, artist: str) -> list:
     return titles
 
 
+def forget_unasked(db) -> int:
+    """songs and albums marked "not found" while MusicBrainz was down are asked
+    again (#3213). every real miss is in the lookup cache, these never got that
+    far. once per library: from now on the two are told apart when they happen"""
+    done = "musicbrainz_unasked_released"
+    if db.get_preference(done):
+        return 0
+    conn = db._get_connection()
+    try:
+        rows = [row[0] for entity, table, kind in (("track", "lib2_tracks", "recording"),
+                                                   ("album", "lib2_albums", "release"))
+                for row in conn.execute(
+                    "SELECT a.rowid FROM lib2_provider_attempts a"
+                    f" JOIN {table} e ON e.id = a.entity_id"
+                    " WHERE a.entity_type = ? AND a.service = 'musicbrainz' AND a.status = 'not_found'"
+                    " AND a.last_attempted_at > datetime('now', '-30 days')"
+                    " AND NOT EXISTS (SELECT 1 FROM musicbrainz_cache c"
+                    "                  WHERE c.entity_type = ? AND c.entity_name = e.title)",
+                    (entity, kind))]
+        for start in range(0, len(rows), 500):
+            some = rows[start:start + 500]
+            conn.execute("DELETE FROM lib2_provider_attempts WHERE status = 'not_found'"
+                         f" AND rowid IN ({','.join('?' for _ in some)})", some)
+            conn.commit()
+    finally:
+        conn.close()
+    db.set_preference(done, "1")
+    if rows:
+        from core.library2.worker_queue import invalidate_pending_cache
+        invalidate_pending_cache()
+        logger.info("%d songs and albums MusicBrainz was never really asked about are looked up again", len(rows))
+    return len(rows)
+
+
 class MusicBrainzWorker:
     """Background worker for enriching library with MusicBrainz IDs
 
@@ -250,6 +285,10 @@ class MusicBrainzWorker:
     def _run(self):
         """Main worker loop"""
         logger.info("MusicBrainz worker thread started")
+        try:
+            forget_unasked(self.db)
+        except Exception as e:  # noqa: BLE001 - tried again at the next start
+            logger.warning("Misses from an outage not looked through: %s", e)
 
         while not self.should_stop:
             try:
@@ -294,6 +333,7 @@ class MusicBrainzWorker:
 
                 # Process the item
                 self._process_item(item)
+                self._wait_while_down()
 
                 # MusicBrainzClient paces HTTP requests centrally; no extra
                 # per-item delay for mirrors or cache hits is needed.
@@ -303,6 +343,19 @@ class MusicBrainzWorker:
                 interruptible_sleep(self._stop_event, 5)  # Back off on errors
 
         logger.info("MusicBrainz worker thread finished")
+
+    _unanswered = 0  # items in a row MusicBrainz had no answer for
+
+    def _wait_while_down(self) -> None:
+        """a 503 is its "slow down" too, so it never counts for the breaker, and
+        an outage that answers with them ran the whole queue dry (#3213). a few
+        items in a row without an answer and the rest waits, longer every time"""
+        if self._unanswered < 3:
+            return
+        seconds = min(900, 30 * 2 ** (self._unanswered - 3))
+        logger.info("MusicBrainz isn't answering, next try in %d seconds", seconds)
+        self.current_item = None
+        interruptible_sleep(self._stop_event, seconds)
 
     def _release_group_item(self, conn, retry_before=None) -> Optional[Dict[str, Any]]:
         """An owned album with a release id but no group, then a wishlist row
@@ -329,9 +382,10 @@ class MusicBrainzWorker:
                                " WHERE musicbrainz_match_status IS NULL ORDER BY id LIMIT 1").fetchone()
         else:
             row = conn.execute("SELECT id, spotify_data FROM wishlist_tracks"
-                               " WHERE musicbrainz_match_status IN ('not_found', 'error')"
-                               " AND musicbrainz_last_attempted < ?"
-                               " ORDER BY musicbrainz_last_attempted LIMIT 1", (retry_before,)).fetchone()
+                               " WHERE musicbrainz_last_attempted <"
+                               " CASE musicbrainz_match_status WHEN 'not_found' THEN ? WHEN 'error' THEN ? END"
+                               " ORDER BY musicbrainz_last_attempted LIMIT 1",
+                               (retry_before, datetime.now() - MusicBrainzService.ASK_SOON)).fetchone()
         if row:
             query = wishlist_album_query(row[1])
             return {'type': 'wishlist', 'id': row[0], 'name': query['album'], **query}
@@ -518,13 +572,21 @@ class MusicBrainzWorker:
             else:
                 logger.info(f"Wishlist album '{album}' by '{artist}': MusicBrainz release "
                             f"{result['mbid']} has other tracks, not matched")
+        if group is None and was_down():
+            unread = True
         if not unread:
             if len(verdicts) > 500:
                 verdicts.clear()
             verdicts[key] = (time.time(), (group, unread))
         return group, unread
 
+    def _nothing_found(self) -> None:
+        """a miss, or nobody there to ask: the ledger keeps the two apart
+        (provider_attempts.record_attempt), so does the count"""
+        self.stats['errors' if was_down() else 'not_found'] += 1
+
     @with_job("musicbrainz", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:
@@ -567,7 +629,7 @@ class MusicBrainzWorker:
                     logger.info(f"Matched album '{item_name}' → MBID: {result['mbid']}")
                 else:
                     self.mb_service.update_album_mbid(item_id, None, 'not_found')
-                    self.stats['not_found'] += 1
+                    self._nothing_found()
                     logger.debug(f"No match for album '{item_name}'")
 
             elif item_type == 'album_types':
@@ -582,7 +644,7 @@ class MusicBrainzWorker:
 
             elif item_type == 'album_group':
                 group, types = self.mb_service.lookup_release_group_and_types(item['release_id'])
-                self.mb_service.update_album_release_group(item_id, group)
+                self.mb_service.update_album_release_group(item_id, group, unanswered=not group and was_down())
                 if group and types is not None:
                     self.mb_service.update_album_release_group_types(item_id, group, types)
                 if group:
@@ -623,7 +685,7 @@ class MusicBrainzWorker:
                     logger.info(f"Matched track '{item_name}' → MBID: {result['mbid']}")
                 else:
                     self.mb_service.update_track_mbid(item_id, None, 'not_found')
-                    self.stats['not_found'] += 1
+                    self._nothing_found()
                     logger.debug(f"No match for track '{item_name}'")
 
         except Exception as e:
@@ -639,13 +701,15 @@ class MusicBrainzWorker:
                 elif item['type'] == 'album_types':
                     pass  # passed over until the next start (_group_types_item)
                 elif item['type'] == 'album_group':
-                    self.mb_service.update_album_release_group(item['id'], None)
+                    self.mb_service.update_album_release_group(item['id'], None, unanswered=True)
                 elif item['type'] == 'wishlist':
                     self.mb_service.update_wishlist_release_group(item['id'], None, 'error')
                 elif item['type'] == 'track':
                     self.mb_service.update_track_mbid(item['id'], None, 'error')
             except Exception as e2:
                 logger.error(f"Error updating item status: {e2}")
+        finally:
+            self._unanswered = self._unanswered + 1 if was_down() else 0
 
     _UNSAVED_PAUSE_S = 5
 

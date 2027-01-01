@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 from database.music_database import MusicDatabase
 from core.lastfm_client import LastFMClient
 from core.settings import config_manager
@@ -307,6 +308,7 @@ class LastFMWorker:
         return similarity >= self.name_similarity_threshold
 
     @with_job("lastfm", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:

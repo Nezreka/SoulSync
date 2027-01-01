@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import threading
 from contextlib import contextmanager
+from functools import wraps
 from typing import Iterator
 
 import requests
@@ -47,15 +48,26 @@ class LookupFailures:
         # ask", so an empty answer was never remembered (dec 11)
         self.pending = {}
         self._why = {}
+        self._down = set()
 
-    def failed(self, key, why: str = UNREACHABLE) -> None:
+    def failed(self, key, why: str = UNREACHABLE, down: bool = True) -> None:
+        """``down`` False: it was answered with a no to this one request (a
+        400), asking again in an hour would get the same one"""
         self.count += 1
         self.pending[key] = self.pending.get(key, 0) + 1
         self._why[key] = why
+        if down and why != REFUSED:
+            self._down.add(key)
 
     def answered(self, key) -> None:
         self.count -= self.pending.pop(key, 0)
         self._why.pop(key, None)
+        self._down.discard(key)
+
+    @property
+    def down(self) -> bool:
+        """something is still unanswered because the service was down or busy"""
+        return bool(self._down)
 
     @property
     def why(self) -> str:
@@ -105,7 +117,8 @@ def _install() -> None:
             if watcher is not None:
                 why = _could_not_answer(response)
                 if why:
-                    _failed(watcher, key, why)
+                    status = getattr(response, 'status_code', 200)
+                    _failed(watcher, key, why, not 400 <= status < 500 or status in (408, 429))
                 else:
                     _answered(watcher, key)
             return response
@@ -114,9 +127,9 @@ def _install() -> None:
         _installed = True
 
 
-def _failed(watcher, key, why: str = UNREACHABLE) -> None:
+def _failed(watcher, key, why: str = UNREACHABLE, down: bool = True) -> None:
     if hasattr(watcher, 'failed'):
-        watcher.failed(key, why)
+        watcher.failed(key, why, down)
     else:
         watcher.count += 1
 
@@ -157,3 +170,19 @@ def was_refused() -> bool:
     """this thread's watched lookups met a refused key or login: an empty
     answer then says nothing about the item"""
     return getattr(getattr(_active, 'watcher', None), 'why', '') == REFUSED
+
+
+def was_down() -> bool:
+    """this thread's watched lookups met a service that was down or busy: an
+    empty answer then only says that nobody was there to ask (#3213)"""
+    return bool(getattr(getattr(_active, 'watcher', None), 'down', False))
+
+
+def watched(work):
+    """decorator for a worker's one-item step: ``provider_attempts`` can tell a
+    lookup nobody answered from one that found nothing"""
+    @wraps(work)
+    def watching(*args, **kwargs):
+        with watch_lookup_failures():
+            return work(*args, **kwargs)
+    return watching

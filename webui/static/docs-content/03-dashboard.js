@@ -124,7 +124,7 @@ Deterministic SoulIDs generated for artists, albums, and tracks.
 ![Worker orbs in the dashboard header with a status tooltip](dash-workers.jpg)
 
 > [!NOTE]
-> Workers retry "not found" items every 30 days and errored items every 7 days. You can pause/resume any worker from the dashboard.
+> Workers ask again about a "not found" item after 30 days. When a source is down or too busy to answer, that isn't "not found": those items are asked again after 2 hours, then after twice as long each time, up to 30 days. You can pause/resume any worker from the dashboard.
 
 ## Rate limit protection
 

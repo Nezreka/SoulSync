@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 from database.music_database import MusicDatabase
 from core.metadata.registry import get_jiosaavn_client, is_jiosaavn_enabled
 from core.worker_utils import bare_name, interruptible_sleep
@@ -220,6 +221,7 @@ class JioSaavnWorker:
         return (self.client.get_album(album_id) or {}).get('tracks') or []
 
     @with_job("jiosaavn", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']
