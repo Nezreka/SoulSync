@@ -3663,10 +3663,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         """Library-wide Tag Health score, letter grade, and actionable issue summary (Phase 8)."""
         from core.metadata.make_perfect import get_active_library_run
         from core.metadata.tag_health import library_tag_health
+        from core.metadata.tag_health_i18n import localize_tag_health
         with closing(_conn()) as conn:
             health = library_tag_health(conn)
             active_run = get_active_library_run(conn)
-        payload = {"success": True, **health}
+        payload = {"success": True, **localize_tag_health(health)}
         if active_run is not None:
             payload["active_run"] = active_run
         return jsonify(payload)
@@ -3822,7 +3823,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         )
         cfg = get_config_manager()
         if request.method == "GET":
-            return jsonify({"success": True, **describe_managed_library_preset(cfg)})
+            from core.metadata.tag_health_i18n import localize_preset
+            return jsonify({"success": True, **localize_preset(describe_managed_library_preset(cfg))})
         body = request.get_json(silent=True) or {}
         exclude = body.get("exclude_keys") or ()
         overrides = body.get("overrides") if isinstance(body.get("overrides"), dict) else None

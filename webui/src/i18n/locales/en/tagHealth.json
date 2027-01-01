@@ -1,0 +1,122 @@
+{
+  "tagHealth": {
+    "badge": {
+      "good": "good",
+      "incomplete": "incomplete",
+      "needs_attention": "needs attention",
+      "perfect": "perfect"
+    },
+    "health": {
+      "counts": "{{albums}} albums, {{tracks}} tracks",
+      "failed": "Make it perfect failed.",
+      "finished": "Make it perfect finished: {{processed}} of {{total}} tracks checked, {{updated}} files updated. Undo anytime from Retag.",
+      "grade": "Grade {{grade}} ({{badge}})",
+      "hint": "Starts at 100; each issue category deducts up to 40 points by share affected × weight",
+      "next50": "Next 50 tracks",
+      "paused": "Paused for playback or server load ({{processed}} / {{total}} tracks). Resumes automatically when clear.",
+      "preview": "Preview Make it perfect",
+      "previewFailed": "Could not preview Make it perfect.",
+      "previewRequestFailed": "Preview request failed.",
+      "previewed": "Previewed {{done}} of {{total}} tracks ({{changed}} with tag changes in this page).",
+      "progress": "Running Make it perfect: {{processed}} / {{total}} tracks ({{updated}} files updated).",
+      "refresh": "Refresh",
+      "run": "Run Make it perfect",
+      "running": "Running...",
+      "startFailed": "Could not start Make it perfect.",
+      "started": "Make it perfect started in the background (run {{run}}). It pauses automatically during playback and can be undone in one click from Retag.",
+      "stop": "Stop",
+      "stopFailed": "Could not stop Make it perfect.",
+      "stopped": "Make it perfect stopped after {{processed}} of {{total}} tracks ({{updated}} files updated).",
+      "stopping": "Stopping...",
+      "title": "Tag health",
+      "working": "Working..."
+    },
+    "preset": {
+      "applied": "Applied {{applied}} settings. Every option stays individually switchable.",
+      "appliedSkipped": "Applied {{applied}} settings ({{skipped}} skipped). Every option stays individually switchable.",
+      "apply": "Apply Managed library preset",
+      "applyFailed": "Could not apply preset.",
+      "applying": "Applying...",
+      "failed": "Could not apply Managed library preset.",
+      "hint": "One choice to turn on the recommended tagging and repair defaults",
+      "on": "On",
+      "reapply": "Re-apply Managed library preset",
+      "title": "Managed library preset"
+    },
+    "server": {
+      "categories": {
+        "inconsistentAlbumTags": "inconsistent album tags",
+        "mbidMismatch": "mismatched MusicBrainz IDs",
+        "metadataGaps": "missing metadata fields",
+        "missingBpmKey": "missing BPM / key",
+        "missingCoverArt": "missing cover art",
+        "missingLyrics": "missing lyrics",
+        "missingReleaseYear": "missing or wrong release year",
+        "missingReplaygain": "missing ReplayGain",
+        "missingTrackNumbers": "missing track numbers",
+        "outOfSyncTags": "files out of sync with library tags",
+        "suspectAlbumTags": "suspect album tags",
+        "untaggedFiles": "untagged files"
+      },
+      "noOpenIssues": "No open tag issues",
+      "preset": {
+        "description": "Turns on SoulSync's best tagging, cover art, lyrics, and repair defaults. Every option stays individually switchable afterward.",
+        "settings": {
+          "metadataEnhancementAlbumArtOrder": {
+            "description": "Prefer Apple/iTunes, Deezer, Cover Art Archive, and TheAudioDB.",
+            "label": "High-res free cover art order"
+          },
+          "metadataEnhancementAtomicPublish": {
+            "description": "Stage and tag downloads atomically before moving them into the library.",
+            "label": "Atomic album publish"
+          },
+          "metadataEnhancementClassicalComposerFirstSort": {
+            "description": "Sort classical releases by composer surname and group multi-movement works.",
+            "label": "Classical composer-first sort"
+          },
+          "metadataEnhancementEmbedArtMaxSize": {
+            "description": "Keep embedded covers compact (<=1400px JPEG) while saving full-res cover.jpg.",
+            "label": "Embed <=1400px cover art"
+          },
+          "metadataEnhancementSingleToAlbum": {
+            "description": "Group downloaded singles under their parent studio album when available.",
+            "label": "Single-to-album grouping"
+          },
+          "metadataEnhancementTagsWriteMultiArtist": {
+            "description": "Write individual artist entries so Navidrome and Jellyfin link every collaborator.",
+            "label": "Multi-value ARTISTS tags"
+          },
+          "repairJobsAlbumReleaseYearRepairEnabled": {
+            "description": "Fix missing or wrong album release years from verified sources.",
+            "label": "Release-year repair"
+          },
+          "repairJobsAlbumTagConsistencyEnabled": {
+            "description": "Align album titles, dates, labels, and MusicBrainz release IDs across tracks.",
+            "label": "Album tag consistency"
+          },
+          "repairJobsArtistNfoBackfillEnabled": {
+            "description": "Generate Kodi/Jellyfin artist.nfo files and backfill artist artwork.",
+            "label": "Artist .nfo and artwork"
+          },
+          "repairJobsMetadataGapFillerEnabled": {
+            "description": "Fill missing ISRCs, credits, labels, and MusicBrainz IDs.",
+            "label": "Metadata gap filler"
+          },
+          "repairJobsMissingCoverArtEnabled": {
+            "description": "Find high-resolution album covers and verified artist photos.",
+            "label": "Missing cover and artist art"
+          },
+          "repairJobsMissingLyricsEnabled": {
+            "description": "Fetch and embed synced and plain lyrics for tracks missing them.",
+            "label": "Missing synced lyrics"
+          },
+          "repairJobsReplaygainFillerEnabled": {
+            "description": "Compute and embed ReplayGain track and album gain tags.",
+            "label": "ReplayGain loudness tags"
+          }
+        },
+        "title": "Managed library"
+      }
+    }
+  }
+}

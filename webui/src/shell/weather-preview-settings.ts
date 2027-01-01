@@ -9,6 +9,8 @@
  * src/features/settings/tabs/appearance-tab.tsx, SETTINGS_PORT.md step 2)
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { HOLIDAY_LABELS } from './holidays';
 import {
   getWeatherPreview,
@@ -28,22 +30,38 @@ function status(): void {
   if (!el) return;
   const p = getWeatherPreview();
   if (!isSidebarWeatherMounted()) {
-    el.textContent = 'Turn on Sidebar Weather with a location first, the preview paints over it';
+    el.textContent = i18nT('shellWindows.weatherPreview.turnOnFirst', {
+      defaultValue: 'Turn on Sidebar Weather with a location first, the preview paints over it',
+    });
     return;
   }
   if (!p) {
-    el.textContent = 'Live weather';
+    el.textContent = i18nT('shellWindows.weatherPreview.live', { defaultValue: 'Live weather' });
     return;
   }
   const sky = weatherPreviewPresets().find((x) => x.key === p.preset)?.label;
   const holiday =
     p.holiday === 'none'
-      ? 'no holiday'
+      ? i18nT('shellWindows.weatherPreview.noHoliday', { defaultValue: 'no holiday' })
       : p.holiday
         ? HOLIDAY_LABELS[p.holiday as keyof typeof HOLIDAY_LABELS]
         : null;
-  const parts = [sky ?? 'live sky', holiday].filter(Boolean).join(', ');
-  el.textContent = p.date ? `Previewing ${parts} on ${p.date}` : `Previewing ${parts}`;
+  const parts = [
+    sky ?? i18nT('shellWindows.weatherPreview.liveSky', { defaultValue: 'live sky' }),
+    holiday,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  el.textContent = p.date
+    ? i18nT('shellWindows.weatherPreview.previewingOn', {
+        defaultValue: 'Previewing {{parts}} on {{date}}',
+        parts,
+        date: p.date,
+      })
+    : i18nT('shellWindows.weatherPreview.previewing', {
+        defaultValue: 'Previewing {{parts}}',
+        parts,
+      });
 }
 
 interface Controls {

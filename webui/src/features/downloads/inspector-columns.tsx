@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type {
   GrabRule,
   InspectorCandidate,
@@ -91,6 +93,7 @@ export function SourceColumn({
   /** the song came from this file before */
   isHad?: (row: InspectorCandidate) => boolean;
 }) {
+  const { t } = useTranslation();
   const [showRejected, setShowRejected] = useState(false);
   const { rejected } = column;
   return (
@@ -105,7 +108,9 @@ export function SourceColumn({
       <div className="rdl-src-col-body">
         {column.candidates.length === 0 ? (
           <div className="rdl-src-col-empty">
-            {rejected.total > 0 ? 'Nothing passed' : 'No results'}
+            {rejected.total > 0
+              ? t('shellWindows.inspector.nothingPassed', { defaultValue: 'Nothing passed' })
+              : t('shellWindows.inspector.noResults', { defaultValue: 'No results' })}
           </div>
         ) : (
           column.candidates.slice(0, 10).map((c) => {
@@ -137,8 +142,16 @@ export function SourceColumn({
                       {c.display_name}
                     </div>
                     <ListenButton row={c} expected={expected} />
-                    {isRec ? <span className="rdl-src-recommended">Best</span> : null}
-                    {isHad?.(c) ? <span className="rdl-src-detail">You had this one</span> : null}
+                    {isRec ? (
+                      <span className="rdl-src-recommended">
+                        {t('shellWindows.inspector.best', { defaultValue: 'Best' })}
+                      </span>
+                    ) : null}
+                    {isHad?.(c) ? (
+                      <span className="rdl-src-detail">
+                        {t('shellWindows.inspector.hadThis', { defaultValue: 'You had this one' })}
+                      </span>
+                    ) : null}
                   </div>
                   <CandidateDetails row={c} source={column.source} />
                   <div className="rdl-src-conf-bar">
@@ -149,9 +162,15 @@ export function SourceColumn({
                   </div>
                 </div>
                 <div className={`rdl-src-conf-pct ${confCls}`}>{confPct}%</div>
-                {c.blacklisted ? <span className="rdl-src-bl">Blacklisted</span> : null}
+                {c.blacklisted ? (
+                  <span className="rdl-src-bl">
+                    {t('shellWindows.inspector.blacklisted', { defaultValue: 'Blacklisted' })}
+                  </span>
+                ) : null}
                 {refusal && !c.blacklisted ? (
-                  <span className="rdl-src-bl">Can&apos;t pick here</span>
+                  <span className="rdl-src-bl">
+                    {t('shellWindows.inspector.cantPick', { defaultValue: "Can't pick here" })}
+                  </span>
                 ) : null}
               </label>
             );
@@ -165,7 +184,15 @@ export function SourceColumn({
               aria-expanded={showRejected}
               onClick={() => setShowRejected((v) => !v)}
             >
-              {showRejected ? 'Hide' : 'Show'} {rejected.total} rejected
+              {showRejected
+                ? t('shellWindows.inspector.hideRejected', {
+                    defaultValue: 'Hide {{count}} rejected',
+                    count: rejected.total,
+                  })
+                : t('shellWindows.inspector.showRejected', {
+                    defaultValue: 'Show {{count}} rejected',
+                    count: rejected.total,
+                  })}
             </button>
             {showRejected ? (
               <>
@@ -182,7 +209,11 @@ export function SourceColumn({
                 ))}
                 {rejected.rows.length < rejected.total ? (
                   <div className="rdl-rej-more">
-                    Showing the closest {rejected.rows.length} of {rejected.total}
+                    {t('shellWindows.inspector.showingClosest', {
+                      defaultValue: 'Showing the closest {{shown}} of {{total}}',
+                      shown: rejected.rows.length,
+                      total: rejected.total,
+                    })}
                   </div>
                 ) : null}
               </>
@@ -199,13 +230,19 @@ export function SourceColumn({
  * click mustn't also pick the row.
  */
 function ListenButton({ row, expected }: { row: InspectorCandidate; expected: InspectorExpected }) {
+  const { t } = useTranslation();
   if (!canListen(row)) return null;
+  const name =
+    row.display_name || t('shellWindows.inspector.thisResult', { defaultValue: 'this result' });
   return (
     <button
       type="button"
       className="rdl-src-listen"
-      title="Listen before you pick"
-      aria-label={`Listen to ${row.display_name || 'this result'}`}
+      title={t('shellWindows.inspector.listenTip', { defaultValue: 'Listen before you pick' })}
+      aria-label={t('shellWindows.inspector.listenTo', {
+        defaultValue: 'Listen to {{name}}',
+        name,
+      })}
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -218,6 +255,7 @@ function ListenButton({ row, expected }: { row: InspectorCandidate; expected: In
 }
 
 function CandidateDetails({ row, source }: { row: InspectorCandidate; source: string }) {
+  const { t } = useTranslation();
   const dur = msClock(row.duration);
   const rung = policyRung(row.policy);
   return (
@@ -227,7 +265,13 @@ function CandidateDetails({ row, source }: { row: InspectorCandidate; source: st
       <span className="rdl-src-detail">{row.size_display}</span>
       {dur ? <span className="rdl-src-detail">{dur}</span> : null}
       {rung ? (
-        <span className="rdl-src-detail" title={`Ladder rung: ${rung.label}`}>
+        <span
+          className="rdl-src-detail"
+          title={t('shellWindows.inspector.ladderRung', {
+            defaultValue: 'Ladder rung: {{rung}}',
+            rung: rung.label,
+          })}
+        >
           {rung.short}
         </span>
       ) : null}
@@ -235,7 +279,12 @@ function CandidateDetails({ row, source }: { row: InspectorCandidate; source: st
         <span className="rdl-src-detail rdl-src-user">{row.username}</span>
       ) : null}
       {source === 'soulseek' && row.free_upload_slots != null ? (
-        <span className="rdl-src-detail">{row.free_upload_slots} slots</span>
+        <span className="rdl-src-detail">
+          {t('shellWindows.inspector.slots', {
+            defaultValue: '{{count}} slots',
+            count: row.free_upload_slots,
+          })}
+        </span>
       ) : null}
     </div>
   );
@@ -251,7 +300,14 @@ function policyRung(policy?: InspectorPolicyFacet): { short: string; label: stri
   if (!label) return null;
   const index = typeof policy?.target_index === 'number' ? policy.target_index : null;
   const count = typeof policy?.target_count === 'number' ? policy.target_count : null;
-  const short = index !== null && count !== null ? `rung ${index + 1}/${count}` : 'on ladder';
+  const short =
+    index !== null && count !== null
+      ? i18nT('shellWindows.inspector.rung', {
+          defaultValue: 'rung {{index}}/{{count}}',
+          index: index + 1,
+          count,
+        })
+      : i18nT('shellWindows.inspector.onLadder', { defaultValue: 'on ladder' });
   return { short, label };
 }
 
@@ -268,6 +324,7 @@ function RejectedRow({
   onOverride: (row: InspectorCandidate) => void;
   cannotGrab?: GrabRule;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const blocked = overrideBlockedReason(row) ?? cannotGrab?.(row) ?? null;
   const stage = row.decision?.stage || 'decision';
@@ -303,7 +360,9 @@ function RejectedRow({
             aria-expanded={open}
             onClick={() => setOpen((v) => !v)}
           >
-            {open ? 'Hide details' : 'Why?'}
+            {open
+              ? t('shellWindows.inspector.hideDetails', { defaultValue: 'Hide details' })
+              : t('shellWindows.inspector.why', { defaultValue: 'Why?' })}
           </button>
           <button
             type="button"
@@ -312,7 +371,7 @@ function RejectedRow({
             title={blocked ?? undefined}
             onClick={() => void grab()}
           >
-            Grab anyway
+            {t('shellWindows.inspector.grabAnyway', { defaultValue: 'Grab anyway' })}
           </button>
         </div>
         {open ? <Evidence row={row} expected={expected} blocked={blocked} /> : null}
@@ -330,30 +389,55 @@ function Evidence({
   expected: InspectorExpected;
   blocked: string | null;
 }) {
+  const { t } = useTranslation();
   const d = row.decision;
   const score = d?.score ?? row.confidence;
   const lines: [string, string, string][] = [
-    ['Title', expected.name || '', row.title || row.display_name || ''],
-    ['Artist', expected.artist || '', row.artist || ''],
-    ['Length', msClock(expected.duration_ms), msClock(row.duration)],
-    ['Quality', 'your profile', row.quality_label || row.quality || ''],
+    [
+      t('shellWindows.inspector.field.title', { defaultValue: 'Title' }),
+      expected.name || '',
+      row.title || row.display_name || '',
+    ],
+    [
+      t('shellWindows.inspector.field.artist', { defaultValue: 'Artist' }),
+      expected.artist || '',
+      row.artist || '',
+    ],
+    [
+      t('shellWindows.inspector.field.length', { defaultValue: 'Length' }),
+      msClock(expected.duration_ms),
+      msClock(row.duration),
+    ],
+    [
+      t('shellWindows.inspector.field.quality', { defaultValue: 'Quality' }),
+      t('shellWindows.inspector.field.profile', { defaultValue: 'your profile' }),
+      row.quality_label || row.quality || '',
+    ],
   ];
   return (
     <div className="rdl-rej-evidence">
       <div className="rdl-rej-reason">
         {d?.detail || decisionPill(row, expected.duration_ms)}
         {score != null ? (
-          <span className="rdl-rej-score"> · match {Math.round(score * 100)}%</span>
+          <span className="rdl-rej-score">
+            {' · '}
+            {t('shellWindows.inspector.match', {
+              defaultValue: 'match {{percent}}%',
+              percent: Math.round(score * 100),
+            })}
+          </span>
         ) : null}
       </div>
       <table className="rdl-rej-grid">
         <thead>
           <tr>
             <th scope="col">
-              <span className="lib-sr-only">Field</span>
+              <span className="lib-sr-only">
+                {t('shellWindows.inspector.fieldLabel', { defaultValue: 'Field' })}
+              </span>
             </th>
-            <th scope="col">Wanted</th>
-            <th scope="col">Found</th>
+            <th scope="col">{t('shellWindows.inspector.wanted', { defaultValue: 'Wanted' })}</th>
+            <th scope="col">{t('shellWindows.inspector.found', { defaultValue: 'Found' })}</th>
           </tr>
         </thead>
         <tbody>

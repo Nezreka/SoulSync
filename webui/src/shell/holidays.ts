@@ -7,6 +7,8 @@
  * lunisolar calendar and has no simple formula).
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type HolidayId = 'halloween' | 'thanksgiving' | 'christmas' | 'new-year' | 'lunar-new-year';
 
 export interface HolidayInfo {
@@ -27,11 +29,21 @@ export interface HolidaySky {
 export const LUNAR_FIREWORKS = ['255,92,72', '255,200,96', '255,232,170', '255,128,90'];
 
 export const HOLIDAY_LABELS: Record<HolidayId, string> = {
-  halloween: 'Halloween',
-  thanksgiving: 'Thanksgiving',
-  christmas: 'Christmas',
-  'new-year': "New Year's",
-  'lunar-new-year': 'Lunar New Year',
+  get halloween() {
+    return i18nT('shellWindows.holidays.halloween', { defaultValue: 'Halloween' });
+  },
+  get thanksgiving() {
+    return i18nT('shellWindows.holidays.thanksgiving', { defaultValue: 'Thanksgiving' });
+  },
+  get christmas() {
+    return i18nT('shellWindows.holidays.christmas', { defaultValue: 'Christmas' });
+  },
+  get 'new-year'() {
+    return i18nT('shellWindows.holidays.newYear', { defaultValue: "New Year's" });
+  },
+  get 'lunar-new-year'() {
+    return i18nT('shellWindows.holidays.lunarNewYear', { defaultValue: 'Lunar New Year' });
+  },
 };
 
 /** first day of lunar new year, through 2040 */

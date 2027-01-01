@@ -21,6 +21,7 @@
  * sidebar weather (#2163: the server answers each profile with its own).
  */
 
+import { t as i18nT } from '@/i18n';
 import {
   type CanDoRow,
   describePermissions,
@@ -60,7 +61,11 @@ const _MA_SERVICES: MaService[] = [
     id: 'spotify',
     name: 'Spotify',
     logo: '/static/img/brands/spotify.png',
-    blurb: 'Sync your Spotify playlists',
+    get blurb() {
+      return i18nT('shellWindows.myAccount.services.spotify.blurb', {
+        defaultValue: 'Sync your Spotify playlists',
+      });
+    },
     kind: 'oauth',
     connect: (pid) => `/auth/spotify?profile_id=${pid}`,
   },
@@ -68,7 +73,11 @@ const _MA_SERVICES: MaService[] = [
     id: 'tidal',
     name: 'Tidal',
     logo: '/static/img/brands/tidal.png',
-    blurb: 'Sync your Tidal playlists',
+    get blurb() {
+      return i18nT('shellWindows.myAccount.services.tidal.blurb', {
+        defaultValue: 'Sync your Tidal playlists',
+      });
+    },
     kind: 'oauth',
     connect: (pid) => `/auth/tidal?profile_id=${pid}`,
   },
@@ -76,12 +85,29 @@ const _MA_SERVICES: MaService[] = [
     id: 'listenbrainz',
     name: 'ListenBrainz',
     logo: '/static/img/brands/listenbrainz.png',
-    blurb: 'Your listening history and playlists',
+    get blurb() {
+      return i18nT('shellWindows.myAccount.services.listenbrainz.blurb', {
+        defaultValue: 'Your listening history and playlists',
+      });
+    },
     kind: 'token',
     saveUrl: '/api/profiles/me/listenbrainz',
-    label: 'ListenBrainz token',
-    placeholder: 'Paste your token',
-    help: 'Find it at listenbrainz.org under your profile settings. Your stats will use your own listening.',
+    get label() {
+      return i18nT('shellWindows.myAccount.services.listenbrainz.label', {
+        defaultValue: 'ListenBrainz token',
+      });
+    },
+    get placeholder() {
+      return i18nT('shellWindows.myAccount.services.listenbrainz.placeholder', {
+        defaultValue: 'Paste your token',
+      });
+    },
+    get help() {
+      return i18nT('shellWindows.myAccount.services.listenbrainz.help', {
+        defaultValue:
+          'Find it at listenbrainz.org under your profile settings. Your stats will use your own listening.',
+      });
+    },
     history: 'listenbrainz',
   },
   {
@@ -89,12 +115,28 @@ const _MA_SERVICES: MaService[] = [
     id: 'lastfm',
     name: 'Last.fm',
     logo: '/static/img/brands/lastfm.png',
-    blurb: 'Bring in your scrobbles',
+    get blurb() {
+      return i18nT('shellWindows.myAccount.services.lastfm.blurb', {
+        defaultValue: 'Bring in your scrobbles',
+      });
+    },
     kind: 'username',
     saveUrl: '/api/profiles/me/lastfm',
-    label: 'Last.fm username',
-    placeholder: 'Your Last.fm username',
-    help: 'Scrobbles are public, so your username is all SoulSync needs.',
+    get label() {
+      return i18nT('shellWindows.myAccount.services.lastfm.label', {
+        defaultValue: 'Last.fm username',
+      });
+    },
+    get placeholder() {
+      return i18nT('shellWindows.myAccount.services.lastfm.placeholder', {
+        defaultValue: 'Your Last.fm username',
+      });
+    },
+    get help() {
+      return i18nT('shellWindows.myAccount.services.lastfm.help', {
+        defaultValue: 'Scrobbles are public, so your username is all SoulSync needs.',
+      });
+    },
     history: 'lastfm',
   },
 ];
@@ -186,7 +228,12 @@ const SERVER_META: Record<ServerModel['type'], { name: string; logo: string }> =
   navidrome: { name: 'Navidrome', logo: '/static/img/brands/navidrome.png' },
   plex: { name: 'Plex', logo: '/static/img/brands/plex.png' },
   jellyfin: { name: 'Jellyfin', logo: '/static/img/brands/jellyfin.png' },
-  none: { name: 'Media server', logo: '' },
+  none: {
+    get name() {
+      return i18nT('shellWindows.myAccount.server.mediaServer', { defaultValue: 'Media server' });
+    },
+    logo: '',
+  },
 };
 
 /** GET /api/profiles/me/listening-privacy: share listening (blends) and the
@@ -278,7 +325,10 @@ function _maCloseMobileNav(): void {
   sidebar.classList.remove('mobile-open');
   hamburger?.classList.remove('active');
   hamburger?.setAttribute('aria-expanded', 'false');
-  hamburger?.setAttribute('aria-label', 'Open navigation');
+  hamburger?.setAttribute(
+    'aria-label',
+    i18nT('shellWindows.myAccount.nav.open', { defaultValue: 'Open navigation' }),
+  );
   overlay?.classList.remove('active');
   document.body.classList.remove('mobile-nav-open');
 }
@@ -299,7 +349,7 @@ export function openMyAccountsModal(): void {
   overlay.innerHTML = `
     <div class="ma-modal" role="dialog" aria-modal="true" aria-labelledby="ma-title" tabindex="-1">
       ${_maHeader()}
-      <div class="ma-body" id="ma-body"><div class="ma-loading" aria-live="polite">Loading your account…</div></div>
+      <div class="ma-body" id="ma-body"><div class="ma-loading" aria-live="polite">${i18nT('shellWindows.myAccount.loading', { defaultValue: 'Loading your account…' })}</div></div>
     </div>`;
   overlay.classList.remove('hidden');
   const modal = overlay.querySelector<HTMLElement>('.ma-modal');
@@ -384,10 +434,25 @@ async function _maLoad(): Promise<void> {
   if (last) {
     if (last.connected)
       toast(
-        `Connected. You can now ${(oidc?.label || 'sign in with OIDC').toLowerCase()}`,
+        i18nT('shellWindows.myAccount.toast.connected', {
+          defaultValue: 'Connected. You can now {{action}}',
+          action: (
+            oidc?.label ||
+            i18nT('shellWindows.myAccount.oidc.signInFallback', {
+              defaultValue: 'sign in with OIDC',
+            })
+          ).toLowerCase(),
+        }),
         'success',
       );
-    else toast(last.error || 'Connecting failed. Try again.', 'error');
+    else
+      toast(
+        last.error ||
+          i18nT('shellWindows.myAccount.toast.connectFailed', {
+            defaultValue: 'Connecting failed. Try again.',
+          }),
+        'error',
+      );
   }
   await _maLoadImports();
 }
@@ -546,10 +611,17 @@ function _maHeader(): string {
     <div class="ma-head">
       <div class="ma-avatar"${bg}>${avatar}</div>
       <div class="ma-head-text">
-        <h3 class="ma-title" id="ma-title">${escapeHtml(p.name || 'My Account')}</h3>
-        <div class="ma-sub">Your account. Only you see this.</div>
+        <h3 class="ma-title" id="ma-title">${escapeHtml(
+          p.name || i18nT('shellWindows.myAccount.title', { defaultValue: 'My Account' }),
+        )}</h3>
+        <div class="ma-sub">${i18nT('shellWindows.myAccount.sub', {
+          defaultValue: 'Your account. Only you see this.',
+        })}</div>
       </div>
-      <button type="button" class="ma-close" data-ma="close" aria-label="Close">${_CLOSE}</button>
+      <button type="button" class="ma-close" data-ma="close" aria-label="${i18nT(
+        'shellWindows.myAccount.close',
+        { defaultValue: 'Close' },
+      )}">${_CLOSE}</button>
     </div>`;
 }
 
@@ -557,25 +629,25 @@ function _maRender(): void {
   const body = document.getElementById('ma-body');
   if (!body || !_ma.data) return;
   if (_ma.data.is_admin) {
-    body.innerHTML = `<div class="ma-empty">Your accounts are the app's own. They're set up in Settings.</div>${_maPrivacySection()}${_maSignInSection()}${myKeysSection(_ma.keys, _ma.madeKey)}`;
+    body.innerHTML = `<div class="ma-empty">${i18nT('shellWindows.myAccount.adminEmpty', { defaultValue: "Your accounts are the app's own. They're set up in Settings." })}</div>${_maPrivacySection()}${_maSignInSection()}${myKeysSection(_ma.keys, _ma.madeKey)}`;
     return;
   }
   body.innerHTML = `
     ${_maCanDoSection()}
     ${_maListeningCard()}
     <section class="ma-section" aria-labelledby="ma-server-h">
-      <h4 class="ma-section-title" id="ma-server-h">Media server</h4>
+      <h4 class="ma-section-title" id="ma-server-h">${i18nT('shellWindows.myAccount.sections.server', { defaultValue: 'Media server' })}</h4>
       <div class="ma-group">${_maServerRow()}</div>
     </section>
     <section class="ma-section" aria-labelledby="ma-services-h">
-      <h4 class="ma-section-title" id="ma-services-h">Music services</h4>
+      <h4 class="ma-section-title" id="ma-services-h">${i18nT('shellWindows.myAccount.sections.services', { defaultValue: 'Music services' })}</h4>
       <div class="ma-group">${_MA_SERVICES.map(_maServiceRow).join('')}</div>
     </section>
     ${_maPrivacySection()}
     ${_maWeatherSection()}
     ${_maSignInSection()}
     ${myKeysSection(_ma.keys, _ma.madeKey)}
-    <p class="ma-foot">The app's own accounts are set up by the admin in Settings. Anything you change here only affects you.</p>`;
+    <p class="ma-foot">${i18nT('shellWindows.myAccount.foot', { defaultValue: "The app's own accounts are set up by the admin in Settings. Anything you change here only affects you." })}</p>`;
   for (const s of ['listenbrainz', 'lastfm'] as const) _maPaintImport(s);
   const focus = body.querySelector<HTMLElement>('.ma-row.is-open input, .ma-row.is-open select');
   focus?.focus();
@@ -621,31 +693,45 @@ export function _maCanDoSection(): string {
         </div>`;
     })
     .join('');
-  const who = escapeHtml(_ma.adminName || 'your admin');
+  const who = escapeHtml(
+    _ma.adminName || i18nT('shellWindows.myAccount.yourAdmin', { defaultValue: 'your admin' }),
+  );
   // what else there is, as something to ask for, not a list of what is denied
   // (#2303), each with a button that asks (#2304). when the list of what can
   // be asked for didn't load, the names alone, as before.
   const askable = _ma.features?.requestable ?? [];
   const waiting = new Set(_ma.features?.pending ?? []);
+  const askMore = i18nT('shellWindows.myAccount.canDo.askMore', {
+    defaultValue: "There's more you can ask {{who}} for:",
+    who,
+  });
   const never = askable.length
-    ? `<div class="ma-can-never"><b>There's more you can ask ${who} for:</b>
+    ? `<div class="ma-can-never"><b>${askMore}</b>
         <div class="ma-can-asks">${askable
           .map((f) =>
             waiting.has(f.key)
-              ? `<span class="ma-can-ask-chip" data-asked="true">${escapeHtml(f.label)} · asked</span>`
-              : `<button type="button" class="ma-can-ask-chip" data-ma="ask-feature" data-id="${escapeHtml(f.key)}" aria-label="Ask for ${escapeHtml(f.label)}">${escapeHtml(f.label)} · Ask</button>`,
+              ? `<span class="ma-can-ask-chip" data-asked="true">${escapeHtml(f.label)} · ${i18nT('shellWindows.myAccount.canDo.asked', { defaultValue: 'asked' })}</span>`
+              : `<button type="button" class="ma-can-ask-chip" data-ma="ask-feature" data-id="${escapeHtml(f.key)}" aria-label="${escapeHtml(
+                  i18nT('shellWindows.myAccount.canDo.askFor', {
+                    defaultValue: 'Ask for {{label}}',
+                    label: f.label,
+                  }),
+                )}">${escapeHtml(f.label)} · ${i18nT('shellWindows.myAccount.canDo.ask', { defaultValue: 'Ask' })}</button>`,
           )
           .join('')}</div></div>`
     : can.never.length
-      ? `<div class="ma-can-never"><b>There's more you can ask ${who} for:</b> ${escapeHtml(can.never.join(', '))}.</div>`
+      ? `<div class="ma-can-never"><b>${askMore}</b> ${escapeHtml(can.never.join(', '))}.</div>`
       : '';
   const ask =
     can.anyOff && !can.never.length
-      ? `<p class="ma-can-ask">Something you'd like that isn't here? Ask ${who}.</p>`
+      ? `<p class="ma-can-ask">${i18nT('shellWindows.myAccount.canDo.askAdmin', {
+          defaultValue: "Something you'd like that isn't here? Ask {{who}}.",
+          who,
+        })}</p>`
       : '';
   return `
     <section class="ma-section" id="ma-cando" aria-labelledby="ma-cando-h">
-      <h4 class="ma-section-title" id="ma-cando-h">What you can do</h4>
+      <h4 class="ma-section-title" id="ma-cando-h">${i18nT('shellWindows.myAccount.sections.canDo', { defaultValue: 'What you can do' })}</h4>
       <div class="ma-can">
         <p class="ma-can-lead">${escapeHtml(can.sentence)}</p>
         ${rows}
@@ -660,16 +746,24 @@ export function _maCanDoSection(): string {
 export function _maSignInSection(): string {
   const o = _ma.oidc;
   if (!o?.enabled) return '';
-  const label = escapeHtml(o.label || 'Sign in with OIDC');
+  const label = escapeHtml(
+    o.label || i18nT('shellWindows.myAccount.oidc.signIn', { defaultValue: 'Sign in with OIDC' }),
+  );
   const sub = o.connected
-    ? `Connected. You can use "${label}" on the sign-in screen.`
-    : `Not connected. Connect your account to use "${label}".`;
+    ? i18nT('shellWindows.myAccount.oidc.connected', {
+        defaultValue: 'Connected. You can use "{{label}}" on the sign-in screen.',
+        label,
+      })
+    : i18nT('shellWindows.myAccount.oidc.notConnected', {
+        defaultValue: 'Not connected. Connect your account to use "{{label}}".',
+        label,
+      });
   const trailing = o.connected
-    ? '<button type="button" class="ma-btn ma-btn-danger" data-ma="oidc-disconnect">Disconnect</button>'
-    : '<button type="button" class="ma-btn ma-btn-outline" data-ma="oidc-connect">Connect</button>';
+    ? `<button type="button" class="ma-btn ma-btn-danger" data-ma="oidc-disconnect">${i18nT('shellWindows.myAccount.oidc.disconnect', { defaultValue: 'Disconnect' })}</button>`
+    : `<button type="button" class="ma-btn ma-btn-outline" data-ma="oidc-connect">${i18nT('shellWindows.myAccount.oidc.connect', { defaultValue: 'Connect' })}</button>`;
   return `
     <section class="ma-section" aria-labelledby="ma-signin-h">
-      <h4 class="ma-section-title" id="ma-signin-h">Sign-in</h4>
+      <h4 class="ma-section-title" id="ma-signin-h">${i18nT('shellWindows.myAccount.sections.signIn', { defaultValue: 'Sign-in' })}</h4>
       <div class="ma-group">
         <div class="ma-row">
           <div class="ma-row-main">
@@ -690,11 +784,25 @@ const _SUN = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke
 /** what the weather row says: your place and its sky, or how to turn it on */
 export function _maWeatherLine(w: MaWeather | null): string {
   const loc = w?.location;
-  if (!loc) return 'Off. Add your town to see its weather and time in the sidebar.';
-  const name = loc.name || loc.query || 'Your place';
-  if (w?.enabled === false) return `${name}. Hidden from the sidebar.`;
+  if (!loc)
+    return i18nT('shellWindows.myAccount.weather.off', {
+      defaultValue: 'Off. Add your town to see its weather and time in the sidebar.',
+    });
+  const name =
+    loc.name ||
+    loc.query ||
+    i18nT('shellWindows.myAccount.weather.yourPlace', { defaultValue: 'Your place' });
+  if (w?.enabled === false)
+    return i18nT('shellWindows.myAccount.weather.hidden', {
+      defaultValue: '{{name}}. Hidden from the sidebar.',
+      name,
+    });
   const cur = w?.snapshot?.current;
-  if (!cur || typeof cur.temp !== 'number') return `${name}. Forecast on its way.`;
+  if (!cur || typeof cur.temp !== 'number')
+    return i18nT('shellWindows.myAccount.weather.forecast', {
+      defaultValue: '{{name}}. Forecast on its way.',
+      name,
+    });
   const unit = w?.units === 'celsius' ? 'C' : 'F';
   const sky = cur.condition ? `, ${cur.condition.toLowerCase()}` : '';
   return `${name}, ${Math.round(cur.temp)}°${unit}${sky}`;
@@ -730,30 +838,57 @@ export function _maPrivacySection(): string {
   const ends = _maPrivateUntil(p.private_until);
   return `
     <section class="ma-section" aria-labelledby="ma-privacy-h">
-      <h4 class="ma-section-title" id="ma-privacy-h">Your listening</h4>
+      <h4 class="ma-section-title" id="ma-privacy-h">${i18nT('shellWindows.myAccount.privacy.title', { defaultValue: 'Your listening' })}</h4>
       <div class="ma-group">
         ${row(
           'share',
-          'Share my listening',
+          i18nT('shellWindows.myAccount.privacy.share.label', {
+            defaultValue: 'Share my listening',
+          }),
           p.share_listening
-            ? 'On. Blends mix your plays with people here who also share theirs.'
-            : 'Off. Nobody else on this server gets a blend made from your plays.',
+            ? i18nT('shellWindows.myAccount.privacy.share.on', {
+                defaultValue: 'On. Blends mix your plays with people here who also share theirs.',
+              })
+            : i18nT('shellWindows.myAccount.privacy.share.off', {
+                defaultValue: 'Off. Nobody else on this server gets a blend made from your plays.',
+              }),
           !!p.share_listening,
         )}
         ${row(
           'plays',
-          'Show what I play',
+          i18nT('shellWindows.myAccount.privacy.plays.label', {
+            defaultValue: 'Show what I play',
+          }),
           p.share_plays
-            ? 'On. People here can open what you play most and what you heard lately, as playlists.'
-            : "Off. Nobody else here gets a list of what you've played.",
+            ? i18nT('shellWindows.myAccount.privacy.plays.on', {
+                defaultValue:
+                  'On. People here can open what you play most and what you heard lately, as playlists.',
+              })
+            : i18nT('shellWindows.myAccount.privacy.plays.off', {
+                defaultValue: "Off. Nobody else here gets a list of what you've played.",
+              }),
           !!p.share_plays,
         )}
         ${row(
           'private',
-          'Private session',
+          i18nT('shellWindows.myAccount.privacy.private.label', {
+            defaultValue: 'Private session',
+          }),
           p.private_session
-            ? `On${ends ? ` until ${ends}` : ''}. What you play now isn't saved, scrobbled or used for your mixes.`
-            : "Plays in a private session aren't saved, scrobbled or used for your mixes. It turns itself off after 6 hours.",
+            ? ends
+              ? i18nT('shellWindows.myAccount.privacy.private.onUntil', {
+                  defaultValue:
+                    "On until {{until}}. What you play now isn't saved, scrobbled or used for your mixes.",
+                  until: ends,
+                })
+              : i18nT('shellWindows.myAccount.privacy.private.on', {
+                  defaultValue:
+                    "On. What you play now isn't saved, scrobbled or used for your mixes.",
+                })
+            : i18nT('shellWindows.myAccount.privacy.private.off', {
+                defaultValue:
+                  "Plays in a private session aren't saved, scrobbled or used for your mixes. It turns itself off after 6 hours.",
+              }),
           !!p.private_session,
         )}
       </div>
@@ -772,7 +907,12 @@ async function _maPrivacyCall(body: Record<string, boolean>, said: (p: MaPrivacy
     _ma.privacy = data;
     toast(said(data), 'success');
   } catch {
-    toast("Couldn't save that. Try again.", 'error');
+    toast(
+      i18nT('shellWindows.myAccount.privacy.saveFailed', {
+        defaultValue: "Couldn't save that. Try again.",
+      }),
+      'error',
+    );
   }
   _maRender();
 }
@@ -786,7 +926,11 @@ function _maWeatherSection(): string {
   const loc = w.location;
   const trailing = open
     ? ''
-    : `<button type="button" class="ma-btn ma-btn-outline" data-ma="toggle" data-id="weather" aria-expanded="false">${loc ? 'Change' : 'Set up'}</button>`;
+    : `<button type="button" class="ma-btn ma-btn-outline" data-ma="toggle" data-id="weather" aria-expanded="false">${
+        loc
+          ? i18nT('shellWindows.myAccount.weather.change', { defaultValue: 'Change' })
+          : i18nT('shellWindows.myAccount.weather.setUp', { defaultValue: 'Set up' })
+      }</button>`;
   const sw = (key: string, label: string, on: boolean) => `
     <div class="ma-scrobble">
       <span>${label}</span>
@@ -800,29 +944,49 @@ function _maWeatherSection(): string {
       <div class="ma-panel">
         ${_maField(
           'ma-wx-loc',
-          'Your town',
+          i18nT('shellWindows.myAccount.weather.townLabel', { defaultValue: 'Your town' }),
           `<input class="ma-input" id="ma-wx-loc" type="text" autocomplete="off" spellcheck="false"
-             placeholder="ZIP or city, e.g. 97501 or Berlin" value="${escapeHtml(loc?.query || '')}" data-submit="weather">`,
-          'Only you see this. The sidebar shows its weather and its local time.',
+             placeholder="${i18nT('shellWindows.myAccount.weather.townPlaceholder', { defaultValue: 'ZIP or city, e.g. 97501 or Berlin' })}" value="${escapeHtml(loc?.query || '')}" data-submit="weather">`,
+          i18nT('shellWindows.myAccount.weather.townHint', {
+            defaultValue: 'Only you see this. The sidebar shows its weather and its local time.',
+          }),
         )}
-        ${loc ? sw('celsius', 'Use °C', w.units === 'celsius') : ''}
-        ${loc ? sw('holidays', 'Holiday decorations', w.holidays !== false) : ''}
+        ${
+          loc
+            ? sw(
+                'celsius',
+                i18nT('shellWindows.myAccount.weather.celsius', { defaultValue: 'Use °C' }),
+                w.units === 'celsius',
+              )
+            : ''
+        }
+        ${
+          loc
+            ? sw(
+                'holidays',
+                i18nT('shellWindows.myAccount.weather.holidays', {
+                  defaultValue: 'Holiday decorations',
+                }),
+                w.holidays !== false,
+              )
+            : ''
+        }
         <div class="ma-actions">
-          <button type="button" class="ma-btn ma-btn-quiet" data-ma="toggle" data-id="weather">Cancel</button>
-          ${loc ? '<button type="button" class="ma-btn ma-btn-quiet" data-ma="wx-clear">Turn off</button>' : ''}
-          <button type="button" class="ma-btn ma-btn-primary" data-ma="wx-save">Save</button>
+          <button type="button" class="ma-btn ma-btn-quiet" data-ma="toggle" data-id="weather">${i18nT('shellWindows.myAccount.weather.cancel', { defaultValue: 'Cancel' })}</button>
+          ${loc ? `<button type="button" class="ma-btn ma-btn-quiet" data-ma="wx-clear">${i18nT('shellWindows.myAccount.weather.turnOff', { defaultValue: 'Turn off' })}</button>` : ''}
+          <button type="button" class="ma-btn ma-btn-primary" data-ma="wx-save">${i18nT('shellWindows.myAccount.weather.save', { defaultValue: 'Save' })}</button>
         </div>
       </div>`
     : '';
   return `
     <section class="ma-section" aria-labelledby="ma-weather-h">
-      <h4 class="ma-section-title" id="ma-weather-h">Sidebar weather</h4>
+      <h4 class="ma-section-title" id="ma-weather-h">${i18nT('shellWindows.myAccount.weather.title', { defaultValue: 'Sidebar weather' })}</h4>
       <div class="ma-group">
         <div class="ma-row${open ? ' is-open' : ''}">
           <div class="ma-row-main">
             <span class="ma-logo ma-logo-key">${_SUN}</span>
             <div class="ma-row-text">
-              <div class="ma-row-name">Weather</div>
+              <div class="ma-row-name">${i18nT('shellWindows.myAccount.weather.rowName', { defaultValue: 'Weather' })}</div>
               <div class="ma-row-sub" id="ma-sub-weather">${escapeHtml(_maWeatherLine(w))}</div>
             </div>
             ${trailing}
@@ -855,8 +1019,14 @@ function _maListeningCard(): string {
       <div class="ma-listening is-own">
         <div class="ma-listening-icon">${_PULSE}</div>
         <div>
-          <div class="ma-listening-title">Your listening is your own</div>
-          <div class="ma-listening-text">Stats, Recently Played and recommendations use your plays from ${escapeHtml(names.join(' and '))}.</div>
+          <div class="ma-listening-title">${i18nT('shellWindows.myAccount.listening.ownTitle', { defaultValue: 'Your listening is your own' })}</div>
+          <div class="ma-listening-text">${i18nT('shellWindows.myAccount.listening.ownText', {
+            defaultValue:
+              'Stats, Recently Played and recommendations use your plays from {{names}}.',
+            names: escapeHtml(
+              names.join(i18nT('shellWindows.myAccount.listening.and', { defaultValue: ' and ' })),
+            ),
+          })}</div>
         </div>
       </div>`;
   }
@@ -864,8 +1034,11 @@ function _maListeningCard(): string {
     <div class="ma-listening">
       <div class="ma-listening-icon">${_PULSE}</div>
       <div>
-        <div class="ma-listening-title">You're on the shared listening history</div>
-        <div class="ma-listening-text">Connect ListenBrainz or Last.fm below and your stats and recommendations become yours.</div>
+        <div class="ma-listening-title">${i18nT('shellWindows.myAccount.listening.sharedTitle', { defaultValue: "You're on the shared listening history" })}</div>
+        <div class="ma-listening-text">${i18nT('shellWindows.myAccount.listening.sharedText', {
+          defaultValue:
+            'Connect ListenBrainz or Last.fm below and your stats and recommendations become yours.',
+        })}</div>
       </div>
     </div>`;
 }
@@ -883,8 +1056,8 @@ function _maServerRow(): string {
         <div class="ma-row-main">
           ${_maLogo('')}
           <div class="ma-row-text">
-            <div class="ma-row-name">Media server</div>
-            <div class="ma-row-sub">No media server is set up yet. Ask your admin.</div>
+            <div class="ma-row-name">${i18nT('shellWindows.myAccount.server.mediaServer', { defaultValue: 'Media server' })}</div>
+            <div class="ma-row-sub">${i18nT('shellWindows.myAccount.server.none', { defaultValue: 'No media server is set up yet. Ask your admin.' })}</div>
           </div>
         </div>
       </div>`;
@@ -899,7 +1072,11 @@ function _maServerRow(): string {
           <div class="ma-row-sub">${_maServerLine(s)}</div>
         </div>
         <button type="button" class="ma-manage" data-ma="toggle" data-id="server" aria-expanded="${open}">
-          ${open ? 'Done' : `Manage${_CHEVRON}`}
+          ${
+            open
+              ? i18nT('shellWindows.myAccount.server.done', { defaultValue: 'Done' })
+              : i18nT('shellWindows.myAccount.server.manage', { defaultValue: 'Manage' })
+          }${open ? '' : _CHEVRON}
         </button>
       </div>
       ${open ? `<div class="ma-panel">${_maServerForm(s)}</div>` : ''}
@@ -909,23 +1086,63 @@ function _maServerRow(): string {
 function _maServerLine(s: ServerModel): string {
   if (s.type === 'navidrome') {
     const own = s.navidromeLibraries?.find((l) => l.id === s.navidromeLibrary)?.name;
-    const lib = s.navidromeOwn && own ? ` Your library: ${escapeHtml(own)}.` : '';
+    const lib =
+      s.navidromeOwn && own
+        ? i18nT('shellWindows.myAccount.server.navidrome.ownLibrary', {
+            defaultValue: ' Your library: {{name}}.',
+            name: escapeHtml(own),
+          })
+        : '';
     return s.navidromeUser
-      ? `Signed in as ${escapeHtml(s.navidromeUser)}. Your playlists sync to your own account.${lib}`
-      : "Using the app's account. Sign in so the playlists you sync are yours.";
+      ? i18nT('shellWindows.myAccount.server.navidrome.signedIn', {
+          defaultValue: 'Signed in as {{user}}. Your playlists sync to your own account.',
+          user: escapeHtml(s.navidromeUser),
+        }) + lib
+      : i18nT('shellWindows.myAccount.server.navidrome.appAccount', {
+          defaultValue: "Using the app's account. Sign in so the playlists you sync are yours.",
+        });
   }
   if (s.type === 'plex') {
-    const lib = s.plexLibrary ? `, syncing to ${escapeHtml(s.plexLibrary)}` : '';
+    const lib = s.plexLibrary
+      ? i18nT('shellWindows.myAccount.server.plex.syncingTo', {
+          defaultValue: ', syncing to {{library}}',
+          library: escapeHtml(s.plexLibrary),
+        })
+      : '';
     return s.plexLinkedUser
-      ? `You're ${escapeHtml(s.plexLinkedUser)} on Plex${lib}.`
-      : `Using the app's account${lib}. Connect your Plex account to make it yours.`;
+      ? i18nT('shellWindows.myAccount.server.plex.linked', {
+          defaultValue: "You're {{user}} on Plex{{library}}.",
+          user: escapeHtml(s.plexLinkedUser),
+          library: lib,
+        })
+      : i18nT('shellWindows.myAccount.server.plex.appAccount', {
+          defaultValue:
+            "Using the app's account{{library}}. Connect your Plex account to make it yours.",
+          library: lib,
+        });
   }
   const user = s.jellyUsers?.find((u) => u.id === s.jellyUser)?.name;
   const lib = s.jellyLibraries?.find((l) => l.id === s.jellyLibrary)?.name;
   if (user || lib) {
-    return `Syncing${user ? ` as ${escapeHtml(user)}` : ''}${lib ? ` to ${escapeHtml(lib)}` : ''}.`;
+    if (user && lib)
+      return i18nT('shellWindows.myAccount.server.jellyfin.syncingUserLibrary', {
+        defaultValue: 'Syncing as {{user}} to {{library}}.',
+        user: escapeHtml(user),
+        library: escapeHtml(lib),
+      });
+    if (user)
+      return i18nT('shellWindows.myAccount.server.jellyfin.syncingUser', {
+        defaultValue: 'Syncing as {{user}}.',
+        user: escapeHtml(user),
+      });
+    return i18nT('shellWindows.myAccount.server.jellyfin.syncingLibrary', {
+      defaultValue: 'Syncing to {{library}}.',
+      library: escapeHtml(lib),
+    });
   }
-  return "Using the admin's default user and library.";
+  return i18nT('shellWindows.myAccount.server.jellyfin.defaultAccount', {
+    defaultValue: "Using the admin's default user and library.",
+  });
 }
 
 function _maField(id: string, label: string, control: string, hint = ''): string {
@@ -953,20 +1170,35 @@ function _maOptions(
 function _maServerForm(s: ServerModel): string {
   if (s.type === 'navidrome') {
     return `
-      <p class="ma-panel-text">Log in with your own Navidrome user and the playlists you sync will belong to you there.</p>
+      <p class="ma-panel-text">${i18nT('shellWindows.myAccount.server.navidrome.panelText', {
+        defaultValue:
+          'Log in with your own Navidrome user and the playlists you sync will belong to you there.',
+      })}</p>
       ${_maField(
         'ma-nd-user',
-        'Navidrome username',
+        i18nT('shellWindows.myAccount.server.navidrome.userLabel', {
+          defaultValue: 'Navidrome username',
+        }),
         `<input class="ma-input" id="ma-nd-user" type="text" autocomplete="off" value="${escapeHtml(s.navidromeUser || '')}">`,
       )}
       ${_maField(
         'ma-nd-pass',
-        'Navidrome password',
-        `<input class="ma-input" id="ma-nd-pass" type="password" autocomplete="new-password" placeholder="${s.navidromeUser ? 'Saved' : ''}">`,
+        i18nT('shellWindows.myAccount.server.navidrome.passLabel', {
+          defaultValue: 'Navidrome password',
+        }),
+        `<input class="ma-input" id="ma-nd-pass" type="password" autocomplete="new-password" placeholder="${
+          s.navidromeUser
+            ? i18nT('shellWindows.myAccount.server.navidrome.saved', { defaultValue: 'Saved' })
+            : ''
+        }">`,
       )}
       <div class="ma-actions">
-        ${s.navidromeUser ? '<button type="button" class="ma-btn ma-btn-quiet" data-ma="nd-clear">Use app account</button>' : ''}
-        <button type="button" class="ma-btn ma-btn-primary" data-ma="nd-save">Save</button>
+        ${
+          s.navidromeUser
+            ? `<button type="button" class="ma-btn ma-btn-quiet" data-ma="nd-clear">${i18nT('shellWindows.myAccount.server.useAppAccount', { defaultValue: 'Use app account' })}</button>`
+            : ''
+        }
+        <button type="button" class="ma-btn ma-btn-primary" data-ma="nd-save">${i18nT('shellWindows.myAccount.server.save', { defaultValue: 'Save' })}</button>
       </div>
       ${_maNavidromeLibraryForm(s)}`;
   }
@@ -978,75 +1210,104 @@ function _maServerForm(s: ServerModel): string {
     const connect = `
       <div class="ma-actions">
         <button type="button" class="ma-btn ma-btn-primary" data-ma="plex-connect">${
-          s.plexLinkedUser ? 'Connect a different Plex account' : 'Connect with Plex'
+          s.plexLinkedUser
+            ? i18nT('shellWindows.myAccount.server.plex.connectDifferent', {
+                defaultValue: 'Connect a different Plex account',
+              })
+            : i18nT('shellWindows.myAccount.server.plex.connect', {
+                defaultValue: 'Connect with Plex',
+              })
         }</button>
-        ${s.plexLinkedUser ? '<button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-unlink">Use app account</button>' : ''}
+        ${
+          s.plexLinkedUser
+            ? `<button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-unlink">${i18nT('shellWindows.myAccount.server.useAppAccount', { defaultValue: 'Use app account' })}</button>`
+            : ''
+        }
       </div>`;
     const who = users.length
       ? `
         <div class="ma-divider"></div>
-        <p class="ma-panel-text">Or pick a Plex Home user on this server.</p>
+        <p class="ma-panel-text">${i18nT('shellWindows.myAccount.server.plex.pickHomeUser', {
+          defaultValue: 'Or pick a Plex Home user on this server.',
+        })}</p>
         ${_maField(
           'ma-plex-user',
-          'Plex Home user',
+          i18nT('shellWindows.myAccount.server.plex.homeUserLabel', {
+            defaultValue: 'Plex Home user',
+          }),
           `<select class="ma-input" id="ma-plex-user">${_maOptions(
             users.map((u) => ({
               value: String(u.id),
-              label: u.title + (u.protected ? ' (PIN)' : ''),
+              label:
+                u.title +
+                (u.protected
+                  ? i18nT('shellWindows.myAccount.server.plex.pinSuffix', {
+                      defaultValue: ' (PIN)',
+                    })
+                  : ''),
             })),
             s.plexHomeUserId || '',
-            "Use the app's account",
+            i18nT('shellWindows.myAccount.server.plex.useAppAccountOption', {
+              defaultValue: "Use the app's account",
+            }),
           )}</select>`,
         )}
         <div class="ma-field" id="ma-plex-pin-field"${picked?.protected ? '' : ' hidden'}>
-          <label for="ma-plex-pin">Plex profile PIN</label>
-          <input class="ma-input" id="ma-plex-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="Used once to link, never saved">
+          <label for="ma-plex-pin">${i18nT('shellWindows.myAccount.server.plex.pinLabel', { defaultValue: 'Plex profile PIN' })}</label>
+          <input class="ma-input" id="ma-plex-pin" type="password" inputmode="numeric" autocomplete="off" placeholder="${i18nT('shellWindows.myAccount.server.plex.pinPlaceholder', { defaultValue: 'Used once to link, never saved' })}">
         </div>
         <div class="ma-actions">
-          <button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-link">Link Home user</button>
+          <button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-link">${i18nT('shellWindows.myAccount.server.plex.linkHomeUser', { defaultValue: 'Link Home user' })}</button>
         </div>`
       : '';
     return `
-      <p class="ma-panel-text">Connect your own Plex account. The playlists you sync belong to you there, and what you play on Plex stays in your own listening history.</p>
+      <p class="ma-panel-text">${i18nT('shellWindows.myAccount.server.plex.panelText', {
+        defaultValue:
+          'Connect your own Plex account. The playlists you sync belong to you there, and what you play on Plex stays in your own listening history.',
+      })}</p>
       ${connect}
       ${who}
       <div class="ma-divider"></div>
       ${_maField(
         'ma-plex-lib',
-        'Music library',
+        i18nT('shellWindows.myAccount.server.musicLibrary', { defaultValue: 'Music library' }),
         `<select class="ma-input" id="ma-plex-lib">${_maOptions(
           (s.plexLibraries || []).map((l) => ({ value: l, label: l })),
           s.plexLibrary || '',
-          "Admin's default",
+          i18nT('shellWindows.myAccount.server.adminDefault', { defaultValue: "Admin's default" }),
         )}</select>`,
       )}
-      <div class="ma-actions"><button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-lib-save">Save library</button></div>`;
+      <div class="ma-actions"><button type="button" class="ma-btn ma-btn-quiet" data-ma="plex-lib-save">${i18nT('shellWindows.myAccount.server.saveLibrary', { defaultValue: 'Save library' })}</button></div>`;
   }
   return `
-    <p class="ma-panel-text">Choose which Jellyfin user and library your playlists sync to.</p>
+    <p class="ma-panel-text">${i18nT('shellWindows.myAccount.server.jellyfin.panelText', {
+      defaultValue: 'Choose which Jellyfin user and library your playlists sync to.',
+    })}</p>
     ${
       (s.jellyUsers || []).length
         ? _maField(
             'ma-jf-user',
-            'User',
+            i18nT('shellWindows.myAccount.server.jellyfin.userLabel', { defaultValue: 'User' }),
             `<select class="ma-input" id="ma-jf-user">${_maOptions(
               (s.jellyUsers || []).map((u) => ({ value: u.id, label: u.name })),
               s.jellyUser || '',
-              "Admin's default",
+              i18nT('shellWindows.myAccount.server.adminDefault', {
+                defaultValue: "Admin's default",
+              }),
             )}</select>`,
           )
         : ''
     }
     ${_maField(
       'ma-jf-lib',
-      'Music library',
+      i18nT('shellWindows.myAccount.server.musicLibrary', { defaultValue: 'Music library' }),
       `<select class="ma-input" id="ma-jf-lib">${_maOptions(
         (s.jellyLibraries || []).map((l) => ({ value: l.id, label: l.name })),
         s.jellyLibrary || '',
-        "Admin's default",
+        i18nT('shellWindows.myAccount.server.adminDefault', { defaultValue: "Admin's default" }),
       )}</select>`,
     )}
-    <div class="ma-actions"><button type="button" class="ma-btn ma-btn-primary" data-ma="jf-save">Save</button></div>`;
+    <div class="ma-actions"><button type="button" class="ma-btn ma-btn-primary" data-ma="jf-save">${i18nT('shellWindows.myAccount.server.save', { defaultValue: 'Save' })}</button></div>`;
 }
 
 /** an own library on navidrome (#2031): the library this profile's scans,
@@ -1057,25 +1318,41 @@ function _maNavidromeLibraryForm(s: ServerModel): string {
   const libs = s.navidromeLibraries || [];
   if (!s.navidromeOwnSupported || !libs.length) {
     const why =
-      s.navidromeOwnMessage || 'Your Navidrome login sees no library yet. Ask your admin.';
+      s.navidromeOwnMessage ||
+      i18nT('shellWindows.myAccount.navidrome.noLibrary', {
+        defaultValue: 'Your Navidrome login sees no library yet. Ask your admin.',
+      });
     return `
       <div class="ma-divider"></div>
-      <p class="ma-panel-text">You have your own library.</p>
+      <p class="ma-panel-text">${i18nT('shellWindows.myAccount.navidrome.ownLibrary', { defaultValue: 'You have your own library.' })}</p>
       <div class="ma-hint" id="ma-nd-lib-note">${escapeHtml(why)}</div>`;
   }
   return `
     <div class="ma-divider"></div>
-    <p class="ma-panel-text">You have your own library. Pick the Navidrome library that is yours: its scans, your downloads and your playlists use it.</p>
+    <p class="ma-panel-text">${i18nT('shellWindows.myAccount.navidrome.ownLibraryPick', {
+      defaultValue:
+        'You have your own library. Pick the Navidrome library that is yours: its scans, your downloads and your playlists use it.',
+    })}</p>
     ${_maField(
       'ma-nd-lib',
-      'Your library',
+      i18nT('shellWindows.myAccount.navidrome.yourLibrary', { defaultValue: 'Your library' }),
       `<select class="ma-input" id="ma-nd-lib">${_maOptions(
-        libs.map((l) => ({ value: l.id, label: l.shared ? `${l.name} (shared)` : l.name })),
+        libs.map((l) => ({
+          value: l.id,
+          label: l.shared
+            ? i18nT('shellWindows.myAccount.navidrome.sharedLibrary', {
+                defaultValue: '{{name}} (shared)',
+                name: l.name,
+              })
+            : l.name,
+        })),
         s.navidromeLibrary || '',
-        'Pick your library',
+        i18nT('shellWindows.myAccount.navidrome.pickLibrary', {
+          defaultValue: 'Pick your library',
+        }),
       )}</select>`,
     )}
-    <div class="ma-actions"><button type="button" class="ma-btn ma-btn-quiet" data-ma="nd-lib-save">Save library</button></div>`;
+    <div class="ma-actions"><button type="button" class="ma-btn ma-btn-quiet" data-ma="nd-lib-save">${i18nT('shellWindows.myAccount.server.saveLibrary', { defaultValue: 'Save library' })}</button></div>`;
 }
 
 /** listening that isn't a music-service row: a linked media-server user */
@@ -1092,9 +1369,17 @@ function _maScrobbleLine(svc: MaService): string {
     const on = !!sc.listenbrainz.enabled;
     return `
       <div class="ma-scrobble">
-        <span>${on ? 'Scrobbling your plays to ListenBrainz' : 'Scrobble your plays to ListenBrainz'}</span>
-        <label class="ma-switch" title="Send what you play from now on to your ListenBrainz">
-          <input type="checkbox" data-ma-scrobble="listenbrainz" aria-label="Scrobble your plays to ListenBrainz"${on ? ' checked' : ''}>
+        <span>${
+          on
+            ? i18nT('shellWindows.myAccount.scrobble.listenbrainzOn', {
+                defaultValue: 'Scrobbling your plays to ListenBrainz',
+              })
+            : i18nT('shellWindows.myAccount.scrobble.listenbrainzOff', {
+                defaultValue: 'Scrobble your plays to ListenBrainz',
+              })
+        }</span>
+        <label class="ma-switch" title="${i18nT('shellWindows.myAccount.scrobble.listenbrainzTitle', { defaultValue: 'Send what you play from now on to your ListenBrainz' })}">
+          <input type="checkbox" data-ma-scrobble="listenbrainz" aria-label="${i18nT('shellWindows.myAccount.scrobble.listenbrainzOff', { defaultValue: 'Scrobble your plays to ListenBrainz' })}"${on ? ' checked' : ''}>
           <span></span>
         </label>
       </div>`;
@@ -1104,14 +1389,22 @@ function _maScrobbleLine(svc: MaService): string {
     if (sc.lastfm.connected) {
       return `
         <div class="ma-scrobble">
-          <span>Scrobbling your plays to <b>${escapeHtml(sc.lastfm.user || 'your Last.fm')}</b></span>
-          <button type="button" class="ma-btn ma-btn-quiet" data-ma="scrobble-stop">Stop</button>
+          <span>${i18nT('shellWindows.myAccount.scrobble.lastfmOn', {
+            defaultValue: 'Scrobbling your plays to <b>{{user}}</b>',
+            user: escapeHtml(
+              sc.lastfm.user ||
+                i18nT('shellWindows.myAccount.scrobble.yourLastfm', {
+                  defaultValue: 'your Last.fm',
+                }),
+            ),
+          })}</span>
+          <button type="button" class="ma-btn ma-btn-quiet" data-ma="scrobble-stop">${i18nT('shellWindows.myAccount.scrobble.stop', { defaultValue: 'Stop' })}</button>
         </div>`;
     }
     return `
       <div class="ma-scrobble">
-        <span>Scrobble your plays to Last.fm</span>
-        <button type="button" class="ma-btn ma-btn-outline" data-ma="scrobble-signin">Sign in</button>
+        <span>${i18nT('shellWindows.myAccount.scrobble.lastfmOff', { defaultValue: 'Scrobble your plays to Last.fm' })}</span>
+        <button type="button" class="ma-btn ma-btn-outline" data-ma="scrobble-signin">${i18nT('shellWindows.myAccount.scrobble.signIn', { defaultValue: 'Sign in' })}</button>
       </div>`;
   }
   return '';
@@ -1122,31 +1415,52 @@ function _maServiceRow(svc: MaService): string {
   const connected = !!c.connected;
   const open = _ma.open === svc.id;
   const sub = connected
-    ? `${escapeHtml(c.account || 'Connected')}${svc.history ? ' · listening history' : ' · your playlists'}`
+    ? `${escapeHtml(
+        c.account ||
+          i18nT('shellWindows.myAccount.service.connected', { defaultValue: 'Connected' }),
+      )}${
+        svc.history
+          ? i18nT('shellWindows.myAccount.service.listeningHistorySuffix', {
+              defaultValue: ' · listening history',
+            })
+          : i18nT('shellWindows.myAccount.service.yourPlaylistsSuffix', {
+              defaultValue: ' · your playlists',
+            })
+      }`
     : escapeHtml(svc.blurb);
 
   let trailing: string;
   if (connected) {
     trailing = `
       <button type="button" class="ma-state" data-ma="toggle" data-id="${svc.id}" aria-expanded="${open}"
-        aria-label="${svc.name} connected, show options">
-        <span class="ma-dot"></span>Connected
+        aria-label="${i18nT('shellWindows.myAccount.service.connectedAria', {
+          defaultValue: '{{name}} connected, show options',
+          name: svc.name,
+        })}">
+        <span class="ma-dot"></span>${i18nT('shellWindows.myAccount.service.connected', { defaultValue: 'Connected' })}
       </button>`;
   } else if (open) {
     trailing = '';
   } else {
+    const connectLabel = i18nT('shellWindows.myAccount.service.connect', {
+      defaultValue: 'Connect',
+    });
     trailing =
       svc.kind === 'oauth'
-        ? `<button type="button" class="ma-btn ma-btn-outline" data-ma="oauth" data-id="${svc.id}">Connect</button>`
-        : `<button type="button" class="ma-btn ma-btn-outline" data-ma="toggle" data-id="${svc.id}" aria-expanded="false">Connect</button>`;
+        ? `<button type="button" class="ma-btn ma-btn-outline" data-ma="oauth" data-id="${svc.id}">${connectLabel}</button>`
+        : `<button type="button" class="ma-btn ma-btn-outline" data-ma="toggle" data-id="${svc.id}" aria-expanded="false">${connectLabel}</button>`;
   }
 
   let panel = '';
   if (open && connected) {
     panel = `
       <div class="ma-panel ma-panel-row">
-        ${svc.history ? `<button type="button" class="ma-btn ma-btn-quiet" data-ma="sync" data-id="${svc.id}">Sync now</button>` : ''}
-        <button type="button" class="ma-btn ma-btn-danger" data-ma="disconnect" data-id="${svc.id}">Disconnect</button>
+        ${
+          svc.history
+            ? `<button type="button" class="ma-btn ma-btn-quiet" data-ma="sync" data-id="${svc.id}">${i18nT('shellWindows.myAccount.service.syncNow', { defaultValue: 'Sync now' })}</button>`
+            : ''
+        }
+        <button type="button" class="ma-btn ma-btn-danger" data-ma="disconnect" data-id="${svc.id}">${i18nT('shellWindows.myAccount.service.disconnect', { defaultValue: 'Disconnect' })}</button>
       </div>`;
   } else if (open) {
     const type = svc.kind === 'username' ? 'text' : 'password';
@@ -1160,8 +1474,8 @@ function _maServiceRow(svc: MaService): string {
           escapeHtml(svc.help || ''),
         )}
         <div class="ma-actions">
-          <button type="button" class="ma-btn ma-btn-quiet" data-ma="toggle" data-id="${svc.id}">Cancel</button>
-          <button type="button" class="ma-btn ma-btn-primary" data-ma="save" data-id="${svc.id}">Connect</button>
+          <button type="button" class="ma-btn ma-btn-quiet" data-ma="toggle" data-id="${svc.id}">${i18nT('shellWindows.myAccount.service.cancel', { defaultValue: 'Cancel' })}</button>
+          <button type="button" class="ma-btn ma-btn-primary" data-ma="save" data-id="${svc.id}">${i18nT('shellWindows.myAccount.service.connect', { defaultValue: 'Connect' })}</button>
         </div>
       </div>`;
   }
@@ -1207,21 +1521,35 @@ function _maPaintImport(s: 'listenbrainz' | 'lastfm'): void {
     const pct = Math.max(0, Math.min(100, Math.round(Number(st.progress) || 0)));
     const done = st.imported || 0;
     const total = st.total_scrobbles || 0;
-    subEl.textContent = `${account} · importing your history`;
+    subEl.textContent = i18nT('shellWindows.myAccount.import.importing', {
+      defaultValue: '{{account}} · importing your history',
+      account,
+    });
     box.hidden = false;
     box.innerHTML = `
-      <div class="ma-bar" role="progressbar" aria-label="Import progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+      <div class="ma-bar" role="progressbar" aria-label="${i18nT('shellWindows.myAccount.import.progressAria', { defaultValue: 'Import progress' })}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
         <span style="width:${pct}%"></span>
       </div>
-      <div class="ma-import-text"><span>${total ? `${done.toLocaleString()} of ${total.toLocaleString()} plays` : 'Getting started'}. Your stats fill in as it goes.</span><span class="ma-pct">${pct}%</span></div>`;
+      <div class="ma-import-text"><span>${
+        total
+          ? i18nT('shellWindows.myAccount.import.plays', {
+              defaultValue: '{{done}} of {{total}} plays',
+              done: done.toLocaleString(),
+              total: total.toLocaleString(),
+            })
+          : i18nT('shellWindows.myAccount.import.starting', { defaultValue: 'Getting started' })
+      }${i18nT('shellWindows.myAccount.import.fillsIn', { defaultValue: '. Your stats fill in as it goes.' })}</span><span class="ma-pct">${pct}%</span></div>`;
     return;
   }
   box.hidden = true;
   if (st.status === 'error') {
-    subEl.innerHTML = `${escapeHtml(account)} · <span class="ma-warn">last import hit a problem, it tries again hourly</span>`;
+    subEl.innerHTML = `${escapeHtml(account)} · <span class="ma-warn">${i18nT('shellWindows.myAccount.import.error', { defaultValue: 'last import hit a problem, it tries again hourly' })}</span>`;
   } else {
     const when = _maAgo(st.last_success_at);
-    subEl.textContent = `${account} · listening history${when ? `, synced ${when}` : ''}`;
+    subEl.textContent = `${i18nT('shellWindows.myAccount.import.history', {
+      defaultValue: '{{account}} · listening history',
+      account,
+    })}${when ? i18nT('shellWindows.myAccount.import.synced', { defaultValue: ', synced {{when}}', when }) : ''}`;
   }
 }
 
@@ -1231,12 +1559,24 @@ function _maAgo(stamp: string | null | undefined): string {
   const t = Date.parse(`${stamp.replace(' ', 'T')}Z`);
   if (Number.isNaN(t)) return '';
   const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins} min ago`;
+  if (mins < 1) return i18nT('shellWindows.myAccount.ago.justNow', { defaultValue: 'just now' });
+  if (mins < 60)
+    return i18nT('shellWindows.myAccount.ago.minutes', {
+      defaultValue: '{{mins}} min ago',
+      mins,
+    });
   const hours = Math.round(mins / 60);
-  if (hours < 24) return `${hours} hr ago`;
+  if (hours < 24)
+    return i18nT('shellWindows.myAccount.ago.hours', {
+      defaultValue: '{{hours}} hr ago',
+      hours,
+    });
   const days = Math.round(hours / 24);
-  return `${days} day${days === 1 ? '' : 's'} ago`;
+  return i18nT('shellWindows.myAccount.ago.days', {
+    count: days,
+    defaultValue_one: '{{count}} day ago',
+    defaultValue_other: '{{count}} days ago',
+  });
 }
 
 // ── events ──────────────────────────────────────────────────────────────────
@@ -1251,14 +1591,33 @@ async function askForFeature(feature: string): Promise<void> {
     });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (!res.ok || !data.success) {
-      toast(data.error || 'Could not send that. Try again.', 'error');
+      toast(
+        data.error ||
+          i18nT('shellWindows.myAccount.feature.sendFailed', {
+            defaultValue: 'Could not send that. Try again.',
+          }),
+        'error',
+      );
       return;
     }
     if (_ma.features && !_ma.features.pending.includes(feature)) _ma.features.pending.push(feature);
-    toast(`Asked ${_ma.adminName || 'your admin'}. You'll hear when it's answered.`, 'success');
+    toast(
+      i18nT('shellWindows.myAccount.feature.asked', {
+        defaultValue: "Asked {{who}}. You'll hear when it's answered.",
+        who:
+          _ma.adminName ||
+          i18nT('shellWindows.myAccount.yourAdmin', { defaultValue: 'your admin' }),
+      }),
+      'success',
+    );
     _maRender();
   } catch {
-    toast('Could not send that. Try again.', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.feature.sendFailed', {
+        defaultValue: 'Could not send that. Try again.',
+      }),
+      'error',
+    );
   }
 }
 
@@ -1302,7 +1661,9 @@ function _maOnClick(e: Event): void {
         '/api/profiles/me/navidrome-login',
         'DELETE',
         null,
-        "Navidrome login removed, using the app's account",
+        i18nT('shellWindows.myAccount.toast.navidromeCleared', {
+          defaultValue: "Navidrome login removed, using the app's account",
+        }),
       );
       break;
     case 'plex-link':
@@ -1318,7 +1679,12 @@ function _maOnClick(e: Event): void {
       void confirmThenGo(appURL(OIDC_CONNECT_URL));
       break;
     case 'oidc-disconnect':
-      void _maServerCall('/api/profiles/me/oidc', 'DELETE', null, 'Disconnected');
+      void _maServerCall(
+        '/api/profiles/me/oidc',
+        'DELETE',
+        null,
+        i18nT('shellWindows.myAccount.toast.disconnected', { defaultValue: 'Disconnected' }),
+      );
       break;
     case 'key-make':
       void _maMakeKey();
@@ -1331,19 +1697,28 @@ function _maOnClick(e: Event): void {
         '/api/profiles/me/plex-home-user',
         'DELETE',
         null,
-        "Plex user unlinked, using the app's account",
+        i18nT('shellWindows.myAccount.toast.plexUnlinked', {
+          defaultValue: "Plex user unlinked, using the app's account",
+        }),
       );
       break;
     case 'nd-lib-save':
       if (!_maValue('ma-nd-lib')) {
-        toast('Pick your library first', 'error');
+        toast(
+          i18nT('shellWindows.myAccount.toast.pickLibrary', {
+            defaultValue: 'Pick your library first',
+          }),
+          'error',
+        );
         break;
       }
       void _maServerCall(
         '/api/profiles/me/server-library',
         'POST',
         { server_type: 'navidrome', library_id: _maValue('ma-nd-lib') },
-        'Navidrome library saved',
+        i18nT('shellWindows.myAccount.toast.navidromeLibrarySaved', {
+          defaultValue: 'Navidrome library saved',
+        }),
       );
       break;
     case 'plex-lib-save':
@@ -1354,7 +1729,9 @@ function _maOnClick(e: Event): void {
           server_type: 'plex',
           library_id: _maValue('ma-plex-lib') || null,
         },
-        'Plex library saved',
+        i18nT('shellWindows.myAccount.toast.plexLibrarySaved', {
+          defaultValue: 'Plex library saved',
+        }),
       );
       break;
     case 'scrobble-signin':
@@ -1363,23 +1740,41 @@ function _maOnClick(e: Event): void {
     case 'wx-save': {
       const place = _maValue('ma-wx-loc');
       if (!place) {
-        toast('Type your town or ZIP first', 'info');
+        toast(
+          i18nT('shellWindows.myAccount.weather.typePlace', {
+            defaultValue: 'Type your town or ZIP first',
+          }),
+          'info',
+        );
         break;
       }
       void _maWeatherCall('/location', { location: place }, (w) =>
-        w.location?.name ? `Weather set to ${w.location.name}` : 'Weather saved',
+        w.location?.name
+          ? i18nT('shellWindows.myAccount.weather.toastSet', {
+              defaultValue: 'Weather set to {{name}}',
+              name: w.location.name,
+            })
+          : i18nT('shellWindows.myAccount.weather.toastSaved', {
+              defaultValue: 'Weather saved',
+            }),
       );
       break;
     }
     case 'wx-clear':
-      void _maWeatherCall('/location', { location: '' }, () => 'Sidebar weather turned off');
+      void _maWeatherCall('/location', { location: '' }, () =>
+        i18nT('shellWindows.myAccount.weather.toastOff', {
+          defaultValue: 'Sidebar weather turned off',
+        }),
+      );
       break;
     case 'scrobble-stop':
       void _maScrobbleCall(
         '/api/profiles/me/lastfm/scrobble',
         'DELETE',
         null,
-        'Stopped scrobbling to Last.fm',
+        i18nT('shellWindows.myAccount.scrobble.stoppedLastfm', {
+          defaultValue: 'Stopped scrobbling to Last.fm',
+        }),
       );
       break;
     case 'jf-save':
@@ -1391,7 +1786,9 @@ function _maOnClick(e: Event): void {
           user_id: _maValue('ma-jf-user') || null,
           library_id: _maValue('ma-jf-lib') || null,
         },
-        'Jellyfin settings saved',
+        i18nT('shellWindows.myAccount.toast.jellyfinSaved', {
+          defaultValue: 'Jellyfin settings saved',
+        }),
       );
       break;
   }
@@ -1403,16 +1800,39 @@ function _maOnChange(e: Event): void {
     const on = el.checked;
     if (el.dataset.maPrivacy === 'share') {
       void _maPrivacyCall({ share_listening: on }, () =>
-        on ? 'Sharing your listening for blends' : 'Your listening is just yours now',
+        on
+          ? i18nT('shellWindows.myAccount.privacy.toast.shareOn', {
+              defaultValue: 'Sharing your listening for blends',
+            })
+          : i18nT('shellWindows.myAccount.privacy.toast.shareOff', {
+              defaultValue: 'Your listening is just yours now',
+            }),
       );
     } else if (el.dataset.maPrivacy === 'plays') {
       void _maPrivacyCall({ share_plays: on }, () =>
-        on ? 'People here can see what you play' : "What you've played is just yours now",
+        on
+          ? i18nT('shellWindows.myAccount.privacy.toast.playsOn', {
+              defaultValue: 'People here can see what you play',
+            })
+          : i18nT('shellWindows.myAccount.privacy.toast.playsOff', {
+              defaultValue: "What you've played is just yours now",
+            }),
       );
     } else {
       void _maPrivacyCall({ private_session: on }, (p) => {
         const ends = _maPrivateUntil(p.private_until);
-        return on ? `Private session on${ends ? ` until ${ends}` : ''}` : 'Private session off';
+        return on
+          ? ends
+            ? i18nT('shellWindows.myAccount.privacy.toast.privateOnUntil', {
+                defaultValue: 'Private session on until {{until}}',
+                until: ends,
+              })
+            : i18nT('shellWindows.myAccount.privacy.toast.privateOn', {
+                defaultValue: 'Private session on',
+              })
+          : i18nT('shellWindows.myAccount.privacy.toast.privateOff', {
+              defaultValue: 'Private session off',
+            });
       });
     }
     return;
@@ -1420,12 +1840,28 @@ function _maOnChange(e: Event): void {
   if (el instanceof HTMLInputElement && el.dataset.maWeather) {
     const on = el.checked;
     if (el.dataset.maWeather === 'celsius') {
-      void _maWeatherCall('/units', { use_celsius: on }, () => `Using °${on ? 'C' : 'F'}`, true);
+      void _maWeatherCall(
+        '/units',
+        { use_celsius: on },
+        () =>
+          i18nT('shellWindows.myAccount.weather.toastUnits', {
+            defaultValue: 'Using °{{unit}}',
+            unit: on ? 'C' : 'F',
+          }),
+        true,
+      );
     } else {
       void _maWeatherCall(
         '/holidays',
         { enabled: on },
-        () => (on ? 'Holiday decorations on' : 'Holiday decorations off'),
+        () =>
+          on
+            ? i18nT('shellWindows.myAccount.weather.toastHolidaysOn', {
+                defaultValue: 'Holiday decorations on',
+              })
+            : i18nT('shellWindows.myAccount.weather.toastHolidaysOff', {
+                defaultValue: 'Holiday decorations off',
+              }),
         true,
       );
     }
@@ -1436,7 +1872,13 @@ function _maOnChange(e: Event): void {
       '/api/profiles/me/listenbrainz/scrobble',
       'POST',
       { enabled: el.checked },
-      el.checked ? 'Scrobbling to ListenBrainz' : 'Stopped scrobbling to ListenBrainz',
+      el.checked
+        ? i18nT('shellWindows.myAccount.scrobble.startedListenbrainz', {
+            defaultValue: 'Scrobbling to ListenBrainz',
+          })
+        : i18nT('shellWindows.myAccount.scrobble.stoppedListenbrainz', {
+            defaultValue: 'Stopped scrobbling to ListenBrainz',
+          }),
     );
     return;
   }
@@ -1488,13 +1930,24 @@ export async function saveMyAccountToken(serviceId: string): Promise<void> {
   if (!svc || !svc.saveUrl) return;
   const value = _maValue(`ma-in-${serviceId}`);
   if (!value) {
-    toast(svc.kind === 'username' ? 'Type your username first' : 'Paste your token first', 'info');
+    toast(
+      svc.kind === 'username'
+        ? i18nT('shellWindows.myAccount.service.typeUsername', {
+            defaultValue: 'Type your username first',
+          })
+        : i18nT('shellWindows.myAccount.service.pasteToken', {
+            defaultValue: 'Paste your token first',
+          }),
+      'info',
+    );
     return;
   }
   const btn = document.querySelector<HTMLButtonElement>(`[data-ma="save"][data-id="${serviceId}"]`);
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Connecting…';
+    btn.textContent = i18nT('shellWindows.myAccount.service.connecting', {
+      defaultValue: 'Connecting…',
+    });
   }
   try {
     const res = await fetch(svc.saveUrl, {
@@ -1506,8 +1959,14 @@ export async function saveMyAccountToken(serviceId: string): Promise<void> {
     if (data.success) {
       toast(
         svc.history
-          ? `${svc.name} connected, importing your listening history`
-          : `${svc.name} connected`,
+          ? i18nT('shellWindows.myAccount.service.connectedHistory', {
+              defaultValue: '{{name}} connected, importing your listening history',
+              name: svc.name,
+            })
+          : i18nT('shellWindows.myAccount.service.connectedToast', {
+              defaultValue: '{{name}} connected',
+              name: svc.name,
+            }),
         'success',
       );
       if (serviceId === 'listenbrainz') window._invalidateListenBrainzCache?.();
@@ -1515,13 +1974,24 @@ export async function saveMyAccountToken(serviceId: string): Promise<void> {
       await _maLoad();
       return;
     }
-    toast(data.error || 'Could not connect', 'error');
+    toast(
+      data.error ||
+        i18nT('shellWindows.myAccount.service.connectFailed', {
+          defaultValue: 'Could not connect',
+        }),
+      'error',
+    );
   } catch {
-    toast('Could not connect', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.service.connectFailed', {
+        defaultValue: 'Could not connect',
+      }),
+      'error',
+    );
   }
   if (btn) {
     btn.disabled = false;
-    btn.textContent = 'Connect';
+    btn.textContent = i18nT('shellWindows.myAccount.service.connect', { defaultValue: 'Connect' });
   }
 }
 
@@ -1530,11 +2000,21 @@ export async function disconnectMyAccount(serviceId: string): Promise<void> {
   const name = svc?.name || serviceId;
   const ok = window.showConfirmDialog
     ? await window.showConfirmDialog({
-        title: `Disconnect ${name}?`,
+        title: i18nT('shellWindows.myAccount.service.disconnectTitle', {
+          defaultValue: 'Disconnect {{name}}?',
+          name,
+        }),
         message: svc?.history
-          ? 'Your stats go back to the shared history unless your other service is still connected. Plays already imported stay put if you reconnect.'
-          : 'Playlists go back to the app account.',
-        confirmText: 'Disconnect',
+          ? i18nT('shellWindows.myAccount.service.disconnectHistoryMessage', {
+              defaultValue:
+                'Your stats go back to the shared history unless your other service is still connected. Plays already imported stay put if you reconnect.',
+            })
+          : i18nT('shellWindows.myAccount.service.disconnectMessage', {
+              defaultValue: 'Playlists go back to the app account.',
+            }),
+        confirmText: i18nT('shellWindows.myAccount.service.disconnectConfirm', {
+          defaultValue: 'Disconnect',
+        }),
         destructive: true,
       })
     : true;
@@ -1545,16 +2025,33 @@ export async function disconnectMyAccount(serviceId: string): Promise<void> {
     });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (data.success) {
-      toast(`${name} disconnected`, 'success');
+      toast(
+        i18nT('shellWindows.myAccount.service.disconnectedToast', {
+          defaultValue: '{{name}} disconnected',
+          name,
+        }),
+        'success',
+      );
       if (serviceId === 'listenbrainz') window._invalidateListenBrainzCache?.();
       _ma.open = null;
       delete _ma.imports[serviceId as 'listenbrainz' | 'lastfm'];
       await _maLoad();
     } else {
-      toast(data.error || 'Disconnect failed', 'error');
+      toast(
+        data.error ||
+          i18nT('shellWindows.myAccount.service.disconnectFailed', {
+            defaultValue: 'Disconnect failed',
+          }),
+        'error',
+      );
     }
   } catch {
-    toast('Disconnect failed', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.service.disconnectFailed', {
+        defaultValue: 'Disconnect failed',
+      }),
+      'error',
+    );
   }
 }
 
@@ -1579,9 +2076,15 @@ async function _maRevokeKey(id: string): Promise<void> {
   const ok =
     typeof window.showConfirmDialog === 'function'
       ? await window.showConfirmDialog({
-          title: 'Revoke this key?',
-          message: 'Anything using it stops working right away.',
-          confirmText: 'Revoke',
+          title: i18nT('shellWindows.myAccount.apiKey.revokeTitle', {
+            defaultValue: 'Revoke this key?',
+          }),
+          message: i18nT('shellWindows.myAccount.apiKey.revokeMessage', {
+            defaultValue: 'Anything using it stops working right away.',
+          }),
+          confirmText: i18nT('shellWindows.myAccount.apiKey.revokeConfirm', {
+            defaultValue: 'Revoke',
+          }),
           destructive: true,
         })
       : true;
@@ -1599,15 +2102,35 @@ async function _maSyncNow(service: 'listenbrainz' | 'lastfm'): Promise<void> {
     });
     const data = (await res.json()) as { success?: boolean; error?: string; status?: string };
     if (!data.success) {
-      toast(data.error || 'Could not start the sync', 'error');
+      toast(
+        data.error ||
+          i18nT('shellWindows.myAccount.import.syncFailed', {
+            defaultValue: 'Could not start the sync',
+          }),
+        'error',
+      );
       return;
     }
-    toast(data.status === 'skipped' ? 'Already syncing' : 'Syncing your listening history', 'info');
+    toast(
+      data.status === 'skipped'
+        ? i18nT('shellWindows.myAccount.import.alreadySyncing', {
+            defaultValue: 'Already syncing',
+          })
+        : i18nT('shellWindows.myAccount.import.syncing', {
+            defaultValue: 'Syncing your listening history',
+          }),
+      'info',
+    );
     _ma.open = null;
     _maRender();
     await _maLoadImports();
   } catch {
-    toast('Could not start the sync', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.import.syncFailed', {
+        defaultValue: 'Could not start the sync',
+      }),
+      'error',
+    );
   }
 }
 
@@ -1625,7 +2148,13 @@ async function _maServerCall(
     });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (data.success === false) {
-      toast(data.error || 'Could not save that', 'error');
+      toast(
+        data.error ||
+          i18nT('shellWindows.myAccount.toast.saveFailed', {
+            defaultValue: 'Could not save that',
+          }),
+        'error',
+      );
       return false;
     }
     toast(done, 'success');
@@ -1633,7 +2162,10 @@ async function _maServerCall(
     await _maLoad();
     return true;
   } catch {
-    toast('Could not save that', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.toast.saveFailed', { defaultValue: 'Could not save that' }),
+      'error',
+    );
     return false;
   }
 }
@@ -1642,21 +2174,34 @@ async function _maNavidromeSave(): Promise<void> {
   const username = _maValue('ma-nd-user');
   const password = (document.getElementById('ma-nd-pass') as HTMLInputElement | null)?.value || '';
   if (!username || !password) {
-    toast('Enter your Navidrome username and password', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.toast.navidromeCredentials', {
+        defaultValue: 'Enter your Navidrome username and password',
+      }),
+      'error',
+    );
     return;
   }
   await _maServerCall(
     '/api/profiles/me/navidrome-login',
     'POST',
     { username, password },
-    `Playlists you sync will belong to ${username} in Navidrome`,
+    i18nT('shellWindows.myAccount.toast.navidromeSaved', {
+      defaultValue: 'Playlists you sync will belong to {{username}} in Navidrome',
+      username,
+    }),
   );
 }
 
 async function _maPlexLink(): Promise<void> {
   const userId = _maValue('ma-plex-user');
   if (!userId) {
-    toast('Pick your Plex user first', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.toast.pickPlexUser', {
+        defaultValue: 'Pick your Plex user first',
+      }),
+      'error',
+    );
     return;
   }
   const pin = (document.getElementById('ma-plex-pin') as HTMLInputElement | null)?.value || '';
@@ -1664,7 +2209,9 @@ async function _maPlexLink(): Promise<void> {
     '/api/profiles/me/plex-home-user',
     'POST',
     { user_id: userId, pin },
-    'Plex user linked, the playlists you sync belong to you there',
+    i18nT('shellWindows.myAccount.toast.plexLinked', {
+      defaultValue: 'Plex user linked, the playlists you sync belong to you there',
+    }),
   );
 }
 
@@ -1707,7 +2254,9 @@ export async function _maPlexConnect(
   const label = btn?.textContent || '';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Waiting for Plex...';
+    btn.textContent = i18nT('shellWindows.myAccount.plex.waiting', {
+      defaultValue: 'Waiting for Plex...',
+    });
   }
   const popup = openPopup();
   try {
@@ -1715,7 +2264,15 @@ export async function _maPlexConnect(
     const url = start?.body.url;
     if (!start?.ok || typeof url !== 'string') {
       popup?.close();
-      toast(_maError(start?.body, "Couldn't reach Plex. Try again in a moment."), 'error');
+      toast(
+        _maError(
+          start?.body,
+          i18nT('shellWindows.myAccount.plex.unreachable', {
+            defaultValue: "Couldn't reach Plex. Try again in a moment.",
+          }),
+        ),
+        'error',
+      );
       return false;
     }
     if (popup) popup.location.href = url;
@@ -1727,7 +2284,15 @@ export async function _maPlexConnect(
       if (!check) continue; // a blip; keep waiting
       if (!check.ok) {
         popup?.close();
-        toast(_maError(check.body, 'Connecting with Plex failed. Try again.'), 'error');
+        toast(
+          _maError(
+            check.body,
+            i18nT('shellWindows.myAccount.plex.failed', {
+              defaultValue: 'Connecting with Plex failed. Try again.',
+            }),
+          ),
+          'error',
+        );
         return false;
       }
       if (check.body.pending) {
@@ -1735,7 +2300,12 @@ export async function _maPlexConnect(
           // closed without approving: one last look, then stop
           const last = await _maPost('/api/profiles/me/plex-connect/check');
           if (!(last?.ok && last.body.pending === false)) {
-            toast('Connecting with Plex was cancelled', 'info');
+            toast(
+              i18nT('shellWindows.myAccount.plex.cancelled', {
+                defaultValue: 'Connecting with Plex was cancelled',
+              }),
+              'info',
+            );
             return false;
           }
           check.body = last.body;
@@ -1745,14 +2315,27 @@ export async function _maPlexConnect(
       }
       popup?.close();
       const who =
-        typeof check.body.title === 'string' && check.body.title ? check.body.title : 'you';
-      toast(`Connected to Plex as ${who}`, 'success');
+        typeof check.body.title === 'string' && check.body.title
+          ? check.body.title
+          : i18nT('shellWindows.myAccount.plex.you', { defaultValue: 'you' });
+      toast(
+        i18nT('shellWindows.myAccount.plex.connectedAs', {
+          defaultValue: 'Connected to Plex as {{who}}',
+          who,
+        }),
+        'success',
+      );
       _ma.open = null;
       await _maLoad();
       return true;
     }
     popup?.close();
-    toast('Connecting with Plex timed out. Try again.', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.plex.timedOut', {
+        defaultValue: 'Connecting with Plex timed out. Try again.',
+      }),
+      'error',
+    );
     return false;
   } finally {
     if (btn) {
@@ -1785,7 +2368,15 @@ async function _maWeatherCall(
       error?: string;
     };
     if (!res.ok || data.success === false) {
-      toast(_maError(data as Record<string, unknown>, "Couldn't save the weather"), 'error');
+      toast(
+        _maError(
+          data as Record<string, unknown>,
+          i18nT('shellWindows.myAccount.weather.saveFailed', {
+            defaultValue: "Couldn't save the weather",
+          }),
+        ),
+        'error',
+      );
     } else {
       ok = true;
       if (!keepOpen) _ma.open = null;
@@ -1793,7 +2384,12 @@ async function _maWeatherCall(
       toast(done(_ma.weather || data), 'success');
     }
   } catch {
-    toast("Couldn't save the weather", 'error');
+    toast(
+      i18nT('shellWindows.myAccount.weather.saveFailed', {
+        defaultValue: "Couldn't save the weather",
+      }),
+      'error',
+    );
   }
   _maRender();
   try {
@@ -1819,10 +2415,23 @@ async function _maScrobbleCall(
     });
     const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
     if (!res.ok || data.success === false)
-      toast(_maError(data, "Couldn't change scrobbling"), 'error');
+      toast(
+        _maError(
+          data,
+          i18nT('shellWindows.myAccount.scrobble.saveFailed', {
+            defaultValue: "Couldn't change scrobbling",
+          }),
+        ),
+        'error',
+      );
     else toast(done, 'success');
   } catch {
-    toast("Couldn't change scrobbling", 'error');
+    toast(
+      i18nT('shellWindows.myAccount.scrobble.saveFailed', {
+        defaultValue: "Couldn't change scrobbling",
+      }),
+      'error',
+    );
   }
   _ma.scrobbling = await _maJson<MaScrobbling>('/api/profiles/me/scrobbling');
   _maRender();
@@ -1846,7 +2455,9 @@ export async function _maLastfmScrobbleSignIn(
   const label = btn?.textContent || '';
   if (btn) {
     btn.disabled = true;
-    btn.textContent = 'Waiting for Last.fm...';
+    btn.textContent = i18nT('shellWindows.myAccount.lastfm.waiting', {
+      defaultValue: 'Waiting for Last.fm...',
+    });
   }
   const popup = openPopup();
   try {
@@ -1859,7 +2470,13 @@ export async function _maLastfmScrobbleSignIn(
     }
     if (!start?.url) {
       popup?.close();
-      toast(start?.error || "Couldn't reach Last.fm. Try again in a moment.", 'error');
+      toast(
+        start?.error ||
+          i18nT('shellWindows.myAccount.lastfm.unreachable', {
+            defaultValue: "Couldn't reach Last.fm. Try again in a moment.",
+          }),
+        'error',
+      );
       return false;
     }
     if (popup) popup.location.href = start.url;
@@ -1871,7 +2488,13 @@ export async function _maLastfmScrobbleSignIn(
       if (sc?.lastfm?.connected) {
         popup?.close();
         _ma.scrobbling = sc;
-        toast(`Scrobbling to ${sc.lastfm.user || 'Last.fm'}`, 'success');
+        toast(
+          i18nT('shellWindows.myAccount.scrobble.scrobblingTo', {
+            defaultValue: 'Scrobbling to {{user}}',
+            user: sc.lastfm.user || 'Last.fm',
+          }),
+          'success',
+        );
         _maRender();
         return true;
       }
@@ -1881,12 +2504,22 @@ export async function _maLastfmScrobbleSignIn(
         _ma.scrobbling = last || _ma.scrobbling;
         _maRender();
         if (last?.lastfm?.connected) return true;
-        toast('Signing in to Last.fm was cancelled', 'info');
+        toast(
+          i18nT('shellWindows.myAccount.lastfm.cancelled', {
+            defaultValue: 'Signing in to Last.fm was cancelled',
+          }),
+          'info',
+        );
         return false;
       }
     }
     popup?.close();
-    toast('Signing in to Last.fm timed out. Try again.', 'error');
+    toast(
+      i18nT('shellWindows.myAccount.lastfm.timedOut', {
+        defaultValue: 'Signing in to Last.fm timed out. Try again.',
+      }),
+      'error',
+    );
     return false;
   } finally {
     if (btn) {

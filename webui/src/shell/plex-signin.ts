@@ -9,6 +9,8 @@
  * ready.
  */
 
+import { t as i18nT } from '@/i18n';
+
 const WRAP_ID = 'login-plex';
 const BUTTON_ID = 'login-plex-button';
 const ERROR_ID = 'login-error';
@@ -29,12 +31,16 @@ function showError(message: string): void {
 function showOpenLink(url: string): void {
   const el = document.getElementById(ERROR_ID);
   if (!el) return;
-  el.textContent = 'Your browser blocked the Plex window. ';
+  el.textContent = i18nT('shellWindows.auth.plex.blockedWindow', {
+    defaultValue: 'Your browser blocked the Plex window. ',
+  });
   const a = document.createElement('a');
   a.href = url;
   a.target = '_blank';
   a.rel = 'noopener';
-  a.textContent = 'Open Plex sign-in';
+  a.textContent = i18nT('shellWindows.auth.plex.openSignIn', {
+    defaultValue: 'Open Plex sign-in',
+  });
   el.appendChild(a);
   el.style.display = 'block';
 }
@@ -82,7 +88,9 @@ function homeUsers(body: Record<string, unknown>): PlexHomeUser[] {
     .filter((u): u is Record<string, unknown> => !!u && typeof u === 'object')
     .map((u) => ({
       id: String(u.id ?? ''),
-      title: String(u.title ?? 'Plex user'),
+      title: String(
+        u.title ?? i18nT('shellWindows.auth.plex.homeUserFallback', { defaultValue: 'Plex user' }),
+      ),
       thumb: typeof u.thumb === 'string' ? u.thumb : '',
       protected: u.protected === true,
     }))
@@ -105,7 +113,9 @@ export function pickPlexHomeUser(
   panel.className = 'login-plex-home';
   const heading = document.createElement('p');
   heading.className = 'login-plex-home-title';
-  heading.textContent = "Who's signing in?";
+  heading.textContent = i18nT('shellWindows.auth.plex.whoSigningIn', {
+    defaultValue: "Who's signing in?",
+  });
   panel.appendChild(heading);
   const list = document.createElement('div');
   list.className = 'login-plex-home-list';
@@ -118,12 +128,15 @@ export function pickPlexHomeUser(
   pinInput.inputMode = 'numeric';
   pinInput.autocomplete = 'off';
   pinInput.maxLength = 8;
-  pinInput.placeholder = 'PIN';
-  pinInput.setAttribute('aria-label', 'Plex Home PIN');
+  pinInput.placeholder = i18nT('shellWindows.auth.pin', { defaultValue: 'PIN' });
+  pinInput.setAttribute(
+    'aria-label',
+    i18nT('shellWindows.auth.plex.homePinLabel', { defaultValue: 'Plex Home PIN' }),
+  );
   const pinGo = document.createElement('button');
   pinGo.type = 'submit';
   pinGo.className = 'login-plex-button';
-  pinGo.textContent = 'Sign in';
+  pinGo.textContent = i18nT('shellWindows.auth.plex.signIn', { defaultValue: 'Sign in' });
   pinRow.append(pinInput, pinGo);
   panel.appendChild(pinRow);
   (wrap ?? document.body).appendChild(panel);
@@ -143,7 +156,14 @@ export function pickPlexHomeUser(
         resolve(true);
         return;
       }
-      showError(errorText(res?.body, 'Plex sign-in failed. Try again.'));
+      showError(
+        errorText(
+          res?.body,
+          i18nT('shellWindows.auth.plex.failed', {
+            defaultValue: 'Plex sign-in failed. Try again.',
+          }),
+        ),
+      );
       if (res && (res.body.expired === true || res.body.retry === false)) {
         panel.remove();
         resolve(false);
@@ -200,7 +220,14 @@ export async function runPlexSignIn(
   const start = await post('/api/auth/plex/start').catch(() => null);
   if (!start || !start.ok || typeof start.body.url !== 'string') {
     popup?.close();
-    showError(errorText(start?.body, "Couldn't reach Plex. Try again in a moment."));
+    showError(
+      errorText(
+        start?.body,
+        i18nT('shellWindows.auth.plex.unreachable', {
+          defaultValue: "Couldn't reach Plex. Try again in a moment.",
+        }),
+      ),
+    );
     return false;
   }
   if (popup) popup.location.href = start.body.url;
@@ -213,7 +240,14 @@ export async function runPlexSignIn(
     if (!check) continue; // a blip; keep waiting
     if (!check.ok) {
       popup?.close();
-      showError(errorText(check.body, 'Plex sign-in failed. Try again.'));
+      showError(
+        errorText(
+          check.body,
+          i18nT('shellWindows.auth.plex.failed', {
+            defaultValue: 'Plex sign-in failed. Try again.',
+          }),
+        ),
+      );
       return false;
     }
     if (check.body.pending) {
@@ -225,7 +259,11 @@ export async function runPlexSignIn(
           reload();
           return true;
         }
-        showError('Plex sign-in was cancelled.');
+        showError(
+          i18nT('shellWindows.auth.plex.cancelled', {
+            defaultValue: 'Plex sign-in was cancelled.',
+          }),
+        );
         return false;
       }
       continue;
@@ -236,7 +274,11 @@ export async function runPlexSignIn(
     return true;
   }
   popup?.close();
-  showError('Plex sign-in timed out. Try again.');
+  showError(
+    i18nT('shellWindows.auth.plex.timedOut', {
+      defaultValue: 'Plex sign-in timed out. Try again.',
+    }),
+  );
   return false;
 }
 
@@ -258,7 +300,9 @@ export async function initPlexSignIn(): Promise<void> {
   button.addEventListener('click', async () => {
     button.disabled = true;
     const label = button.textContent;
-    button.textContent = 'Waiting for Plex...';
+    button.textContent = i18nT('shellWindows.auth.plex.waiting', {
+      defaultValue: 'Waiting for Plex...',
+    });
     try {
       await runPlexSignIn();
     } finally {

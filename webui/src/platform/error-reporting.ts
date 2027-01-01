@@ -11,6 +11,8 @@
  * minutes, and no more than 10 a minute go at all. The server limits again.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { appURL } from './url-base';
 
 export type ClientErrorKind = 'error' | 'rejection' | 'react';
@@ -62,7 +64,13 @@ export function cutStack(stack: string): string {
     if (isFrame && ++frames > FRAMES) continue;
     out.push(line);
   }
-  if (frames > FRAMES) out.push(`    ... ${frames - FRAMES} more frames left out`);
+  if (frames > FRAMES)
+    out.push(
+      i18nT('shellWindows.errorReporting.framesLeftOut', {
+        defaultValue: '    ... {{count}} more frames left out',
+        count: frames - FRAMES,
+      }),
+    );
   return out.join('\n').slice(0, 6000);
 }
 

@@ -5,6 +5,10 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from core.metadata import registry as metadata_registry
+from core.i18n import lookup as _i18n_lookup
+from core.i18n import request_config_dir as _i18n_config_dir
+from core.i18n import request_language as _i18n_language
+from core.i18n import translate as _i18n_translate
 from core.metadata.album_tracks import (
     _normalize_artist_name,
     get_artist_albums_for_source,
@@ -350,6 +354,24 @@ def _extract_release_artist_name(release: Any) -> str:
     """Backward-compatible primary artist projection."""
     names = _extract_release_artist_names(release)
     return names[0] if names else ''
+
+
+_DISCOGRAPHY_NO_RELEASES_KEY = 'shellWindows.discography.noReleases'
+
+
+def no_releases_error(artist: Any) -> str:
+    """`No releases found for artist "X"` in the language of the current request.
+
+    The key lives in the shared catalogs; a request without one (a worker, an
+    old pack) gets the English sentence byte for byte.
+    """
+    name = artist or ''
+    fallback = f'No releases found for artist "{name}"'
+    lang = _i18n_language()
+    config_dir = _i18n_config_dir()
+    if _i18n_lookup(lang, _DISCOGRAPHY_NO_RELEASES_KEY, config_dir=config_dir) is None:
+        return fallback
+    return _i18n_translate(lang, _DISCOGRAPHY_NO_RELEASES_KEY, config_dir=config_dir, artist=name)
 
 
 def _sort_discography_releases(releases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -709,5 +731,5 @@ def get_artist_detail_discography(
         'singles': singles,
         'source': source_discography.get('source', 'unknown'),
         'source_priority': source_discography.get('source_priority', []),
-        'error': None if has_releases else f'No releases found for artist "{artist_name or artist_id}"',
+        'error': None if has_releases else no_releases_error(artist_name or artist_id),
     }

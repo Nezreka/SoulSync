@@ -13,6 +13,8 @@
  * page load would flash the full sidebar and then shrink it.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { refreshHiddenPageNote, watchHiddenPageNote } from './hidden-page-note';
 
 export const FEATURES_CHANGED_EVENT = 'ss:features-changed';
@@ -360,13 +362,19 @@ export function renderOffer(chosen: boolean | undefined, root: Document = docume
   const card = root.createElement('div');
   card.className = OFFER_CLASS;
   const title = root.createElement('strong');
-  title.textContent = 'Only use part of SoulSync?';
+  title.textContent = i18nT('shellWindows.features.offerTitle', {
+    defaultValue: 'Only use part of SoulSync?',
+  });
   const text = root.createElement('span');
-  text.textContent = 'Hide the rest. It keeps working and comes back any time.';
+  text.textContent = i18nT('shellWindows.features.offerText', {
+    defaultValue: 'Hide the rest. It keeps working and comes back any time.',
+  });
   const keep = root.createElement('button');
   keep.type = 'button';
   keep.className = 'sidebar-customize-keep';
-  keep.textContent = 'Keep everything';
+  keep.textContent = i18nT('shellWindows.features.keepEverything', {
+    defaultValue: 'Keep everything',
+  });
   keep.addEventListener('click', () => {
     keep.disabled = true;
     saveFeatures({ preset: 'full' }).catch(() => {

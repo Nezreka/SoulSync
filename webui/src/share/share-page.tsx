@@ -13,6 +13,7 @@ import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from
 
 import type { PlayItem } from '@/routes/player/-engine/types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { visitPositions } from '@/routes/player/-engine/browser';
 import { clock } from '@/routes/player/-engine/timeline';
 import { formatBytes } from '@/routes/player/-lib/downloads';
@@ -74,6 +75,7 @@ function allowSound() {
 }
 
 export function SharePage({ token }: { token: string }) {
+  const { t } = useTranslation();
   const [view, setView] = useState<View>({ at: 'loading' });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -155,15 +157,21 @@ export function SharePage({ token }: { token: string }) {
   return (
     <Frame wide={card?.wide ?? card?.art ?? null}>
       {view.at === 'loading' ? (
-        <div className={s.spinner} role="status" aria-label="Loading" />
+        <div
+          className={s.spinner}
+          role="status"
+          aria-label={t('share.page.loading', { defaultValue: 'Loading' })}
+        />
       ) : null}
       {view.at === 'closed' ? (
         <div className={s.closed} role="alert">
-          <h1 className={s.closedTitle}>{view.title ?? 'Nothing to play here'}</h1>
+          <h1 className={s.closedTitle}>
+            {view.title ?? t('share.page.nothingToPlay', { defaultValue: 'Nothing to play here' })}
+          </h1>
           {view.words ? <p className={s.words}>{view.words}</p> : null}
           {view.retry ? (
             <button type="button" className={s.quiet} onClick={() => void load()}>
-              Try again
+              {t('share.page.tryAgain', { defaultValue: 'Try again' })}
             </button>
           ) : null}
         </div>
@@ -184,9 +192,15 @@ export function SharePage({ token }: { token: string }) {
             </p>
           ) : null}
           <p className={s.note}>
-            You'll hear what everyone in the room hears, at the same moment. They see the name you
-            type here.
-            {view.card.pin ? ' The PIN comes from whoever sent you the link.' : null}
+            {t('share.page.partyNote', {
+              defaultValue:
+                "You'll hear what everyone in the room hears, at the same moment. They see the name you type here.",
+            })}
+            {view.card.pin
+              ? t('share.page.partyPinNote', {
+                  defaultValue: ' The PIN comes from whoever sent you the link.',
+                })
+              : null}
           </p>
         </Hero>
       ) : null}
@@ -196,7 +210,9 @@ export function SharePage({ token }: { token: string }) {
         <Hero card={view.card}>
           <button type="button" className={s.play} onClick={() => void enter()} disabled={busy}>
             <PlayIcon />
-            {busy ? 'Opening…' : 'Play'}
+            {busy
+              ? t('share.page.opening', { defaultValue: 'Opening…' })
+              : t('share.page.play', { defaultValue: 'Play' })}
           </button>
           {problem ? (
             <p className={s.problem} role="alert">
@@ -205,13 +221,17 @@ export function SharePage({ token }: { token: string }) {
           ) : null}
           {view.card.kind === 'playlist' ? (
             <p className={s.note}>
-              This link stays live. Pressing Play gives you 24 hours, and when they're up you can
-              open it again, as long as it stands.
+              {t('share.page.playlistNote', {
+                defaultValue:
+                  "This link stays live. Pressing Play gives you 24 hours, and when they're up you can open it again, as long as it stands.",
+              })}
             </p>
           ) : (
             <p className={s.note}>
-              This link opens once. After you press Play you have 24 hours, as many times as you
-              like, as long as this tab stays open.
+              {t('share.page.onceNote', {
+                defaultValue:
+                  'This link opens once. After you press Play you have 24 hours, as many times as you like, as long as this tab stays open.',
+              })}
             </p>
           )}
         </Hero>
@@ -234,6 +254,7 @@ function NameForm({
   pin: boolean;
   onJoin: (name: string, pin?: string) => void;
 }) {
+  const { t } = useTranslation();
   const [name, setName] = useState(nameBefore);
   const [digits, setDigits] = useState('');
   const ready = !!name.trim() && (!pin || digits.length === 4);
@@ -247,14 +268,16 @@ function NameForm({
     }
     onJoin(name.trim(), pin ? digits : undefined);
   };
+  const yourName = t('share.page.yourName', { defaultValue: 'Your name' });
+  const pinLabel = t('share.page.pin', { defaultValue: 'PIN' });
   return (
     <form className={s.join} onSubmit={join}>
       <input
         className={s.name}
         value={name}
         maxLength={24}
-        aria-label="Your name"
-        placeholder="Your name"
+        aria-label={yourName}
+        placeholder={yourName}
         autoComplete="nickname"
         enterKeyHint="go"
         onChange={(ev) => setName(ev.target.value)}
@@ -266,15 +289,17 @@ function NameForm({
           maxLength={4}
           inputMode="numeric"
           autoComplete="off"
-          aria-label="PIN"
-          placeholder="PIN"
+          aria-label={pinLabel}
+          placeholder={pinLabel}
           enterKeyHint="go"
           onChange={(ev) => setDigits(ev.target.value.replace(/\D/g, ''))}
         />
       ) : null}
       <button type="submit" className={s.play} disabled={busy || !ready}>
         <PlayIcon />
-        {busy ? 'Opening…' : 'Join'}
+        {busy
+          ? t('share.page.opening', { defaultValue: 'Opening…' })
+          : t('share.page.join', { defaultValue: 'Join' })}
       </button>
     </form>
   );
@@ -316,10 +341,15 @@ function Picture({ src, className }: { src: string; className: string }) {
 function seasonOf(item: PlayItem | undefined): string | null {
   const n = item?.subtitle?.match(/\bS(\d+) ?E\d+/)?.[1];
   if (n === undefined) return null;
-  return Number(n) === 0 ? 'Specials' : `Season ${Number(n)}`;
+  if (Number(n) === 0) return i18nT('share.page.specials', { defaultValue: 'Specials' });
+  return i18nT('share.page.season', {
+    defaultValue: 'Season {{number}}',
+    number: Number(n),
+  });
 }
 
 function Hero({ card, children }: { card: ShareCard; children: ReactNode }) {
+  const { t } = useTranslation();
   return (
     <section
       className={s.hero}
@@ -331,8 +361,14 @@ function Hero({ card, children }: { card: ShareCard; children: ReactNode }) {
         {card.by ? (
           <p className={s.by}>
             {card.kind === 'party'
-              ? `${card.by} invited you to listen together`
-              : `${card.by} shared this with you`}
+              ? t('share.page.partyInvited', {
+                  defaultValue: '{{name}} invited you to listen together',
+                  name: card.by,
+                })
+              : t('share.page.sharedWith', {
+                  defaultValue: '{{name}} shared this with you',
+                  name: card.by,
+                })}
           </p>
         ) : null}
         <h1 className={s.title}>{card.title}</h1>
@@ -346,29 +382,37 @@ function Hero({ card, children }: { card: ShareCard; children: ReactNode }) {
 
 /** a mirror playlist link: the songs to read, and nothing to press */
 function ListOnly({ card }: { card: ShareCard }) {
+  const { t } = useTranslation();
   const tracks = card.tracks ?? [];
   return (
     <>
       <Hero card={card}>
         <p className={s.note}>
-          This playlist is shared as a list: the songs are here to see, and nothing plays from this
-          server.
+          {t('share.page.mirrorNote', {
+            defaultValue:
+              'This playlist is shared as a list: the songs are here to see, and nothing plays from this server.',
+          })}
         </p>
       </Hero>
       {tracks.length ? (
-        <ol className={s.list} aria-label="The songs in this playlist">
-          {tracks.map((t, index) => (
+        <ol
+          className={s.list}
+          aria-label={t('share.page.tracksLabel', { defaultValue: 'The songs in this playlist' })}
+        >
+          {tracks.map((track, index) => (
             <li key={index} className={`${s.row} ${s.rowPlain}`}>
               <span className={s.number}>{index + 1}</span>
               <span className={s.rowText}>
-                <span className={s.rowTitle}>{t.title}</span>
-                {t.artist ? (
+                <span className={s.rowTitle}>{track.title}</span>
+                {track.artist ? (
                   <span className={s.rowSub}>
-                    {t.album ? `${t.artist} · ${t.album}` : t.artist}
+                    {track.album ? `${track.artist} · ${track.album}` : track.artist}
                   </span>
                 ) : null}
               </span>
-              <span className={s.rowTime}>{t.duration_ms ? clock(t.duration_ms / 1000) : ''}</span>
+              <span className={s.rowTime}>
+                {track.duration_ms ? clock(track.duration_ms / 1000) : ''}
+              </span>
             </li>
           ))}
         </ol>
@@ -387,6 +431,7 @@ function untilWords(seconds: number): string {
 }
 
 function Inside({ visit }: { visit: ShareVisitAnswer }) {
+  const { t } = useTranslation();
   const state = usePlayer();
   const [, setOpen] = useVideoOpen();
   const { items } = visit;
@@ -422,7 +467,11 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
           onClick={() => (state.item ? setOpen(true) : play(next))}
         >
           <PlayIcon />
-          {state.item ? 'Back to it' : begun ? 'Keep going' : 'Play'}
+          {state.item
+            ? t('share.page.backToIt', { defaultValue: 'Back to it' })
+            : begun
+              ? t('share.page.keepGoing', { defaultValue: 'Keep going' })
+              : t('share.page.play', { defaultValue: 'Play' })}
         </button>
         {whole ? (
           <button
@@ -432,7 +481,10 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
             onClick={() => save.mutate(whole.url)}
           >
             <DownloadIcon />
-            {files.data?.all ? 'Download all' : 'Download'} · {formatBytes(whole.size)}
+            {files.data?.all
+              ? t('share.page.downloadAll', { defaultValue: 'Download all' })
+              : t('share.page.download', { defaultValue: 'Download' })}{' '}
+            · {formatBytes(whole.size)}
           </button>
         ) : null}
         {save.error || files.error ? (
@@ -442,18 +494,26 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
         ) : null}
         {visit.kind === 'playlist' ? (
           <p className={s.note}>
-            Yours until {untilWords(visit.watch_until)}. The link stays live: when your day is up,
-            open it again and press Play.
+            {t('share.page.yoursUntilPlaylist', {
+              defaultValue:
+                'Yours until {{until}}. The link stays live: when your day is up, open it again and press Play.',
+              until: untilWords(visit.watch_until),
+            })}
           </p>
         ) : (
           <p className={s.note}>
-            Yours until {untilWords(visit.watch_until)}. Keep this tab open: closing it ends the
-            link.
+            {t('share.page.yoursUntilOnce', {
+              defaultValue: 'Yours until {{until}}. Keep this tab open: closing it ends the link.',
+              until: untilWords(visit.watch_until),
+            })}
           </p>
         )}
       </Hero>
       {items.length > 1 ? (
-        <ol className={s.list} aria-label="What's in this link">
+        <ol
+          className={s.list}
+          aria-label={t('share.page.contentsLabel', { defaultValue: "What's in this link" })}
+        >
           {items.map((item, index) => {
             const season = visit.kind === 'show' ? seasonOf(item) : null;
             const file = item.type === 'track' ? fileOf.get(String(item.id)) : undefined;
@@ -488,8 +548,14 @@ function Inside({ visit }: { visit: ShareVisitAnswer }) {
                   <button
                     type="button"
                     className={s.get}
-                    aria-label={`Download ${item.title}`}
-                    title={`Download · ${formatBytes(file.size)}`}
+                    aria-label={t('share.page.downloadItem', {
+                      defaultValue: 'Download {{title}}',
+                      title: item.title,
+                    })}
+                    title={t('share.page.downloadTip', {
+                      defaultValue: 'Download · {{size}}',
+                      size: formatBytes(file.size),
+                    })}
                     disabled={save.isPending}
                     onClick={() => save.mutate(file.url)}
                   >
