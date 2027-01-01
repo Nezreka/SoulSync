@@ -324,6 +324,29 @@ describe('what people do meanwhile', () => {
     expect(t.line()).toBe('*1 (50) (52) 2');
   });
 
+  it('other songs: the ones sent away stay away once there were others', async () => {
+    const t = setup();
+    t.server.songs.mockImplementation(async (ask) => {
+      const not = [...ask.exclude, ...ask.queue];
+      const fits = [50, 51, 52, 53, 54, 55, 56].filter((x) => !not.includes(x));
+      return {
+        picks: fits
+          .slice(0, 5)
+          .map((song) => ({ at: 0, mode: 'artist', song, track: track(song) })),
+        planned: 1,
+      };
+    });
+    await t.play(songs(1, 2));
+    await t.choose(ARTIST);
+    t.dj.others();
+    await settle();
+    expect(t.line()).toBe('*1 (55) (56) 2');
+    await t.next();
+    await t.next();
+    expect(t.line()).toBe('1 (55) *(56) 2');
+    expect(t.dj.getState()).toMatchObject({ mode: null, line: NO_MORE });
+  });
+
   it('something else played is the end of it', async () => {
     const t = setup();
     const album = songs(1, 2, 3);
