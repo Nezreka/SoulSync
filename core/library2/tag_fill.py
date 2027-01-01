@@ -60,8 +60,9 @@ SETTING = 'metadata_enhancement.fill_empty_tags'
 MODES = ('off', 'fill', 'update')
 
 #: the tags a fill may write: the ones the tag check compares, plus a cover
-#: when the file has none and the library already has one for the album, and
-#: the bpm of a file that has none (_bpm_to_fill)
+#: when the file has none and the library already has one for the album, the
+#: bpm of a file that has none (_bpm_to_fill), and its isrc and source ids
+#: (_ids_to_fill)
 FILL_FIELDS = ('title', 'artist', 'album', 'album_artist', 'year', 'genre',
                'track_number', 'disc_number', 'total_tracks', 'total_discs')
 _NUMBER_FIELDS = frozenset({'track_number', 'disc_number', 'total_tracks', 'total_discs'})
@@ -181,6 +182,39 @@ def _bpm_to_fill(conn, track_id, tags: Dict[str, Any]) -> bool:
     return bool(row) and plausible_bpm(row[0]) is not None
 
 
+def _ids_to_fill(conn, track_id, tags: Dict[str, Any], checks: Dict[str, Any]) -> List[str]:
+    """The ISRC and the source ids the library holds for this song and the file
+    has none of, as tag names (#3218).
+
+    the tag check doesn't compare them either, so every one the library learned
+    after the import was a finding somebody had to click. what the tag settings
+    leave out is left out here, and one that differs stays a finding"""
+    from core.library2 import retag
+    from core.metadata.musicbrainz_tags import RELEASE_ID_TAG
+    from core.metadata.source import known_source_id_tags
+
+    rows = retag._track_rows(conn, [int(track_id)])
+    if not rows:
+        return []
+    data = retag._gate_extra_tags(retag._db_data_for_row(conn, rows[0]), {}, False)
+    # a snapshot from before the ids were kept says nothing about them
+    wanted = set(known_source_id_tags(data)) if 'source_ids' in tags else set()
+    if checks.get('edition') == 'unknown':
+        # which release this is isn't a fact yet
+        wanted = {tag for tag in wanted if tag != RELEASE_ID_TAG and not tag.endswith('_ALBUM_ID')}
+    if not (wanted or data.get('isrc')):
+        return []
+    return [item['file_key'] for item in retag._policy_diff(
+                tags, data, {'mode': 'fill_missing', 'cover_art': 'skip', 'lyrics': 'skip'})
+            if item.get('changed') and item['file_key'] in wanted | {'isrc'}]
+
+
+def _unchecked_to_fill(conn, track_id, tags: Dict[str, Any], checks: Dict[str, Any]) -> set:
+    """the blanks the tag check doesn't know of"""
+    return {*(['bpm'] if _bpm_to_fill(conn, track_id, tags) else []),
+            *_ids_to_fill(conn, track_id, tags, checks)}
+
+
 def _held_fields(conn, file_id: int) -> set:
     """Fields never filled again for this file: filled once already (blank
     again means someone cleared it), undone, or written without reading
@@ -287,8 +321,8 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
         checks = (tags.get('_validation') or {}).get('checks') or {}
         fields = _check_fields(checks, mode)
         # only for a file whose tags were read: an empty snapshot says nothing
-        if checks and _bpm_to_fill(conn, row['track_id'], tags):
-            fields = sorted({*fields, 'bpm'})
+        if checks:
+            fields = sorted({*fields, *_unchecked_to_fill(conn, row['track_id'], tags, checks)})
         if not fields:
             return {'skip': 'nothing'}
         ensure_schema(conn)
@@ -394,9 +428,9 @@ def fill_file(database, file_id: int, *, mode: Optional[str] = None, config=None
     with closing(database._get_connection()) as conn:
         row = conn.execute('SELECT tags_json FROM lib2_track_files WHERE id=?', (int(file_id),)).fetchone()
         tags = _coerce_tags(row[0] if row else None)
-        no_bpm = 'bpm' in plan['fields'] and _bpm_to_fill(conn, plan['track_id'], tags)
-    checks = (tags.get('_validation') or {}).get('checks') or {}
-    still = (set(_check_fields(checks, mode)) & set(plan['fields'])) | ({'bpm'} if no_bpm else set())
+        checks = (tags.get('_validation') or {}).get('checks') or {}
+        still = ({*_check_fields(checks, mode), *_unchecked_to_fill(conn, plan['track_id'], tags, checks)}
+                 & set(plan['fields']))
     if not change and not still:
         return {'skip': 'nothing'}
     fill_id = _record(database, batch_id=batch_id or now_batch(source), source=source, mode=mode,

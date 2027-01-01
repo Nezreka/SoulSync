@@ -731,7 +731,7 @@ When the library learns something after a download (enrichment finds a genre, a 
 
 | Setting | What it writes |
 |---|---|
-| **Fill empty tags only** (the default while post-processing writes tags) | A tag that is blank in the file and known to the library: title, artist, album artist, album, year, genre, BPM, track and disc numbers and totals. A BPM of 0 counts as blank. A cover only when the file has none and the album already has one in your library. A tag the file has is never replaced |
+| **Fill empty tags only** (the default while post-processing writes tags) | A tag that is blank in the file and known to the library: title, artist, album artist, album, year, genre, BPM, track and disc numbers and totals, the ISRC, and the IDs of the sources it is matched to (Spotify, Deezer, iTunes, MusicBrainz and the others). The switches under **Tag embedding** decide which IDs and whether the ISRC go in. A BPM of 0 counts as blank. A cover only when the file has none and the album already has one in your library. A tag the file has is never replaced |
 | **Fill and update** | Also replaces tags that differ from the library, the same write as applying the finding. A genre or year difference stays alone unless **Flag genre differences** / **Flag year differences** is on |
 | **Off** | Nothing. Blanks are filed as Library Re-tag findings, as before. An import does not fill blanks either |
 

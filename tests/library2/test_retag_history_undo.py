@@ -119,13 +119,13 @@ def test_undo_refuses_a_finding_with_nothing_recorded(library):
 def test_restore_removes_a_tag_that_was_empty_before(library):
     _, path, _ = library
     result = restore_tag_fields(str(path), {'genre': '', 'total_tracks': '', 'title': 'Old title',
-                                            'spotify_track_id': ''})
+                                            'mood': ''})
     assert result['success'] is True, result
     audio = FLAC(path)
     assert 'genre' not in audio and audio['title'] == ['Old title']
     assert read_number_pair(audio, 'track') == (7, None)
-    # a source id has no clean removal here, so it is named rather than guessed at
-    assert result['kept_fields'] == ['spotify_track_id']
+    # a mood has no clean removal here, so it is named rather than guessed at
+    assert result['kept_fields'] == ['mood']
 
 
 # ── #2043: an unknown edition holds the numbers, not the whole fix ───────────
