@@ -600,6 +600,7 @@ class MissingCoverArtJob(RepairJob):
         from core.metadata.artist_image import (
             checked_photo_urls, is_placeholder_artist_image, remember_photo_checks)
 
+        self._has_fanart = bool(artist_artwork.fanart_api_key())
         try:
             conn = context.db._get_connection()
         except Exception:  # noqa: BLE001
@@ -729,7 +730,9 @@ class MissingCoverArtJob(RepairJob):
         name = str(name).strip()
         if mbid or deezer_id:
             key = f"artist-ids:{artist_id}"
-            signed = [name, mbid, deezer_id, sorted(expected_albums)]
+            # a fanart.tv key that came since is one more place to look
+            signed = [name, mbid, deezer_id, sorted(expected_albums),
+                      bool(mbid and self.__dict__.get('_has_fanart'))]
         else:
             key = f"deezer-name:{artist_id}"
             signed = [name, sorted(expected_albums)]

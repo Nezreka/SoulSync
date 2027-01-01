@@ -38,7 +38,7 @@ class _DB:
         return conn
 
 
-def _sweep(db, monkeypatch, asked, health=None):
+def _sweep(db, monkeypatch, asked, health=None, fanart=''):
     def _candidates(name, **kw):
         asked.append(name)
         if name == "Easy To Find":
@@ -48,6 +48,7 @@ def _sweep(db, monkeypatch, asked, health=None):
         return {"photos": [], "backgrounds": []}
 
     monkeypatch.setattr(AA, "candidates", _candidates)
+    monkeypatch.setattr(AA, "fanart_api_key", lambda: fanart)
     job = MissingCoverArtJob()
     job._artist_memory = EmptyLookupMemory.open(db, "missing_cover_art:artist_photo", 7)
     job._artist_health = health or SimpleNamespace(count=0)
@@ -85,3 +86,17 @@ def test_a_failed_lookup_is_asked_again(tmp_path, monkeypatch):
     asked.clear()
     _sweep(db, monkeypatch, asked)
     assert sorted(asked) == ["Easy To Find", "Nobody Has Them"]
+
+
+def test_a_fanart_key_that_came_since_is_one_more_place_to_look(tmp_path, monkeypatch):
+    path = tmp_path / "lib.db"
+    _library(path)
+    db = _DB(path)
+    asked = []
+    _sweep(db, monkeypatch, asked)
+    asked.clear()
+    _sweep(db, monkeypatch, asked, fanart="a key")
+    assert sorted(asked) == ["Easy To Find", "Nobody Has Them"]
+    asked.clear()
+    _sweep(db, monkeypatch, asked, fanart="a key")
+    assert asked == ["Easy To Find"]
