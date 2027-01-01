@@ -98,6 +98,7 @@ def test_the_backfill_records_its_source_and_follows_the_order(lib):
     ("itunes", None, "itunes", (["Electro"], None)),
     # no order: fill only, as ever
     ("", "deezer", "itunes", (["Electro"], "deezer")),
+    ("", "itunes", "deezer", (["Electro"], "itunes")),
 ])
 def test_a_worker_follows_the_order_too(lib, preferred, has, worker, ends):
     """#3211: a worker's genres only ever filled an empty field, so the first one there stayed"""
