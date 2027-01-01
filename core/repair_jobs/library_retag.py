@@ -28,6 +28,8 @@ dry_run=False opt-in), or the fill setting's ``update`` mode.
 
 from __future__ import annotations
 
+import json
+
 from core.repair_jobs import register_job
 from core.library2.retag import RETAG_SOURCES
 from core.repair_jobs.base import (
@@ -46,6 +48,36 @@ _BATCH = 100
 
 def _resolve_clean(db, job_id: str, track_ids: list) -> None:
     close_clean_findings(db, job_id, 'library_retag', 'track', [f"lib2:{t}" for t in track_ids])
+
+
+def _close_quiet(db, job_id: str) -> None:
+    """open findings with nothing in them but a genre or year the settings leave
+    alone: there is nothing to apply, so they go (#3215)"""
+    from core.library2 import retag
+
+    gone = []
+    conn = db._get_connection()
+    try:
+        # the ones with a quiet field, without reading every finding of a big pile
+        for row in conn.execute(
+                "SELECT id, details_json FROM repair_findings WHERE job_id=? AND finding_type='library_retag'"
+                " AND status='pending' AND details_json LIKE '%\"differs\"%'", (job_id,)):
+            try:
+                details = json.loads(row[1] or '{}')
+            except (TypeError, ValueError):
+                continue
+            if details.get('diff') and retag.quiet_fields(details) and not retag.without_quiet(details):
+                gone.append(row[0])
+        for start in range(0, len(gone), 500):
+            some = gone[start:start + 500]
+            conn.execute("UPDATE repair_findings SET status='resolved', user_action='obsolete',"
+                         " resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP"
+                         f" WHERE status='pending' AND id IN ({','.join('?' for _ in some)})", some)
+            conn.commit()
+    finally:
+        conn.close()
+    if gone:
+        logger.info("[Library Re-tag] closed %d findings with nothing to write in them", len(gone))
 
 
 def judged_files(subjects) -> dict:
@@ -199,6 +231,10 @@ class LibraryRetagJob(RepairJob):
             fill = 'off'
             options['auto_apply'] = False
         batch_id = tag_fill.now_batch('job')
+        try:
+            _close_quiet(context.db, self.job_id)
+        except Exception as exc:  # noqa: BLE001 - they are left where they were
+            logger.debug("[Library Re-tag] quiet findings not closed: %s", exc)
 
         # the plan counts files; a track's sibling files make that a little
         # more than the tracks compared. a single read counts as it goes
@@ -348,6 +384,15 @@ class LibraryRetagJob(RepairJob):
                         entry = {**entry, 'diff': []}
                 if not context.create_finding:
                     continue
+                # a genre or year the settings leave alone is not filed, alone or
+                # beside something else: applying it would write nothing (#3215)
+                if retag.quiet_fields(entry):
+                    diff = retag.without_quiet({**entry, 'diff': diff})
+                    if not diff and not refiled:
+                        clean.append(int(entry['track_id']))
+                        continue
+                    entry = {**entry, 'diff': diff}
+                    manual_fields = [d.get("field") for d in diff if d.get("manual")]
                 shown = options
                 if refiled:
                     shown = retag.refiled_options(options, entry)
