@@ -96,6 +96,25 @@ def test_albums_that_agree_are_no_finding(tmp_path, monkeypatch):
     assert _run(lib, mb)[0] == [] and mb.asked == 0
 
 
+def test_one_file_that_differs_is_enough(tmp_path, monkeypatch):
+    lib = _before(tmp_path, monkeypatch, in_file="Metal")
+    assert _run(lib)[0] == []
+    _another(lib, 8, "Rock")
+    _scan(lib)
+    said = _only(lib)["file_genres"]
+    assert sorted((s["genres"], s["files"]) for s in said) == [(["Metal"], 1), (["Rock"], 1)]
+
+
+def test_an_album_of_other_peoples_songs_is_a_compilation_too(tmp_path, monkeypatch):
+    lib = _before(tmp_path, monkeypatch)
+    _sql(lib, "INSERT INTO lib2_artists(id,name) VALUES(2,'Somebody Else')",
+         "INSERT INTO lib2_track_artists(track_id,artist_id,role,position) VALUES(7,2,'primary',0)")
+    assert _run(lib)[0] == []
+    _another(lib, 8, "Rock")                      # half of them is not most of them
+    _scan(lib)
+    assert len(_run(lib)[0]) == 1
+
+
 def test_what_musicbrainz_says_of_the_album_comes_first(tmp_path, monkeypatch):
     lib = _before(tmp_path, monkeypatch, source=None)
     _sql(lib, "UPDATE lib2_albums SET musicbrainz_id='r'")
