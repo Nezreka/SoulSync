@@ -2493,6 +2493,44 @@ def music_sonic_adventure():
     return jsonify({"success": True, **out})
 
 
+@bp.route("/api/player/music/dj", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_dj_modes():
+    """what the DJ button can do, with the words the players show"""
+    from core.player import dj
+    return jsonify({"success": True, "modes": dj.MODES, "queue_max": dj.QUEUE_MAX})
+
+
+@bp.route("/api/player/music/dj/<mode>", methods=["GET"])
+@device_playback
+@requires("music.access")
+def music_dj_picks(mode):
+    """songs the DJ puts into a queue. ?queue= is the next songs to plan for, in
+    order, ?last=1 when nothing comes after them, ?start= the song a mode that
+    holds on was switched on with, ?recent= what just played (newest first),
+    ?exclude= what else shouldn't come, ?count= how many a mode that holds on
+    puts ahead"""
+    from core.player import dj
+    from core.player.sources.music import _scope, hides_explicit
+    if mode not in dj.IDS:
+        return _bad("the dj doesn't know that one")
+    queue = _ids_arg("queue", dj.QUEUE_MAX)
+    start = request.args.get("start", type=int)
+    if not queue and not start:
+        return _bad("queue or start is required")
+    try:
+        with get_database()._get_connection() as conn:
+            out = dj.picks(conn, get_database(), mode, queue, scope=_scope(), hide_explicit=hides_explicit(),
+                           start=start, last=request.args.get("last") == "1",
+                           recent=_ids_arg("recent", 20), exclude=_ids_arg("exclude", 500),
+                           count=request.args.get("count", dj.HOLD_COUNT, type=int) or dj.HOLD_COUNT,
+                           profile_id=get_current_profile_id())
+    except Exception:  # noqa: BLE001
+        return _failed("dj", "The DJ couldn't pick a song.")
+    return jsonify({"success": True, **out})
+
+
 @bp.route("/api/player/music/album/<int:album_id>/more", methods=["GET"])
 @device_playback
 @requires("music.access")
