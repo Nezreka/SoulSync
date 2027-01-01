@@ -244,10 +244,17 @@ def test_the_move_is_idempotent(tmp_path, monkeypatch):
     app_db, data = _native(tmp_path, monkeypatch)
     _db(app_db / "video_library.db", rows=("x",))
     D.migrate_legacy_data()
-    snapshot = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+
+    def there():
+        # without the music library: a worker some earlier test left running
+        # opens the one DATABASE_PATH names, and that's in here just now
+        return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")
+                      if not p.name.startswith("music_library."))
+
+    snapshot = there()
     second = D.migrate_legacy_data()
     assert second == {"moved": [], "conflicts": [], "left": [], "errors": []}
-    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == snapshot
+    assert there() == snapshot
     assert _rows(data / "video_library.db") == ["x"]
 
 
