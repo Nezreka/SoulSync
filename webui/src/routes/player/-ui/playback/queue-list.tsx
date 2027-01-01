@@ -22,6 +22,7 @@ import { GripIcon } from '../icons';
 import { openAddToPlaylist } from '../music/add-to-playlist';
 import { notify } from '../notice';
 import { RetryImg } from '../retry-img';
+import { DjMark } from './dj-menu';
 import { CloseIcon } from './icons';
 import s from './queue-list.module.css';
 import { getEngine } from './use-player';
@@ -224,7 +225,13 @@ export function QueueList({
               )}
               <span className={s.text}>
                 <span className={s.name}>{item.title}</span>
-                {line ? <span className={s.sub}>{line}</span> : null}
+                {line || item.dj ? (
+                  <span className={s.sub}>
+                    {item.dj ? <DjMark way={item.dj} /> : null}
+                    {item.dj && line ? ' · ' : null}
+                    {line}
+                  </span>
+                ) : null}
               </span>
               {times && item.duration ? (
                 <span className={s.time}>{clock(item.duration)}</span>

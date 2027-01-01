@@ -451,7 +451,7 @@
   flex-direction: column;
   width: max-content;
   min-width: calc(var(--u) * 12);
-  max-width: min(calc(100vw - var(--u) * 2), calc(var(--u) * 22));
+  max-width: min(calc(100vw - var(--u) * 2), calc(var(--u) * 24));
   max-height: min(60vh, calc(var(--u) * 26));
   overflow-x: hidden;
   overflow-y: auto;
@@ -474,6 +474,15 @@
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
+}
+
+.menuNote {
+  min-height: calc(var(--u) * 2.9);
+  margin: 0;
+  padding: 0 calc(var(--u) * 0.6) calc(var(--u) * 0.5);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.82);
+  line-height: 1.4;
 }
 
 .menuItem {

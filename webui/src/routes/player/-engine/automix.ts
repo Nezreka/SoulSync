@@ -99,7 +99,8 @@ export function useAutoMixMode(): AutoMixMode {
 
 export function autoMixModeLabel(mode: AutoMixMode): string {
   if (mode === 'off') return 'Off';
-  if (mode === 'dj') return 'DJ';
+  // "DJ" is the one that picks songs (dj.ts)
+  if (mode === 'dj') return 'Beat mix';
   return 'Smart Fades';
 }
 
