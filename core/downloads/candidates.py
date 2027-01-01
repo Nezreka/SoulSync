@@ -682,7 +682,7 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 
     # what was refused for this song, from anybody. read on every walk: the
     # copies stand in the same list as the one that just failed (#3210)
-    copies = None if user_manual_pick else Copies(deps.get_database, track, wanted_info, candidates)
+    copies = None if user_manual_pick else Copies(lambda: deps.get_database(), track, wanted_info, candidates)
     # what an upgrade has to beat, worked out once on the first candidate
     upgrade_basis = _UNSET_BASIS
     upgrade_refusals = 0

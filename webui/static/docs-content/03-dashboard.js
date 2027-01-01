@@ -571,6 +571,7 @@ When your library has the song by now, **Approve** shows both copies (quality, l
 Quarantine clears itself of noise:
 
 - **Near-misses**: when a track's later candidate downloads fine, the files it quarantined on the way leave Review on their own. They go to the 🗑 Deleted recycle bin as "Near-miss, cleared from Review", so **↩ Restore** puts one back in Review. Turn it off with **Clear near-misses once the track downloads** in Settings > Downloads > Retry Logic.
+- **The same file from someone else**: a Soulseek file that was the wrong length or the wrong song isn't downloaded again from another user who shares it. That counts for this song only, and **Approve** lets its copies back in. A file you pick by hand is always downloaded.
 - **Automatic quality upgrades** never send anything to Review: if no candidate verifies, the file you already have stays and the rejected ones go to the recycle bin. An upgrade you start yourself still lands in Review like any download.
 - **Auto-reject old items** (off by default): set **Auto-reject Review items older than (days)** in the same place and older entries move to the recycle bin as "Review item expired".
 
