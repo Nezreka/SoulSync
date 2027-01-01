@@ -86,6 +86,10 @@ export const RELEASES: Release[] = [
       'A quality profile can have separate sizes for anime, for an episode and for a season pack, thanks to @PapaBearDoes (#3205).',
       "With Plex and Jellyfin both connected, a show left under the other one doesn't decide what's anime anymore, and the main TV library has its own Anime switch, thanks to @PapaBearDoes (#3204).",
       "An episode file whose own title is the episode's name is imported, and so is one that's only called S05E01 (#3206).",
+      'Grab whole show looks for one pack first for anime and for shows with one season too, and a batch that names its episodes, like 001-148, counts as the whole show (#3225).',
+      'Packs numbered by another order land on the right episodes when your library has the seasons of TVDB. Every file goes by the day its episode aired, and an order that moves no file says so (#3224).',
+      "A Processync machine asking for work doesn't make SoulSync go over the whole library again. On a big one that was most of a CPU core all day (#3223).",
+      'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226).',
       'Channel logos show in the guide on an https page too.',
       "Pair a device with the short code it shows: type it in Settings, Devices, see who is asking and let it in or not. A phone you already paired can do it too, under Link a device in the app's settings, and asks for your PIN or password each time.",
       'Right beside it is the switch that lets everyone pair their own devices.',
@@ -144,6 +148,11 @@ export const RELEASES: Release[] = [
         icon: 'film',
         desc: 'A quality profile can have its own episode and season pack sizes for anime, thanks to @PapaBearDoes (#3205).',
         page: 'settings',
+      },
+      {
+        title: 'Whole shows as one pack',
+        icon: 'archive',
+        desc: 'Grab whole show looks for a full pack for anime and one-season shows too, and packs in another order land on the right episodes (#3224, #3225).',
       },
       {
         title: 'Names in any alphabet',
