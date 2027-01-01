@@ -29869,6 +29869,18 @@ def _i18n_config_dir():
     return _i18n_core.Path(path).parent if path else None
 
 
+def _language_hint():
+    """The language asked for before any profile said one: the saved pick, else
+    what the browser asks for (`Accept-Language`). Never the last word — a
+    language on the profile still wins above this."""
+    lang = request.cookies.get("soulsync_lang")
+    if lang:
+        return lang
+    return _i18n_core.from_accept_language(
+        request.headers.get("Accept-Language"), _i18n_config_dir()
+    )
+
+
 def _shell_language() -> str:
     """The language the shell is rendered in: the profile's, else the cookie hint."""
     lang = None
@@ -29881,7 +29893,7 @@ def _shell_language() -> str:
     except Exception as exc:            # never let a language lookup break a page
         logger.debug("i18n: shell language lookup failed: %s", exc)
     if not lang:
-        lang = request.cookies.get("soulsync_lang")
+        lang = _language_hint()
     return _i18n_core.resolve_language(lang, _i18n_config_dir())
 
 
@@ -29892,7 +29904,7 @@ def _word_language() -> str:
     from database.music_database import database_is_set_up
     if database_is_set_up():
         return _shell_language()
-    return _i18n_core.resolve_language(request.cookies.get("soulsync_lang"), _i18n_config_dir())
+    return _i18n_core.resolve_language(_language_hint(), _i18n_config_dir())
 
 
 _i18n_core.set_request_language_resolver(_word_language)

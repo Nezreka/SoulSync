@@ -18,8 +18,14 @@
   --ob-warn: #fbbf24;
   position: fixed;
   inset: 0;
+  /* a phone's 100vh is the screen with the browser's bars hidden — taller
+     than what you see — so the layer ran past the bottom and its own scroller
+     had nothing to scroll. dvh follows the bars (#2182 in mobile.css) */
+  height: 100vh;
+  height: 100dvh;
   z-index: 100000;
   display: flex;
+  overflow: hidden;
   background: var(--ob-bg);
   color: var(--ob-text);
   font-family:
@@ -183,6 +189,10 @@ button.stepItem:hover {
   flex-direction: column;
   flex-grow: 1;
   min-width: 0;
+  /* on a phone the overlay stacks (rail on top): without this the column
+     child kept its content height (1024 on the account step) and the step
+     could not scroll — the .scroll inside had nothing to scroll */
+  min-height: 0;
 }
 
 .scroll {
@@ -433,6 +443,14 @@ button.stepItem:hover {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
+/* the three quality presets: cards wide enough for a long word like
+   "Сбалансированный" — two across on a desktop screen, one on a phone */
+.presetGrid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+
 .option,
 .tile {
   display: flex;
@@ -474,6 +492,7 @@ button.stepItem:hover {
 .optionTitle {
   font-size: 15px;
   font-weight: 600;
+  min-width: 0;
 }
 
 .optionDesc {
@@ -1113,9 +1132,13 @@ button.stepItem:hover {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* not `center`: with a screen shorter than the content that pushed the top
+     (the language picker, the logo) out of reach and the page would not
+     scroll up to it. The auto margins below centre what fits instead */
+  justify-content: flex-start;
   flex-grow: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 48px 24px;
 }
 
@@ -1126,6 +1149,7 @@ button.stepItem:hover {
   align-items: center;
   gap: 28px;
   width: min(560px, 100%);
+  margin-top: auto;
   text-align: center;
   animation: ob-rise 0.5s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -1151,6 +1175,72 @@ button.stepItem:hover {
   color: var(--ob-muted);
 }
 
+/* the language picker under the setup button on the welcome screen: the same
+   field-with-chevron look the settings page uses, in the flow's own palette */
+.langPick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 6px;
+  font-size: 13px;
+  color: var(--ob-muted);
+}
+
+.langSelect {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  border: 1px solid var(--ob-line-strong);
+  border-radius: 10px;
+  background: var(--ob-well);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.langPick:hover .langSelect {
+  border-color: var(--ob-accent);
+}
+
+.langSelect:focus-within {
+  border-color: var(--ob-accent);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb, 29, 185, 84), 0.18);
+}
+
+.langSelect select {
+  height: 100%;
+  padding: 0 34px 0 12px;
+  border: 0;
+  border-radius: 10px;
+  appearance: none;
+  background: none;
+  color: var(--ob-text);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  outline: none;
+}
+
+.langSelect select option {
+  background: var(--ob-card);
+  color: var(--ob-text);
+}
+
+.langSelect::after {
+  content: '';
+  position: absolute;
+  right: 13px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -5px;
+  border-right: 1.6px solid var(--ob-faint);
+  border-bottom: 1.6px solid var(--ob-faint);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+
 .looked {
   position: relative;
   display: flex;
@@ -1158,6 +1248,7 @@ button.stepItem:hover {
   gap: 12px;
   width: min(640px, 100%);
   margin-top: 56px;
+  margin-bottom: auto;
   padding: 16px 20px;
   border: 1px solid var(--ob-line);
   border-radius: 16px;
@@ -1198,6 +1289,7 @@ button.stepItem:hover {
   flex-direction: column;
   gap: 32px;
   width: min(720px, 100%);
+  margin-block: auto;
 }
 
 .readyIcon {

@@ -5,22 +5,20 @@
  * only pretends).
  */
 
+import type { TFunction } from 'i18next';
+
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { QualityPreset, SourceId } from '../types';
 
 import { checkTidalLogin, probeService, qobuzLogin, startTidalLogin } from '../api';
-import { ALL_SOURCES, SOURCE_INFO } from '../plan';
+import { ALL_SOURCES, SOURCE_INFO, sourceDesc, sourceNeed } from '../plan';
 import { useOnboarding } from '../store';
 import { CheckIcon, Chip, CloseIcon, Field, Option, s, Spinner, StepFrame } from '../ui';
 
-const PRESETS: { id: QualityPreset; name: string; desc: string }[] = [
-  { id: 'audiophile', name: 'Audiophile', desc: 'Lossless only, hi-res first' },
-  { id: 'balanced', name: 'Balanced', desc: 'Lossless, falls back to 320' },
-  { id: 'space_saver', name: 'Space saver', desc: 'Good MP3 and AAC' },
-];
-
 function SlskdBody() {
+  const { t } = useTranslation();
   const slskd = useOnboarding((st) => st.draft.slskd);
   const update = useOnboarding((st) => st.update);
   const [busy, setBusy] = useState(false);
@@ -41,16 +39,18 @@ function SlskdBody() {
       <div className={s.grid2}>
         <Field
           id="ob-slskd-url"
-          label="slskd address"
+          label={t('onboarding.steps.sources.slskdAddress', { defaultValue: 'slskd address' })}
           placeholder="http://192.168.1.20:5030"
           value={slskd.url}
           onChange={(e) => update((d) => void (d.slskd.url = e.target.value))}
         />
         <Field
           id="ob-slskd-key"
-          label="API key"
+          label={t('onboarding.steps.sources.apiKey', { defaultValue: 'API key' })}
           type="password"
-          placeholder="From slskd's settings.yml"
+          placeholder={t('onboarding.steps.sources.slskdKeyHint', {
+            defaultValue: "From slskd's settings.yml",
+          })}
           value={slskd.apiKey}
           onChange={(e) => update((d) => void (d.slskd.apiKey = e.target.value))}
         />
@@ -63,7 +63,7 @@ function SlskdBody() {
           disabled={busy || !slskd.url.trim()}
         >
           {busy ? <Spinner /> : null}
-          Connect
+          {t('onboarding.steps.sources.connect', { defaultValue: 'Connect' })}
         </button>
         {error ? (
           <span className={s.error} role="alert">
@@ -76,6 +76,7 @@ function SlskdBody() {
 }
 
 function TidalBody() {
+  const { t } = useTranslation();
   const preview = useOnboarding((st) => st.preview);
   const signed = useOnboarding((st) => st.draft.signedIn.tidal);
   const update = useOnboarding((st) => st.update);
@@ -94,7 +95,11 @@ function TidalBody() {
     }
     try {
       const started = await startTidalLogin();
-      if (!started.user_code) throw new Error(started.error || "Tidal didn't answer");
+      if (!started.user_code)
+        throw new Error(
+          started.error ||
+            t('onboarding.steps.sources.tidalNoAnswer', { defaultValue: "Tidal didn't answer" }),
+        );
       const uri = started.verification_uri?.startsWith('http')
         ? started.verification_uri
         : `https://${started.verification_uri ?? 'link.tidal.com'}`;
@@ -103,7 +108,9 @@ function TidalBody() {
       timer.current = window.setInterval(async () => {
         const r = await checkTidalLogin().catch(() => ({
           status: 'error',
-          message: 'Tidal sign-in failed',
+          message: t('onboarding.steps.sources.tidalSignInFailed', {
+            defaultValue: 'Tidal sign-in failed',
+          }),
         }));
         if (r.status === 'completed') {
           window.clearInterval(timer.current);
@@ -112,11 +119,22 @@ function TidalBody() {
         } else if (r.status === 'error') {
           window.clearInterval(timer.current);
           setCode(null);
-          setError(r.message || 'Tidal sign-in failed');
+          setError(
+            r.message ||
+              t('onboarding.steps.sources.tidalSignInFailed', {
+                defaultValue: 'Tidal sign-in failed',
+              }),
+          );
         }
       }, 2500);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Tidal sign-in failed');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('onboarding.steps.sources.tidalSignInFailed', {
+              defaultValue: 'Tidal sign-in failed',
+            }),
+      );
     }
   }
 
@@ -124,18 +142,24 @@ function TidalBody() {
     <div className={s.sourceBody}>
       {code ? (
         <p className={s.note}>
-          A Tidal window opened. Approve SoulSync there, the code is{' '}
+          {t('onboarding.steps.sources.tidalWindow', {
+            defaultValue: 'A Tidal window opened. Approve SoulSync there, the code is',
+          })}{' '}
           <span className={s.code}>{code.code}</span>
         </p>
       ) : (
         <div>
           <button type="button" className={s.light} onClick={begin}>
-            Sign in with Tidal
+            {t('onboarding.steps.sources.signInTidal', { defaultValue: 'Sign in with Tidal' })}
           </button>
         </div>
       )}
       {preview ? (
-        <p className={s.note}>The preview pretends to sign in, nothing is saved.</p>
+        <p className={s.note}>
+          {t('onboarding.steps.sources.tidalPreview', {
+            defaultValue: 'The preview pretends to sign in, nothing is saved.',
+          })}
+        </p>
       ) : null}
       {error ? (
         <p className={s.error} role="alert">
@@ -147,6 +171,7 @@ function TidalBody() {
 }
 
 function QobuzBody() {
+  const { t } = useTranslation();
   const preview = useOnboarding((st) => st.preview);
   const signed = useOnboarding((st) => st.draft.signedIn.qobuz);
   const update = useOnboarding((st) => st.update);
@@ -168,7 +193,14 @@ function QobuzBody() {
         d.signedIn.qobuz = true;
         d.qobuz = undefined;
       });
-    } else setError('error' in r && r.error ? r.error : 'Qobuz sign-in failed');
+    } else
+      setError(
+        'error' in r && r.error
+          ? r.error
+          : t('onboarding.steps.sources.qobuzSignInFailed', {
+              defaultValue: 'Qobuz sign-in failed',
+            }),
+      );
   }
 
   return (
@@ -176,14 +208,14 @@ function QobuzBody() {
       <div className={s.grid2}>
         <Field
           id="ob-qobuz-email"
-          label="Qobuz email"
+          label={t('onboarding.steps.sources.qobuzEmail', { defaultValue: 'Qobuz email' })}
           type="email"
           value={email}
           onChange={(e) => update((d) => void (d.qobuz = { email: e.target.value, password }))}
         />
         <Field
           id="ob-qobuz-pass"
-          label="Password"
+          label={t('onboarding.steps.sources.password', { defaultValue: 'Password' })}
           type="password"
           value={password}
           onChange={(e) => update((d) => void (d.qobuz = { email, password: e.target.value }))}
@@ -197,7 +229,7 @@ function QobuzBody() {
           disabled={busy || !email || !password}
         >
           {busy ? <Spinner /> : null}
-          Sign in
+          {t('onboarding.steps.sources.signIn', { defaultValue: 'Sign in' })}
         </button>
         {error ? (
           <span className={s.error} role="alert">
@@ -210,15 +242,18 @@ function QobuzBody() {
 }
 
 function DeezerBody() {
+  const { t } = useTranslation();
   const arl = useOnboarding((st) => st.draft.deezerArl);
   const update = useOnboarding((st) => st.update);
   return (
     <div className={s.sourceBody}>
       <Field
         id="ob-deezer-arl"
-        label="ARL token"
+        label={t('onboarding.steps.sources.arlToken', { defaultValue: 'ARL token' })}
         type="password"
-        placeholder="The arl cookie from deezer.com"
+        placeholder={t('onboarding.steps.sources.arlHint', {
+          defaultValue: 'The arl cookie from deezer.com',
+        })}
         value={arl}
         onChange={(e) => update((d) => void (d.deezerArl = e.target.value))}
       />
@@ -226,28 +261,77 @@ function DeezerBody() {
   );
 }
 
-function sourceStatus(id: SourceId, d: ReturnType<typeof useOnboarding.getState>['draft']) {
+function sourceStatus(
+  id: SourceId,
+  d: ReturnType<typeof useOnboarding.getState>['draft'],
+  t: TFunction,
+) {
   if (id === 'soulseek')
     return d.slskd.connected ? (
-      <Chip tone="ok">Connected</Chip>
+      <Chip tone="ok">
+        {t('onboarding.steps.sources.status.connected', { defaultValue: 'Connected' })}
+      </Chip>
     ) : (
-      <Chip tone="warn">Needs connecting</Chip>
+      <Chip tone="warn">
+        {t('onboarding.steps.sources.status.needsConnecting', { defaultValue: 'Needs connecting' })}
+      </Chip>
     );
   if (id === 'tidal' || id === 'qobuz')
-    return d.signedIn[id] ? <Chip tone="ok">Signed in</Chip> : <Chip tone="warn">Sign in</Chip>;
+    return d.signedIn[id] ? (
+      <Chip tone="ok">
+        {t('onboarding.steps.sources.status.signedIn', { defaultValue: 'Signed in' })}
+      </Chip>
+    ) : (
+      <Chip tone="warn">
+        {t('onboarding.steps.sources.status.signIn', { defaultValue: 'Sign in' })}
+      </Chip>
+    );
   if (id === 'deezer_dl')
     return d.deezerArl.trim() ? (
-      <Chip tone="ok">ARL added</Chip>
+      <Chip tone="ok">
+        {t('onboarding.steps.sources.status.arlAdded', { defaultValue: 'ARL added' })}
+      </Chip>
     ) : (
-      <Chip tone="warn">Needs ARL</Chip>
+      <Chip tone="warn">
+        {t('onboarding.steps.sources.status.needsArl', { defaultValue: 'Needs ARL' })}
+      </Chip>
     );
-  return <Chip tone="ok">Ready</Chip>;
+  return (
+    <Chip tone="ok">{t('onboarding.steps.sources.status.ready', { defaultValue: 'Ready' })}</Chip>
+  );
 }
 
 export function SourcesStep() {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const found = useOnboarding((st) => st.found);
   const update = useOnboarding((st) => st.update);
+
+  const presets: { id: QualityPreset; name: string; desc: string }[] = [
+    {
+      id: 'audiophile',
+      name: t('onboarding.steps.sources.presets.audiophile.name', { defaultValue: 'Audiophile' }),
+      desc: t('onboarding.steps.sources.presets.audiophile.desc', {
+        defaultValue: 'Lossless only, hi-res first',
+      }),
+    },
+    {
+      id: 'balanced',
+      name: t('onboarding.steps.sources.presets.balanced.name', { defaultValue: 'Balanced' }),
+      desc: t('onboarding.steps.sources.presets.balanced.desc', {
+        defaultValue: 'Lossless, falls back to 320',
+      }),
+    },
+    {
+      id: 'space_saver',
+      name: t('onboarding.steps.sources.presets.space_saver.name', {
+        defaultValue: 'Space saver',
+      }),
+      desc: t('onboarding.steps.sources.presets.space_saver.desc', {
+        defaultValue: 'Good MP3 and AAC',
+      }),
+    },
+  ];
 
   // discovery found slskd: offer it first, address filled in
   useEffect(() => {
@@ -271,11 +355,19 @@ export function SourcesStep() {
     <StepFrame
       step="sources"
       wide
-      title="Where should music come from?"
-      lead="SoulSync tries your sources in order. When the first can't find a good copy, it moves to the next. The free ones work straight away."
+      title={t('onboarding.steps.sources.title', { defaultValue: 'Where should music come from?' })}
+      lead={t('onboarding.steps.sources.lead', {
+        defaultValue:
+          "SoulSync tries your sources in order. When the first can't find a good copy, it moves to the next. The free ones work straight away.",
+      })}
     >
       <div className={s.split}>
-        <section className={s.splitMain} aria-label="Your sources, in order">
+        <section
+          className={s.splitMain}
+          aria-label={t('onboarding.steps.sources.chainAria', {
+            defaultValue: 'Your sources, in order',
+          })}
+        >
           {draft.chain.map((id, i) => (
             <div key={id} className={s.source}>
               <div className={s.sourceHead}>
@@ -283,7 +375,11 @@ export function SourcesStep() {
                   <button
                     type="button"
                     className={s.iconButton}
-                    aria-label={`Move ${SOURCE_INFO[id].name} up`}
+                    data-own-size=""
+                    aria-label={t('onboarding.steps.sources.moveUp', {
+                      defaultValue: 'Move {{name}} up',
+                      name: SOURCE_INFO[id].name,
+                    })}
                     disabled={i === 0}
                     onClick={() => move(i, -1)}
                   >
@@ -304,7 +400,11 @@ export function SourcesStep() {
                   <button
                     type="button"
                     className={s.iconButton}
-                    aria-label={`Move ${SOURCE_INFO[id].name} down`}
+                    data-own-size=""
+                    aria-label={t('onboarding.steps.sources.moveDown', {
+                      defaultValue: 'Move {{name}} down',
+                      name: SOURCE_INFO[id].name,
+                    })}
                     disabled={i === draft.chain.length - 1}
                     onClick={() => move(i, 1)}
                   >
@@ -326,13 +426,17 @@ export function SourcesStep() {
                 <span className={s.pos}>{i + 1}</span>
                 <div className={s.grow} style={{ gap: 3 }}>
                   <span style={{ fontSize: 15, fontWeight: 600 }}>{SOURCE_INFO[id].name}</span>
-                  <span className={s.sub}>{SOURCE_INFO[id].desc}</span>
+                  <span className={s.sub}>{sourceDesc(id)}</span>
                 </div>
-                {sourceStatus(id, draft)}
+                {sourceStatus(id, draft, t)}
                 <button
                   type="button"
                   className={s.iconButton}
-                  aria-label={`Remove ${SOURCE_INFO[id].name}`}
+                  data-own-size=""
+                  aria-label={t('onboarding.steps.sources.remove', {
+                    defaultValue: 'Remove {{name}}',
+                    name: SOURCE_INFO[id].name,
+                  })}
                   onClick={() => update((d) => void (d.chain = d.chain.filter((x) => x !== id)))}
                 >
                   <CloseIcon />
@@ -344,12 +448,24 @@ export function SourcesStep() {
               {id === 'deezer_dl' ? <DeezerBody /> : null}
             </div>
           ))}
-          {!draft.chain.length ? <p className={s.note}>Add a source from the list.</p> : null}
+          {!draft.chain.length ? (
+            <p className={s.note}>
+              {t('onboarding.steps.sources.emptyChain', {
+                defaultValue: 'Add a source from the list.',
+              })}
+            </p>
+          ) : null}
 
           <div className={s.section} style={{ marginTop: 14 }}>
-            <span className={s.label}>Quality</span>
-            <div className={s.grid3} role="radiogroup" aria-label="Quality">
-              {PRESETS.map((p) => (
+            <span className={s.label}>
+              {t('onboarding.steps.sources.quality', { defaultValue: 'Quality' })}
+            </span>
+            <div
+              className={s.presetGrid}
+              role="radiogroup"
+              aria-label={t('onboarding.steps.sources.quality', { defaultValue: 'Quality' })}
+            >
+              {presets.map((p) => (
                 <Option
                   key={p.id}
                   title={p.name}
@@ -362,9 +478,12 @@ export function SourcesStep() {
           </div>
         </section>
 
-        <aside className={s.splitSide} aria-label="Add a source">
+        <aside
+          className={s.splitSide}
+          aria-label={t('onboarding.steps.sources.addSource', { defaultValue: 'Add a source' })}
+        >
           <span className={s.label} style={{ color: '#a1a1aa' }}>
-            Add a source
+            {t('onboarding.steps.sources.addSource', { defaultValue: 'Add a source' })}
           </span>
           {spare.map((id) => (
             <button
@@ -375,7 +494,7 @@ export function SourcesStep() {
             >
               <span className={s.grow} style={{ gap: 2 }}>
                 <span style={{ fontSize: 14, fontWeight: 500 }}>{SOURCE_INFO[id].name}</span>
-                <span className={s.sub}>{SOURCE_INFO[id].need}</span>
+                <span className={s.sub}>{sourceNeed(id)}</span>
               </span>
               <svg
                 width="16"
@@ -393,12 +512,15 @@ export function SourcesStep() {
           ))}
           {!spare.length ? (
             <span className={s.sub}>
-              <CheckIcon /> Every source is in
+              <CheckIcon />{' '}
+              {t('onboarding.steps.sources.allIn', { defaultValue: 'Every source is in' })}
             </span>
           ) : null}
           <p className={s.note} style={{ marginTop: 4 }}>
-            Torrent, usenet and Lidarr need Prowlarr or Lidarr first. They are on your checklist
-            after setup.
+            {t('onboarding.steps.sources.torrentNote', {
+              defaultValue:
+                'Torrent, usenet and Lidarr need Prowlarr or Lidarr first. They are on your checklist after setup.',
+            })}
           </p>
         </aside>
       </div>

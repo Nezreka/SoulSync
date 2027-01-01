@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { LabelRelease } from '../-label-detail.types';
 
 import { coverUrl, ownershipOverlay, releaseKey } from '../-label-detail.helpers';
@@ -31,6 +33,7 @@ export function LabelReleaseCard({
   onOpen: (release: LabelRelease) => void;
   onOpenArtist: (release: LabelRelease) => void;
 }) {
+  const { t } = useTranslation();
   const key = releaseKey(release);
   const endpoint = coverUrl(release);
   const overlay = ownershipOverlay(key, owned, checked);
@@ -67,13 +70,17 @@ export function LabelReleaseCard({
       >
         {overlay ? (
           <div className={`completion-overlay ${overlay === 'owned' ? 'completed' : 'missing'}`}>
-            <span className="completion-status">{overlay === 'owned' ? '✓ Owned' : 'Missing'}</span>
+            <span className="completion-status">
+              {overlay === 'owned'
+                ? t('label.release.owned', { defaultValue: '✓ Owned' })
+                : t('label.release.missing', { defaultValue: 'Missing' })}
+            </span>
           </div>
         ) : null}
         {release.artist_id ? (
           <button
             className="label-card-artist-btn"
-            title="Go to artist"
+            title={t('label.release.goToArtist', { defaultValue: 'Go to artist' })}
             data-role="artist"
             type="button"
             onClick={(event) => {

@@ -7,6 +7,7 @@
 import type { ReactNode } from 'react';
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { ProbeResult } from '../types';
 
@@ -35,6 +36,7 @@ function Card({
   busy: boolean;
   canCheck: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <section className={s.card} style={{ gap: 14, padding: '20px 22px' }}>
       <div className={s.cardRow}>
@@ -60,7 +62,9 @@ function Card({
         </div>
         {result ? (
           <Chip tone={result.ok ? 'ok' : 'warn'}>
-            {result.ok ? result.message : 'Not working yet'}
+            {result.ok
+              ? result.message
+              : t('onboarding.steps.video.notWorking', { defaultValue: 'Not working yet' })}
           </Chip>
         ) : null}
       </div>
@@ -69,7 +73,7 @@ function Card({
         <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
           <button type="button" className={s.light} onClick={onCheck} disabled={busy || !canCheck}>
             {busy ? <Spinner /> : null}
-            Check
+            {t('onboarding.steps.video.check', { defaultValue: 'Check' })}
           </button>
           {result && !result.ok ? (
             <span className={s.error} role="alert">
@@ -83,6 +87,7 @@ function Card({
 }
 
 export function VideoStep() {
+  const { t } = useTranslation();
   const video = useOnboarding((st) => st.draft.video);
   const found = useOnboarding((st) => st.found);
   const update = useOnboarding((st) => st.update);
@@ -132,14 +137,20 @@ export function VideoStep() {
     <StepFrame
       step="video"
       skip
-      title="Movies and TV"
-      lead="Three things and SoulSync can find, fetch and file new films and episodes. Skip any of them and it waits on your checklist."
+      title={t('onboarding.steps.video.title', { defaultValue: 'Movies and TV' })}
+      lead={t('onboarding.steps.video.lead', {
+        defaultValue:
+          'Three things and SoulSync can find, fetch and file new films and episodes. Skip any of them and it waits on your checklist.',
+      })}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <Card
           n={1}
           title="TMDB"
-          desc="Posters, cast, seasons and episodes. Free at themoviedb.org, under Settings, API."
+          desc={t('onboarding.steps.video.tmdbDesc', {
+            defaultValue:
+              'Posters, cast, seasons and episodes. Free at themoviedb.org, under Settings, API.',
+          })}
           result={results.tmdb}
           busy={busy === 'tmdb'}
           canCheck={!!video.tmdbKey.trim()}
@@ -147,7 +158,7 @@ export function VideoStep() {
         >
           <Field
             id="ob-tmdb"
-            label="TMDB API key"
+            label={t('onboarding.steps.video.tmdbKey', { defaultValue: 'TMDB API key' })}
             type="password"
             value={video.tmdbKey}
             onChange={(e) => {
@@ -161,7 +172,14 @@ export function VideoStep() {
           n={2}
           title="Prowlarr"
           desc={
-            found.prowlarr ? `Found at ${found.prowlarr}` : 'Searches your indexers for releases.'
+            found.prowlarr
+              ? t('onboarding.steps.video.foundAt', {
+                  defaultValue: 'Found at {{url}}',
+                  url: found.prowlarr,
+                })
+              : t('onboarding.steps.video.prowlarrDesc', {
+                  defaultValue: 'Searches your indexers for releases.',
+                })
           }
           result={results.prowlarr}
           busy={busy === 'prowlarr'}
@@ -171,7 +189,7 @@ export function VideoStep() {
           <div className={s.grid2}>
             <Field
               id="ob-prowlarr-url"
-              label="Address"
+              label={t('onboarding.steps.video.address', { defaultValue: 'Address' })}
               placeholder="http://192.168.1.20:9696"
               value={video.prowlarr.url}
               onChange={(e) => {
@@ -181,7 +199,9 @@ export function VideoStep() {
             />
             <Field
               id="ob-prowlarr-key"
-              label="API key, from Settings, General"
+              label={t('onboarding.steps.video.prowlarrKey', {
+                defaultValue: 'API key, from Settings, General',
+              })}
               type="password"
               value={video.prowlarr.apiKey}
               onChange={(e) => {
@@ -195,13 +215,19 @@ export function VideoStep() {
         <Card
           n={3}
           title={c.kind === 'qbittorrent' ? 'qBittorrent' : 'SABnzbd'}
-          desc="Downloads what Prowlarr finds."
+          desc={t('onboarding.steps.video.clientDesc', {
+            defaultValue: 'Downloads what Prowlarr finds.',
+          })}
           result={results.client}
           busy={busy === 'client'}
           canCheck={!!c.url.trim()}
           onCheck={() => check('client')}
         >
-          <div className={s.pills} role="radiogroup" aria-label="Download client">
+          <div
+            className={s.pills}
+            role="radiogroup"
+            aria-label={t('onboarding.steps.video.clientAria', { defaultValue: 'Download client' })}
+          >
             {(['qbittorrent', 'sabnzbd'] as const).map((k) => (
               <button
                 key={k}
@@ -226,7 +252,7 @@ export function VideoStep() {
           <div className={c.kind === 'qbittorrent' ? s.grid3 : s.grid2}>
             <Field
               id="ob-client-url"
-              label="Address"
+              label={t('onboarding.steps.video.address', { defaultValue: 'Address' })}
               placeholder={
                 c.kind === 'qbittorrent' ? 'http://192.168.1.20:8080' : 'http://192.168.1.20:8085'
               }
@@ -240,7 +266,7 @@ export function VideoStep() {
               <>
                 <Field
                   id="ob-client-user"
-                  label="Username"
+                  label={t('onboarding.steps.video.username', { defaultValue: 'Username' })}
                   value={c.username}
                   onChange={(e) => {
                     forget('client');
@@ -249,7 +275,7 @@ export function VideoStep() {
                 />
                 <Field
                   id="ob-client-pass"
-                  label="Password"
+                  label={t('onboarding.steps.video.password', { defaultValue: 'Password' })}
                   type="password"
                   value={c.password}
                   onChange={(e) => {
@@ -261,7 +287,7 @@ export function VideoStep() {
             ) : (
               <Field
                 id="ob-client-key"
-                label="API key"
+                label={t('onboarding.steps.video.apiKey', { defaultValue: 'API key' })}
                 type="password"
                 value={c.apiKey}
                 onChange={(e) => {
@@ -272,7 +298,9 @@ export function VideoStep() {
             )}
           </div>
           <p className={s.note}>
-            Transmission, Deluge or NZBGet? Pick them in Settings after setup.
+            {t('onboarding.steps.video.clientNote', {
+              defaultValue: 'Transmission, Deluge or NZBGet? Pick them in Settings after setup.',
+            })}
           </p>
         </Card>
       </div>

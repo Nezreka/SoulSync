@@ -4,10 +4,13 @@
  * anything left blank waits on the dashboard checklist and in Settings.
  */
 
+import { useTranslation } from 'react-i18next';
+
 import { useOnboarding } from '../store';
 import { Field, s, StepFrame } from '../ui';
 
 export function GamesStep() {
+  const { t } = useTranslation();
   const games = useOnboarding((st) => st.draft.games);
   const update = useOnboarding((st) => st.update);
 
@@ -15,8 +18,11 @@ export function GamesStep() {
     <StepFrame
       step="games"
       skip
-      title="Games"
-      lead="DAT catalogs are already included. Add two free accounts so Games can enrich titles and fetch box art, or skip and finish later in Settings."
+      title={t('onboarding.steps.games.title', { defaultValue: 'Games' })}
+      lead={t('onboarding.steps.games.lead', {
+        defaultValue:
+          'DAT catalogs are already included. Add two free accounts so Games can enrich titles and fetch box art, or skip and finish later in Settings.',
+      })}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <section className={s.card} style={{ gap: 14, padding: '20px 22px' }}>
@@ -27,10 +33,10 @@ export function GamesStep() {
             <div className={s.grow} style={{ gap: 3 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>IGDB (Twitch)</span>
               <span className={s.sub}>
-                Game descriptions, genres, player counts and age ratings. Free app credentials at
-                dev.twitch.tv/console (pick Confidential and set OAuth Redirect URL to
-                https://localhost — Twitch requires an HTTPS placeholder, though SoulSync never
-                redirects).
+                {t('onboarding.steps.games.igdbDesc', {
+                  defaultValue:
+                    'Game descriptions, genres, player counts and age ratings. Free app credentials at dev.twitch.tv/console (pick Confidential and set OAuth Redirect URL to https://localhost — Twitch requires an HTTPS placeholder, though SoulSync never redirects).',
+                })}
               </span>
             </div>
           </div>
@@ -38,13 +44,17 @@ export function GamesStep() {
             <div className={s.grid2}>
               <Field
                 id="ob-games-igdb-id"
-                label="Twitch Client ID"
+                label={t('onboarding.steps.games.twitchClientId', {
+                  defaultValue: 'Twitch Client ID',
+                })}
                 value={games.igdbClientId}
                 onChange={(e) => update((d) => void (d.games.igdbClientId = e.target.value.trim()))}
               />
               <Field
                 id="ob-games-igdb-secret"
-                label="Twitch Client Secret"
+                label={t('onboarding.steps.games.twitchClientSecret', {
+                  defaultValue: 'Twitch Client Secret',
+                })}
                 type="password"
                 value={games.igdbClientSecret}
                 onChange={(e) =>
@@ -63,7 +73,10 @@ export function GamesStep() {
             <div className={s.grow} style={{ gap: 3 }}>
               <span style={{ fontSize: 15, fontWeight: 600 }}>ScreenScraper</span>
               <span className={s.sub}>
-                Hash-matched box art, screenshots and manuals. Free account at screenscraper.fr.
+                {t('onboarding.steps.games.screenscraperDesc', {
+                  defaultValue:
+                    'Hash-matched box art, screenshots and manuals. Free account at screenscraper.fr.',
+                })}
               </span>
             </div>
           </div>
@@ -71,7 +84,9 @@ export function GamesStep() {
             <div className={s.grid2}>
               <Field
                 id="ob-games-ss-user"
-                label="ScreenScraper username"
+                label={t('onboarding.steps.games.screenscraperUser', {
+                  defaultValue: 'ScreenScraper username',
+                })}
                 value={games.screenscraperUser}
                 onChange={(e) =>
                   update((d) => void (d.games.screenscraperUser = e.target.value.trim()))
@@ -79,7 +94,9 @@ export function GamesStep() {
               />
               <Field
                 id="ob-games-ss-pass"
-                label="ScreenScraper password"
+                label={t('onboarding.steps.games.screenscraperPassword', {
+                  defaultValue: 'ScreenScraper password',
+                })}
                 type="password"
                 value={games.screenscraperPassword}
                 onChange={(e) =>
@@ -91,8 +108,10 @@ export function GamesStep() {
         </section>
       </div>
       <p className={s.note}>
-        SoulSync never bundles ROMs, BIOS files or emulator cores. After setup, download cores and
-        check your BIOS files in Settings → Library → Emulation &amp; BIOS.
+        {t('onboarding.steps.games.note', {
+          defaultValue:
+            'SoulSync never bundles ROMs, BIOS files or emulator cores. After setup, download cores and check your BIOS files in Settings → Library → Emulation & BIOS.',
+        })}
       </p>
     </StepFrame>
   );

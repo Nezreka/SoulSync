@@ -3,15 +3,14 @@ import type { CSSProperties, MouseEvent } from 'react';
 import clsx from 'clsx';
 import { useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { AcqState, CalendarEpisode, CalendarMovie, CalendarRelease } from '../-calendar.types';
 
 import { movieHref, openMovieDetail, showHref, stillOf } from '../-calendar.art';
 import {
   BANDS,
-  MO,
   STATE_ORDER,
-  WD,
-  WD_FULL,
   airMins,
   bandOf,
   byAirTime,
@@ -19,12 +18,18 @@ import {
   daysOf,
   episodeCode,
   fmtMins,
+  formatMonthDay,
+  formatWeekdayMonthDay,
   groupDrops,
+  monthShortName,
   orderedCounts,
   parseISO,
   showHue,
   stateLabel,
   stateShort,
+  weekdayLongName,
+  weekdayShortName,
+  weekdayShortNames,
   whyLine,
   type EpisodeGroup,
 } from '../-calendar.model';
@@ -46,13 +51,25 @@ function clickOpen(e: MouseEvent, fn: () => void) {
   fn();
 }
 
-const RELEASE_TYPE: Record<string, string> = { album: 'Album', ep: 'EP', single: 'Single' };
-export const releaseTypeLabel = (t: string) => RELEASE_TYPE[t] || 'Release';
+export function releaseTypeLabel(type: string): string {
+  if (type === 'album') return i18nT('releases.type.album', { defaultValue: 'Album' });
+  if (type === 'ep') return i18nT('releases.type.ep', { defaultValue: 'EP' });
+  if (type === 'single') return i18nT('releases.type.single', { defaultValue: 'Single' });
+  return i18nT('releases.type.release', { defaultValue: 'Release' });
+}
 export const RELEASE_WHY: Record<CalendarRelease['state'], string> = {
-  owned: 'In your library',
-  wanted: 'Wanted: the wishlist gets it',
-  upcoming: 'Coming out',
-  missing: "Out, and you don't have it",
+  get owned() {
+    return i18nT('releases.why.owned', { defaultValue: 'In your library' });
+  },
+  get wanted() {
+    return i18nT('releases.why.wanted', { defaultValue: 'Wanted: the wishlist gets it' });
+  },
+  get upcoming() {
+    return i18nT('releases.why.upcoming', { defaultValue: 'Coming out' });
+  },
+  get missing() {
+    return i18nT('releases.why.missing', { defaultValue: "Out, and you don't have it" });
+  },
 };
 
 function byDay<T>(items: T[], day: (t: T) => string): Map<string, T[]> {
@@ -79,9 +96,17 @@ function StateBar({ items }: { items: { acq: AcqState }[] }) {
   );
 }
 
-function daySummary(items: { acq: AcqState }[]): string {
+function daySummary(items: { acq: AcqState }[], stateText?: (state: AcqState) => string): string {
   return orderedCounts(items)
-    .map(([s, n]) => `${n} ${stateLabel(s).toLowerCase()}`)
+    .map(([s, n]) =>
+      stateText
+        ? i18nT('calendar.daySummary.item', {
+            count: n,
+            state: stateText(s).toLowerCase(),
+            defaultValue: '{{count}} {{state}}',
+          })
+        : `${n} ${stateLabel(s).toLowerCase()}`,
+    )
     .join(' · ');
 }
 
@@ -103,6 +128,7 @@ export function WeekView({
   onOpenMovie,
   onOpenRelease,
   playerLinks = false,
+  stateText,
 }: {
   start: string;
   today: string;
@@ -115,7 +141,10 @@ export function WeekView({
   onOpenMovie?: (m: CalendarMovie) => void;
   onOpenRelease?: (r: CalendarRelease) => void;
   playerLinks?: boolean;
+  /** the words for the release states; English unless the page translates them */
+  stateText?: (state: AcqState) => string;
 }) {
+  const { t } = useTranslation();
   const days = daysOf(start, 7);
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
@@ -136,20 +165,27 @@ export function WeekView({
               day === today && styles.colToday,
               day < today && styles.colPast,
             )}
-            aria-label={`${WD_FULL[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()}`}
+            aria-label={t('calendar.day.weekAria', {
+              defaultValue: '{{weekday}} {{month}} {{day}}',
+              weekday: weekdayLongName(d),
+              month: monthShortName(d),
+              day: d.getDate(),
+            })}
           >
             <header className={styles.dh}>
               <div className={styles.dhRow}>
-                <span className={styles.dhWd}>{day === today ? 'Today' : WD[d.getDay()]}</span>
+                <span className={styles.dhWd}>
+                  {day === today
+                    ? t('calendar.controls.today', { defaultValue: 'Today' })
+                    : weekdayShortName(d)}
+                </span>
                 {list.length + dayMovies.length + dayReleases.length > 0 && (
                   <span className={styles.dhN}>
                     {list.length + dayMovies.length + dayReleases.length}
                   </span>
                 )}
               </div>
-              <div className={styles.dhDate}>
-                {MO[d.getMonth()]} {d.getDate()}
-              </div>
+              <div className={styles.dhDate}>{formatMonthDay(d)}</div>
               <StateBar items={[...list, ...dayMovies, ...dayReleases]} />
             </header>
             <div className={styles.list}>
@@ -168,7 +204,7 @@ export function WeekView({
                     <span className={styles.tileMeta}>
                       {r.artist_name} · {releaseTypeLabel(r.type)}
                     </span>
-                    <StatePill state={r.acq} />
+                    <StatePill state={r.acq} label={stateText?.(r.acq)} />
                   </span>
                 </button>
               ))}
@@ -254,7 +290,9 @@ export function WeekView({
                 );
               })}
               {list.length + dayMovies.length + dayReleases.length === 0 && (
-                <span className={styles.quiet}>Nothing airs</span>
+                <span className={styles.quiet}>
+                  {t('calendar.week.nothingAirs', { defaultValue: 'Nothing airs' })}
+                </span>
               )}
             </div>
           </section>
@@ -278,6 +316,7 @@ export function AgendaView({
   onOpenMovie,
   onOpenRelease,
   playerLinks = false,
+  stateText,
 }: {
   start: string;
   days: number;
@@ -290,7 +329,10 @@ export function AgendaView({
   onOpenMovie?: (m: CalendarMovie) => void;
   onOpenRelease?: (r: CalendarRelease) => void;
   playerLinks?: boolean;
+  /** the words for the release states; English unless the page translates them */
+  stateText?: (state: AcqState) => string;
 }) {
+  const { t } = useTranslation();
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
   const rls = byDay(releases, (r) => r.date);
@@ -308,8 +350,12 @@ export function AgendaView({
       {earlier.length > 0 && (
         <button type="button" className={styles.earlier} onClick={() => setShowEarlier((v) => !v)}>
           {showEarlier
-            ? 'Hide earlier this week'
-            : `Earlier this week · ${earlierCount} ${earlierCount === 1 ? 'item' : 'items'}`}
+            ? t('calendar.agenda.hideEarlier', { defaultValue: 'Hide earlier this week' })
+            : t('calendar.agenda.earlier', {
+                count: earlierCount,
+                defaultValue_one: 'Earlier this week · {{count}} item',
+                defaultValue_other: 'Earlier this week · {{count}} items',
+              })}
         </button>
       )}
       {shown.map((day) => {
@@ -327,11 +373,21 @@ export function AgendaView({
           >
             <header className={styles.agHead}>
               <h3>
-                {WD_FULL[d.getDay()]}, {MO[d.getMonth()]} {d.getDate()}
-                {day === today && <span className={styles.agToday}>TODAY</span>}
+                {formatWeekdayMonthDay(d)}
+                {day === today && (
+                  <span className={styles.agToday}>
+                    {t('calendar.agenda.todayBadge', { defaultValue: 'TODAY' })}
+                  </span>
+                )}
               </h3>
               <span className={styles.agSum}>
-                {all.length} {all.length === 1 ? 'item' : 'items'} · {daySummary(all)}
+                {t('calendar.agenda.itemCount', {
+                  count: all.length,
+                  defaultValue_one: '{{count}} item',
+                  defaultValue_other: '{{count}} items',
+                })}
+                {' · '}
+                {daySummary(all, stateText)}
               </span>
               <StateBar items={all} />
             </header>
@@ -353,11 +409,13 @@ export function AgendaView({
                   <span className={styles.rowTitle}>{r.title}</span>
                   <span className={styles.rowSub}>
                     {r.artist_name}
-                    {r.on_watchlist ? ' · on your watchlist' : ''}
+                    {r.on_watchlist
+                      ? ` · ${t('releases.card.onWatchlist', { defaultValue: 'on your watchlist' })}`
+                      : ''}
                   </span>
                 </span>
                 <span className={styles.rowState}>
-                  <StatePill state={r.acq} large />
+                  <StatePill state={r.acq} large label={stateText?.(r.acq)} />
                   <span className={styles.why}>{RELEASE_WHY[r.state]}</span>
                 </span>
               </button>
@@ -529,13 +587,14 @@ export function MonthView({
   releases?: CalendarRelease[];
   onPickDay: (day: string) => void;
 }) {
+  const { t } = useTranslation();
   const month = parseISO(anchor).getMonth();
   const eps = byDay(episodes, (e) => e.air_date);
   const mvs = byDay(movies, (m) => m.date);
   const rls = byDay(releases, (r) => r.date);
   return (
     <div className={styles.month} role="grid">
-      {WD.map((w) => (
+      {weekdayShortNames().map((w) => (
         <div key={w} className={styles.mwd} role="columnheader">
           {w}
         </div>
@@ -555,6 +614,12 @@ export function MonthView({
           ...byShow(list),
         ];
         const total = list.length + dayMovies.length + dayReleases.length;
+        const dateText = t('calendar.day.weekAria', {
+          defaultValue: '{{weekday}} {{month}} {{day}}',
+          weekday: weekdayLongName(d),
+          month: monthShortName(d),
+          day: d.getDate(),
+        });
         return (
           <button
             key={day}
@@ -566,7 +631,12 @@ export function MonthView({
               day === today && styles.mcToday,
             )}
             onClick={() => onPickDay(day)}
-            aria-label={`${WD_FULL[d.getDay()]} ${MO[d.getMonth()]} ${d.getDate()}, ${total} ${total === 1 ? 'item' : 'items'}`}
+            aria-label={t('calendar.month.dayAria', {
+              count: total,
+              date: dateText,
+              defaultValue_one: '{{date}}, {{count}} item',
+              defaultValue_other: '{{date}}, {{count}} items',
+            })}
           >
             <span className={styles.mn}>
               <span>{d.getDate()}</span>
@@ -583,7 +653,12 @@ export function MonthView({
               </span>
             ))}
             {lines.length > MONTH_LINES && (
-              <span className={styles.more}>+{lines.length - MONTH_LINES} more</span>
+              <span className={styles.more}>
+                {t('calendar.month.more', {
+                  count: lines.length - MONTH_LINES,
+                  defaultValue: '+{{count}} more',
+                })}
+              </span>
             )}
           </button>
         );

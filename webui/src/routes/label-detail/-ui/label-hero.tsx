@@ -1,6 +1,9 @@
+import { useTranslation } from '@/i18n';
+
 import type { LabelWatchState } from '../-label-detail.types';
 
 import { catalogMetaLine } from '../-label-detail.helpers';
+import { LABEL_FALLBACK_NAME } from '../-label-detail.use-catalog';
 
 /**
  * The label's identity block and its two controls.
@@ -29,15 +32,21 @@ export function LabelHero({
   onToggleWatch: () => void;
   onSetBacklog: (backlog: boolean) => void;
 }) {
+  const { t } = useTranslation();
+  // The page stores the English sentinel; only the heading it paints is translated.
+  const title =
+    name === LABEL_FALLBACK_NAME ? t('label.page.fallbackName', { defaultValue: 'Label' }) : name;
   return (
     <div className="label-detail-hero">
       <div className="label-detail-hero-art" id="label-detail-hero-art">
         🏷️
       </div>
       <div className="label-detail-hero-main">
-        <div className="label-detail-eyebrow">Record Label</div>
+        <div className="label-detail-eyebrow">
+          {t('label.hero.eyebrow', { defaultValue: 'Record Label' })}
+        </div>
         <h1 className="label-detail-name" id="label-detail-name">
-          {name}
+          {title}
         </h1>
         {/* Empty until the first page resolves: the counts are unknown, and
             "0 releases · 0 artists" reads as an answer rather than a wait. */}
@@ -55,12 +64,18 @@ export function LabelHero({
         >
           <span className="watchlist-icon">👁️</span>
           <span className="watchlist-text">
-            {busy ? 'Loading...' : watch.watching ? 'Watching...' : 'Add to Watchlist'}
+            {busy
+              ? t('label.watch.loading', { defaultValue: 'Loading...' })
+              : watch.watching
+                ? t('label.watch.watching', { defaultValue: 'Watching...' })
+                : t('label.watch.add', { defaultValue: 'Add to Watchlist' })}
           </span>
         </button>
         {/* Backlog only means something for a label you follow. */}
         <div className="label-detail-backlog" id="label-detail-backlog" hidden={!watch.watching}>
-          <span className="label-detail-backlog-label">Monitor</span>
+          <span className="label-detail-backlog-label">
+            {t('label.watch.monitor', { defaultValue: 'Monitor' })}
+          </span>
           <div className="label-detail-seg">
             <button
               type="button"
@@ -68,7 +83,7 @@ export function LabelHero({
               className={watch.backlog ? '' : 'active'}
               onClick={() => onSetBacklog(false)}
             >
-              New releases
+              {t('label.watch.newReleases', { defaultValue: 'New releases' })}
             </button>
             <button
               type="button"
@@ -76,7 +91,7 @@ export function LabelHero({
               className={watch.backlog ? 'active' : ''}
               onClick={() => onSetBacklog(true)}
             >
-              Full backlog
+              {t('label.watch.fullBacklog', { defaultValue: 'Full backlog' })}
             </button>
           </div>
         </div>

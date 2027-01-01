@@ -1,0 +1,89 @@
+{
+  "releases": {
+    "card": {
+      "onWatchlist": "on your watchlist"
+    },
+    "empty": {
+      "body": "None of your artists has a release in this window.",
+      "checkingBody": "MusicBrainz is being asked about your artists now. Releases appear as they come in.",
+      "noReleases": "No releases",
+      "nothingMissing": "Nothing missing",
+      "nothingOwned": "Nothing owned",
+      "nothingUpcoming": "Nothing upcoming",
+      "nothingWanted": "Nothing wanted",
+      "showAll": "Show everything",
+      "stateBody": "Nothing in this window is in that state.",
+      "watchlistBody": "None of your watchlist artists has a release in this window. Try My artists."
+    },
+    "filter": {
+      "all": "All",
+      "label": "Filter by state"
+    },
+    "modal": {
+      "changeFailed": "Couldn’t change it",
+      "close": "Close",
+      "dontWant": "Don't want it",
+      "fromMb": "From MusicBrainz. Your library doesn't list it yet; wanting it adds it.",
+      "getWhenOut": "Get it when it’s out",
+      "onMusicBrainz": "On MusicBrainz",
+      "onWatchlist": "On your watchlist",
+      "openArtist": "Open {{name}}",
+      "openRelease": "Open the release",
+      "out": "Out {{date}}",
+      "outDate": "Out {{date}}",
+      "outInDays_one": "Out in {{count}} day",
+      "outInDays_other": "Out in {{count}} days",
+      "outOn": "Out on {{date}}",
+      "outTomorrow": "Out tomorrow",
+      "saving": "Saving…",
+      "unwanted": "No longer wanted: {{title}}",
+      "want": "Want it",
+      "wantedOut": "Wanted: {{title}} goes on the wishlist",
+      "wantedUpcoming": "Wanted: the wishlist gets {{title}} when it's out"
+    },
+    "page": {
+      "checkNow": "Check now",
+      "checked": "Checked MusicBrainz {{when}}",
+      "checking": "Checking…",
+      "checkingMb": "Checking MusicBrainz for new releases…",
+      "checkTitle": "Ask MusicBrainz about your artists now",
+      "healthTitle": "Your artists' new and announced releases are asked of MusicBrainz once a day",
+      "lastCheckFailed": " · the last check didn’t finish",
+      "loadFailedBody": "The server didn't answer. It tries again on its own, or try now.",
+      "loadFailedTitle": "Couldn't load the releases",
+      "loading": "Loading releases…",
+      "notChecked": "MusicBrainz not checked yet",
+      "range": "Releases · {{range}}",
+      "tryAgain": "Try again"
+    },
+    "scope": {
+      "all": "My artists",
+      "allTitle": "Every artist you have something by, and your watchlist",
+      "group": "Artists",
+      "watchlist": "Watchlist",
+      "watchlistTitle": "Only the artists on your watchlist"
+    },
+    "state": {
+      "missing": "Missing",
+      "owned": "Owned",
+      "upcoming": "Upcoming",
+      "wanted": "Wanted"
+    },
+    "toast": {
+      "checkFailed": "Couldn’t start the check",
+      "checkStarted": "Asking MusicBrainz about your artists. New releases appear as they come in."
+    },
+    "type": {
+      "album": "Album",
+      "ep": "EP",
+      "release": "Release",
+      "single": "Single"
+    },
+    "why": {
+      "missing": "Out, and you don't have it",
+      "owned": "In your library",
+      "upcoming": "Coming out",
+      "wanted": "Wanted: the wishlist gets it"
+    }
+  }
+}

@@ -13,6 +13,7 @@ import type {
   StatsPayload,
 } from '@/shell/server-activity-types';
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 import { remoteImage } from '@/routes/player/-lib/images';
 
@@ -32,7 +33,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> 
     });
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw error;
-    return { ok: false, error: "Couldn't reach SoulSync.", status: 0 };
+    return {
+      ok: false,
+      error: i18nT('serverActivity.errors.unreachable', {
+        defaultValue: "Couldn't reach SoulSync.",
+      }),
+      status: 0,
+    };
   }
   let body: unknown = null;
   try {
@@ -43,7 +50,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> 
   const payload = (body ?? {}) as { error?: string; ok?: boolean };
   if (!response.ok) {
     const fallback =
-      response.status === 403 ? 'Server Activity is for admins.' : 'Something went wrong.';
+      response.status === 403
+        ? i18nT('serverActivity.errors.adminOnly', {
+            defaultValue: 'Server Activity is for admins.',
+          })
+        : i18nT('serverActivity.errors.somethingWrong', { defaultValue: 'Something went wrong.' });
     return { ok: false, error: payload.error || fallback, status: response.status };
   }
   return { ok: true, data: body as T };

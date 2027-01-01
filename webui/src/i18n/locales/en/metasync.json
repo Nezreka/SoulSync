@@ -1,0 +1,12 @@
+{
+  "metasync": {
+    "chart": {
+      "couldNotOpen": "Could not open that chart",
+      "inPlaylists": "{{tracks}} · in your playlists",
+      "opening": "Opening…",
+      "openTitle": "Open {{name}} — nothing downloads until you choose to",
+      "tracks_one": "{{count}} track",
+      "tracks_other": "{{count}} tracks"
+    }
+  }
+}

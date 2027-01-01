@@ -11,6 +11,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import type { AcqState, CalendarRelease, CalendarView } from '../../calendar/-calendar.types';
 
 import {
@@ -20,6 +22,7 @@ import {
   withAcq,
   type ReleaseScope,
 } from '../-releases.api';
+import { releaseStateWord } from '../-releases.state';
 import {
   addDays,
   isoOf,
@@ -38,13 +41,6 @@ export interface ReleasesSearch {
   view?: CalendarView;
   date?: string;
 }
-
-const LABEL: Partial<Record<AcqState, string>> = {
-  owned: 'Owned',
-  wanted: 'Wanted',
-  unaired: 'Upcoming',
-  missing: 'Missing',
-};
 
 function readPref<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -72,6 +68,23 @@ export function ReleasesPage({
   search: ReleasesSearch;
   onSearch: (next: Partial<ReleasesSearch>) => void;
 }) {
+  const { t } = useTranslation();
+  // the state words in the interface language; the calendar views print the
+  // release chips, so they get this instead of their own English words
+  const stateLabelOf = (state: AcqState): string => releaseStateWord(t, state);
+  // one heading per state: a label dropped into a sentence reads badly in Russian
+  const emptyStateLabel = (state: AcqState): string => {
+    if (state === 'owned') {
+      return t('releases.empty.nothingOwned', { defaultValue: 'Nothing owned' });
+    }
+    if (state === 'wanted') {
+      return t('releases.empty.nothingWanted', { defaultValue: 'Nothing wanted' });
+    }
+    if (state === 'unaired') {
+      return t('releases.empty.nothingUpcoming', { defaultValue: 'Nothing upcoming' });
+    }
+    return t('releases.empty.nothingMissing', { defaultValue: 'Nothing missing' });
+  };
   const [now] = useState(() => Date.now());
   const clientToday = isoOf(new Date(now));
   const view: CalendarView =
@@ -134,12 +147,18 @@ export function ReleasesPage({
     try {
       await refreshReleases();
       window.showToast?.(
-        'Asking MusicBrainz about your artists. New releases appear as they come in.',
+        t('releases.toast.checkStarted', {
+          defaultValue:
+            'Asking MusicBrainz about your artists. New releases appear as they come in.',
+        }),
         'info',
       );
       reload();
     } catch {
-      window.showToast?.('Couldn’t start the check', 'error');
+      window.showToast?.(
+        t('releases.toast.checkFailed', { defaultValue: 'Couldn’t start the check' }),
+        'error',
+      );
     } finally {
       setChecking(false);
     }
@@ -153,31 +172,48 @@ export function ReleasesPage({
       <header className={styles.top}>
         <div>
           <h1 className={styles.title}>{windowTitle(view, anchor, today)}</h1>
-          <div className={styles.range}>Releases · {windowRange(view, anchor)}</div>
+          <div className={styles.range}>
+            {t('releases.page.range', {
+              defaultValue: 'Releases · {{range}}',
+              range: windowRange(view, anchor),
+            })}
+          </div>
         </div>
         <div className={styles.tools}>
-          <div className={styles.seg} role="group" aria-label={view === 'month' ? 'Month' : 'Week'}>
+          <div
+            className={styles.seg}
+            role="group"
+            aria-label={
+              view === 'month'
+                ? t('calendar.view.month', { defaultValue: 'Month' })
+                : t('calendar.view.week', { defaultValue: 'Week' })
+            }
+          >
             <button
               type="button"
               className={styles.segIcon}
               onClick={() => go(-1)}
-              aria-label="Previous"
+              aria-label={t('calendar.controls.previous', { defaultValue: 'Previous' })}
             >
               ‹
             </button>
             <button type="button" onClick={goToday} disabled={currentWindow && !search.date}>
-              Today
+              {t('calendar.controls.today', { defaultValue: 'Today' })}
             </button>
             <button
               type="button"
               className={styles.segIcon}
               onClick={() => go(1)}
-              aria-label="Next"
+              aria-label={t('calendar.controls.next', { defaultValue: 'Next' })}
             >
               ›
             </button>
           </div>
-          <div className={styles.seg} role="group" aria-label="View">
+          <div
+            className={styles.seg}
+            role="group"
+            aria-label={t('calendar.controls.view', { defaultValue: 'View' })}
+          >
             {(['week', 'agenda', 'month'] as const).map((v) => (
               <button
                 key={v}
@@ -186,28 +222,40 @@ export function ReleasesPage({
                 aria-pressed={v === view}
                 onClick={() => setView(v)}
               >
-                {v[0].toUpperCase() + v.slice(1)}
+                {v === 'week'
+                  ? t('calendar.view.week', { defaultValue: 'Week' })
+                  : v === 'agenda'
+                    ? t('calendar.view.agenda', { defaultValue: 'Agenda' })
+                    : t('calendar.view.month', { defaultValue: 'Month' })}
               </button>
             ))}
           </div>
-          <div className={styles.seg} role="group" aria-label="Artists">
+          <div
+            className={styles.seg}
+            role="group"
+            aria-label={t('releases.scope.group', { defaultValue: 'Artists' })}
+          >
             <button
               type="button"
               className={clsx(scope === 'all' && styles.segOn)}
               aria-pressed={scope === 'all'}
-              title="Every artist you have something by, and your watchlist"
+              title={t('releases.scope.allTitle', {
+                defaultValue: 'Every artist you have something by, and your watchlist',
+              })}
               onClick={() => setScope('all')}
             >
-              My artists
+              {t('releases.scope.all', { defaultValue: 'My artists' })}
             </button>
             <button
               type="button"
               className={clsx(scope === 'watchlist' && styles.segOn)}
               aria-pressed={scope === 'watchlist'}
-              title="Only the artists on your watchlist"
+              title={t('releases.scope.watchlistTitle', {
+                defaultValue: 'Only the artists on your watchlist',
+              })}
               onClick={() => setScope('watchlist')}
             >
-              Watchlist
+              {t('releases.scope.watchlist', { defaultValue: 'Watchlist' })}
             </button>
           </div>
           <button
@@ -215,22 +263,30 @@ export function ReleasesPage({
             className={styles.btnGhost}
             disabled={checking || !!sweep?.running}
             onClick={() => void checkNow()}
-            title="Ask MusicBrainz about your artists now"
+            title={t('releases.page.checkTitle', {
+              defaultValue: 'Ask MusicBrainz about your artists now',
+            })}
           >
-            {sweep?.running ? 'Checking…' : 'Check now'}
+            {sweep?.running
+              ? t('releases.page.checking', { defaultValue: 'Checking…' })
+              : t('releases.page.checkNow', { defaultValue: 'Check now' })}
           </button>
         </div>
       </header>
 
       <div className={styles.pulse}>
-        <div className={styles.chips} role="group" aria-label="Filter by state">
+        <div
+          className={styles.chips}
+          role="group"
+          aria-label={t('releases.filter.label', { defaultValue: 'Filter by state' })}
+        >
           <button
             type="button"
             className={clsx(styles.chip, filter === 'all' && styles.chipOn)}
             aria-pressed={filter === 'all'}
             onClick={() => setFilter('all')}
           >
-            All <b>{releases.length}</b>
+            {t('releases.filter.all', { defaultValue: 'All' })} <b>{releases.length}</b>
           </button>
           {counts.map(([state, n]) => (
             <button
@@ -242,21 +298,33 @@ export function ReleasesPage({
               onClick={() => setFilter(filter === state ? 'all' : state)}
             >
               <span className={styles.dot} aria-hidden />
-              {LABEL[state] ?? state} <b>{n}</b>
+              {stateLabelOf(state)} <b>{n}</b>
             </button>
           ))}
         </div>
         <div className={styles.health} data-sweep="">
           <span
             className={clsx(sweep?.last_error && styles.warn)}
-            title="Your artists' new and announced releases are asked of MusicBrainz once a day"
+            title={t('releases.page.healthTitle', {
+              defaultValue:
+                "Your artists' new and announced releases are asked of MusicBrainz once a day",
+            })}
           >
             {sweep?.running
-              ? 'Checking MusicBrainz for new releases…'
+              ? t('releases.page.checkingMb', {
+                  defaultValue: 'Checking MusicBrainz for new releases…',
+                })
               : swept
-                ? `Checked MusicBrainz ${swept}`
-                : 'MusicBrainz not checked yet'}
-            {sweep?.last_error && !sweep.running ? ' · the last check didn’t finish' : ''}
+                ? t('releases.page.checked', {
+                    defaultValue: 'Checked MusicBrainz {{when}}',
+                    when: swept,
+                  })
+                : t('releases.page.notChecked', { defaultValue: 'MusicBrainz not checked yet' })}
+            {sweep?.last_error && !sweep.running
+              ? t('releases.page.lastCheckFailed', {
+                  defaultValue: ' · the last check didn’t finish',
+                })
+              : ''}
           </span>
         </div>
       </div>
@@ -266,33 +334,51 @@ export function ReleasesPage({
       >
         {query.isError && !data ? (
           <div className={styles.empty}>
-            <h3>Couldn&apos;t load the releases</h3>
-            <p>The server didn&apos;t answer. It tries again on its own, or try now.</p>
+            <h3>
+              {t('releases.page.loadFailedTitle', { defaultValue: "Couldn't load the releases" })}
+            </h3>
+            <p>
+              {t('releases.page.loadFailedBody', {
+                defaultValue: "The server didn't answer. It tries again on its own, or try now.",
+              })}
+            </p>
             <button type="button" className={styles.btn} onClick={reload}>
-              Try again
+              {t('releases.page.tryAgain', { defaultValue: 'Try again' })}
             </button>
           </div>
         ) : !data ? (
           <div className={styles.loading} aria-busy="true">
-            Loading releases…
+            {t('releases.page.loading', { defaultValue: 'Loading releases…' })}
           </div>
         ) : visible.length === 0 ? (
           <div className={styles.empty}>
             <h3>
-              {filter === 'all' ? 'No releases' : `Nothing ${(LABEL[filter] ?? '').toLowerCase()}`}
+              {filter === 'all'
+                ? t('releases.empty.noReleases', { defaultValue: 'No releases' })
+                : emptyStateLabel(filter)}
             </h3>
             <p>
               {filter !== 'all'
-                ? 'Nothing in this window is in that state.'
+                ? t('releases.empty.stateBody', {
+                    defaultValue: 'Nothing in this window is in that state.',
+                  })
                 : scope === 'watchlist'
-                  ? 'None of your watchlist artists has a release in this window. Try My artists.'
+                  ? t('releases.empty.watchlistBody', {
+                      defaultValue:
+                        'None of your watchlist artists has a release in this window. Try My artists.',
+                    })
                   : sweep?.running
-                    ? 'MusicBrainz is being asked about your artists now. Releases appear as they come in.'
-                    : 'None of your artists has a release in this window.'}
+                    ? t('releases.empty.checkingBody', {
+                        defaultValue:
+                          'MusicBrainz is being asked about your artists now. Releases appear as they come in.',
+                      })
+                    : t('releases.empty.body', {
+                        defaultValue: 'None of your artists has a release in this window.',
+                      })}
             </p>
             {filter !== 'all' && (
               <button type="button" className={styles.btn} onClick={() => setFilter('all')}>
-                Show everything
+                {t('releases.empty.showAll', { defaultValue: 'Show everything' })}
               </button>
             )}
           </div>
@@ -307,6 +393,7 @@ export function ReleasesPage({
             autoOn
             onOpen={() => undefined}
             onOpenRelease={setOpen}
+            stateText={stateLabelOf}
           />
         ) : view === 'agenda' ? (
           <AgendaView
@@ -319,6 +406,7 @@ export function ReleasesPage({
             autoOn
             onOpen={() => undefined}
             onOpenRelease={setOpen}
+            stateText={stateLabelOf}
           />
         ) : (
           <MonthView

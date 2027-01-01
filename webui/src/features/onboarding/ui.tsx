@@ -6,12 +6,14 @@
 
 import type { InputHTMLAttributes, ReactNode } from 'react';
 
+import { useTranslation } from 'react-i18next';
+
 import { appURL } from '@/platform/url-base';
 
 import type { StepId } from './types';
 
 import s from './onboarding.module.css';
-import { canContinue, STEP_LABELS } from './plan';
+import { canContinue, stepLabel } from './plan';
 import { neighbours, stepsOf, useOnboarding } from './store';
 
 export const LOGO_SRC = appURL('/static/trans2.png');
@@ -91,8 +93,15 @@ export function CloseIcon() {
   );
 }
 
-export function Spinner({ label = 'Working' }: { label?: string }) {
-  return <span className={s.spinner} role="status" aria-label={label} />;
+export function Spinner({ label }: { label?: string }) {
+  const { t } = useTranslation();
+  return (
+    <span
+      className={s.spinner}
+      role="status"
+      aria-label={label ?? t('onboarding.ui.working', { defaultValue: 'Working' })}
+    />
+  );
 }
 
 /** a status line with a dot: ok (accent), warn (amber), busy, or neutral */
@@ -150,6 +159,7 @@ export function Option({
 }
 
 function Rail({ step }: { step: StepId }) {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const go = useOnboarding((st) => st.go);
   const close = useOnboarding((st) => st.close);
@@ -159,10 +169,13 @@ function Rail({ step }: { step: StepId }) {
   const left = Math.max(1, Math.round(((steps.length - 1 - current) * 40) / 60));
 
   return (
-    <nav className={s.rail} aria-label="Setup steps">
+    <nav
+      className={s.rail}
+      aria-label={t('onboarding.ui.setupSteps', { defaultValue: 'Setup steps' })}
+    >
       <div className={s.brand}>
         <img src={LOGO_SRC} alt="" />
-        SoulSync setup
+        {t('onboarding.ui.setupBrand', { defaultValue: 'SoulSync setup' })}
       </div>
       <ol className={s.steps}>
         {steps.map((id, i) => {
@@ -170,7 +183,7 @@ function Rail({ step }: { step: StepId }) {
           const inner = (
             <>
               <span className={s.badge}>{done ? <CheckIcon /> : i + 1}</span>
-              <span className={s.stepName}>{STEP_LABELS[id]}</span>
+              <span className={s.stepName}>{stepLabel(id)}</span>
             </>
           );
           return (
@@ -190,7 +203,13 @@ function Rail({ step }: { step: StepId }) {
       </ol>
       <div className={s.railFoot}>
         <span>
-          {step === 'ready' ? 'All done' : `About ${left} minute${left === 1 ? '' : 's'} left`}
+          {step === 'ready'
+            ? t('onboarding.ui.allDone', { defaultValue: 'All done' })
+            : t('onboarding.ui.minutesLeft', {
+                defaultValue_one: 'About {{count}} minute left',
+                defaultValue_other: 'About {{count}} minutes left',
+                count: left,
+              })}
         </span>
         <button
           type="button"
@@ -198,7 +217,9 @@ function Rail({ step }: { step: StepId }) {
           style={{ padding: 0, textAlign: 'left' }}
           onClick={close}
         >
-          {preview ? 'Close preview' : 'Finish later'}
+          {preview
+            ? t('onboarding.ui.closePreview', { defaultValue: 'Close preview' })
+            : t('onboarding.ui.finishLater', { defaultValue: 'Finish later' })}
         </button>
       </div>
     </nav>
@@ -217,7 +238,7 @@ export function StepFrame({
   children,
   wide,
   skip,
-  continueLabel = 'Continue',
+  continueLabel,
   onContinue,
   busy,
 }: {
@@ -231,6 +252,7 @@ export function StepFrame({
   onContinue?: () => void;
   busy?: boolean;
 }) {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const next = useOnboarding((st) => st.next);
   const back = useOnboarding((st) => st.back);
@@ -246,7 +268,11 @@ export function StepFrame({
           <div className={cx(s.content, wide && s.wide)} key={step}>
             <header className={s.header}>
               <span className={s.eyebrow}>
-                Step {steps.indexOf(step) + 1} of {steps.length}
+                {t('onboarding.ui.stepOf', {
+                  defaultValue: 'Step {{current}} of {{total}}',
+                  current: steps.indexOf(step) + 1,
+                  total: steps.length,
+                })}
               </span>
               <h1 className={s.title}>{title}</h1>
               {lead ? <p className={s.lead}>{lead}</p> : null}
@@ -257,7 +283,7 @@ export function StepFrame({
         <footer className={s.footer}>
           {prev ? (
             <button type="button" className={s.quiet} onClick={back}>
-              Back
+              {t('onboarding.ui.back', { defaultValue: 'Back' })}
             </button>
           ) : (
             <span />
@@ -266,7 +292,7 @@ export function StepFrame({
             {!gate.ok && gate.reason ? <span className={s.gate}>{gate.reason}</span> : null}
             {skip ? (
               <button type="button" className={s.quiet} onClick={next}>
-                Do this later
+                {t('onboarding.ui.later', { defaultValue: 'Do this later' })}
               </button>
             ) : null}
             <button
@@ -276,7 +302,7 @@ export function StepFrame({
               onClick={onContinue ?? next}
             >
               {busy ? <Spinner /> : null}
-              {continueLabel}
+              {continueLabel ?? t('onboarding.ui.continue', { defaultValue: 'Continue' })}
             </button>
           </div>
         </footer>

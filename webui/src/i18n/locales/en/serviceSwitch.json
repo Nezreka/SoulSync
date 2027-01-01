@@ -1,0 +1,67 @@
+{
+  "serviceSwitch": {
+    "adminOnly": "Only the admin can change the active sources",
+    "blurb": {
+      "download": "Where SoulSync grabs tracks you don't have yet.",
+      "metadata": "Where artist, album & track details come from.",
+      "server": "The library backend SoulSync reads and writes."
+    },
+    "chooseSource": "Choose source",
+    "close": "Close",
+    "download": {
+      "chainNote": "Add, remove or reorder sources in Settings. Down to one and it goes back to single source.",
+      "chainTitle": "Download chain",
+      "everyFromHere": "Every download comes from here.",
+      "none": "No download source set yet.",
+      "single": "Single source",
+      "singleNote": "Add a second source in Settings and downloads go hybrid, trying each in turn.",
+      "sourceTitle": "Download source",
+      "sources_one": "{{count}} source",
+      "sources_other": "{{count}} sources",
+      "triedTopDown": "Tried top to bottom until one has the file."
+    },
+    "effectiveNote": "Configured source isn't connected — actually using <b>{{name}}</b> right now.",
+    "foot": {
+      "changeInSettings": "Change in Settings",
+      "editInSettings": "Edit in Settings"
+    },
+    "hero": {
+      "active": "Active",
+      "activeDownload": "Active download source",
+      "activeMetadata": "Active metadata source",
+      "activeServer": "Active media server"
+    },
+    "hybrid": "Hybrid",
+    "loadFailed": "Could not load active sources.",
+    "loading": "Loading…",
+    "ready": {
+      "needsSetup": "Needs setup",
+      "ready": "Ready"
+    },
+    "server": {
+      "alsoSetUp": "Also set up",
+      "checking": "Checking",
+      "connected": "Connected",
+      "connectedMs": "Connected, answered in {{ms}} ms",
+      "noOtherServers": "No other servers",
+      "notAnswering": "Not answering. Check it's running and reachable",
+      "offline": "Offline",
+      "online": "Online",
+      "status": "Status",
+      "switchNote": "Switching servers starts your library over with a fresh scan, so it lives in Settings.",
+      "waiting": "Waiting for the next status check"
+    },
+    "sub": "What this profile uses for metadata, library, and downloads",
+    "subReadOnly": "Set by the admin — view only for now",
+    "tabs": {
+      "download": "Download",
+      "metadata": "Metadata",
+      "server": "Server"
+    },
+    "title": "Active Sources",
+    "toast": {
+      "failed": "Change failed",
+      "updated": "Updated"
+    }
+  }
+}

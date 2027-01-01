@@ -7,8 +7,11 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { PlayMethod, ShelfItem, StatsPayload } from '@/shell/server-activity-types';
+
+import { t as i18nT } from '@/i18n';
 
 import { getStats } from './api';
 import { load, peek } from './cache';
@@ -19,15 +22,20 @@ import {
   ago,
   awayPhrase,
   browserZone,
-  count,
   dateTime,
   dayLabel,
   dayLabelLong,
+  episodesCount,
   heatmapNote,
   heroSentence,
   hourTick,
   hoursNumber,
   mbps,
+  numberText,
+  peopleCount,
+  playsCount,
+  rangeText,
+  tracksCount,
 } from './format';
 import { ChartIcon } from './icons';
 import { openLink } from './links';
@@ -35,10 +43,30 @@ import st from './stats.module.css';
 import { Avatar, Button, EmptyState, ErrorState, Poster, Skel, cx } from './ui';
 
 export const RANGES = [
-  { value: 7, label: '7 days' },
-  { value: 30, label: '30 days' },
-  { value: 90, label: '90 days' },
-  { value: 365, label: 'Year' },
+  {
+    value: 7,
+    get label() {
+      return RANGE_WORDS[7];
+    },
+  },
+  {
+    value: 30,
+    get label() {
+      return RANGE_WORDS[30];
+    },
+  },
+  {
+    value: 90,
+    get label() {
+      return RANGE_WORDS[90];
+    },
+  },
+  {
+    value: 365,
+    get label() {
+      return i18nT('serverActivity.stats.range.year', { defaultValue: 'Year' });
+    },
+  },
 ];
 
 /** a cached sheet younger than this is shown without asking again */
@@ -84,7 +112,13 @@ function useStats(days: number) {
         if (!live) return;
         setLoading(false);
         if (!result.ok || !result.data.ok) {
-          setError(result.ok ? 'The play log could not be read.' : result.error);
+          setError(
+            result.ok
+              ? i18nT('serverActivity.stats.errors.playLog', {
+                  defaultValue: 'The play log could not be read.',
+                })
+              : result.error,
+          );
           return;
         }
         setError(null);
@@ -137,7 +171,10 @@ export function chartDays(stats: StatsPayload) {
     const week = days.slice(i, i + 7);
     bars.push({
       key: week[0].date,
-      label: `Week of ${dayLabelLong(week[0].date)}`,
+      label: i18nT('serverActivity.stats.chart.weekOf', {
+        defaultValue: 'Week of {{day}}',
+        day: dayLabelLong(week[0].date),
+      }),
       tick: dayLabel(week[0].date),
       hours: week.reduce((sum, d) => sum + d.hours, 0),
       plays: week.reduce((sum, d) => sum + d.plays, 0),
@@ -148,9 +185,17 @@ export function chartDays(stats: StatsPayload) {
 }
 
 function hoursShort(hours: number): string {
-  if (hours <= 0) return '0h';
-  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`;
-  return `${hours < 10 ? Math.round(hours * 10) / 10 : Math.round(hours)}h`;
+  if (hours <= 0) return i18nT('serverActivity.stats.hoursShort.zero', { defaultValue: '0h' });
+  if (hours < 1) {
+    return i18nT('serverActivity.stats.hoursShort.minutes', {
+      count: Math.max(1, Math.round(hours * 60)),
+      defaultValue: '{{count}}m',
+    });
+  }
+  return i18nT('serverActivity.stats.hoursShort.hours', {
+    defaultValue: '{{hours}}h',
+    hours: hours < 10 ? Math.round(hours * 10) / 10 : Math.round(hours),
+  });
 }
 
 // ── the parts ──
@@ -181,19 +226,40 @@ function gbText(gb: number): string {
   return `${Math.max(gb > 0 ? 1 : 0, Math.round(gb * 1000))} MB`;
 }
 
+/** the hours tile names a kind the way the rest of the sheet does */
+function kindName(kind: string): string {
+  switch (kind) {
+    case 'tv':
+      return i18nT('serverActivity.stats.kind.tv', { defaultValue: 'TV' });
+    case 'anime':
+      return i18nT('serverActivity.stats.kind.anime', { defaultValue: 'anime' });
+    case 'films':
+      return i18nT('serverActivity.stats.kind.films', { defaultValue: 'films' });
+    case 'music':
+      return i18nT('serverActivity.stats.kind.music', { defaultValue: 'music' });
+    case 'books':
+      return i18nT('serverActivity.stats.kind.books', { defaultValue: 'books' });
+    case 'other':
+      return i18nT('serverActivity.stats.kind.other', { defaultValue: 'other' });
+    default:
+      return kind;
+  }
+}
+
 function Tiles({ stats }: { stats: StatsPayload }) {
-  const t = stats.tiles;
-  const range = RANGE_WORDS[stats.days] ?? `${stats.days} days`;
-  const change = t.plays.change_pct;
-  const kinds = Object.entries(t.hours.by_kind)
+  const { t } = useTranslation();
+  const tiles = stats.tiles;
+  const range = rangeText(stats.days);
+  const change = tiles.plays.change_pct;
+  const kinds = Object.entries(tiles.hours.by_kind)
     .filter(([, h]) => h >= 0.5)
     .sort((a, b) => b[1] - a[1])
-    .map(([k, h]) => `${k === 'tv' ? 'TV' : k} ${hoursNumber(h)}`);
+    .map(([k, h]) => `${kindName(k)} ${hoursNumber(h)}`);
   return (
     <div className={st.tiles}>
       <Tile
-        label="Plays"
-        value={t.plays.value.toLocaleString('en-US')}
+        label={t('serverActivity.stats.tiles.plays.label', { defaultValue: 'Plays' })}
+        value={numberText(tiles.plays.value)}
         sub={
           change != null ? (
             <>
@@ -201,48 +267,80 @@ function Tiles({ stats }: { stats: StatsPayload }) {
                 {change > 0 ? '+' : ''}
                 {change}%
               </span>{' '}
-              on the {range} before
+              {t('serverActivity.stats.tiles.plays.onTheBefore', {
+                defaultValue: 'on the {{range}} before',
+                range,
+              })}
             </>
-          ) : t.plays.prev === 0 ? (
-            `nothing the ${range} before`
+          ) : tiles.plays.prev === 0 ? (
+            t('serverActivity.stats.tiles.plays.nothingBefore', {
+              defaultValue: 'nothing the {{range}} before',
+              range,
+            })
           ) : null
         }
       />
       <Tile
-        label="Hours played"
-        value={hoursNumber(t.hours.value)}
+        label={t('serverActivity.stats.tiles.hours.label', { defaultValue: 'Hours played' })}
+        value={hoursNumber(tiles.hours.value)}
         sub={
           kinds.length
             ? kinds.join(' · ') +
-              (t.hours.estimated_hours >= 0.5
-                ? ` · ${hoursNumber(t.hours.estimated_hours)} estimated`
+              (tiles.hours.estimated_hours >= 0.5
+                ? ' · ' +
+                  t('serverActivity.stats.tiles.hours.estimated', {
+                    defaultValue: '{{hours}} estimated',
+                    hours: hoursNumber(tiles.hours.estimated_hours),
+                  })
                 : '')
-            : t.hours.value > 0
-              ? 'under an hour of each kind'
-              : 'nothing yet'
+            : tiles.hours.value > 0
+              ? t('serverActivity.stats.tiles.hours.underAnHour', {
+                  defaultValue: 'under an hour of each kind',
+                })
+              : t('serverActivity.stats.tiles.hours.nothingYet', { defaultValue: 'nothing yet' })
         }
       />
       <Tile
-        label="Most at once"
-        value={t.most_at_once?.value ?? 0}
-        sub={t.most_at_once?.at ? dateTime(t.most_at_once.at) : 'nothing played together'}
-      />
-      <Tile
-        label="Played as is"
-        value={t.played_as_is.pct != null ? `${t.played_as_is.pct}%` : 'n/a'}
+        label={t('serverActivity.stats.tiles.mostAtOnce.label', { defaultValue: 'Most at once' })}
+        value={tiles.most_at_once?.value ?? 0}
         sub={
-          t.played_as_is.known < t.plays.value
-            ? `of the ${t.played_as_is.known} plays with a known method`
-            : 'Direct Play or Direct Stream'
+          tiles.most_at_once?.at
+            ? dateTime(tiles.most_at_once.at)
+            : t('serverActivity.stats.tiles.mostAtOnce.nothingTogether', {
+                defaultValue: 'nothing played together',
+              })
         }
       />
       <Tile
-        label="Sent remotely"
-        value={gbText(t.sent_remotely.gb)}
+        label={t('serverActivity.stats.tiles.asIs.label', { defaultValue: 'Played as is' })}
+        value={
+          tiles.played_as_is.pct != null
+            ? `${tiles.played_as_is.pct}%`
+            : t('serverActivity.stats.na', { defaultValue: 'n/a' })
+        }
         sub={
-          t.sent_remotely.peak_kbps
-            ? `peak ${mbps(t.sent_remotely.peak_kbps)} upload`
-            : 'nothing left home'
+          tiles.played_as_is.known < tiles.plays.value
+            ? t('serverActivity.stats.tiles.asIs.ofKnown', {
+                count: tiles.played_as_is.known,
+                defaultValue: 'of the {{count}} plays with a known method',
+              })
+            : t('serverActivity.stats.tiles.asIs.methods', {
+                defaultValue: 'Direct Play or Direct Stream',
+              })
+        }
+      />
+      <Tile
+        label={t('serverActivity.stats.tiles.remote.label', { defaultValue: 'Sent remotely' })}
+        value={gbText(tiles.sent_remotely.gb)}
+        sub={
+          tiles.sent_remotely.peak_kbps
+            ? t('serverActivity.stats.tiles.remote.peak', {
+                defaultValue: 'peak {{rate}} upload',
+                rate: mbps(tiles.sent_remotely.peak_kbps),
+              })
+            : t('serverActivity.stats.tiles.remote.nothingLeft', {
+                defaultValue: 'nothing left home',
+              })
         }
       />
     </div>
@@ -256,7 +354,12 @@ const PAD_B = 20;
 const PAD_T = 8;
 
 function DayChart({ stats }: { stats: StatsPayload }) {
+  const { t } = useTranslation();
   const { unit, bars } = chartDays(stats);
+  const unitWord =
+    unit === 'week'
+      ? t('serverActivity.stats.chart.unitWeek', { defaultValue: 'week' })
+      : t('serverActivity.stats.chart.unitDay', { defaultValue: 'day' });
   const [active, setActive] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const top = niceMax(Math.max(...bars.map((b) => b.hours), 0.5));
@@ -302,7 +405,10 @@ function DayChart({ stats }: { stats: StatsPayload }) {
         className={st.chartBox}
         tabIndex={0}
         role="group"
-        aria-label={`Hours played per ${unit}. Use the arrow keys to read each ${unit}.`}
+        aria-label={t('serverActivity.stats.chart.aria', {
+          defaultValue: 'Hours played per {{unit}}. Use the arrow keys to read each {{unit}}.',
+          unit: unitWord,
+        })}
         onPointerMove={onMove}
         onPointerLeave={() => setActive(null)}
         onKeyDown={onKey}
@@ -359,15 +465,20 @@ function DayChart({ stats }: { stats: StatsPayload }) {
           >
             <b>{bar.label}</b>
             <span>
-              {hoursShort(bar.hours)} · {count(bar.plays, 'play')}
+              {hoursShort(bar.hours)} · {playsCount(bar.plays)}
             </span>
           </div>
         ) : null}
       </div>
       <div className={st.chartFoot}>
         {bars[busiest]?.hours > 0
-          ? `Busiest ${unit}: ${bars[busiest].label}, ${hoursShort(bars[busiest].hours)}`
-          : 'No plays in this range yet'}
+          ? t('serverActivity.stats.chart.busiest', {
+              defaultValue: 'Busiest {{unit}}: {{label}}, {{hours}}',
+              unit: unitWord,
+              label: bars[busiest].label,
+              hours: hoursShort(bars[busiest].hours),
+            })
+          : t('serverActivity.stats.chart.none', { defaultValue: 'No plays in this range yet' })}
       </div>
     </div>
   );
@@ -376,6 +487,7 @@ function DayChart({ stats }: { stats: StatsPayload }) {
 const METHOD_ORDER: PlayMethod[] = ['direct_play', 'direct_stream', 'transcode'];
 
 function HowItPlayed({ stats }: { stats: StatsPayload }) {
+  const { t } = useTranslation();
   const total = METHOD_ORDER.reduce((sum, m) => sum + stats.methods[m].plays, 0);
   const topReason = Math.max(1, ...stats.reasons.map((r) => r.plays));
   return (
@@ -383,8 +495,12 @@ function HowItPlayed({ stats }: { stats: StatsPayload }) {
       <div
         className={st.stack}
         role="img"
-        aria-label={METHOD_ORDER.map(
-          (m) => `${METHOD_LABEL[m]} ${stats.methods[m].pct ?? 0}%`,
+        aria-label={METHOD_ORDER.map((m) =>
+          t('serverActivity.stats.howItPlayed.ariaItem', {
+            defaultValue: '{{method}} {{pct}}%',
+            method: METHOD_LABEL[m],
+            pct: stats.methods[m].pct ?? 0,
+          }),
         ).join(', ')}
       >
         {METHOD_ORDER.map((m) =>
@@ -403,7 +519,11 @@ function HowItPlayed({ stats }: { stats: StatsPayload }) {
         ))}
       </div>
       <div className={st.rlist}>
-        <div className={st.rlistHead}>Why plays were converted</div>
+        <div className={st.rlistHead}>
+          {t('serverActivity.stats.howItPlayed.reasonsTitle', {
+            defaultValue: 'Why plays were converted',
+          })}
+        </div>
         {stats.reasons.length ? (
           stats.reasons.slice(0, 6).map((r) => (
             <div key={r.code} className={st.rrow}>
@@ -415,20 +535,35 @@ function HowItPlayed({ stats }: { stats: StatsPayload }) {
             </div>
           ))
         ) : (
-          <div className={st.rquiet}>Nothing had to be converted.</div>
+          <div className={st.rquiet}>
+            {t('serverActivity.stats.howItPlayed.nothingConverted', {
+              defaultValue: 'Nothing had to be converted.',
+            })}
+          </div>
         )}
         {stats.hardware.total ? (
           <div className={cx(st.rrow, st.rrowQuiet)}>
-            <span className={st.rname}>Converted in hardware</span>
+            <span className={st.rname}>
+              {t('serverActivity.stats.howItPlayed.hardware', {
+                defaultValue: 'Converted in hardware',
+              })}
+            </span>
             <span />
             <span className={st.rnum}>
-              {stats.hardware.hw} of {stats.hardware.total}
+              {t('serverActivity.stats.howItPlayed.hardwareOf', {
+                defaultValue: '{{hw}} of {{total}}',
+                hw: stats.hardware.hw,
+                total: stats.hardware.total,
+              })}
             </span>
           </div>
         ) : null}
         {stats.unknown_method_plays ? (
           <div className={st.rquiet}>
-            {count(stats.unknown_method_plays, 'play')} from Plex history have no method.
+            {t('serverActivity.stats.howItPlayed.unknownMethod', {
+              defaultValue: '{{plays}} from Plex history have no method.',
+              plays: playsCount(stats.unknown_method_plays),
+            })}
           </div>
         ) : null}
       </div>
@@ -437,12 +572,19 @@ function HowItPlayed({ stats }: { stats: StatsPayload }) {
 }
 
 function Heatmap({ stats }: { stats: StatsPayload }) {
+  const { t } = useTranslation();
   const hm = stats.heatmap;
   const max = hm.max || 1;
   const note = heatmapNote(stats);
   return (
     <>
-      <div className={st.heat} role="img" aria-label={note || 'No plays to map yet'}>
+      <div
+        className={st.heat}
+        role="img"
+        aria-label={
+          note || t('serverActivity.stats.heatmap.aria', { defaultValue: 'No plays to map yet' })
+        }
+      >
         <span />
         {Array.from({ length: 24 }, (_, hour) => (
           <span key={`h${hour}`} className={st.heatX}>
@@ -459,7 +601,12 @@ function Heatmap({ stats }: { stats: StatsPayload }) {
               <i
                 key={`${day}-${hour}`}
                 className={st.heatCell}
-                title={`${WEEKDAYS_MON[day]} ${hourTick(hour)}: ${hoursShort(hours)}`}
+                title={t('serverActivity.stats.heatmap.cellTitle', {
+                  defaultValue: '{{day}} {{hour}}: {{hours}}',
+                  day: WEEKDAYS_MON[day],
+                  hour: hourTick(hour),
+                  hours: hoursShort(hours),
+                })}
                 style={{
                   background:
                     hours > 0
@@ -472,9 +619,15 @@ function Heatmap({ stats }: { stats: StatsPayload }) {
         ])}
       </div>
       <div className={st.heatFoot}>
-        <span>{note || 'Nothing played in this range yet.'}</span>
+        <span>
+          {note ||
+            t('serverActivity.stats.heatmap.nothing', {
+              defaultValue: 'Nothing played in this range yet.',
+            })}
+        </span>
         <span className={st.ramp} aria-hidden="true">
-          less <i /> more
+          {t('serverActivity.stats.heatmap.less', { defaultValue: 'less' })} <i />{' '}
+          {t('serverActivity.stats.heatmap.more', { defaultValue: 'more' })}
         </span>
       </div>
     </>
@@ -486,8 +639,15 @@ function RankList({
 }: {
   rows: { key: string; name: string; value: number; hint?: string; home?: boolean }[];
 }) {
+  const { t } = useTranslation();
   const top = Math.max(1, ...rows.map((r) => r.value));
-  if (!rows.length) return <div className={st.rquiet}>Nothing yet.</div>;
+  if (!rows.length) {
+    return (
+      <div className={st.rquiet}>
+        {t('serverActivity.stats.nothingYet', { defaultValue: 'Nothing yet.' })}
+      </div>
+    );
+  }
   return (
     <>
       {rows.map((r) => (
@@ -496,7 +656,7 @@ function RankList({
           <span className={st.rbar} data-tone={r.home ? 'home' : undefined}>
             <i style={{ transform: `scaleX(${r.value / top})` }} />
           </span>
-          <span className={st.rnum}>{r.value.toLocaleString('en-US')}</span>
+          <span className={st.rnum}>{numberText(r.value)}</span>
         </div>
       ))}
     </>
@@ -504,14 +664,26 @@ function RankList({
 }
 
 function People({ stats }: { stats: StatsPayload }) {
-  if (!stats.people.length) return <div className={st.rquiet}>Nobody has played anything yet.</div>;
+  const { t } = useTranslation();
+  if (!stats.people.length) {
+    return (
+      <div className={st.rquiet}>
+        {t('serverActivity.stats.people.nobody', {
+          defaultValue: 'Nobody has played anything yet.',
+        })}
+      </div>
+    );
+  }
   return (
     <div className={st.people}>
       {stats.people.map((p) => {
         const top = Math.max(...p.spark, 0.001);
         const second =
           p.lossless_pct != null && p.mostly?.kind === 'track'
-            ? `${p.lossless_pct}% lossless`
+            ? t('serverActivity.stats.people.lossless', {
+                defaultValue: '{{pct}}% lossless',
+                pct: p.lossless_pct,
+              })
             : p.top_location && p.away_pct
               ? p.top_location
               : awayPhrase(p.away_pct);
@@ -522,10 +694,17 @@ function People({ stats }: { stats: StatsPayload }) {
               <div className={st.personText}>
                 <div className={st.personName}>
                   {p.user}
-                  {p.live ? <i className={st.liveDot} title="Playing now" /> : null}
+                  {p.live ? (
+                    <i
+                      className={st.liveDot}
+                      title={t('serverActivity.stats.people.playingNow', {
+                        defaultValue: 'Playing now',
+                      })}
+                    />
+                  ) : null}
                 </div>
                 <div className={st.personMeta}>
-                  {hoursShort(p.hours)} · {count(p.plays, 'play')}
+                  {hoursShort(p.hours)} · {playsCount(p.plays)}
                 </div>
               </div>
             </div>
@@ -540,12 +719,20 @@ function People({ stats }: { stats: StatsPayload }) {
             <div className={st.personFacts}>
               {p.mostly ? (
                 <>
-                  Mostly <b>{p.mostly.title}</b>
+                  {t('serverActivity.stats.people.mostly', { defaultValue: 'Mostly' })}{' '}
+                  <b>{p.mostly.title}</b>
                 </>
               ) : null}
               {p.devices.length ? ` · ${p.devices.slice(0, 2).join(', ')}` : ''}
               <br />
-              {[second, p.live ? 'seen now' : ago(p.last_seen)].filter(Boolean).join(' · ')}
+              {[
+                second,
+                p.live
+                  ? t('serverActivity.stats.people.seenNow', { defaultValue: 'seen now' })
+                  : ago(p.last_seen),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </div>
           </div>
         );
@@ -556,12 +743,25 @@ function People({ stats }: { stats: StatsPayload }) {
 
 function shelfSub(kind: keyof StatsPayload['top'], item: ShelfItem): string {
   const hrs = hoursShort(item.hours);
-  if (kind === 'films') return `${count(item.people, 'person', 'people')} · ${hrs}`;
-  if (kind === 'shows' || kind === 'anime')
-    return `${count(item.episodes ?? item.plays, 'episode')} · ${hrs}`;
-  if (kind === 'artists') return `${count(item.tracks ?? item.plays, 'track')} · ${hrs}`;
-  if (item.kind === 'podcast') return `podcast · ${count(item.episodes ?? item.plays, 'episode')}`;
-  const how = item.finished ? 'finished' : item.percent != null ? `${item.percent}% through` : hrs;
+  if (kind === 'films') return `${peopleCount(item.people)} · ${hrs}`;
+  if (kind === 'shows' || kind === 'anime') {
+    return `${episodesCount(item.episodes ?? item.plays)} · ${hrs}`;
+  }
+  if (kind === 'artists') return `${tracksCount(item.tracks ?? item.plays)} · ${hrs}`;
+  if (item.kind === 'podcast') {
+    return i18nT('serverActivity.stats.shelf.podcast', {
+      defaultValue: 'podcast · {{episodes}}',
+      episodes: episodesCount(item.episodes ?? item.plays),
+    });
+  }
+  const how = item.finished
+    ? i18nT('serverActivity.stats.shelf.finished', { defaultValue: 'finished' })
+    : item.percent != null
+      ? i18nT('serverActivity.stats.shelf.percentThrough', {
+          defaultValue: '{{percent}}% through',
+          percent: item.percent,
+        })
+      : hrs;
   return item.user ? `${item.user} · ${how}` : how;
 }
 
@@ -570,14 +770,45 @@ const SHELVES: {
   title: string;
   kind: 'movie' | 'episode' | 'track' | 'audiobook';
 }[] = [
-  { key: 'films', title: 'Films', kind: 'movie' },
-  { key: 'shows', title: 'Shows', kind: 'episode' },
-  { key: 'anime', title: 'Anime', kind: 'episode' },
-  { key: 'artists', title: 'Artists', kind: 'track' },
-  { key: 'books', title: 'Books & podcasts', kind: 'audiobook' },
+  {
+    key: 'films',
+    get title() {
+      return i18nT('serverActivity.stats.shelf.films', { defaultValue: 'Films' });
+    },
+    kind: 'movie',
+  },
+  {
+    key: 'shows',
+    get title() {
+      return i18nT('serverActivity.stats.shelf.shows', { defaultValue: 'Shows' });
+    },
+    kind: 'episode',
+  },
+  {
+    key: 'anime',
+    get title() {
+      return i18nT('serverActivity.stats.shelf.anime', { defaultValue: 'Anime' });
+    },
+    kind: 'episode',
+  },
+  {
+    key: 'artists',
+    get title() {
+      return i18nT('serverActivity.stats.shelf.artists', { defaultValue: 'Artists' });
+    },
+    kind: 'track',
+  },
+  {
+    key: 'books',
+    get title() {
+      return i18nT('serverActivity.stats.shelf.books', { defaultValue: 'Books & podcasts' });
+    },
+    kind: 'audiobook',
+  },
 ];
 
 function Shelves({ stats, onNavigate }: { stats: StatsPayload; onNavigate: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className={st.grid4}>
       {SHELVES.filter((shelf) => stats.top[shelf.key]).map((shelf) => {
@@ -587,7 +818,7 @@ function Shelves({ stats, onNavigate }: { stats: StatsPayload; onNavigate: () =>
           <section key={shelf.key} className={st.panel} aria-label={shelf.title}>
             <div className={st.panelHead}>
               <b>{shelf.title}</b>
-              <span>hours</span>
+              <span>{t('serverActivity.stats.shelf.hoursColumn', { defaultValue: 'hours' })}</span>
             </div>
             {items.length ? (
               <ol className={st.shelf}>
@@ -630,7 +861,9 @@ function Shelves({ stats, onNavigate }: { stats: StatsPayload; onNavigate: () =>
                 })}
               </ol>
             ) : (
-              <div className={st.rquiet}>Nothing yet.</div>
+              <div className={st.rquiet}>
+                {t('serverActivity.stats.nothingYet', { defaultValue: 'Nothing yet.' })}
+              </div>
             )}
           </section>
         );
@@ -662,8 +895,12 @@ function Panel({
 }
 
 function StatsSkeleton() {
+  const { t } = useTranslation();
   return (
-    <div aria-busy="true" aria-label="Loading stats">
+    <div
+      aria-busy="true"
+      aria-label={t('serverActivity.stats.loading', { defaultValue: 'Loading stats' })}
+    >
       <div className={st.hero}>
         <Skel w="86%" h={20} />
         <Skel w="58%" h={20} className={st.skelGap} />
@@ -695,28 +932,42 @@ function StatsSkeleton() {
 }
 
 export function Stats({ days, onNavigate }: { days: number; onNavigate: () => void }) {
+  const { t } = useTranslation();
   const { data, error, loading, retry } = useStats(days);
 
   if (!data) {
     if (loading) return <StatsSkeleton />;
-    return <ErrorState message={error || "Couldn't load the stats."} onRetry={retry} />;
+    return (
+      <ErrorState
+        message={
+          error ||
+          t('serverActivity.stats.errors.load', { defaultValue: "Couldn't load the stats." })
+        }
+        onRetry={retry}
+      />
+    );
   }
-  const range = RANGE_WORDS[data.days] ?? `${data.days} days`;
+  const range = rangeText(data.days);
   if (!data.tiles.plays.value) {
     return (
       <EmptyState
         icon={<ChartIcon size={22} />}
-        title={`Nothing played in the last ${range}`}
+        title={t('serverActivity.stats.empty.title', {
+          defaultValue: 'Nothing played in the last {{range}}',
+          range,
+        })}
         action={
           data.days < 365 ? (
             <Button tone="ghost" onClick={retry}>
-              Check again
+              {t('serverActivity.stats.empty.checkAgain', { defaultValue: 'Check again' })}
             </Button>
           ) : undefined
         }
       >
-        Stats come from SoulSync's own play log: every play on Plex and Jellyfin, how long, how well
-        and from where. They fill in as people watch and listen.
+        {t('serverActivity.stats.empty.body', {
+          defaultValue:
+            "Stats come from SoulSync's own play log: every play on Plex and Jellyfin, how long, how well and from where. They fill in as people watch and listen.",
+        })}
       </EmptyState>
     );
   }
@@ -727,44 +978,80 @@ export function Stats({ days, onNavigate }: { days: number; onNavigate: () => vo
       <Tiles stats={data} />
       <div className={st.grid2}>
         <Panel
-          title={`Hours played per ${data.days > 100 ? 'week' : 'day'}`}
-          hint={data.days > 100 ? 'hover a week' : 'weekends brighter · hover a day'}
+          title={t('serverActivity.stats.chart.panelTitle', {
+            defaultValue: 'Hours played per {{unit}}',
+            unit:
+              data.days > 100
+                ? t('serverActivity.stats.chart.unitWeek', { defaultValue: 'week' })
+                : t('serverActivity.stats.chart.unitDay', { defaultValue: 'day' }),
+          })}
+          hint={
+            data.days > 100
+              ? t('serverActivity.stats.chart.hoverWeek', { defaultValue: 'hover a week' })
+              : t('serverActivity.stats.chart.hoverDay', {
+                  defaultValue: 'weekends brighter · hover a day',
+                })
+          }
         >
           <DayChart stats={data} />
         </Panel>
-        <Panel title="How it played" hint={count(data.tiles.plays.value, 'play')}>
+        <Panel
+          title={t('serverActivity.stats.howItPlayed.title', { defaultValue: 'How it played' })}
+          hint={playsCount(data.tiles.plays.value)}
+        >
           <HowItPlayed stats={data} />
         </Panel>
       </div>
       <div className={st.grid2}>
-        <Panel title="When people play" hint="brighter means more hours">
+        <Panel
+          title={t('serverActivity.stats.heatmap.title', { defaultValue: 'When people play' })}
+          hint={t('serverActivity.stats.heatmap.hint', {
+            defaultValue: 'brighter means more hours',
+          })}
+        >
           <Heatmap stats={data} />
         </Panel>
         <div className={st.stackCol}>
-          <Panel title="Players" hint="plays">
+          <Panel
+            title={t('serverActivity.stats.players.title', { defaultValue: 'Players' })}
+            hint={t('serverActivity.stats.rank.hintPlays', { defaultValue: 'plays' })}
+          >
             <RankList
               rows={data.players.slice(0, 6).map((p) => ({
                 key: p.product,
                 name: p.product,
                 value: p.plays,
-                hint: `${hoursShort(p.hours)} played`,
+                hint: t('serverActivity.stats.rank.hintPlayed', {
+                  defaultValue: '{{hours}} played',
+                  hours: hoursShort(p.hours),
+                }),
               }))}
             />
           </Panel>
-          <Panel title="Where from" hint="plays">
+          <Panel
+            title={t('serverActivity.stats.whereFrom.title', { defaultValue: 'Where from' })}
+            hint={t('serverActivity.stats.rank.hintPlays', { defaultValue: 'plays' })}
+          >
             <RankList
               rows={data.locations.slice(0, 6).map((l) => ({
                 key: l.label,
                 name: l.label,
                 value: l.plays,
-                hint: `${hoursShort(l.hours)} played`,
+                hint: t('serverActivity.stats.rank.hintPlayed', {
+                  defaultValue: '{{hours}} played',
+                  hours: hoursShort(l.hours),
+                }),
                 home: l.home,
               }))}
             />
           </Panel>
         </div>
       </div>
-      <Panel title="People" hint="by hours played" className={st.spaced}>
+      <Panel
+        title={t('serverActivity.stats.people.title', { defaultValue: 'People' })}
+        hint={t('serverActivity.stats.people.hint', { defaultValue: 'by hours played' })}
+        className={st.spaced}
+      >
         <People stats={data} />
       </Panel>
       <Shelves stats={data} onNavigate={onNavigate} />

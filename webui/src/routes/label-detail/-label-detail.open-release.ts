@@ -14,6 +14,8 @@
  * whose job is to hand back the CDN url itself.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { LabelRelease } from './-label-detail.types';
 
 import { normalizeForMatch } from './-label-detail.helpers';
@@ -131,7 +133,9 @@ export async function openLabelRelease(release: LabelRelease): Promise<void> {
     return;
   }
 
-  window.showLoadingOverlay?.('Loading album...');
+  window.showLoadingOverlay?.(
+    i18nT('label.release.openLoading', { defaultValue: 'Loading album...' }),
+  );
   try {
     let source = '';
     let albumId = '';
@@ -159,7 +163,10 @@ export async function openLabelRelease(release: LabelRelease): Promise<void> {
 
     const tracks = detail?.tracks ?? [];
     if (!tracks.length) {
-      window.showToast?.('No tracks found for this release', 'error');
+      window.showToast?.(
+        i18nT('label.release.openNoTracks', { defaultValue: 'No tracks found for this release' }),
+        'error',
+      );
       return;
     }
 
@@ -196,7 +203,10 @@ export async function openLabelRelease(release: LabelRelease): Promise<void> {
       'artist_album',
     );
   } catch {
-    window.showToast?.('Could not open this release', 'error');
+    window.showToast?.(
+      i18nT('label.release.openFailed', { defaultValue: 'Could not open this release' }),
+      'error',
+    );
   } finally {
     window.hideLoadingOverlay?.();
   }

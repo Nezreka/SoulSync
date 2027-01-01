@@ -1,0 +1,14 @@
+{
+  "metasync": {
+    "chart": {
+      "couldNotOpen": "Не удалось открыть этот чарт",
+      "inPlaylists": "{{tracks}} · в ваших плейлистах",
+      "opening": "Открытие…",
+      "openTitle": "Открыть «{{name}}» — ничего не скачается, пока вы не выберете",
+      "tracks_few": "{{count}} трека",
+      "tracks_many": "{{count}} треков",
+      "tracks_one": "{{count}} трек",
+      "tracks_other": "{{count}} трека"
+    }
+  }
+}

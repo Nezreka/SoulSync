@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { appURL } from '@/platform/url-base';
 
@@ -15,6 +16,7 @@ import { forgetSavedDraft, neighbours, useOnboarding } from '../store';
 import { ArrowIcon, CheckIcon, s, Spinner, WarnIcon } from '../ui';
 
 export function ReadyStep({ onFinished }: { onFinished: () => void }) {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const preview = useOnboarding((st) => st.preview);
   const session = useOnboarding((st) => st.session);
@@ -59,7 +61,11 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
         window.location.assign(appURL(draft.playlistUrl.trim() ? '/sync' : '/'));
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't finish setup");
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('onboarding.ready.finishFailed', { defaultValue: "Couldn't finish setup" }),
+      );
       setFinishing(false);
     }
   }
@@ -84,7 +90,7 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
         >
           <div className={s.readyIcon} style={failed ? { background: '#f59e0b' } : undefined}>
             {running ? (
-              <Spinner label="Saving" />
+              <Spinner label={t('onboarding.ready.saving', { defaultValue: 'Saving' })} />
             ) : failed ? (
               <WarnIcon />
             ) : (
@@ -92,32 +98,74 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
             )}
           </div>
           <h1 className={s.heroTitle} style={{ fontSize: 40 }}>
-            {running ? 'Putting it all together' : failed ? 'Not saved yet' : 'SoulSync is ready'}
+            {running
+              ? t('onboarding.ready.putting', { defaultValue: 'Putting it all together' })
+              : failed
+                ? t('onboarding.ready.notSaved', { defaultValue: 'Not saved yet' })
+                : t('onboarding.ready.ready', { defaultValue: 'SoulSync is ready' })}
           </h1>
           <p className={s.heroLead} style={{ fontSize: 16, maxWidth: 540 }}>
             {running
-              ? 'Saving your choices and checking each one for real.'
+              ? t('onboarding.ready.runningLead', {
+                  defaultValue: 'Saving your choices and checking each one for real.',
+                })
               : failed
-                ? "SoulSync couldn't save your choices, so nothing has changed yet. Try again in a moment."
+                ? t('onboarding.ready.failedLead', {
+                    defaultValue:
+                      "SoulSync couldn't save your choices, so nothing has changed yet. Try again in a moment.",
+                  })
                 : preview
-                  ? `This was the preview, nothing was saved.${warned ? ` In a real setup ${warned === 1 ? 'one thing' : `${warned} things`} would need a look.` : ''}`
+                  ? `${t('onboarding.ready.previewLead', {
+                      defaultValue: 'This was the preview, nothing was saved.',
+                    })}${
+                      warned
+                        ? ' ' +
+                          t('onboarding.ready.previewWarn', {
+                            count: warned,
+                            defaultValue_one: 'In a real setup one thing would need a look.',
+                            defaultValue_other:
+                              'In a real setup {{count}} things would need a look.',
+                          })
+                        : ''
+                    }`
                   : warned
-                    ? `Everything is saved. ${warned === 1 ? 'One thing needs' : `${warned} things need`} a look, fix ${warned === 1 ? 'it' : 'them'} now or from the dashboard later.`
-                    : 'Everything checked out. Your first library scan starts as soon as you open SoulSync.'}
+                    ? t('onboarding.ready.savedWarn', {
+                        count: warned,
+                        defaultValue_one:
+                          'Everything is saved. One thing needs a look, fix it now or from the dashboard later.',
+                        defaultValue_other:
+                          'Everything is saved. {{count}} things need a look, fix them now or from the dashboard later.',
+                      })
+                    : t('onboarding.ready.allGood', {
+                        defaultValue:
+                          'Everything checked out. Your first library scan starts as soon as you open SoulSync.',
+                      })}
           </p>
         </header>
 
-        <section className={s.list} aria-label="Setup check" aria-live="polite">
+        <section
+          className={s.list}
+          aria-label={t('onboarding.ready.checkList', { defaultValue: 'Setup check' })}
+          aria-live="polite"
+        >
           {rows.map((r) => (
             <div key={r.id} className={s.readyRow}>
               {r.state === 'checking' ? (
-                <Spinner label="Checking" />
+                <Spinner label={t('onboarding.ready.checking', { defaultValue: 'Checking' })} />
               ) : r.state === 'ok' ? (
-                <span className={s.okIcon} role="img" aria-label="Working">
+                <span
+                  className={s.okIcon}
+                  role="img"
+                  aria-label={t('onboarding.ready.ok', { defaultValue: 'Working' })}
+                >
                   <CheckIcon size={18} stroke={2.6} />
                 </span>
               ) : (
-                <span className={s.warnIcon} role="img" aria-label="Needs a look">
+                <span
+                  className={s.warnIcon}
+                  role="img"
+                  aria-label={t('onboarding.ready.needsLook', { defaultValue: 'Needs a look' })}
+                >
                   <WarnIcon />
                 </span>
               )}
@@ -125,7 +173,7 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
               <span className={s.readyDetail}>{r.detail}</span>
               {r.state === 'warn' && r.fix ? (
                 <button type="button" className={s.fix} onClick={() => go(r.fix!)}>
-                  Fix
+                  {t('onboarding.ready.fix', { defaultValue: 'Fix' })}
                 </button>
               ) : (
                 <i />
@@ -142,7 +190,7 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
 
         <div className={s.readyActions}>
           <button type="button" className={s.quiet} onClick={() => go(back)} disabled={running}>
-            Back
+            {t('onboarding.ready.back', { defaultValue: 'Back' })}
           </button>
           {failed ? (
             <button
@@ -150,7 +198,7 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
               className={`${s.primary} ${s.big}`}
               onClick={() => setAttempt((n) => n + 1)}
             >
-              Try again
+              {t('onboarding.ready.tryAgain', { defaultValue: 'Try again' })}
             </button>
           ) : (
             <button
@@ -160,7 +208,9 @@ export function ReadyStep({ onFinished }: { onFinished: () => void }) {
               disabled={running || finishing}
             >
               {finishing ? <Spinner /> : null}
-              {preview ? 'Close preview' : 'Open SoulSync'}
+              {preview
+                ? t('onboarding.ready.closePreview', { defaultValue: 'Close preview' })
+                : t('onboarding.ready.openSoulSync', { defaultValue: 'Open SoulSync' })}
               <ArrowIcon />
             </button>
           )}
