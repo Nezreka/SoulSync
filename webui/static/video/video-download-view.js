@@ -1711,7 +1711,7 @@
             var showSrc = _packSource(st);
             if (!showSrc) { _noSourceInto(showEl); return; }
             searchInto(container, showEl,
-                { scope: 'series', title: st.title, season_end: st.maxSeason || 5, source: showSrc },
+                { scope: 'series', title: st.title, season_end: st.maxSeason || 5, episodes: showEpisodes(st), source: showSrc },
                 [e.target.closest('[data-vdl-search-show]')]);
             return;
         }
@@ -2105,11 +2105,18 @@
         return out;
     }
 
-    // one full series pack is worth a look: two seasons or more, none of it
-    // here, all of it wanted
+    // how many episodes the show has out, specials aside: what a batch named
+    // "001-148" has to reach to be all of it (#3225)
+    function showEpisodes(st) {
+        var n = 0;
+        for (var k in st.epMeta) if (k.indexOf('0_') !== 0 && st.epMeta[k].state !== 'upcoming') n++;
+        return n;
+    }
+
+    // one full series pack is worth a look: none of it here, all of it wanted
     function wantsWholeShow(st, want) {
         var seasons = Object.keys(want).filter(function (s) { return +s > 0; });
-        if (seasons.length < 2) return false;
+        if (!seasons.length) return false;
         for (var k in st.epMeta) {
             var p = k.split('_'), state = st.epMeta[k].state;
             if (+p[0] === 0) continue;
@@ -2119,9 +2126,10 @@
         return true;
     }
 
-    // a full series pack that names its seasons ("S01-S03") has to have them all
+    // a full series pack that names its seasons ("S01-S03") has to have them
+    // all. of a show with one season, that season's pack is all of it
     function coversShow(r, seasons) {
-        if (!r.is_series_pack) return false;
+        if (!r.is_series_pack) return seasons.length === 1 && !!r.is_season_pack && r.season === seasons[0];
         if (r.season == null || r.season_end == null) return true;
         return r.season <= Math.min.apply(null, seasons) && r.season_end >= Math.max.apply(null, seasons);
     }
@@ -2156,7 +2164,8 @@
                     if (plan[0] !== 'pack') return;
                     label('Looking for the full series…');
                     all(epSearching);
-                    return grabPack(container, st, { scope: 'series', title: st.title, season_end: Math.max.apply(null, regular) },
+                    return grabPack(container, st, { scope: 'series', title: st.title,
+                        season_end: Math.max.apply(null, regular), episodes: showEpisodes(st) },
                         function (r) { return coversShow(r, regular); }).then(function (r) {
                         if (!r.ok) { all(epIdle); return; }
                         all(function (el) { epTrack(el, r.id); });
@@ -2622,6 +2631,12 @@
             episode: (st.scope === 'episode' ? st.episode : null), source: source };
         // a season search lists that season's single episodes beside its packs
         if (st.scope === 'season') params.with_episodes = true;
+        // a batch named "001-148" is the whole show when it has that many
+        if (st.scope === 'series') {
+            params.episodes = _msSeasons(opts).reduce(function (n, s) {
+                return n + (parseInt(s.season, 10) > 0 ? parseInt(s.total, 10) || 0 : 0);
+            }, 0);
+        }
         if (custom) params.query = custom;
         return params;
     }

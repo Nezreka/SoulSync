@@ -59,7 +59,7 @@ describe('files that went in by their pack’s numbers', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /Move/ })).toBeNull());
   });
 
-  it('says why a file stays, and shows nothing when all is where it belongs', async () => {
+  it('says why a file stays, and that no file has to move when none does (#3224)', async () => {
     vi.spyOn(api, 'planByOrder').mockResolvedValueOnce(
       plan({
         files: 0,
@@ -79,9 +79,11 @@ describe('files that went in by their pack’s numbers', () => {
     expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled();
     unmount();
 
-    const ask = vi.spyOn(api, 'planByOrder').mockResolvedValue(plan({ files: 0, moves: [] }));
-    const { container } = render(<OrderRefile showId={9} onChanged={vi.fn()} />);
-    await waitFor(() => expect(ask).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+    vi.spyOn(api, 'planByOrder').mockResolvedValue(plan({ files: 0, moves: [] }));
+    render(<OrderRefile showId={9} onChanged={vi.fn()} />);
+    expect(await screen.findByText(/No file here has to move/)).toHaveTextContent(
+      'TVDB: DVD Order says',
+    );
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });
