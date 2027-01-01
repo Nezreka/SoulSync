@@ -12,6 +12,9 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **the last uploader's folder follows the same rules as a search (#3208).** a retry could bring the slowed, sped up or instrumental version from it. it also went straight back to the uploader who had just said no. and a search for a very short title lost the word "instrumental".
 - **a japanese album keeps its itunes match (#3209).** the us store has english titles for it, and that was enough to take the match, the cover and the genre off again. a title in another script is judged by its place and length now, and the log says when a match is taken off.
 - **itunes gives albums their genre, and the preferred genre source counts for the workers too (#3211).** the first genres on an album used to stay, whatever you preferred. with no source picked nothing changes.
+- **jellyfin comes back by itself (#3221).** when it didn't answer once while soulsync was connecting, it stayed on offline until a restart, with jellyfin running fine.
+- **musicbrainz being down isn't "not found" anymore (#3213).** every song asked during an outage was written off for a month. the worker waits until it's back and asks again now, and the ones it wrote off in the last month without an answer are asked once more after the update. the other sources follow the same rule.
+- **the right artist of several with the same name (#3216).** musicbrainz was asked by the name alone, and a namesake's id and genres ended up in the file. the album or the song says who is meant now.
 - **a show that's left under your other video server no longer decides what's anime (#3204, thanks @PapaBearDoes).** with plex and jellyfin both connected, a normal show could end up in the anime folder. the main tv library has its own anime switch now.
 - **episodes named by their title import (#3206).** a file whose own title is the episode's name was refused as another show, and so was one that's only called `S05E01.mkv`.
 - **channel logos show on an https page** in the guide, when the playlist only gives a plain http address.
@@ -28,6 +31,15 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 - **sizes of anime's own (#3205, thanks @PapaBearDoes).** a quality profile can hold separate episode and season pack sizes for anime, so tv and anime can share one. it's a switch in the profile, off by default.
 - **the same bad file isn't downloaded again from somebody else (#3210).** when a soulseek file was the wrong length or the wrong song, its copies from other users are skipped for that song. approving one lets them back in, and a file you pick by hand is always downloaded.
+
+- **a title soulseek never answers (#3212).** some titles get no results at all, whoever shares the song. a song by two or more artists is then searched once more by the artists alone.
+- **wrong songs can replace themselves (#3219, thanks @rogerr90).** the acoustid scanner can download a song again when the file is clearly another song by the same artist, at most 25 a day. it's off by default, the wrong file goes to the deleted-files folder, and locked or hand-tagged files and ones you approved are never touched. a scan that a restart cut off goes on where it was.
+
+## tags
+
+- **a blank isrc and blank source ids fill themselves (#3218)**, like a genre or a year does. your tag embedding switches decide which, one that's already in the file is never replaced, and an undo takes them out again.
+- **a genre or year difference isn't filed when those two are switched off (#3215).** the findings that held nothing else close by themselves on the next run.
+- **what's found after a file was right again is filed at once (#3214)** and doesn't wait a week anymore.
 
 ## pairing with a short code
 
@@ -46,10 +58,11 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 ## small things
 
 - a paired phone can delete the social page it made.
+- less waiting for the database after a start, and artists nobody has a photo of aren't searched again on every pass, thanks @rogerr90 (#3220).
 - five updates of the tools soulsync is built with (#3195).
 
 ## thanks
 
-pull requests from **@Claniel**, whose first two these are, **@fenihx** and **@PapaBearDoes**. reports from **@PfannkuchenWolf**, who found four of these in one day and wrote down why, **@PapaBearDoes**, **@Jadua1010** and qfish on discord.
+pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found ten of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere** and qfish on discord.
 
-tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206 and #3208 to #3211, those ran with made-up files and albums.
+tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3216, #3218, #3219 and #3221, those ran with made-up files, albums and answers.

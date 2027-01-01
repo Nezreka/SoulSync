@@ -6,13 +6,17 @@ First of all for one bug: in 3.8.0 a click on a person in Settings > People did 
 
 **SoundCloud playlists.** Paste a link under Playlists > Add playlist and it's mirrored like the others, private share links too (#3207).
 
-**Better picks.** A retry no longer brings the slowed or instrumental version (#3208), and the same bad file isn't downloaded again from somebody else (#3210). Japanese albums keep their iTunes match (#3209), and your preferred genre source counts everywhere (#3211). Thanks to @PfannkuchenWolf for all four reports.
+**Better picks.** A retry no longer brings the slowed or instrumental version (#3208), the same bad file isn't downloaded again from somebody else (#3210), and a title Soulseek never answers is searched by its artists (#3212). Thanks to @PfannkuchenWolf for ten reports.
+
+**Better matches.** A MusicBrainz outage no longer writes songs off (#3213), and the right one of several artists with the same name is taken (#3216). A blank ISRC and source IDs fill themselves (#3218).
+
+**Jellyfin** comes back by itself when it was away for a moment (#3221).
 
 **Anime.** A quality profile can have its own sizes for anime (#3205), and a normal show doesn't land in the anime folder anymore (#3204), thanks to @PapaBearDoes.
 
-**Downloads in any alphabet.** Music apps can download songs with Japanese, Cyrillic or other letters in the file name, thanks to @Claniel (#3200). And a friend's server opens when your own name has such letters, before it always said they weren't answering (#3202).
+**Downloads in any alphabet.** Music apps can download songs with Japanese, Cyrillic or other letters in the file name, thanks to @Claniel (#3200). And a friend's server opens when your own name has such letters (#3202).
 
-**Languages.** The setup asks for yours on its first page, and until you pick one SoulSync uses the one your browser asks for. Much more is in Russian now, thanks to @fenihx (#3199, #3203).
+**Languages.** SoulSync starts in your browser's language, and much more is in Russian, thanks to @fenihx (#3199, #3203).
 
 Coming from 3.7.5 or older? The big changes came with 3.8.0, please read its notes first.
 

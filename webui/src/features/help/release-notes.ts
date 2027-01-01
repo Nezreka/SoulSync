@@ -75,6 +75,14 @@ export const RELEASES: Release[] = [
       "A Soulseek file that was the wrong length or the wrong song isn't downloaded again from another user who shares it. Approving one lets its copies back in (#3210).",
       'A Japanese album keeps its iTunes match, cover and genre when the store has its titles in English (#3209).',
       'iTunes gives albums their genre, and the preferred genre source counts for the enrichment workers too (#3211).',
+      'A song by two or more artists that no Soulseek search brings up is searched once more by its artists alone (#3212).',
+      'The AcoustID Scanner can download a song again by itself when the file is clearly another song by the same artist, at most 25 a day. It is off by default, and the wrong file goes to the deleted-files folder. A scan that a restart cut off goes on where it was, thanks to @rogerr90 (#3219).',
+      "When MusicBrainz or another source is down, songs aren't marked as not found anymore. They are asked again once it is back, and so are the ones MusicBrainz never answered for in the last month (#3213).",
+      'MusicBrainz finds the right one of several artists with the same name by the album or the song (#3216).',
+      'A blank ISRC and blank source IDs in a file fill themselves like the other tags, and Undo takes them out again (#3218).',
+      "Library Re-tag doesn't file a genre or year difference when those two are switched off, and what it finds after a file was right again is filed at once (#3214, #3215).",
+      'Jellyfin comes back by itself when it was away for a moment. It stayed on offline until a restart (#3221).',
+      "Less waiting for the database after a start, and artists nobody has a photo of aren't searched again on every pass, thanks to @rogerr90 (#3220).",
       'A quality profile can have separate sizes for anime, for an episode and for a season pack, thanks to @PapaBearDoes (#3205).',
       "With Plex and Jellyfin both connected, a show left under the other one doesn't decide what's anime anymore, and the main TV library has its own Anime switch, thanks to @PapaBearDoes (#3204).",
       "An episode file whose own title is the episode's name is imported, and so is one that's only called S05E01 (#3206).",
@@ -87,7 +95,7 @@ export const RELEASES: Release[] = [
       'The setup asks for your language on its first page, and until somebody picks one, SoulSync uses the one their browser asks for. Yours is in Settings, Appearance.',
       'The setup, Released, the label page, Server Activity, the Activity drawer, Customize and Active Sources are in Russian too, and so are My Account, the track details, the sign-in windows, the shared pages and Tag health, thanks to @fenihx (#3199, #3203).',
       'The setup scrolls properly on a phone.',
-      'Goes with the Android app 1.0.36, where a TV opens with its short code.',
+      'Goes with the Android app 1.0.36 and newer, where a TV opens with its short code.',
     ],
     items: [
       {
@@ -112,6 +120,18 @@ export const RELEASES: Release[] = [
         title: 'Fewer wrong downloads',
         icon: 'search',
         desc: "No more slowed or instrumental versions on a retry, and the same bad file isn't downloaded again from somebody else (#3208, #3210).",
+      },
+      {
+        title: 'Tags fill themselves further',
+        icon: 'tag',
+        desc: 'A blank ISRC and blank source IDs are filled from your library too. Filled Tags on the Tools page lists it, with Undo (#3218).',
+        page: 'tools',
+      },
+      {
+        title: 'Outages are waited out',
+        icon: 'refresh',
+        desc: 'Jellyfin comes back by itself, and a song asked while MusicBrainz was down is asked again (#3213, #3221).',
+        page: 'dashboard',
       },
       {
         title: 'Sizes for anime',
