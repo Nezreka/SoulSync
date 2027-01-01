@@ -108,3 +108,16 @@ def test_share_link_visit_routes_include_beatmap():
     assert "/api/player/beatmap/track/<int:track_id>" in SL.VISIT_ROUTES
     extractor = SL.VISIT_ROUTES["/api/player/beatmap/track/<int:track_id>"]
     assert extractor({"track_id": 99}) == ("track", "99")
+
+
+def test_timesync_device_always_hides_explicit():
+    from flask import Flask, g
+    from core.player.sources import music as M
+
+    app = Flask(__name__)
+    with app.test_request_context("/api/player/playlists"):
+        g.device = {"id": 1, "app": "timesync", "kind": "music"}
+        assert M.hides_explicit() is True
+    with app.test_request_context("/api/player/playlists"):
+        g.device = {"id": 1, "app": "TimeSync", "kind": "music"}
+        assert M.hides_explicit() is True
