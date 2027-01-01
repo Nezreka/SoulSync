@@ -375,7 +375,7 @@ function GenreSource({ store }: { store: SettingsStore }) {
         changed={orderChanged}
         help={t('settings.downloads.filtering.preferredSourceHelp', {
           defaultValue:
-            "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source.",
+            "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source. iTunes names one genre per album.",
         })}
         more={t('settings.downloads.filtering.preferredSourceMore', {
           defaultValue:

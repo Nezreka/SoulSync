@@ -5,7 +5,9 @@ mixed two vocabularies (Apple's "Electronic", Deezer's "Electro"). Every
 provider write of genres now records who wrote them (``genres_source``), and
 with a genre source order set (Settings > Library > Genres), a provider only
 replaces genres written by one that ranks the same or lower. Genres written
-before this (no source recorded) can always be replaced, once.
+before this (no source recorded) can always be replaced, once. An enrichment
+worker, which otherwise fills empty fields only, replaces a lower ranked
+source's too, and leaves those without a source alone (#3211).
 
 With no order set (the default) nothing changes: the last provider that has
 genres wins, as before, and only the source is recorded.
@@ -93,6 +95,18 @@ def may_replace(existing_source: Optional[str], provider: Optional[str],
     return rank(provider, order) <= rank(existing_source, order)
 
 
+def outranks(conn, table: str, entity_id: int, provider: Optional[str], *, config_manager: Any = None) -> bool:
+    """do a worker's genres replace the ones there? only with an order set, and
+    only those of a source the order puts below ``provider``"""
+    order = source_order(config_manager)
+    if not order or not provider or "genres_source" not in {
+            r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}:
+        return False
+    row = conn.execute(f"SELECT genres_source FROM {table} WHERE id=?", (int(entity_id),)).fetchone()
+    wrote = str((row[0] if row is not None else "") or "").strip()
+    return bool(wrote) and rank(provider, order) < rank(wrote, order)
+
+
 def unify(names: Iterable[Any]) -> List[str]:
     """each name in its one spelling, each once, in order"""
     out: List[str] = []
@@ -146,4 +160,4 @@ def record_source(conn, table: str, entity_id: int, provider: Optional[str]) -> 
 
 
 __all__ = ["ORDER_KEY", "PREFERRED_KEY", "UNIFY_KEY", "CONFIDENCE_ORDER", "UNIFIED_NAMES", "source_order",
-           "unify_on", "rank", "may_replace", "unify", "genres_for_write", "record_source"]
+           "unify_on", "rank", "may_replace", "outranks", "unify", "genres_for_write", "record_source"]

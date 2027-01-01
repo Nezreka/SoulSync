@@ -83,6 +83,47 @@ def test_the_backfill_records_its_source_and_follows_the_order(lib):
     assert _genres(db, album_id) == (["Electronic", "Soundtrack"], "deezer")
 
 
+@pytest.mark.parametrize("preferred, has, worker, ends", [
+    # the preferred source's worker replaces what another left there
+    ("itunes", "deezer", "itunes", (["Electronic"], "itunes")),
+    # the rest follow by confidence: discogs before deezer, whoever is preferred
+    ("itunes", "deezer", "discogs", (["Electronic"], "discogs")),
+    ("itunes", "deezer", "audiodb", (["Electro"], "deezer")),
+    ("deezer", "deezer", "itunes", (["Electro"], "deezer")),
+    # its own stay, a worker only fills
+    ("deezer", "deezer", "deezer", (["Electro"], "deezer")),
+    # a media server's rank after every source
+    ("itunes", "jellyfin", "audiodb", (["Electronic"], "audiodb")),
+    # nobody knows who wrote these: a file's tags, or a person
+    ("itunes", None, "itunes", (["Electro"], None)),
+    # no order: fill only, as ever
+    ("", "deezer", "itunes", (["Electro"], "deezer")),
+])
+def test_a_worker_follows_the_order_too(lib, preferred, has, worker, ends):
+    """#3211: a worker's genres only ever filled an empty field, so the first one there stayed"""
+    db, album_id, cfg = lib
+    cfg[genre_source.PREFERRED_KEY] = preferred
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_albums SET genres=?, genres_source=? WHERE id=?", ('["Electro"]', has, album_id))
+        write_provider_enrichment(conn, entity_type="album", entity_id=album_id, service=worker,
+                                  backfill={"genres": json.dumps(["Electronic"])})
+    assert _genres(db, album_id) == ends
+
+
+@pytest.mark.parametrize("says", [None, ""])
+def test_a_worker_without_genres_or_a_locked_album_changes_nothing(lib, says):
+    db, album_id, cfg = lib
+    cfg[genre_source.PREFERRED_KEY] = "itunes"
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_albums SET genres='[\"Electro\"]', genres_source='deezer' WHERE id=?", (album_id,))
+        write_provider_enrichment(conn, entity_type="album", entity_id=album_id, service="itunes",
+                                  backfill={"genres": says})
+        conn.execute("UPDATE lib2_albums SET genres_locked=1 WHERE id=?", (album_id,))
+        write_provider_enrichment(conn, entity_type="album", entity_id=album_id, service="itunes",
+                                  backfill={"genres": '["Electronic"]'})
+    assert _genres(db, album_id) == (["Electro"], "deezer")
+
+
 def test_the_settings_page_picks_one_source_first(lib):
     """the page stores one preferred source; the rest follow by confidence"""
     db, album_id, cfg = lib

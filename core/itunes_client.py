@@ -198,6 +198,8 @@ class Album:
     image_url: Optional[str] = None
     external_urls: Optional[Dict[str, str]] = None
     explicit: Optional[bool] = None
+    #: apple names one per release
+    genres: Optional[List[str]] = None
 
     @classmethod
     def from_itunes_album(cls, album_data: Dict[str, Any]) -> 'Album':
@@ -231,6 +233,7 @@ class Album:
             image_url=image_url,
             external_urls=external_urls if external_urls else None,
             explicit=album_data.get('collectionExplicitness') == 'explicit',
+            genres=[album_data['primaryGenreName']] if album_data.get('primaryGenreName') else None,
         )
 
 @dataclass

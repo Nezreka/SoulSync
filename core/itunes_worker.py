@@ -386,6 +386,7 @@ class iTunesWorker:
         image_url = ''
         if images and isinstance(images[0], dict):
             image_url = images[0].get('url', '') or ''
+        genre = (api_album_dict.get('_raw_data') or {}).get('primaryGenreName')
         adapter = SimpleNamespace(
             id=api_album_dict.get('id') or stored_id,
             name=api_album_dict.get('name', ''),
@@ -393,6 +394,7 @@ class iTunesWorker:
             album_type=api_album_dict.get('album_type', 'album'),
             release_date=api_album_dict.get('release_date', ''),
             total_tracks=api_album_dict.get('total_tracks', 0),
+            genres=[genre] if genre else None,
         )
         self._update_album(album_id, adapter)
 
@@ -505,17 +507,21 @@ class iTunesWorker:
 
     # ── DB update methods ──────────────────────────────────────────────
 
+    @staticmethod
+    def _genres_of(thing) -> Dict[str, str]:
+        """the artist's or album's genre, past the genre filter"""
+        from core.genre_filter import filter_genres
+        from core.settings import config_manager
+        named = list(getattr(thing, 'genres', None) or ())
+        kept = filter_genres(named, config_manager) if named else []
+        return {'genres': json.dumps(kept)} if kept else {}
+
     def _update_artist(self, artist_id: int, artist_obj):
         """Store iTunes metadata for an artist (from Artist dataclass)"""
         backfill = {}
         if artist_obj.image_url:
             backfill['image_url'] = artist_obj.image_url
-        if artist_obj.genres:
-            from core.genre_filter import filter_genres
-            from core.settings import config_manager as _cfg
-            _filtered = filter_genres(list(artist_obj.genres), _cfg)
-            if _filtered:
-                backfill['genres'] = json.dumps(_filtered)
+        backfill.update(self._genres_of(artist_obj))
         self._write('artist', artist_id, artist_obj.id, backfill=backfill)
 
     def _update_album(self, album_id: int, album_obj):
@@ -531,6 +537,8 @@ class iTunesWorker:
             # YYYY-MM-DD). Backfill only — never clobber a manually-set date.
             if len(album_obj.release_date) > 4:
                 backfill['release_date'] = album_obj.release_date
+        # whether it replaces another source's is the order's to say (#3211)
+        backfill.update(self._genres_of(album_obj))
         # `record_type` has no lib2 counterpart to backfill: lib2_albums.album_type
         # always carries a classification (the importer and MB reconcile own it), so
         # there is no empty state to fill. iTunes' word goes in the payload.
