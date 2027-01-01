@@ -232,6 +232,47 @@ function OtherMovies() {
   );
 }
 
+/** the main TV library's Anime switch: always scanned, so that is its only one */
+function MainTvAnime() {
+  const { t } = useTranslation();
+  const { libs } = useVideoServer();
+  const title = libs?.tv.find((l) => l.title && l.title === libs.show)?.title;
+  if (!libs || !title) return null;
+  return (
+    <div data-video-lib-tv-main="">
+      <Row
+        sub
+        field
+        label={title}
+        help={t('settings.connections.videoServer.mainTvLibHelp', {
+          defaultValue:
+            'Your main TV library, always scanned. Anime is for a library of anime, numbered the way anime is; leave it off for anything else.',
+        })}
+      >
+        <label className={s.inlineSwitch}>
+          {t('settings.connections.videoServer.anime', { defaultValue: 'Anime' })}
+          <Switch
+            data-video-lib-tv-anime={title}
+            aria-label={t('settings.connections.videoServer.animeAria', {
+              title,
+              defaultValue: '{{title}} is anime',
+            })}
+            checked={libs.anime.includes(title)}
+            onChange={(event) =>
+              void videoServer.setLibs({
+                anime: [
+                  ...libs.anime.filter((item) => item !== title),
+                  ...(event.target.checked ? [title] : []),
+                ],
+              })
+            }
+          />
+        </label>
+      </Row>
+    </div>
+  );
+}
+
 /** the other TV libraries, each with a Scan and an Anime switch */
 function OtherTv() {
   const { t } = useTranslation();
@@ -477,6 +518,7 @@ export function VideoServerConnection({ onView }: { onView?: () => void }) {
             <LibraryRow kind="movies" />
             <OtherMovies />
             <LibraryRow kind="tv" />
+            <MainTvAnime />
             <OtherTv />
             <HomeLibraries />
             <LinkServers />

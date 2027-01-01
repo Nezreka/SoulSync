@@ -62,7 +62,7 @@ A handful of pages are **shared** across both sides — **Chat**, **Issues**, an
             body: `
 The video side reads your libraries from **Plex** or **Jellyfin**. Configure the connection under **Video → Settings**, pick which libraries to include, then run a scan to import them.
 
-Pick a main Movies and TV library, then switch on **Scan** for any other movie or TV library on the same server (a separate **4K Movies** library on another drive, say) and every scan reads it too. A film in two scanned libraries is two copies of one title. Switching a library off stops reading it; nothing is deleted.
+Pick a main Movies and TV library, then switch on **Scan** for any other movie or TV library on the same server (a separate **4K Movies** library on another drive, say) and every scan reads it too. A film in two scanned libraries is two copies of one title. Switching a library off stops reading it; nothing is deleted. **Anime** marks a TV library whose shows are anime, the main one included; the marks that count are the ones on the server the video side uses.
 
 ![Video server settings: the Plex/Jellyfin connection panel with server URL, token and library pickers](vid-server.jpg)
 
