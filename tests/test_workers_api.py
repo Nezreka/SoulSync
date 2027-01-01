@@ -7,6 +7,7 @@ real app. the worker side of the wire is signed exactly the way
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import json
 import time
@@ -60,6 +61,12 @@ def _clean_workers(monkeypatch):
     service._resting.clear()
     service._places.clear()
     service._wanted.update(db=None)
+    service._thumbs.update(job=None)
+    # the live server answers every ask on a thread of its own, and each thread
+    # has a handle of its own. with one shared handle these tests said the
+    # server remembers what it looked at, and it never did (#3223)
+    import api.workers as workers_api
+    monkeypatch.setattr(workers_api, "_get_database", lambda: copy.copy(DB))
     yield
     CFG.set("workers.enabled", True)
     CFG.set("music_analysis.enabled", True)
@@ -805,6 +812,18 @@ def test_an_idle_worker_does_not_walk_the_library_every_time(admin, tmp_path, mo
     # a new song is offered at once
     seed_song(tmp_path, "new")
     assert ask(a).status_code == 200
+
+
+def test_the_played_songs_are_not_read_again_for_every_ask(admin, tmp_path, monkeypatch):
+    from core.analysis import worker as analysis
+    for n in range(2):
+        seed_song(tmp_path, f"song{n}")
+    reads = []
+    real = analysis.wanted_files
+    monkeypatch.setattr(analysis, "wanted_files", lambda *a, **k: reads.append(1) or real(*a, **k))
+    a, b = pair(admin, "a-pc", enable=True), pair(admin, "b-pc", enable=True)
+    assert ask(a).status_code == ask(b).status_code == 200
+    assert len(reads) == 1
 
 
 def test_a_missing_bpm_goes_into_the_file_as_after_a_local_run(admin, tmp_path, monkeypatch):
@@ -2361,6 +2380,23 @@ def test_an_idle_worker_does_not_walk_the_video_library_every_time(admin, tmp_pa
     assert claim_as(a, ["thumbnails"]).status_code == 200
 
 
+def test_the_next_video_is_looked_for_from_where_it_stopped(admin, tmp_path, video_clean, monkeypatch):
+    from core.video import preview_thumbs_job as J
+    monkeypatch.setattr(J, "BATCH", 2)
+    for n in range(4):
+        _video_file(video_clean, tmp_path, f"Film {n}.mkv", movie_title=f"Film {n}", added=f"2020-01-0{9 - n} 10:00:00")
+    with video_clean._get_connection() as conn:     # the first two are done
+        for r in conn.execute("SELECT relative_path, size_bytes FROM media_files ORDER BY added_at DESC LIMIT 2").fetchall():
+            J.record_state(video_clean, r[0].replace("\\", "/").split("/")[-1].lower(), r[1], "done")
+    offsets = []
+    rows = J.ThumbsJob._rows
+    monkeypatch.setattr(J.ThumbsJob, "_rows", lambda self, conn, at: offsets.append(at) or rows(self, conn, at))
+    a, b = pair(admin, "a-pc", enable=True), pair(admin, "b-pc", enable=True)
+    one, two = (claim_as(w, ["thumbnails"]).get_json()["item"]["media_file_id"] for w in (a, b))
+    assert one != two
+    assert offsets == [0, 2], "not from the first video again"
+
+
 def test_films_its_ffmpeg_cannot_read_are_not_given_to_a_worker(admin, tmp_path, video_clean):
     h264, _p = _video_file(video_clean, tmp_path, "Old.mkv", movie_title="Old", added="2020-01-01 10:00:00")
     ids = [_video_file(video_clean, tmp_path, f"New {n}.mkv", movie_title=f"New {n}")[0] for n in range(3)]
@@ -2535,3 +2571,36 @@ def test_loudness_goes_on_from_where_it_stopped_too(admin, tmp_path, monkeypatch
     asked.clear()
     assert _claim(a, "loudness")["item"]["file_id"] > first
     assert asked[0] == first - 1 and files
+
+
+def test_one_new_song_is_no_reason_to_look_at_all_of_them_again(admin, tmp_path, monkeypatch):
+    from core.library2 import loudness_worker as lw
+    last = seed_song(tmp_path, "old")[1]
+    with DB._get_connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO lib2_track_analysis (file_id, track_id, analyzer_version, source, track_gain) "
+                     "SELECT id, track_id, 1, 'measured', -7.0 FROM lib2_track_files WHERE track_id IS NOT NULL")
+        conn.commit()
+    a = pair(admin, "a-pc", enable=True)
+    asked = []
+    find = lw.next_backlog_file
+    monkeypatch.setattr(lw, "next_backlog_file", lambda conn, after, *x, **k: asked.append(after) or find(conn, after, *x, **k))
+    assert claim_as(a, ["loudness"]).status_code == 204
+    assert asked == [0]
+    # one that carries its loudness came in: nothing to do, and nobody walks the library for it
+    track, new, _path = seed_song(tmp_path, "tagged")
+    with DB._get_connection() as conn:
+        conn.execute("INSERT OR REPLACE INTO lib2_track_analysis (file_id, track_id, analyzer_version, source, track_gain) "
+                     "VALUES (?, ?, 1, 'measured', -7.0)", (new, track))
+        conn.commit()
+    assert claim_as(a, ["loudness"]).status_code == 204
+    assert asked == [0, last]
+    # and one that needs it is offered at once
+    want = seed_song(tmp_path, "new")[1]
+    assert claim_as(a, ["loudness"]).get_json()["item"]["file_id"] == want
+    # now and then it is all looked at again, for a failed one that's due
+    service._places.clear()
+    service._resting.clear()
+    b = pair(admin, "b-pc", enable=True)
+    asked.clear()
+    claim_as(b, ["loudness"])
+    assert asked[0] == 0

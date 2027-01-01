@@ -171,12 +171,18 @@ def _read(db: Any) -> FrozenSet[str]:
     return frozenset(str(r[0]) for r in rows if r[0] and str(r[0]).startswith("wing_it_"))
 
 
+def _library_of(db: Any) -> Any:
+    """the file, not the handle: every thread has a handle of its own, and the
+    answer of one was never good for the next (#3223)"""
+    return str(getattr(db, "database_path", None) or "") or db
+
+
 def allowed_stub_ids(db: Any = None) -> FrozenSet[str]:
     """the wing it stubs that sit in a playlist with the switch on. read
     again every half minute, and at once after ``forget``."""
     now = time.monotonic()
     with _lock:
-        if _cache["db"] is not None and (db is None or _cache["db"] is db) \
+        if _cache["db"] is not None and (db is None or _cache["db"] == _library_of(db)) \
                 and now - _cache["at"] < _TTL:
             return _cache["ids"]
     try:
@@ -188,7 +194,7 @@ def allowed_stub_ids(db: Any = None) -> FrozenSet[str]:
         logger.debug("allowed uncatalogued stubs unreadable: %s", e)
         return frozenset()
     with _lock:
-        _cache.update(at=now, ids=ids, db=db)
+        _cache.update(at=now, ids=ids, db=_library_of(db))
     return ids
 
 

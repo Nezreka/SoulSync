@@ -370,6 +370,7 @@ class ThumbsJob:
             top = int(conn.execute("SELECT COALESCE(MAX(id), 0) FROM media_files").fetchone()[0])
             if top > self._top:
                 self._top, self._offset = top, 0
+            at = self._offset
             for rows in self._pages(conn):
                 keys = [(os.path.basename(str(r["relative_path"]).replace("\\", "/")).lower(),
                          int(r["size_bytes"])) for r in rows]
@@ -379,7 +380,9 @@ class ThumbsJob:
                        and self._due(states.get(k), k)]
                 if due:
                     return due
-                self._offset += len(rows)
+                # not +=: two machines may be asking this at the same moment
+                at += len(rows)
+                self._offset = at
             # A later sweep must see retries and newly enabled libraries
             # even if the highest file ID has not changed.
             self._offset = 0

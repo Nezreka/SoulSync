@@ -55,6 +55,15 @@ _MAX_REMEMBERED = 20000
 _out_of_reach: dict[int, float] = {}
 _feeder_lock = threading.Lock()
 
+
+def _library_of(db: Any) -> Any:
+    """the library a handle reads. get_database() gives every thread its own
+    handle, so what an ask found out was never the next one's: each of them
+    walked the whole library again, about one core all day (#3223)"""
+    path = getattr(db, "database_path", None)
+    return str(path) if path else db
+
+
 # nothing to do is a walk over the whole library: not on every ask
 _REST_S = 60
 _caught_up: dict[str, Any] = {"db": None, "top": None, "until": 0.0}
@@ -241,7 +250,7 @@ def _place(kind: str, db, version: int, now: float) -> Optional[dict[str, Any]]:
     """where the walk stopped, or None to begin at the top"""
     with _feeder_lock:
         here = _places.get(kind)
-        if here and here["db"] is db and here["version"] == version and now < here["until"]:
+        if here and here["db"] == _library_of(db) and here["version"] == version and now < here["until"]:
             return dict(here)
         _places.pop(kind, None)
         return None
@@ -251,7 +260,7 @@ def _stopped_at(kind: str, db, version: int, now: float, **where: int) -> None:
     with _feeder_lock:
         here = _places.get(kind)
         if here is None:
-            _places[kind] = {"db": db, "version": version, "until": now + _FROM_THE_TOP_S, **where}
+            _places[kind] = {"db": _library_of(db), "version": version, "until": now + _FROM_THE_TOP_S, **where}
         else:
             here.update(where)
 
@@ -264,7 +273,7 @@ def _begin_again(kind: str) -> None:
 def _wanted_songs(db, now: float, taken: set[int]) -> list[int]:
     from core.analysis import worker as analysis
     with _feeder_lock:
-        if _wanted["db"] is db and now < _wanted["until"]:
+        if _wanted["db"] == _library_of(db) and now < _wanted["until"]:
             left = [fid for fid in _wanted["ids"] if fid not in taken]
             # a full list that ran out has more behind it
             if left or len(_wanted["ids"]) < analysis.WANTED_BATCH:
@@ -272,7 +281,7 @@ def _wanted_songs(db, now: float, taken: set[int]) -> list[int]:
     with closing(db._get_connection()) as conn:
         ids = analysis.wanted_files(conn, skip=taken)
     with _feeder_lock:
-        _wanted.update(db=db, until=now + _WANTED_AGAIN_S, ids=list(ids))
+        _wanted.update(db=_library_of(db), until=now + _WANTED_AGAIN_S, ids=list(ids))
     return ids
 
 def _candidates(db, *, now: float) -> Iterator[dict]:
@@ -353,7 +362,7 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
         # marker before walking history or taking any writer lock.
         top = conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0]
         with _feeder_lock:
-            if _caught_up["db"] is db and _caught_up["top"] == top and now < _caught_up["until"]:
+            if _caught_up["db"] == _library_of(db) and _caught_up["top"] == top and now < _caught_up["until"]:
                 return None
     with _feeder_lock:
         if worker_id in _looking:
@@ -367,7 +376,7 @@ def offer_analysis_job(db, config_manager, worker_row, *, now: float) -> Optiona
             _looking.discard(worker_id)
     if job is None and not looked:
         with _feeder_lock:
-            _caught_up.update(db=db, top=top, until=now + _REST_S)
+            _caught_up.update(db=_library_of(db), top=top, until=now + _REST_S)
     return job
 
 
@@ -876,7 +885,7 @@ def _offer(db, config_manager, worker_row, job_type: str, find, *, now: float) -
                               ).fetchone()[0]
     with _feeder_lock:
         rest = _resting.get((job_type, worker_id))
-        if rest is not None and rest[0] is db and rest[1] == newest and now < rest[2]:
+        if rest is not None and rest[0] == _library_of(db) and rest[1] == newest and now < rest[2]:
             return None
         if worker_id in _looking:
             return None
@@ -892,7 +901,7 @@ def _offer(db, config_manager, worker_row, job_type: str, find, *, now: float) -
         else:
             in_a_row = (rest[3] if rest is not None else 0) + 1 if more else 0
             wait = min(_REST_LONG_S, _REST_S * in_a_row) if more else _REST_LONG_S
-            _resting[(job_type, worker_id)] = (db, newest, now + wait, in_a_row)
+            _resting[(job_type, worker_id)] = (_library_of(db), newest, now + wait, in_a_row)
     return job
 
 
@@ -920,15 +929,18 @@ def _find_loudness(db, config_manager, worker_row, now: float) -> tuple[Optional
             | lw.busy_with())
     with closing(db._get_connection()) as conn:
         skip |= store.live_claimed_file_ids(conn, now=now, job_type=store.JOB_LOUDNESS)
+        newest = int(conn.execute("SELECT MAX(id) FROM lib2_track_files").fetchone()[0] or 0)
     here = lw.busy_album()
     place = _place(store.JOB_LOUDNESS, db, L.ANALYZER_VERSION, now)
     after = place["at"] - 1 if place else 0
+    # the whole library was looked at a moment ago: only what came in since
+    seen_all = bool(place and place.get("all"))
     passed, first = 0, True
     give_up = time.monotonic() + _LOOK_S
     while passed < _MAX_PASSED and time.monotonic() < give_up:
         with closing(db._get_connection()) as conn:
             row = lw.next_backlog_file(conn, after, now, skip=skip)
-            if row is None and place is not None:
+            if row is None and place is not None and not seen_all:
                 # to the end. the ones before that place get a look too
                 _begin_again(store.JOB_LOUDNESS)
                 place, first = None, True
@@ -936,6 +948,8 @@ def _find_loudness(db, config_manager, worker_row, now: float) -> tuple[Optional
             if row is not None and first:
                 _stopped_at(store.JOB_LOUDNESS, db, L.ANALYZER_VERSION, now, at=int(row["id"]))
                 first = False
+            elif row is None and first:
+                _stopped_at(store.JOB_LOUDNESS, db, L.ANALYZER_VERSION, now, at=newest + 1, all=1)
             while row is not None and here is not None and row["album_id"] == here:
                 after = int(row["id"])
                 row = lw.next_backlog_file(conn, after, now, skip=skip)
@@ -1488,11 +1502,25 @@ def offer_thumbnails_job(db, config_manager, worker_row, *, now: float) -> Optio
     return _offer(db, config_manager, worker_row, store.JOB_THUMBNAILS, _find_thumbnails, now=now)
 
 
+# the walk past the finished videos, kept between two asks. a new one began at
+# the first video every time: 3 s for 125,000 of them
+_thumbs: dict[str, Any] = {"job": None, "until": 0.0}
+
+
+def _thumbs_walker(vdb, now: float):
+    from core.video.preview_thumbs_job import job_for
+    with _feeder_lock:
+        job = _thumbs["job"]
+        if job is None or job.db is not vdb or now >= _thumbs["until"]:
+            job = job_for(vdb)
+            _thumbs.update(job=job, until=now + _FROM_THE_TOP_S)
+        return job
+
+
 def _find_thumbnails(db, config_manager, worker_row, now: float) -> tuple[Optional[dict[str, Any]], bool]:
     from core.video import preview_thumbs as PT
-    from core.video.preview_thumbs_job import job_for
     vdb = _video_db()
-    job = job_for(vdb)
+    job = _thumbs_walker(vdb, now)
     skip = (_left_out(store.JOB_THUMBNAILS, now) | _being_made_here(vdb)
             | _unreadable(vdb, worker_row) | _set_aside(db, worker_row, store.JOB_THUMBNAILS, now))
     give_up = time.monotonic() + _LOOK_S
