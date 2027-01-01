@@ -258,6 +258,11 @@ class JellyfinClient(MediaServerBase):
     # calls reload_config). navidrome's client already re-attempts after a
     # throttle; this is the same rule.
     _RECONNECT_THROTTLE_S = 20.0
+    # a server that answers and has no music library for anybody: looked at
+    # again now and then, one may have been added
+    _NO_LIBRARY_THROTTLE_S = 300.0
+    # a server that is off at its address: no page waits long for it
+    _CONNECT_TIMEOUT_S = 5
 
     def ensure_connection(self) -> bool:
         """Ensure connection to Jellyfin server with lazy initialization.
@@ -267,19 +272,22 @@ class JellyfinClient(MediaServerBase):
         if self.base_url is not None and self.api_key is not None:
             return True
 
-        if self._is_connecting:
+        if self._is_connecting or self._attempted_within(self._RECONNECT_THROTTLE_S):
             return False
+        return self._connect()
 
-        if self._connection_attempted and \
-                (time.monotonic() - getattr(self, '_last_connect_attempt', 0.0)) < self._RECONNECT_THROTTLE_S:
-            return False
+    def _attempted_within(self, seconds: float) -> bool:
+        return self._connection_attempted and \
+            (time.monotonic() - getattr(self, '_last_connect_attempt', 0.0)) < seconds
 
+    def _connect(self) -> bool:
         self._is_connecting = True
-        self._last_connect_attempt = time.monotonic()
         try:
             self._setup_client()
             return self.base_url is not None and self.api_key is not None
         finally:
+            # from when it gave up: an attempt can take as long as the wait
+            self._last_connect_attempt = time.monotonic()
             self._is_connecting = False
             self._connection_attempted = True
     
@@ -298,6 +306,7 @@ class JellyfinClient(MediaServerBase):
         self.base_url = config['base_url'].rstrip('/')
         self.api_key = config['api_key']
         self.no_music_library = False
+        self.last_error = ""
 
         try:
             # Test connection and get system info
@@ -310,8 +319,7 @@ class JellyfinClient(MediaServerBase):
                 users_response = self._make_request('/Users')
                 
                 if not users_response:
-                    logger.error("No users found on Jellyfin server")
-                    return
+                    raise ConnectionError(self.last_error or "no users found")
 
                 # Check for a saved user preference
                 from database.music_database import MusicDatabase
@@ -390,6 +398,12 @@ class JellyfinClient(MediaServerBase):
                     
         except Exception as e:
             logger.error(f"Failed to connect to Jellyfin server: {e}")
+            self.last_error = self.last_error or str(e)
+
+        if not (self.user_id and self.music_library_id) and not self.no_music_library:
+            # it didn't answer (a request that fails raises nothing, it is None).
+            # with the address left in place this read as set up, was never tried
+            # again, and stayed offline until somebody pressed Test (#3221)
             self.base_url = None
             self.api_key = None
     
@@ -580,6 +594,8 @@ class JellyfinClient(MediaServerBase):
         config = config_manager.get_jellyfin_config()
         bulk_timeout = int(config.get('api_timeout', 120))
         timeout = bulk_timeout if is_bulk_operation else max(5, bulk_timeout // 6)
+        if getattr(self, '_is_connecting', False):
+            timeout = (self._CONNECT_TIMEOUT_S, timeout)
         
         try:
             response = requests.get(url, headers=headers, params=params, timeout=timeout)
@@ -790,6 +806,9 @@ class JellyfinClient(MediaServerBase):
         if self.base_url is None or self.api_key is None:
             if not self._is_connecting:
                 self.ensure_connection()
+        elif getattr(self, 'no_music_library', False) and not self._is_connecting and \
+                not self._attempted_within(self._NO_LIBRARY_THROTTLE_S):
+            self._connect()
         return (self.base_url is not None and 
                 self.api_key is not None and 
                 self.user_id is not None and 
@@ -2861,6 +2880,9 @@ class JellyfinUserView(JellyfinClient):
         # the connection (url, api key, default user) belongs to the shared
         # client; a reconnect must set it up there, not on this view
         return object.__getattribute__(self, '_base_client').ensure_connection()
+
+    def _connect(self) -> bool:
+        return object.__getattribute__(self, '_base_client')._connect()
 
     def clear_cache(self):
         object.__getattribute__(self, '_base_client').clear_cache()

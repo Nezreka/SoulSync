@@ -1467,7 +1467,7 @@ class _FakeMBService:
         self._recording = recording
         self.gated_with = []
 
-    def match_artist(self, name):
+    def match_artist(self, name, owned_titles=None):
         return self._artist_result
 
     def match_recording(self, title, artist_name, artist_mbid=None,

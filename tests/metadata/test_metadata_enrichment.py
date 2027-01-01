@@ -369,7 +369,7 @@ def test_embed_source_ids_writes_musicbrainz_release_year_and_updates_album_year
         def match_recording(self, title, artist, **kwargs):
             return {"mbid": "rec-mbid"}
 
-        def match_artist(self, artist):
+        def match_artist(self, artist, owned_titles=None):
             return {"mbid": "artist-mbid"}
 
         def match_release(self, album, artist, **_kw):
@@ -444,7 +444,7 @@ def test_musicbrainz_release_lookup_failure_does_not_poison_cache(monkeypatch):
         def match_recording(self, title, artist, **kwargs):
             return None
 
-        def match_artist(self, artist):
+        def match_artist(self, artist, owned_titles=None):
             return {"mbid": "artist-mbid"}
 
         def match_release(self, album, artist, **_kw):
@@ -708,7 +708,7 @@ def _build_mb_genre_test(monkeypatch, *, recording_genres, release_genres, artis
         def match_recording(self, t, a, **kwargs):
             return {"mbid": "rec-mbid"}
 
-        def match_artist(self, a):
+        def match_artist(self, a, owned_titles=None):
             return {"mbid": "artist-mbid"}
 
         def match_release(self, album, artist, **_kw):

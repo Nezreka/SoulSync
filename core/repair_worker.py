@@ -3249,8 +3249,10 @@ class RepairWorker:
                         return False
                     continue
                 # closed because it was out of date, never fixed: the problem is
-                # still there, so it is filed again (#3038)
-                if len(previous) > 5 and previous[5] == 'obsolete':
+                # still there, so it is filed again (#3038). closed because the
+                # file was read and is right now: nothing is on its way that the
+                # grace would wait for, what is found after that is new (#3214)
+                if len(previous) > 5 and previous[5] in ('obsolete', 'validated'):
                     continue
                 # A replaced file or changed target is new information and may
                 # surface immediately. An unchanged (or pre-fingerprint)

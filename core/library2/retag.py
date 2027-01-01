@@ -127,6 +127,14 @@ def quiet_fields(details: Dict[str, Any]) -> set:
     return {_CHECK_FIELDS[k] for k, v in checks.items() if v == 'differs' and k in _CHECK_FIELDS}
 
 
+def without_quiet(details: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """the changed rows of a finding's ``diff`` a fix would write: a genre or
+    year the settings leave alone is not among them (#2476, #3215)"""
+    quiet = quiet_fields(details)
+    return [d for d in details.get('diff') or () if d.get('changed')
+            and ('artist' if d.get('file_key') == 'artists' else d.get('file_key')) not in quiet]
+
+
 def stored_diff_options(details: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The write a job-filed finding (one with a stored ``diff``) is allowed
     when that diff holds a difference the settings leave alone (#2476): the

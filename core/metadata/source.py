@@ -323,18 +323,41 @@ def _collect_source_ids(metadata: dict, cfg) -> dict:
     return source_ids
 
 
-def _cached_mb_artist(mb_service, artist_name: str) -> Optional[Dict[str, Any]]:
-    """L4: ``match_artist`` result cached by normalized artist name. One
-    album's tracks all resolve the same artist — the network is hit once,
-    not once per track. Only successful results are cached."""
+def _says_whose(metadata: dict, artist_name: str) -> str:
+    """the title that tells which of several artists of one name is meant
+    (#3216): the album, or the song itself where the album says nothing about
+    them (somebody else's, a compilation, one of the "Greatest Hits")"""
+    from core.library2.artist_id_names import names_agree
+    from core.library2.whose_artist import of_a_name
+    from core.musicbrainz_service import strip_featuring_credit
+
+    album = str(metadata.get("album") or "").strip()
+    of = str(metadata.get("album_artist") or "").strip()
+    if not of or names_agree(of, artist_name) or names_agree(of, metadata.get("artist")):
+        if of_a_name(artist_name, "musicbrainz", [album]).known:
+            return album
+    return strip_featuring_credit(str(metadata.get("title") or "")).strip() or album
+
+
+def _cached_mb_artist(mb_service, artist_name: str, title: str = "") -> Optional[Dict[str, Any]]:
+    """L4: ``match_artist`` result cached by normalized artist name and the
+    title that says which artist of that name it is. One album's tracks all
+    resolve the same artist — the network is hit once, not once per track.
+    Only successful results are cached.
+
+    by the name alone the best-scored namesake was taken, and its id and
+    genres went into the file and from there onto the library artist (#3216)"""
     key = str(artist_name or "").strip().lower()
     if not key:
         return None
+    if title:
+        key = f"{key}\x00{title.casefold()}"
     with mb_artist_cache_lock:
         cached = _bounded_cache_get(mb_artist_cache, key)
         if cached is not None:
             return cached
-    result = _call_source_lookup("MusicBrainz artist", mb_service.match_artist, artist_name)
+    result = _call_source_lookup("MusicBrainz artist", mb_service.match_artist, artist_name,
+                                 owned_titles=[title] if title else None)
     if result:
         with mb_artist_cache_lock:
             _bounded_cache_set(mb_artist_cache, key, result, _MB_ARTIST_CACHE_MAX_ENTRIES)
@@ -497,7 +520,7 @@ def _resolve_mb_artist_named(mb_service, metadata: dict, artist_name: str) -> tu
     has none of them."""
     names = _mb_artist_lookup_names(metadata, artist_name)
     for name in names:
-        result = _cached_mb_artist(mb_service, name)
+        result = _cached_mb_artist(mb_service, name, _says_whose(metadata, name))
         if result and result.get("mbid"):
             return result, name
     return None, (names[0] if names else artist_name)

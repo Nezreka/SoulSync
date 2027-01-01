@@ -743,3 +743,35 @@ def test_a_review_closed_as_out_of_date_is_filed_again_at_once(worker):
     assert file() is True
     conn.execute("UPDATE repair_findings SET status='resolved', user_action='pinned', resolved_at=?", (now,))
     assert file() is False
+
+
+# ── closed because the file reads right now (#3214) ─────────────────────────
+
+def _tag_check_row(worker, action):
+    worker.db._conn.execute(
+        "INSERT INTO repair_findings (job_id, finding_type, status, entity_type, entity_id, file_path, title,"
+        " details_json, user_action, resolved_at) VALUES ('library_retag', 'library_retag', 'resolved', 'track',"
+        " 'lib2:9', '/music/Enemy.flac', 'Metadata issues', ?, ?, CURRENT_TIMESTAMP)",
+        (json.dumps({'validation': {'checks': {'artist': 'mismatch'}}}), action))
+    worker.db._conn.commit()
+
+
+def _another_difference(worker):
+    return _raise(worker, job_id='library_retag', finding_type='library_retag', entity_id='lib2:9',
+                  file_path='/music/Enemy.flac', title='Tags out of date',
+                  details={'track_id': 9, 'diff': [{'field': 'ISRC', 'file_key': 'isrc', 'file_value': '',
+                                                    'db_value': 'USUM72120989', 'changed': True}]})
+
+
+def test_what_is_found_after_the_first_problem_was_settled_is_new(worker):
+    """"artist: mismatch" was fixed and the file read again. the blank isrc seen
+    in the same run was held back for a week as if it were the same problem"""
+    _tag_check_row(worker, 'validated')
+    assert _another_difference(worker) is True
+    assert [r[1] for r in _rows(worker)] == ['resolved', 'pending']
+
+
+def test_a_fix_still_on_its_way_holds_it_back_as_before(worker):
+    _tag_check_row(worker, 'retagged')
+    assert _another_difference(worker) is False
+    assert [r[1] for r in _rows(worker)] == ['resolved']
