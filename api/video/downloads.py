@@ -354,8 +354,9 @@ def _profile_for_request(db, src):
     profiles). A show page's episode search names its show by library id;
     reading only tmdb ids judged every episode by the Default. A member's
     anime show with no assignment of its own takes what an anime ask would
-    (their anime default, else the Anime library's, else the show default)."""
-    from core.video.quality_profile import kind_default_id, profile_by_id
+    (their anime default, else the Anime library's, else the show default).
+    An anime show is judged by anime's sizes where the profile has its own."""
+    from core.video.quality_profile import kind_default_id, profile_by_id, with_anime_sizes
     scope = str(src.get("scope") or src.get("kind") or "movie").lower()
     kind = "movie" if scope == "movie" else "show"
     held = _held_kind(db, kind, src)
@@ -382,7 +383,17 @@ def _profile_for_request(db, src):
     if not pid:
         pid = kind_default_id(db, kind)
     pid = _member_held(db, held, pid, _title_tmdb_for(db, kind, src) if held == "anime" else None)
-    return profile_by_id(db, pid, kind=kind), pid
+    profile = profile_by_id(db, pid, kind=kind)
+    if kind == "show":
+        profile = with_anime_sizes(db, profile, lambda: _sizes_type_for(db, src))
+    return profile, pid
+
+
+def _sizes_type_for(db, src):
+    """the routing type (_series_type_for) of the show a search names, however
+    it names it: some searches send the tmdb id on its own."""
+    tmdb = _title_tmdb_for(db, "show", src)
+    return _series_type_for(db, "show", {"media_id": tmdb, "media_source": "tmdb"} if tmdb else src)
 
 
 def _anime_default(db, src):

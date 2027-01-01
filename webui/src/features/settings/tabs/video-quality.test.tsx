@@ -449,3 +449,83 @@ describe('YouTube Quality and the save button', () => {
     button.remove();
   });
 });
+
+describe("sizes of anime's own", () => {
+  const LIBS = 'GET /api/video/libraries/folders';
+  const LIBRARY = { libraries: [{ id: 5, builtin: 'anime', usable: true }] };
+  const TV = { max_episode_gb: 3, preferred_episode_gb: 2, max_season_pack_gb: 30 };
+  const ids = ['vq-anime-size', 'vq-anime-pref', 'vq-anime-pack-max-size', 'vq-anime-pack-ep-avg'];
+  const usedFor = (media_type: string | null, more: object = {}) => {
+    answers[`GET ${Q}/profiles`] = {
+      profiles: [{ id: 0, name: 'Default', media_type, profile: { ...PROFILE, ...TV, ...more } }],
+    };
+  };
+  const offered = () => el('vq-anime-sizes') !== null;
+  const episodeRows = (name: string) => screen.queryAllByText(name).length;
+
+  it('is off, and switching it on starts anime from the TV numbers', async () => {
+    answers[LIBS] = LIBRARY;
+    usedFor(null);
+    render(<VideoQualitySections />);
+    await shown();
+    await waitFor(() => expect(offered()).toBe(true));
+    expect(ids.map((id) => el(id))).toEqual([null, null, null, null]);
+    fireEvent.click(el('vq-anime-sizes'));
+    await waitFor(() =>
+      expect(sent('POST', Q).at(-1)).toMatchObject({
+        ...TV,
+        anime_sizes: true,
+        anime_max_episode_gb: 3,
+        anime_preferred_episode_gb: 2,
+        anime_max_season_pack_gb: 30,
+        anime_max_season_pack_episode_gb: 0,
+      }),
+    );
+    expect(ids.map((id) => el<HTMLInputElement>(id).value)).toEqual(['3', '2', '30', '0']);
+    fireEvent.change(el('vq-anime-size'), { target: { value: '1' } });
+    fireEvent(el('vq-anime-size'), new Event('change'));
+    await waitFor(() =>
+      expect(sent('POST', Q).at(-1)).toMatchObject({ max_episode_gb: 3, anime_max_episode_gb: 1 }),
+    );
+  });
+
+  it("switching it off keeps anime's numbers for next time", async () => {
+    answers[LIBS] = LIBRARY;
+    usedFor(null, { anime_sizes: true, anime_max_episode_gb: 1 });
+    render(<VideoQualitySections />);
+    await shown();
+    await waitFor(() => expect(el<HTMLInputElement>('vq-anime-size')?.value).toBe('1'));
+    fireEvent.click(el('vq-anime-sizes'));
+    await waitFor(() =>
+      expect(sent('POST', Q).at(-1)).toMatchObject({ anime_sizes: false, anime_max_episode_gb: 1 }),
+    );
+    expect(el('vq-anime-size')).toBeNull();
+  });
+
+  it('is not offered without an anime library, or on a movies profile', async () => {
+    usedFor(null, { anime_sizes: true });
+    const { unmount } = render(<VideoQualitySections />);
+    await shown();
+    expect(offered()).toBe(false);
+    expect(el('vq-anime-size')).toBeNull();
+    unmount();
+    answers[LIBS] = LIBRARY;
+    usedFor('movie', { anime_sizes: true });
+    render(<VideoQualitySections />);
+    await shown();
+    await waitFor(() => expect(calls.some((c) => c.url === LIBS.slice(4))).toBe(true));
+    expect(offered()).toBe(false);
+    expect(el('vq-anime-size')).toBeNull();
+  });
+
+  it('a profile used only for anime says so, and has no switch', async () => {
+    answers[LIBS] = LIBRARY;
+    usedFor('anime', { anime_sizes: true, anime_max_episode_gb: 9 });
+    render(<VideoQualitySections />);
+    await shown();
+    expect(offered()).toBe(false);
+    expect(el('vq-anime-size')).toBeNull();
+    expect([episodeRows('Anime episode'), episodeRows('TV episode')]).toEqual([2, 0]);
+    expect(el<HTMLInputElement>('vq-episode-size').value).toBe('3');
+  });
+});

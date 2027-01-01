@@ -1032,6 +1032,8 @@ A later step only matters when everything above it ties, so a +100 format beats 
 
 **Preferred size** (per movie and per episode, off by default) sits beside the max size: releases closest to it win a tie. It never rejects anything, and it can't be set past the max size.
 
+**Separate sizes for anime** (on a profile used for TV or both, once there is an anime library) gives anime its own max and preferred episode size and its own season pack limits. They start from the TV numbers. Off, the TV sizes count for anime too. A profile used only for anime has no switch: its sizes are anime's already.
+
 ## Used for
 
 A named profile is **Used for** Movies, TV, Anime or Both. The request sheet, Get and Manual search for members, and Seerr apps only offer the profiles that fit the title: a movie gets Movies and Both, a TV show gets TV and Both, an anime show gets Anime, TV and Both. **Anime** is there once the anime folder is set. The Default profile is always Both.
