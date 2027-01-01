@@ -1304,6 +1304,25 @@ class VideoEnrichmentEngine:
             self._cache_put(key, cached)
         return cached
 
+    def episode_names(self, tmdb_id, season_number, episode_number) -> list:
+        """Every name TMDB has for one episode, its translations included,
+        cached for a day. [] when TMDB isn't configured or can't say."""
+        w = self.workers.get("tmdb")
+        if not w or not w.enabled or not tmdb_id or not hasattr(w.client, "episode_names"):
+            return []
+        key = ("episode_names", str(tmdb_id), season_number, episode_number)
+        hit = self._cache_get(key)
+        if hit is not None:
+            return hit
+        try:
+            out = w.client.episode_names(tmdb_id, season_number, episode_number) or []
+        except Exception:   # noqa: BLE001 - a matching assist must never break an import
+            logger.debug("episode names failed for %s S%sE%s", tmdb_id, season_number,
+                         episode_number, exc_info=True)
+            out = []
+        self._cache_put(key, out, ttl=86400 if out else 600)
+        return out
+
     def person_detail(self, tmdb_id) -> dict | None:
         """A person (actor/director) page — bio + filmography, each credit
         annotated with the library id if owned. Keeps cast clicks in-app."""

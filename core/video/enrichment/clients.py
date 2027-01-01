@@ -888,6 +888,21 @@ class TMDBClient:
         r.raise_for_status()
         return r.json() or None
 
+    def episode_names(self, tv_id, season_number, episode_number):
+        """One episode's title and its title in every other language TMDB has,
+        in one call. a file's title tag can hold any of them (#3206)."""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/%s/season/%s/episode/%s" % (tv_id, season_number, episode_number),
+                         params={"api_key": self.api_key, "append_to_response": "translations"}, timeout=12)
+        r.raise_for_status()
+        d = r.json() or {}
+        tr = d.get("translations") if isinstance(d.get("translations"), dict) else {}
+        names = [d.get("name")] + [((row or {}).get("data") or {}).get("name")
+                                   for row in (tr.get("translations") or [])]
+        return list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))[:80]
+
     def episode_detail(self, tv_id, season_number, episode_number):
         """One episode's deeper detail (guest stars + a bigger still) for the
         episode expand. Returns {guest_stars, still_url, rating, overview, ...}."""

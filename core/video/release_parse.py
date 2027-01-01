@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
+from difflib import SequenceMatcher
 from typing import Any
 
 # Resolution — first match wins (most specific first).
@@ -793,6 +794,54 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
         if matches(cand, got):
             return True
     return not saw_any
+
+
+_LEADING_NUMBER = re.compile(r"(?i)^[\s._\-(]*(?:s\d{1,3}[\s.]?e\d{1,3}|\d{1,2}x\d{2,3})(?!\d)")
+
+
+def starts_with_number(name: Any) -> bool:
+    """true for 'S05E01.mkv' or 'S05E01 - Step Mother.mkv': it says which
+    episode it is and names no show at all (#3206)"""
+    return bool(_LEADING_NUMBER.match(strip_group_tag(strip_site_tag(str(name or "")))))
+
+
+# where one name ends and the next begins in 'Bell mère… (義母と義姉と遺産と…)'
+_NAME_PARTS = re.compile(r"[()\[\]{}|/+~（）「」『』【】]|\s[-–—]\s")
+
+
+def _telling(name: str) -> bool:
+    """a name long enough that no other show has it by accident: 'Pilot' isn't"""
+    letters = name.replace(" ", "")
+    if letters.isascii():
+        return len(letters) >= 12 and len(name.split()) >= 3
+    return len(letters) >= 6
+
+
+def names_episode(text: Any, episode_titles: Any) -> bool:
+    """true when what stands before the number (or the year) in ``text`` is the
+    episode's own title and not a show's: 'Step Mother, Step Sister, And...
+    S05E01' (#3206). ``episode_titles`` are the names the episode goes by. a
+    small spelling difference passes on a long one. with several names in a row
+    each has to be the episode's, or one of them has to be telling."""
+    wants = {w for w in (normalize_title(t) for t in episode_titles or []) if w}
+    if not wants:
+        return False
+    t = strip_group_tag(strip_site_tag(str(text or "")))
+    years = list(_YEAR_TOKEN.finditer(t))
+    m = _SXXEXX.search(t) or _NXNN.search(t) or (years[-1] if years else None)
+    said = t[:m.start()] if m else t
+
+    def same(name: str) -> bool:
+        if name in wants or name.replace(" ", "") in {w.replace(" ", "") for w in wants}:
+            return True
+        return len(name) >= 12 and any(SequenceMatcher(None, name, w).ratio() >= 0.9 for w in wants)
+
+    whole = normalize_title(said)
+    if whole and same(whole):
+        return True
+    parts = [p for p in (normalize_title(x) for x in _NAME_PARTS.split(said)) if p]
+    return bool(parts) and (all(same(p) for p in parts)
+                            or any(p in wants and _telling(p) for p in parts))
 
 
 # a fansub name: '[SubsPlease] One Piece - 1071 (1080p) [ABCD].mkv'

@@ -453,6 +453,7 @@ def plan_for(db, dl, src, *, settings, prober, fs):
                        locked=title_locked(db, dl),
                        absolute_of=absolute_lookup(db, ids, named, dl),
                        want_titles=_import_titles(db, dl),
+                       episode_titles=lambda: _episode_names(db, dl),
                        language_profile=_language_profile(db, dl),
                        subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
     return dl, plan, probe_info
@@ -577,6 +578,21 @@ def _import_titles(db, dl) -> list:
     # search's names every episode was refused as another show (#2755)
     seen = {str(t).lower() for t in titles}
     return titles + [t for t in known if str(t).lower() not in seen]
+
+
+def _episode_names(db, dl) -> list:
+    """every name the download's episode goes by on TMDB, its translations
+    included. only asked when a file's name or title tag isn't the show's
+    (#3206). [] when TMDB can't say."""
+    try:
+        kind, tmdb_id, season, episode, _ctx = _wishlist_ids(db, dl)
+        if kind != "episode" or not tmdb_id or season is None or episode is None:
+            return []
+        from core.video.enrichment.engine import get_video_enrichment_engine
+        return get_video_enrichment_engine().episode_names(tmdb_id, season, episode)
+    except Exception:   # noqa: BLE001 - an assist, never the import
+        logger.debug("episode names unavailable for %s", dl.get("id"), exc_info=True)
+        return []
 
 
 def keep_probe(db, dest_path, probe_info) -> None:
