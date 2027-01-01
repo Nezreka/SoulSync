@@ -1083,7 +1083,6 @@ def _findings_put_back():
 _REHOME_TURN = threading.Lock()
 
 
-
 def _finding_album(details):
     """the library album a finding's file belongs to, or None"""
     album = (details.get('library_v2') or {}).get('album_id')
@@ -1467,6 +1466,9 @@ class RepairWorker:
     # at most this many automatic re-downloads after one run: a bad threshold
     # or a broken fingerprint service shows up as a handful, not a library
     CLEAR_REDOWNLOADS_PER_RUN = 25
+    # one that failed is first in line again, and would keep the others from
+    # ever getting a turn: it waits for a person, and is tried again after this
+    CLEAR_RETRY_AFTER_S = 7 * 86400
 
     def _redownload_clear_cases(self, job_id: str) -> int:
         """With the AcoustID job's "Auto Redownload Clear" on, re-download the
@@ -1526,11 +1528,16 @@ class RepairWorker:
                           if isinstance(t, (int, float)) and now - t < 86400] \
                 if self._config_manager else []
             allowance = max(self.CLEAR_REDOWNLOADS_PER_RUN - len(done_today), 0)
+            failed_key = f'repair.jobs.{job_id}.auto_redownload_failed'
+            failed = {str(k): t for k, t in dict(
+                (self._config_manager.get(failed_key, {}) if self._config_manager else {}) or {}).items()
+                if isinstance(t, (int, float)) and now - t < self.CLEAR_RETRY_AFTER_S}
+            picked = [(fid, d) for fid, d in picked if str(fid) not in failed]
             from core.repair_jobs.base import is_hand_tagged_path
             # strict here: a hand-tag list that cannot be read stops the step
             # (the except below) rather than counting as "nothing hand-tagged"
             hand_tagged = self._hand_tag_keys_strict() if picked else set()
-            fixed = 0
+            fixed = refused = 0
             for fid, d in picked:
                 if self.should_stop or fixed >= allowance:
                     break
@@ -1543,18 +1550,28 @@ class RepairWorker:
                 done_today.append(now)
                 if self._config_manager:
                     self._config_manager.set(log_key, done_today)
-                fixed_before = fixed
                 outcome = self.fix_finding(fid, fix_action='redownload')
-                fixed += 1
                 if outcome.get('success'):
+                    fixed += 1
                     logger.info('AcoustID auto re-download: "%s" by %s was "%s" (finding %s)',
                                 d.get('expected_title'), d.get('expected_artist'),
                                 d.get('acoustid_title'), fid)
+                elif outcome.get('locked') or outcome.get('skipped_by_design'):
+                    # a locked album, or a fix that says it is a person's: nothing
+                    # was touched, so the day keeps its turn and the next one goes
+                    refused += 1
+                    done_today.pop()
+                    if self._config_manager:
+                        self._config_manager.set(log_key, done_today)
                 else:
-                    fixed = fixed_before
+                    failed[str(fid)] = now
+                    if self._config_manager:
+                        self._config_manager.set(failed_key, failed)
                     logger.warning("AcoustID auto re-download of finding %s failed: %s "
                                    "(the rest wait for the next run)", fid, outcome.get('error'))
                     break
+            if refused:
+                logger.info("AcoustID auto re-download: %d clear findings are locked or need you", refused)
             if fixed >= allowance and len(picked) > fixed:
                 logger.info("AcoustID auto re-download: daily limit of %d reached, the other clear "
                             "findings wait", self.CLEAR_REDOWNLOADS_PER_RUN)
@@ -1605,8 +1622,8 @@ class RepairWorker:
 
     def _hand_tag_keys_strict(self) -> set:
         """the hand-tagged path keys, raising when they cannot be read (a
-        missing table is an install without hand tags): what removes a file
-        must not read "unknown" as "none\""""
+        missing table is an install without hand tags): a list nobody could
+        read isn't an empty one, and this decides about removing files"""
         conn = self.db._get_connection()
         try:
             if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"

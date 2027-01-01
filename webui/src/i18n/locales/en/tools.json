@@ -3024,7 +3024,7 @@
       "jobs": {
         "acoustidScanner": {
           "description": "Fingerprints library tracks to detect wrong downloads",
-          "help": "Scans your music library by fingerprinting audio files and comparing them against the AcoustID database. Detects cases where the wrong song was downloaded — even if the filename and tags look correct.\n\nWhen a mismatch is found, you can:\n• Retag — update the DB record to match the actual audio content\n• Redownload — add the correct track to your wishlist and remove the wrong file\n• Delete — remove the wrong file entirely\n\nThe job processes tracks in batches with checkpointing so it resumes where it left off across runs. Requires an AcoustID API key (Settings).\n\nWith Enable Download Verification turned off in Settings, the scheduled run is skipped. Run Now still scans, so you can check your library when you choose.\n\nSettings:\n- Fingerprint Threshold: Minimum AcoustID match confidence (0.0–1.0)\n- Title Similarity: How closely the identified title must match\n- Artist Similarity: How closely the identified artist must match\n- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, so a run that gets cut off picks up close to where it stopped\n- Skip Verified: Off by default. When on, tracks already marked verified are not fingerprinted again unless the file changed since the last clean run",
+          "help": "Scans your music library by fingerprinting audio files and comparing them against the AcoustID database. Detects cases where the wrong song was downloaded — even if the filename and tags look correct.\n\nWhen a mismatch is found, you can:\n• Retag — update the DB record to match the actual audio content\n• Redownload — add the correct track to your wishlist and remove the wrong file\n• Delete — remove the wrong file entirely\n\nThe job processes tracks in batches with checkpointing so it resumes where it left off across runs. Requires an AcoustID API key (Settings).\n\nWith Enable Download Verification turned off in Settings, the scheduled run is skipped. Run Now still scans, so you can check your library when you choose.\n\nSettings:\n- Fingerprint Threshold: Minimum AcoustID match confidence (0.0–1.0)\n- Title Similarity: How closely the identified title must match\n- Artist Similarity: How closely the identified artist must match\n- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, so a run that gets cut off picks up close to where it stopped\n- Skip Verified: Off by default. When on, tracks already marked verified are not fingerprinted again unless the file changed since the last clean run\n- Re-download Clear Wrong Songs: Off by default. When on, a file that is clearly another song by the same artist is replaced when a scan of the whole library ends: the right song is downloaded again and the wrong file goes to the deleted-files folder, at most 25 a day. Locked and hand-tagged files, files you approved, and everything less sure wait for you\n- Clear: Fingerprint At Least / Clear: Artist At Least / Clear: Title Below: what counts as clearly another song (0.0–1.0)",
           "name": "AcoustID Scanner"
         },
         "albumCatalogueBackfill": {
@@ -3310,12 +3310,16 @@
         "autoAddToWishlist": "Auto Add To Wishlist",
         "autoApply": "Auto Apply",
         "autoMergeCatalogue": "Auto Merge Catalogue",
+        "autoRedownloadClear": "Re-download Clear Wrong Songs",
         "backfillBatchSize": "Backfill Batch Size",
         "batchSize": "Batch Size",
         "checkAlbumArtist": "Check Album Artist",
         "checkAlbumName": "Check Album Name",
         "checkMbReleaseId": "Check MB Release ID",
         "checkMissingArt": "Check Missing Art",
+        "clearMaxTitleSimilarity": "Clear: Title Below",
+        "clearMinArtistSimilarity": "Clear: Artist At Least",
+        "clearMinFingerprint": "Clear: Fingerprint At Least",
         "commaSplitter": "Comma Splitter",
         "compilationTrackYears": "Compilation Track Years",
         "coverArt": "Cover Art",

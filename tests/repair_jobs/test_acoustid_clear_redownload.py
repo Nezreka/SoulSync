@@ -126,7 +126,6 @@ def _worker(tmp_path, settings, cap=25):
 paths_mod_resolve = [None]
 
 
-
 @pytest.fixture(autouse=True)
 def _restore_resolve():
     yield
@@ -154,6 +153,37 @@ def test_a_failed_fix_counts_and_stops_the_step(tmp_path):
     assert worker._redownload_clear_cases('acoustid_scanner') == 0
     assert fixed == [1]
     assert len(worker._config_manager.get('repair.jobs.acoustid_scanner.auto_redownload_log')) == 1
+
+
+def _answers(worker, fixed, **by_id):
+    def fix(fid, fix_action=None, **kw):
+        fixed.append(fid)
+        return by_id.get(f'f{fid}') or {'success': True}
+    worker.fix_finding = fix
+
+
+@pytest.mark.parametrize("answer", [{'locked': True}, {'skipped_by_design': True}])
+def test_a_locked_album_in_front_doesnt_hold_up_the_others(tmp_path, answer):
+    worker, fixed = _worker(tmp_path, {'auto_redownload_clear': True}, cap=1)
+    _answers(worker, fixed, f1={'success': False, 'error': 'locked', **answer})
+    assert worker._redownload_clear_cases('acoustid_scanner') == 1
+    assert fixed == [1, 6]
+    # and it cost nothing of the day
+    assert len(worker._config_manager.get('repair.jobs.acoustid_scanner.auto_redownload_log')) == 1
+
+
+def test_one_that_failed_isnt_first_in_line_again(tmp_path):
+    worker, fixed = _worker(tmp_path, {'auto_redownload_clear': True})
+    _answers(worker, fixed, f1={'success': False, 'error': 'the disk is full'})
+    assert worker._redownload_clear_cases('acoustid_scanner') == 0
+    assert worker._redownload_clear_cases('acoustid_scanner') == 1
+    assert fixed == [1, 6]
+    # a week later it gets another try
+    key = 'repair.jobs.acoustid_scanner.auto_redownload_failed'
+    (fid, when), = worker._config_manager.get(key).items()
+    worker._config_manager.set(key, {fid: when - worker.CLEAR_RETRY_AFTER_S})
+    worker._redownload_clear_cases('acoustid_scanner')
+    assert fixed[2] == 1
 
 
 def test_an_unreadable_hand_tag_list_stops_the_step(tmp_path):

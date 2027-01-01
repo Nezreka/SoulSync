@@ -441,11 +441,13 @@ class AcoustIDScannerJob(RepairJob):
         'so a run that gets cut off picks up close to where it stopped\n'
         '- Skip Verified: Off by default. When on, tracks already marked verified are '
         'not fingerprinted again unless the file changed since the last clean run\n'
-        '- Auto Redownload Clear: Off by default. When on, a finding that is clearly '
-        'another song by the same artist is re-downloaded when the run ends (the wrong '
-        'file goes to the deleted-files folder): the fingerprint at least Clear Min '
-        'Fingerprint, the artist at least Clear Min Artist Similarity, the title below '
-        'Clear Max Title Similarity, and one single recording. Everything else waits for you'
+        '- Re-download Clear Wrong Songs: Off by default. When on, a file that is clearly '
+        'another song by the same artist is replaced when a scan of the whole library ends: '
+        'the right song is downloaded again and the wrong file goes to the deleted-files '
+        'folder, at most 25 a day. Locked and hand-tagged files, files you approved, and '
+        'everything less sure wait for you\n'
+        '- Clear: Fingerprint At Least / Clear: Artist At Least / Clear: Title Below: what '
+        'counts as clearly another song (0.0–1.0)'
     )
     icon = 'repair-icon-acoustid'
     default_enabled = True
