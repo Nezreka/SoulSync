@@ -66,6 +66,9 @@ export function closePersonEditor(): void {
   done?.();
 }
 
+/** is a sheet on the page that would hear it? */
+export const hostIsThere = (): boolean => listeners.size > 0;
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
