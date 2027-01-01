@@ -721,11 +721,20 @@ class MissingCoverArtJob(RepairJob):
         # Without provider IDs only Deezer is queried. This path checks
         # namesakes against the artist's albums, unlike the album job's
         # separate photo cache. Neither answer can stand in for the other.
-        memory = self.__dict__.get('_artist_memory') if not (mbid or deezer_id) else None
-        key = f"deezer-name:{artist_id}"
+        # An artist with provider IDs no source had a photo for is remembered
+        # too, under its own key with the IDs in the signature: otherwise
+        # every pass searched all of them again (tens of thousands in a big
+        # library, hours holding the queue at 100 %)
+        memory = self.__dict__.get('_artist_memory')
         name = str(name).strip()
+        if mbid or deezer_id:
+            key = f"artist-ids:{artist_id}"
+            signed = [name, mbid, deezer_id, sorted(expected_albums)]
+        else:
+            key = f"deezer-name:{artist_id}"
+            signed = [name, sorted(expected_albums)]
         if memory:
-            signature = hashlib.sha256(json.dumps([name, sorted(expected_albums)]).encode()).hexdigest()
+            signature = hashlib.sha256(json.dumps(signed).encode()).hexdigest()
             if memory.recently_empty(key, signature):
                 return
             failures = self._artist_health.count

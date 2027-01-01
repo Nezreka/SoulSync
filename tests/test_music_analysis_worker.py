@@ -588,3 +588,21 @@ def test_a_song_given_up_on_gets_another_go_with_a_new_file(db, monkeypatch):
         _replace_file(conn, t)
         conn.commit()
     assert tries() == 3
+
+
+def test_the_playlist_songs_drive_the_lookup_not_every_file(db):
+    """for ORDER BY f.id the planner walked every file of the library newest
+    first and looked each up among the playlist songs: 130-450 s on 1.2M
+    files, with no playlist tracks at all. the songs drive the join"""
+    statements = []
+    with db._get_connection() as conn:
+        for i in range(3):
+            seed.track(conn, "A", "Old", f"o{i}")
+        conn.commit()
+        raw = getattr(conn, '_conn', None) or getattr(conn, 'connection', None) or conn
+        raw.set_trace_callback(statements.append)
+        worker.wanted_files(conn)
+        raw.set_trace_callback(None)
+        playlist_sql = next(s for s in statements if "mirrored_playlist_tracks" in s)
+        plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + playlist_sql)]
+    assert not any(step.startswith("SCAN f") for step in plan), plan

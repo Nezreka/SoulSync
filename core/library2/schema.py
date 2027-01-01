@@ -2148,7 +2148,10 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
             logger.error("edition/recording backfill failed (will retry next start): %s", e)
         try:
             from core.library2.editions import sync_edition_facts
-            stats["edition_facts"] = sync_edition_facts(cursor)
+            # saved as it goes: as one transaction the start-up sweep held
+            # the write lock 16 s on a cold disk after a restart
+            stats["edition_facts"] = sync_edition_facts(
+                cursor, commit=_commit if commit else None, should_stop=_stopped)
             _commit()
         except Exception as e:  # noqa: BLE001
             logger.error("edition facts sync failed (will retry next start): %s", e)
