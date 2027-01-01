@@ -278,6 +278,17 @@ describe('what people do meanwhile', () => {
     expect(t.line()).toBe('*1 (1005) 2 (1006)');
   });
 
+  it('picked while one of its songs plays: that one is theirs, and gets its own', async () => {
+    const t = setup();
+    await t.play(songs(1, 2));
+    await t.choose(TWIN);
+    await t.next();
+    expect(t.line()).toBe('1 *(1000) 2 (1001)');
+    await t.choose(DOUBLE);
+    expect(t.line()).toBe('1 *(1000) (1002) 2 (1003)');
+    expect(t.asks.at(-1)?.queue).toEqual([1000, 2]);
+  });
+
   it('other songs: none of the ones that waited', async () => {
     const t = setup();
     await t.play(songs(1, 2));
@@ -340,6 +351,39 @@ describe('the server', () => {
     await settle();
     expect(t.line()).toBe('1 *2 (1003) 3 (1004)');
     expect(t.dj.getState().busy).toBe(false);
+  });
+
+  it('a song that is in the queue by now does not come twice', async () => {
+    const t = setup();
+    await t.play(songs(1, 2, 3));
+    t.server.songs.mockImplementationOnce(async (ask) => ({
+      picks: [3, 50, 50].map((song, at) => ({ at, mode: ask.mode, song, track: track(song) })),
+      planned: 3,
+    }));
+    await t.choose(TWIN);
+    expect(t.line()).toBe('*1 2 (50) 3');
+  });
+
+  it('an answer from before they asked for other songs counts for nothing', async () => {
+    const t = setup();
+    await t.play(songs(1, 2));
+    const late: ((got: DjGot) => void)[] = [];
+    t.server.songs.mockImplementation(() => new Promise((done) => void late.push(done)));
+    await t.choose(TWIN);
+    t.dj.others();
+    await settle();
+    expect(late).toHaveLength(2);
+    const got = (song: number): DjGot => ({
+      picks: [{ at: 0, mode: 'twin', song, track: track(song) }],
+      planned: 2,
+    });
+    late[0](got(50));
+    await settle();
+    expect(t.line()).toBe('*1 2');
+    expect(t.dj.getState().busy).toBe(true);
+    late[1](got(60));
+    await settle();
+    expect(t.line()).toBe('*1 (60) 2');
   });
 
   it('that is away is asked again with the next song', async () => {
