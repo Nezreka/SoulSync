@@ -7,6 +7,8 @@
  * library-check response, the cover cache, and the card lookup on click).
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { LabelFilter, LabelRelease, LabelSort } from './-label-detail.types';
 
 /**
@@ -121,10 +123,17 @@ export function catalogMetaLine(
 ): string {
   const releases = total || 0;
   const artists = artistCount || 0;
-  return (
-    `${releases} release${releases === 1 ? '' : 's'} · ` +
-    `${artists} artist${artists === 1 ? '' : 's'}`
-  );
+  const releasesText = i18nT('label.hero.metaReleases', {
+    count: releases,
+    defaultValue_one: '{{count}} release',
+    defaultValue_other: '{{count}} releases',
+  });
+  const artistsText = i18nT('label.hero.metaArtists', {
+    count: artists,
+    defaultValue_one: '{{count}} artist',
+    defaultValue_other: '{{count}} artists',
+  });
+  return `${releasesText} · ${artistsText}`;
 }
 
 /**
@@ -135,8 +144,12 @@ export function catalogMetaLine(
  * the user knows the catalog is not empty, their filter is.
  */
 export function emptyStateText(loadedCount: number, filter: LabelFilter): string {
-  if (!loadedCount) return 'No releases to show.';
-  return `No ${filter === 'owned' ? 'owned' : 'missing'} releases in this label.`;
+  if (!loadedCount) {
+    return i18nT('label.empty.none', { defaultValue: 'No releases to show.' });
+  }
+  return filter === 'owned'
+    ? i18nT('label.empty.owned', { defaultValue: 'No owned releases in this label.' })
+    : i18nT('label.empty.missing', { defaultValue: 'No missing releases in this label.' });
 }
 
 /**

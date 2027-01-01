@@ -6,6 +6,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import type { MediaKind, PlayMethod } from '@/shell/server-activity-types';
 
+import { useTranslation } from '@/i18n';
+
 import { avatarUrl, imageSrc } from './api';
 import { METHOD_LABEL, type QualityBadge, avatarTone, initials, isAudioKind } from './format';
 import { ChevronDown, KindIcon, RetryIcon } from './icons';
@@ -132,12 +134,16 @@ export function MethodBadge({ method, label }: { method: PlayMethod | null; labe
 }
 
 export function Badge({ badge }: { badge: QualityBadge }) {
+  const { t } = useTranslation();
   return (
     <span className={s.badge} data-hires={badge.hires || undefined}>
       {badge.from != null ? (
         <>
           {badge.from}
-          <span className={s.arrow} aria-label="to">
+          <span
+            className={s.arrow}
+            aria-label={t('serverActivity.badge.to', { defaultValue: 'to' })}
+          >
             →
           </span>
           {badge.to}
@@ -204,16 +210,19 @@ export function EmptyState({
 }
 
 export function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation();
   return (
     <div className={s.empty} role="alert">
       <div className={s.emptyIcon} data-tone="warn">
         <RetryIcon size={22} />
       </div>
-      <div className={s.emptyTitle}>That didn't load</div>
+      <div className={s.emptyTitle}>
+        {t('serverActivity.errors.didNotLoad', { defaultValue: "That didn't load" })}
+      </div>
       <div className={s.emptyText}>{message}</div>
       <div className={s.emptyAction}>
         <button type="button" className={s.button} onClick={onRetry}>
-          Try again
+          {t('serverActivity.tryAgain', { defaultValue: 'Try again' })}
         </button>
       </div>
     </div>

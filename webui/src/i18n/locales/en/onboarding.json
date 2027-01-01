@@ -1,0 +1,503 @@
+{
+  "onboarding": {
+    "api": {
+      "checkFailed": "Check failed",
+      "loginFailed": "Login failed"
+    },
+    "apply": {
+      "account": {
+        "open": "open on this network",
+        "password": "signs in with a password",
+        "pin": "locked with a PIN",
+        "saveFailed": "Couldn't save the profile"
+      },
+      "andJoin": "{{head}} and {{last}}",
+      "catalogue": {
+        "linked": "{{catalogue}}, with {{linked}} linked"
+      },
+      "checking": "Checking…",
+      "folders": {
+        "needsLook_one": "{{count}} needs a look: {{message}}",
+        "needsLook_other": "{{count}} need a look: {{message}}",
+        "ready_one": "{{count}} folder ready",
+        "ready_other": "{{count}} folders ready"
+      },
+      "follows": {
+        "added_one": "{{count}} artist",
+        "added_other": "{{count}} artists",
+        "missed": "{{added}} artists, {{missed}} couldn't be found in the catalogue"
+      },
+      "games": {
+        "ready": "IGDB, ScreenScraper and DAT catalogs ready",
+        "saveFailed": "Couldn't save the Games settings",
+        "stillNeeds": "Still needs {{what}}"
+      },
+      "rows": {
+        "account": "Admin profile",
+        "catalogue": "Catalogue",
+        "folders": "Folders",
+        "follows": "Following",
+        "games": "Games",
+        "notSaved": "Couldn't save",
+        "server": "Media server",
+        "sources": "Music sources",
+        "video": "Movies and TV"
+      },
+      "savingFailed": "Saving failed",
+      "server": {
+        "noServer": "No server, SoulSync keeps the library"
+      },
+      "sources": {
+        "notSignedIn": "{{name}} isn't signed in",
+        "summary": "{{chain}}. {{preset}} quality"
+      },
+      "thenMore": "{{names}}, then {{last}}",
+      "thenTwo": "{{first}}, then {{second}}",
+      "video": {
+        "noTmdb": "No TMDB key yet",
+        "saveFailed": "Couldn't save the video settings"
+      }
+    },
+    "checklist": {
+      "done": "Done",
+      "hide": "Hide this checklist",
+      "itemDone": "{{title}}, done",
+      "lead": "A few things that make SoulSync better. None of them are urgent.",
+      "markAsDone": "Mark as done",
+      "markDone": "Mark {{title}} done",
+      "progress": "{{done}} of {{total}} done",
+      "title": "Finish setting up"
+    },
+    "flow": {
+      "close": "Close",
+      "previewTag": "Preview, nothing is saved",
+      "previewTitle": "SoulSync setup preview",
+      "title": "SoulSync setup"
+    },
+    "plan": {
+      "folders": {
+        "audiobooks": {
+          "hint": "Downloaded books",
+          "name": "Audiobooks"
+        },
+        "download": {
+          "hint": "Where downloads land first",
+          "name": "Downloads"
+        },
+        "games": {
+          "hint": "Verified ROMs organized by system",
+          "name": "Games library"
+        },
+        "library": {
+          "hint": "Finished, tagged music",
+          "name": "Music library"
+        },
+        "movies": {
+          "hint": "Finished films",
+          "name": "Movies"
+        },
+        "podcasts": {
+          "hint": "Downloaded episodes",
+          "name": "Podcasts"
+        },
+        "staging": {
+          "hint": "Music you already have",
+          "name": "Import inbox"
+        },
+        "tv": {
+          "hint": "Finished episodes",
+          "name": "TV"
+        },
+        "youtube": {
+          "hint": "Followed channels",
+          "name": "YouTube"
+        }
+      },
+      "gate": {
+        "addName": "Add your name",
+        "addSource": "Add at least one source",
+        "connectFirst": "Connect {{name}} first",
+        "connectSlskd": "Connect slskd, or remove Soulseek",
+        "deezerArl": "Paste your Deezer ARL, or remove Deezer",
+        "passwordLength": "Use at least 8 characters",
+        "pickOne": "Pick at least one",
+        "pickServer": "Pick a server, or No server",
+        "pinLength": "A PIN is 4 to 8 digits",
+        "spotifyKeys": "Spotify as the catalogue needs its app keys"
+      },
+      "sources": {
+        "deezer_dl": {
+          "desc": "FLAC with a paid account.",
+          "need": "Paste an ARL token"
+        },
+        "hifi": {
+          "desc": "Free lossless, no account.",
+          "need": "No account"
+        },
+        "qobuz": {
+          "desc": "Up to 24-bit 192 kHz.",
+          "need": "Sign in with Qobuz"
+        },
+        "soulseek": {
+          "desc": "Best selection. Whole albums from one person.",
+          "need": "Needs slskd"
+        },
+        "soundcloud": {
+          "desc": "Mixes and uploads.",
+          "need": "No account"
+        },
+        "tidal": {
+          "desc": "Up to 24-bit FLAC.",
+          "need": "Sign in with Tidal"
+        },
+        "youtube": {
+          "desc": "Almost everything, lossy.",
+          "need": "No account"
+        }
+      },
+      "steps": {
+        "account": "Your account",
+        "folders": "Folders",
+        "games": "Games",
+        "library": "Make it yours",
+        "metadata": "Metadata and accounts",
+        "purpose": "What it's for",
+        "ready": "Ready",
+        "server": "Media server",
+        "sources": "Download sources",
+        "video": "Movies and TV",
+        "welcome": "Welcome"
+      }
+    },
+    "ready": {
+      "allGood": "Everything checked out. Your first library scan starts as soon as you open SoulSync.",
+      "back": "Back",
+      "checkList": "Setup check",
+      "checking": "Checking",
+      "closePreview": "Close preview",
+      "failedLead": "SoulSync couldn't save your choices, so nothing has changed yet. Try again in a moment.",
+      "finishFailed": "Couldn't finish setup",
+      "fix": "Fix",
+      "needsLook": "Needs a look",
+      "notSaved": "Not saved yet",
+      "ok": "Working",
+      "openSoulSync": "Open SoulSync",
+      "previewLead": "This was the preview, nothing was saved.",
+      "previewWarn_one": "In a real setup one thing would need a look.",
+      "previewWarn_other": "In a real setup {{count}} things would need a look.",
+      "putting": "Putting it all together",
+      "ready": "SoulSync is ready",
+      "runningLead": "Saving your choices and checking each one for real.",
+      "savedWarn_one": "Everything is saved. One thing needs a look, fix it now or from the dashboard later.",
+      "savedWarn_other": "Everything is saved. {{count}} things need a look, fix them now or from the dashboard later.",
+      "saving": "Saving",
+      "tryAgain": "Try again"
+    },
+    "steps": {
+      "account": {
+        "behindAuth": "Behind Authelia, Authentik or oauth2-proxy? You can trust its header later in Settings, Security.",
+        "choosePin": "Choose a PIN",
+        "colorLabel": "Profile colour",
+        "colors": {
+          "amber": "Amber",
+          "green": "Green",
+          "rose": "Rose",
+          "silver": "Silver",
+          "sky": "Sky",
+          "violet": "Violet"
+        },
+        "lead": "This is the admin profile. It can change every setting and invite everyone else.",
+        "locks": {
+          "open": {
+            "desc": "Fine on a home network only you can reach.",
+            "title": "Leave it open"
+          },
+          "password": {
+            "desc": "Each person signs in. Use this if it faces the internet.",
+            "title": "Usernames and passwords"
+          },
+          "pin": {
+            "desc": "One PIN for the admin. Good for a home server.",
+            "title": "Lock with a PIN"
+          }
+        },
+        "name": "Your name",
+        "password": "Password",
+        "signInNote": "You sign in as {{name}}. Everyone you invite gets their own. Guest turns off, so nobody gets in without signing in.",
+        "title": "Make it yours first",
+        "unlockGroup": "How SoulSync is unlocked",
+        "unlockTitle": "How should SoulSync be unlocked?",
+        "yourNameFallback": "your name"
+      },
+      "folders": {
+        "calloutDocker": "SoulSync is running in Docker, so these are paths inside the container. Your compose file decides which real folders they point to, so most people leave them alone.",
+        "calloutStandalone": "SoulSync is running on its own, so these are real folders on this machine. Point them wherever you like, they're created if they don't exist.",
+        "checking": "Checking",
+        "createdOnUse": "Created on first use",
+        "free": "{{space}} free",
+        "leadMusic": "Downloads land in one folder. SoulSync checks, tags and files them into your library, so your server never sees a half-finished album.",
+        "leadOther": "Downloads land in one folder, then SoulSync checks and files them where your server looks.",
+        "needsLook": "Needs a look",
+        "otherSide": " Make sure that is this same folder, seen from its side.",
+        "pickFolder": "Pick a folder",
+        "pipelineAria": "Downloads are checked and tagged, then filed into your music library, which your server reads",
+        "pipelineChecked": "Checked and tagged",
+        "pipelineDownloads": "Downloads",
+        "pipelineLibrary": "Music library",
+        "ready": "Ready",
+        "sameFolder": " Same folder, good.",
+        "serverReads": "{{name}} reads this library from {{paths}}.",
+        "title": "Where files live"
+      },
+      "games": {
+        "igdbDesc": "Game descriptions, genres, player counts and age ratings. Free app credentials at dev.twitch.tv/console (pick Confidential and set OAuth Redirect URL to https://localhost — Twitch requires an HTTPS placeholder, though SoulSync never redirects).",
+        "lead": "DAT catalogs are already included. Add two free accounts so Games can enrich titles and fetch box art, or skip and finish later in Settings.",
+        "note": "SoulSync never bundles ROMs, BIOS files or emulator cores. After setup, download cores and check your BIOS files in Settings → Library → Emulation & BIOS.",
+        "screenscraperDesc": "Hash-matched box art, screenshots and manuals. Free account at screenscraper.fr.",
+        "screenscraperPassword": "ScreenScraper password",
+        "screenscraperUser": "ScreenScraper username",
+        "title": "Games",
+        "twitchClientId": "Twitch Client ID",
+        "twitchClientSecret": "Twitch Client Secret"
+      },
+      "library": {
+        "addSomeone": "Add someone else",
+        "bringPlaylist": "Bring a playlist",
+        "follow": "Follow",
+        "followArtists": "Follow artists",
+        "following": "Following",
+        "lead": "Followed artists feed your Discover page, and their new releases download on their own.",
+        "leadFromServer": "Followed artists feed your Discover page, and their new releases download on their own. These are the ones you play most in {{server}}.",
+        "linkHint": "SoulSync keeps a copy in step with the original and fetches what you're missing.",
+        "linkRecognised": "{{service}} recognised. It opens on the Sync page when setup finishes, ready to mirror.",
+        "playlistLink": "Playlist link",
+        "playlistPlaceholder": "Paste a Spotify, Apple Music, Deezer or YouTube link",
+        "readingLibrary": "Reading your library",
+        "readingTop": "Reading what you play most",
+        "searchArtist": "Search for an artist",
+        "searching": "Searching",
+        "selected_one": "{{count}} selected",
+        "selected_other": "{{count}} selected",
+        "title": "Start with what you love"
+      },
+      "metadata": {
+        "accounts": {
+          "lastfm": {
+            "action": "Add key",
+            "desc": "Listening history import and radio."
+          },
+          "listenbrainz": {
+            "action": "Add token",
+            "desc": "Scrobbles and weekly recommendations."
+          },
+          "spotify": {
+            "action": "Add app keys",
+            "desc": "Your playlists and Discover Weekly."
+          }
+        },
+        "added": "Added",
+        "apiKey": "API key",
+        "bringAccounts": "Bring your accounts",
+        "catalogues": {
+          "deezer": "Recommended. No key needed, great artwork.",
+          "itunes": "No key needed. Strong on classical and soundtracks.",
+          "spotify": "Needs a free developer app. Best for playlists."
+        },
+        "check": "Check",
+        "clientId": "Client ID",
+        "clientSecret": "Client secret",
+        "done": "Done",
+        "lastfmNote": "Get an API key at last.fm/api/account/create. Scrobbling is switched on later in Settings.",
+        "lastfmUsername": "Last.fm username",
+        "lead": "SoulSync looks up every track in a music catalogue so titles, track numbers and artwork come out right.",
+        "linkedAs": "Linked as {{user}}",
+        "listenbrainzToken": "User token, from listenbrainz.org/settings",
+        "mainCatalogue": "Main catalogue",
+        "optional": "Optional. Each profile can link its own later.",
+        "spotifyNote": "Create an app at developer.spotify.com/dashboard and add the redirect address http://127.0.0.1:8888/callback. You sign in to Spotify after setup.",
+        "title": "Names, covers and your accounts",
+        "yourAccount": "your account"
+      },
+      "purpose": {
+        "lead": "Pick everything that applies. Setup only asks about what you choose, and the rest stays out of your way. Customize in the sidebar brings it back any time.",
+        "note": "Later, each profile can be given music, video, games, or any mix.",
+        "tiles": {
+          "audiobooks": {
+            "desc": "Browse the Audible catalogue, follow authors, fetch new books.",
+            "title": "Audiobooks"
+          },
+          "games": {
+            "desc": "Retro ROM catalogs, DAT-verified imports, wishlist downloads and server-hosted play.",
+            "title": "Games"
+          },
+          "music": {
+            "desc": "Search, download, tag and file music. Mirror playlists and follow artists.",
+            "title": "Music"
+          },
+          "podcasts": {
+            "desc": "Subscribe by search or RSS. New episodes download on their own.",
+            "title": "Podcasts"
+          },
+          "video": {
+            "desc": "Follow shows and films, grab releases through Prowlarr, tidy your Plex or Jellyfin.",
+            "title": "Movies and TV"
+          },
+          "youtube": {
+            "desc": "Follow channels and playlists as TV shows. No API key needed.",
+            "title": "YouTube channels"
+          }
+        },
+        "title": "What will you use SoulSync for?"
+      },
+      "server": {
+        "apiKey": "API key",
+        "codeRanOut": "That code ran out. Try again.",
+        "connect": "Connect",
+        "connected": "Connected",
+        "enterManual": "Enter an address and token instead",
+        "foundAt": "Found at {{url}}",
+        "foundNetwork": "Found on your network",
+        "jellyfinAddress": "Jellyfin address",
+        "jellyfinKeyHint": "Dashboard, API Keys",
+        "lead": "SoulSync tells your server when new things land, and checks what you already own before it downloads anything.",
+        "longLivedToken": "Long-lived token",
+        "mediaServerAria": "Media server",
+        "moviesLibrary": "Movies library",
+        "musicAssistantAddress": "Music Assistant address",
+        "musicAssistantTokenHint": "Settings, Users, create token",
+        "musicLibrary": "Music library",
+        "navidromeAddress": "Navidrome address",
+        "noLibraries": "No libraries came back. You can pick them later in Settings.",
+        "noServer": "No server",
+        "noServerDesc": "SoulSync keeps the library and plays it in the browser",
+        "noServerNote": "Good choice to start with. You can add {{server}}, Jellyfin or Navidrome any time.",
+        "notFoundEnter": "Not found nearby. Enter its address",
+        "notFoundNearby": "Not found nearby, enter its address",
+        "orElse": "Or use something else",
+        "password": "Password",
+        "pickServer": "Pick your server",
+        "plexAddress": "Plex address",
+        "plexNoAnswer": "Plex didn't answer",
+        "plexPinAfter": "at plex.tv/link and this finishes by itself.",
+        "plexPinBefore": "A Plex window opened. Enter",
+        "plexSignInFailed": "Plex sign-in failed",
+        "plexToken": "Plex token",
+        "readingLibraries": "Reading libraries",
+        "signInWithPlex": "Sign in with Plex",
+        "title": "Where do you watch and listen?",
+        "tvLibrary": "TV library",
+        "unitAlbums": "albums",
+        "unitFilms": "films",
+        "unitShows": "shows",
+        "username": "Username",
+        "waitingForPlex": "Waiting for Plex"
+      },
+      "sources": {
+        "addSource": "Add a source",
+        "allIn": "Every source is in",
+        "apiKey": "API key",
+        "arlHint": "The arl cookie from deezer.com",
+        "arlToken": "ARL token",
+        "chainAria": "Your sources, in order",
+        "connect": "Connect",
+        "emptyChain": "Add a source from the list.",
+        "lead": "SoulSync tries your sources in order. When the first can't find a good copy, it moves to the next. The free ones work straight away.",
+        "moveDown": "Move {{name}} down",
+        "moveUp": "Move {{name}} up",
+        "password": "Password",
+        "presets": {
+          "audiophile": {
+            "desc": "Lossless only, hi-res first",
+            "name": "Audiophile"
+          },
+          "balanced": {
+            "desc": "Lossless, falls back to 320",
+            "name": "Balanced"
+          },
+          "space_saver": {
+            "desc": "Good MP3 and AAC",
+            "name": "Space saver"
+          }
+        },
+        "qobuzEmail": "Qobuz email",
+        "qobuzSignInFailed": "Qobuz sign-in failed",
+        "quality": "Quality",
+        "remove": "Remove {{name}}",
+        "signIn": "Sign in",
+        "signInTidal": "Sign in with Tidal",
+        "slskdAddress": "slskd address",
+        "slskdKeyHint": "From slskd's settings.yml",
+        "status": {
+          "arlAdded": "ARL added",
+          "connected": "Connected",
+          "needsArl": "Needs ARL",
+          "needsConnecting": "Needs connecting",
+          "ready": "Ready",
+          "signIn": "Sign in",
+          "signedIn": "Signed in"
+        },
+        "tidalNoAnswer": "Tidal didn't answer",
+        "tidalPreview": "The preview pretends to sign in, nothing is saved.",
+        "tidalSignInFailed": "Tidal sign-in failed",
+        "tidalWindow": "A Tidal window opened. Approve SoulSync there, the code is",
+        "title": "Where should music come from?",
+        "torrentNote": "Torrent, usenet and Lidarr need Prowlarr or Lidarr first. They are on your checklist after setup."
+      },
+      "video": {
+        "address": "Address",
+        "apiKey": "API key",
+        "check": "Check",
+        "clientAria": "Download client",
+        "clientDesc": "Downloads what Prowlarr finds.",
+        "clientNote": "Transmission, Deluge or NZBGet? Pick them in Settings after setup.",
+        "foundAt": "Found at {{url}}",
+        "lead": "Three things and SoulSync can find, fetch and file new films and episodes. Skip any of them and it waits on your checklist.",
+        "notWorking": "Not working yet",
+        "password": "Password",
+        "prowlarrDesc": "Searches your indexers for releases.",
+        "prowlarrKey": "API key, from Settings, General",
+        "title": "Movies and TV",
+        "tmdbDesc": "Posters, cast, seasons and episodes. Free at themoviedb.org, under Settings, API.",
+        "tmdbKey": "TMDB API key",
+        "username": "Username"
+      }
+    },
+    "ui": {
+      "allDone": "All done",
+      "back": "Back",
+      "closePreview": "Close preview",
+      "continue": "Continue",
+      "finishLater": "Finish later",
+      "later": "Do this later",
+      "minutesLeft_one": "About {{count}} minute left",
+      "minutesLeft_other": "About {{count}} minutes left",
+      "setupBrand": "SoulSync setup",
+      "setupSteps": "Setup steps",
+      "stepOf": "Step {{current}} of {{total}}",
+      "working": "Working"
+    },
+    "welcome": {
+      "alsoFound": "Also found",
+      "docker": "Docker",
+      "language": "Language",
+      "lead": "One home for your music, movies, TV and YouTube.",
+      "leadMusic": "One home for your music.",
+      "leadNote": "Setup takes about five minutes, and you can change anything later.",
+      "looked": "While you read this, SoulSync looked around",
+      "looking": "Looking",
+      "lookingNetwork": "Looking around your network",
+      "mediaServer": "Media server",
+      "noneFound": "None found",
+      "nothingElse": "Nothing else",
+      "ownFolder": "Its own folder",
+      "restore": "Restore from a SoulSync backup",
+      "restoreFailed": "That backup couldn't be restored",
+      "restorePreview": "The preview never restores. In a real setup this loads the backup and skips the rest.",
+      "restoring": "Restoring",
+      "runningIn": "Running in",
+      "serverAt": "{{name}} at {{host}}",
+      "start": "Set up SoulSync",
+      "title": "Welcome to SoulSync"
+    }
+  }
+}

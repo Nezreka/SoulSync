@@ -5,6 +5,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type { Environment, PathCheck, ProbeResult, ServerLibraries } from './types';
 
@@ -52,7 +53,13 @@ export async function probeService(
       apiClient.post('onboarding/probe', { json: { service, config }, timeout: 20000 }),
     );
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : 'Check failed' };
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : i18nT('onboarding.api.checkFailed', { defaultValue: 'Check failed' }),
+    };
   }
 }
 
@@ -145,7 +152,13 @@ export async function qobuzLogin(
   try {
     return await readJson(apiClient.post('qobuz/auth/login', { json: { email, password } }));
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : 'Login failed' };
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : i18nT('onboarding.api.loginFailed', { defaultValue: 'Login failed' }),
+    };
   }
 }
 

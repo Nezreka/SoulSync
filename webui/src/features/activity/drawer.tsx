@@ -12,6 +12,8 @@ import type { KeyboardEvent } from 'react';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import type { ActivityJob, JobAction } from './api';
 import type { Tab } from './tabs';
 
@@ -33,6 +35,7 @@ import {
 } from './format';
 import j from './jobs.module.css';
 import { useActivity, useClock } from './live';
+import { TAB_LABEL } from './tabs';
 
 const EXIT_MS = 420;
 const WAITING = new Set(['paused', 'interrupted']);
@@ -40,10 +43,13 @@ const WAITING = new Set(['paused', 'interrupted']);
 /** a cancel is asked about first, in the SoulSync confirm modal */
 async function sureToCancel(job: ActivityJob): Promise<boolean> {
   const options = {
-    title: 'Cancel this job?',
-    message: `${job.title || job.type} stops after the step it is on. What it finished so far stays done.`,
-    confirmText: 'Cancel job',
-    cancelText: 'Keep it',
+    title: i18nT('activity.cancel.title', { defaultValue: 'Cancel this job?' }),
+    message: i18nT('activity.cancel.message', {
+      defaultValue: '{{job}} stops after the step it is on. What it finished so far stays done.',
+      job: job.title || job.type,
+    }),
+    confirmText: i18nT('activity.cancel.confirm', { defaultValue: 'Cancel job' }),
+    cancelText: i18nT('activity.cancel.keep', { defaultValue: 'Keep it' }),
     destructive: true,
   };
   if (typeof window.showConfirmDialog === 'function') return window.showConfirmDialog(options);
@@ -82,6 +88,7 @@ function JobRow({
   onControl: (job: ActivityJob, action: JobAction) => void;
   onOpen: (href: string) => void;
 }) {
+  const { t } = useTranslation();
   const share = fraction(job);
   const failedUpgrade = upgradeFailed(job);
   const state = failedUpgrade ? 'failed' : job.state;
@@ -89,9 +96,27 @@ function JobRow({
   const elapsed = elapsedNow(job, receivedAt, now);
   const finished = !live && job.finished_at;
   const facts = [
-    job.started_at ? `Started ${whenText(job.started_at, now)}` : '',
+    job.started_at
+      ? t('activity.row.started', {
+          defaultValue: 'Started {{when}}',
+          when: whenText(job.started_at, now),
+        })
+      : '',
     elapsed != null
-      ? `${finished ? 'took' : live ? 'running' : 'ran'} ${formatDuration(elapsed)}`
+      ? finished
+        ? t('activity.row.took', {
+            defaultValue: 'took {{duration}}',
+            duration: formatDuration(elapsed),
+          })
+        : live
+          ? t('activity.row.live', {
+              defaultValue: 'running {{duration}}',
+              duration: formatDuration(elapsed),
+            })
+          : t('activity.row.ran', {
+              defaultValue: 'ran {{duration}}',
+              duration: formatDuration(elapsed),
+            })
       : '',
     progressText(job),
   ].filter(Boolean);
@@ -116,7 +141,10 @@ function JobRow({
           className={j.bar}
           data-indeterminate={share == null && live ? true : undefined}
           role="progressbar"
-          aria-label={`${job.title} progress`}
+          aria-label={t('activity.row.progressLabel', {
+            defaultValue: '{{title}} progress',
+            title: job.title,
+          })}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={share == null ? undefined : Math.round(share * 100)}
@@ -126,7 +154,15 @@ function JobRow({
       ) : null}
       <div className={j.facts} title={clockText(job.started_at)}>
         {facts.join(' · ')}
-        {finished ? <> · finished {whenText(job.finished_at, now)}</> : null}
+        {finished ? (
+          <>
+            {' · '}
+            {t('activity.row.finished', {
+              defaultValue: 'finished {{when}}',
+              when: whenText(job.finished_at, now),
+            })}
+          </>
+        ) : null}
       </div>
       {job.error ? (
         <div className={j.error} role="note">
@@ -143,7 +179,9 @@ function JobRow({
               disabled={busy !== null}
               onClick={() => onControl(job, 'resume')}
             >
-              {busy === 'resume' ? 'Retrying…' : 'Retry now'}
+              {busy === 'resume'
+                ? t('activity.row.retrying', { defaultValue: 'Retrying…' })
+                : t('activity.row.retryNow', { defaultValue: 'Retry now' })}
             </Button>
           ) : null}
           {job.controls.map((action) => (
@@ -184,6 +222,7 @@ function Loading() {
 }
 
 export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
+  const { t } = useTranslation();
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(false);
   const [source, setSource] = useState('all');
@@ -321,9 +360,14 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
               data-live={(data?.running ?? running.length) > 0 || undefined}
               aria-hidden="true"
             />
-            Activity
+            {t('activity.title', { defaultValue: 'Activity' })}
           </h2>
-          <button type="button" className={d.close} aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className={d.close}
+            aria-label={t('activity.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             <CloseIcon size={18} />
           </button>
         </header>
@@ -331,14 +375,14 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
         <div className={d.bar}>
           <Segmented<Tab>
             role="tablist"
-            label="Activity views"
+            label={t('activity.tabs.label', { defaultValue: 'Activity views' })}
             value={tab}
             onChange={onTab}
             idFor={tabId}
             controls={panelId}
             options={[
-              { value: 'running', label: 'Running', count: data ? active.length : null },
-              { value: 'recent', label: 'Recent' },
+              { value: 'running', label: TAB_LABEL.running, count: data ? active.length : null },
+              { value: 'recent', label: TAB_LABEL.recent },
             ]}
           />
           <span className={d.barEnd}>
@@ -346,10 +390,10 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
               type="button"
               className={d.widthToggle}
               onClick={() => void live.refresh()}
-              title="Check again"
+              title={t('activity.refresh.title', { defaultValue: 'Check again' })}
             >
               <RetryIcon size={14} />
-              Refresh
+              {t('activity.refresh.label', { defaultValue: 'Refresh' })}
             </button>
           </span>
         </div>
@@ -368,9 +412,19 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
             </div>
           ) : null}
           {tab === 'recent' && (shownSources.length > 1 || data?.is_admin) ? (
-            <div className={j.filters} role="group" aria-label="Show jobs from">
+            <div
+              className={j.filters}
+              role="group"
+              aria-label={t('activity.filters.label', { defaultValue: 'Show jobs from' })}
+            >
               {shownSources.length > 1
-                ? [{ key: 'all', label: 'Everything' }, ...shownSources].map((s) => (
+                ? [
+                    {
+                      key: 'all',
+                      label: t('activity.filters.all', { defaultValue: 'Everything' }),
+                    },
+                    ...shownSources,
+                  ].map((s) => (
                     <button
                       key={s.key}
                       type="button"
@@ -387,10 +441,13 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
                   type="button"
                   className={j.chip}
                   aria-pressed={system}
-                  title="The server's own scheduled automations, like Clean Completed Downloads"
+                  title={t('activity.filters.systemTitle', {
+                    defaultValue:
+                      "The server's own scheduled automations, like Clean Completed Downloads",
+                  })}
                   onClick={() => setSystem((on) => !on)}
                 >
-                  Show system
+                  {t('activity.filters.system', { defaultValue: 'Show system' })}
                 </button>
               ) : null}
             </div>
@@ -402,31 +459,59 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
           ) : rows.length && tab === 'running' ? (
             <>
               {running.length ? (
-                <ul className={j.list} aria-label="Running jobs">
+                <ul
+                  className={j.list}
+                  aria-label={t('activity.lists.running', { defaultValue: 'Running jobs' })}
+                >
                   {running.map(row)}
                 </ul>
               ) : null}
               {waiting.length ? (
-                <section className={j.waiting} aria-label="Needs you">
-                  <h3 className={j.section}>Needs you</h3>
-                  <ul className={j.list} aria-label="Jobs waiting for you">
+                <section
+                  className={j.waiting}
+                  aria-label={t('activity.lists.needsYou', { defaultValue: 'Needs you' })}
+                >
+                  <h3 className={j.section}>
+                    {t('activity.lists.needsYou', { defaultValue: 'Needs you' })}
+                  </h3>
+                  <ul
+                    className={j.list}
+                    aria-label={t('activity.lists.waiting', {
+                      defaultValue: 'Jobs waiting for you',
+                    })}
+                  >
                     {waiting.map(row)}
                   </ul>
                 </section>
               ) : null}
             </>
           ) : rows.length ? (
-            <ul className={j.list} aria-label="Recent jobs">
+            <ul
+              className={j.list}
+              aria-label={t('activity.lists.recent', { defaultValue: 'Recent jobs' })}
+            >
               {rows.map(row)}
             </ul>
           ) : tab === 'running' ? (
-            <EmptyState icon={<RetryIcon size={22} />} title="Nothing running">
-              Long jobs (indexing a games collection, syncing catalogs, automations, library
-              maintenance, downloads) show here while they run, from any page.
+            <EmptyState
+              icon={<RetryIcon size={22} />}
+              title={t('activity.empty.runningTitle', { defaultValue: 'Nothing running' })}
+            >
+              {t('activity.empty.runningBody', {
+                defaultValue:
+                  'Long jobs (indexing a games collection, syncing catalogs, automations, library maintenance, downloads) show here while they run, from any page.',
+              })}
             </EmptyState>
           ) : (
-            <EmptyState icon={<RetryIcon size={22} />} title="Nothing finished lately">
-              Jobs that finished, failed or were cancelled in the last {data.days} days show here.
+            <EmptyState
+              icon={<RetryIcon size={22} />}
+              title={t('activity.empty.recentTitle', { defaultValue: 'Nothing finished lately' })}
+            >
+              {t('activity.empty.recentBody', {
+                defaultValue:
+                  'Jobs that finished, failed or were cancelled in the last {{days}} days show here.',
+                days: data.days,
+              })}
             </EmptyState>
           )}
         </div>

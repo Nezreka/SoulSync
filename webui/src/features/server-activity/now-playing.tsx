@@ -8,6 +8,7 @@
 import type { FormEvent, KeyboardEvent } from 'react';
 
 import { memo, useEffect, useId, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type {
   ActivityPayload,
@@ -16,6 +17,7 @@ import type {
   Session,
 } from '@/shell/server-activity-types';
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import { imageSrc, sendMessage, stopStream } from './api';
@@ -75,13 +77,21 @@ export function PulseStrip({
   bandwidth: BandwidthSeries;
   at: number;
 }) {
+  const { t } = useTranslation();
   const cap = pulse.upload_cap_kbps;
   const capShare = cap ? pulse.remote_bandwidth_kbps / cap : 0;
   return (
-    <section className={n.pulse} aria-label="Server right now">
+    <section
+      className={n.pulse}
+      aria-label={t('serverActivity.nowPlaying.pulse.region', {
+        defaultValue: 'Server right now',
+      })}
+    >
       <div className={n.pulseGrid}>
         <div className={n.pulseCell}>
-          <div className={n.pulseKey}>Streams</div>
+          <div className={n.pulseKey}>
+            {t('serverActivity.nowPlaying.pulse.streams', { defaultValue: 'Streams' })}
+          </div>
           <div className={n.pulseValue}>{pulse.streams}</div>
           <div className={n.pulseSub}>
             {streamsMix(pulse)
@@ -92,21 +102,33 @@ export function PulseStrip({
           </div>
         </div>
         <div className={n.pulseCell}>
-          <div className={n.pulseKey}>Bandwidth</div>
+          <div className={n.pulseKey}>
+            {t('serverActivity.nowPlaying.pulse.bandwidth', { defaultValue: 'Bandwidth' })}
+          </div>
           <div className={n.pulseValue}>
             {mbpsNumber(pulse.total_bandwidth_kbps)}
             <small>Mbps</small>
           </div>
           <div className={n.pulseSub}>
             {cap
-              ? `${mbpsNumber(pulse.remote_bandwidth_kbps)} remote of ${mbps(cap)} upload`
-              : `${mbpsNumber(pulse.remote_bandwidth_kbps)} remote, ${mbpsNumber(pulse.local_bandwidth_kbps)} home`}
+              ? t('serverActivity.nowPlaying.pulse.remoteOfUpload', {
+                  defaultValue: '{{remote}} remote of {{upload}} upload',
+                  remote: mbpsNumber(pulse.remote_bandwidth_kbps),
+                  upload: mbps(cap),
+                })
+              : t('serverActivity.nowPlaying.pulse.remoteAndHome', {
+                  defaultValue: '{{remote}} remote, {{home}} home',
+                  remote: mbpsNumber(pulse.remote_bandwidth_kbps),
+                  home: mbpsNumber(pulse.local_bandwidth_kbps),
+                })}
           </div>
           {cap ? (
             <div
               className={n.cap}
               role="meter"
-              aria-label="Remote bandwidth against your upload"
+              aria-label={t('serverActivity.nowPlaying.pulse.uploadMeter', {
+                defaultValue: 'Remote bandwidth against your upload',
+              })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(capShare * 100)}
@@ -117,21 +139,38 @@ export function PulseStrip({
           ) : null}
         </div>
         <div className={n.pulseCell}>
-          <div className={n.pulseKey}>Transcoder</div>
+          <div className={n.pulseKey}>
+            {t('serverActivity.nowPlaying.pulse.transcoder', { defaultValue: 'Transcoder' })}
+          </div>
           <div className={n.pulseValue}>
             {pulse.transcoders.running}
-            <small>running</small>
+            <small>
+              {t('serverActivity.nowPlaying.pulse.running', { defaultValue: 'running' })}
+            </small>
           </div>
           <div className={n.pulseSub}>
             {pulse.transcoders.running ? <span>{transcoderMix(pulse)}</span> : null}
-            {pulse.cpu ? <span>CPU {Math.round(pulse.cpu.host_pct)}%</span> : null}
-            {!pulse.transcoders.running && !pulse.cpu ? <span>None running</span> : null}
+            {pulse.cpu ? (
+              <span>
+                {t('serverActivity.nowPlaying.pulse.cpu', {
+                  defaultValue: 'CPU {{pct}}%',
+                  pct: Math.round(pulse.cpu.host_pct),
+                })}
+              </span>
+            ) : null}
+            {!pulse.transcoders.running && !pulse.cpu ? (
+              <span>
+                {t('serverActivity.nowPlaying.pulse.noneRunning', { defaultValue: 'None running' })}
+              </span>
+            ) : null}
           </div>
           {pulse.cpu ? (
             <div
               className={n.cap}
               role="meter"
-              aria-label="Server CPU"
+              aria-label={t('serverActivity.nowPlaying.pulse.cpuMeter', {
+                defaultValue: 'Server CPU',
+              })}
               aria-valuemin={0}
               aria-valuemax={100}
               aria-valuenow={Math.round(pulse.cpu.host_pct)}
@@ -193,23 +232,42 @@ export function sparkPaths(series: BandwidthSeries, at: number) {
 }
 
 function Sparkline({ series, at }: { series: BandwidthSeries; at: number }) {
+  const { t } = useTranslation();
   const gradient = useId().replace(/:/g, '');
   const sparse = series.points.length < 3;
   const paths = sparkPaths(sparse ? { ...series, points: [] } : series, at);
   const minutes = Math.round((series.window_s || 600) / 60);
+  const peak = mbps(series.peak_kbps);
   return (
     <div className={n.spark}>
       <div className={n.sparkHead}>
-        <span>Bandwidth, last {minutes} minutes</span>
-        <span>peak {mbps(series.peak_kbps)}</span>
+        <span>
+          {t('serverActivity.nowPlaying.spark.title', {
+            defaultValue: 'Bandwidth, last {{minutes}} minutes',
+            minutes,
+          })}
+        </span>
+        <span>
+          {t('serverActivity.nowPlaying.spark.peak', { defaultValue: 'peak {{peak}}', peak })}
+        </span>
       </div>
       <div className={n.sparkBox}>
-        {sparse ? <span className={n.sparkWait}>Drawing as the minutes pass</span> : null}
+        {sparse ? (
+          <span className={n.sparkWait}>
+            {t('serverActivity.nowPlaying.spark.drawing', {
+              defaultValue: 'Drawing as the minutes pass',
+            })}
+          </span>
+        ) : null}
         <svg
           viewBox={`0 0 ${SPARK_W} ${SPARK_H}`}
           preserveAspectRatio="none"
           role="img"
-          aria-label={`Bandwidth over the last ${minutes} minutes, peak ${mbps(series.peak_kbps)}`}
+          aria-label={t('serverActivity.nowPlaying.spark.aria', {
+            defaultValue: 'Bandwidth over the last {{minutes}} minutes, peak {{peak}}',
+            minutes,
+            peak,
+          })}
         >
           <defs>
             <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
@@ -238,12 +296,22 @@ function Sparkline({ series, at }: { series: BandwidthSeries; at: number }) {
 
 // ── one stream ──
 
-const STATE_LABEL = {
-  playing: 'Playing',
-  paused: 'Paused',
-  buffering: 'Buffering',
-  waiting: 'Waiting for viewer',
-} as const;
+const STATE_LABEL: Record<Session['state'], string> = {
+  get playing() {
+    return i18nT('serverActivity.nowPlaying.state.playing', { defaultValue: 'Playing' });
+  },
+  get paused() {
+    return i18nT('serverActivity.nowPlaying.state.paused', { defaultValue: 'Paused' });
+  },
+  get buffering() {
+    return i18nT('serverActivity.nowPlaying.state.buffering', { defaultValue: 'Buffering' });
+  },
+  get waiting() {
+    return i18nT('serverActivity.nowPlaying.state.waiting', {
+      defaultValue: 'Waiting for viewer',
+    });
+  },
+};
 
 type Mode = null | 'stop' | 'message';
 
@@ -270,6 +338,7 @@ export const StreamCard = memo(function StreamCard({
   onControlled: () => void;
   onNavigate: () => void;
 }) {
+  const { t } = useTranslation();
   const s = session;
   const detailId = useId();
   const [mode, setMode] = useState<Mode>(null);
@@ -298,7 +367,12 @@ export const StreamCard = memo(function StreamCard({
       data-state={s.state}
       data-open={open || undefined}
       data-leaving={leaving || undefined}
-      aria-label={`${s.title}, ${STATE_LABEL[s.state].toLowerCase()} for ${s.user}`}
+      aria-label={t('serverActivity.nowPlaying.card.aria', {
+        defaultValue: '{{title}}, {{state}} for {{user}}',
+        title: s.title,
+        state: STATE_LABEL[s.state].toLowerCase(),
+        user: s.user,
+      })}
     >
       {art ? (
         <div className={n.art} style={{ backgroundImage: `url("${art}")` }} aria-hidden="true" />
@@ -369,7 +443,9 @@ export const StreamCard = memo(function StreamCard({
               <div
                 className={n.bar}
                 role="progressbar"
-                aria-label="Progress"
+                aria-label={t('serverActivity.nowPlaying.progress.label', {
+                  defaultValue: 'Progress',
+                })}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(pct)}
@@ -411,18 +487,37 @@ export const StreamCard = memo(function StreamCard({
 
 /** a game has no length: how long it has run, and where it is */
 function GameRunning({ session: s, now }: { session: Session; now: number }) {
+  const { t } = useTranslation();
   const g = s.game!;
   const ran = s.started_at ? Math.max(0, now - s.started_at * 1000) : null;
-  const where = [g.disc, g.watchers ? `${g.watchers} watching` : null].filter(Boolean).join(' · ');
+  const where = [
+    g.disc,
+    g.watchers
+      ? t('serverActivity.nowPlaying.game.watchers', {
+          count: g.watchers,
+          defaultValue: '{{count}} watching',
+        })
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
     <div className={n.times}>
-      <span>{ran != null ? `On for ${duration(ran)}` : 'Just started'}</span>
+      <span>
+        {ran != null
+          ? t('serverActivity.nowPlaying.game.onFor', {
+              defaultValue: 'On for {{duration}}',
+              duration: duration(ran),
+            })
+          : t('serverActivity.nowPlaying.session.justStarted', { defaultValue: 'Just started' })}
+      </span>
       <span>{where}</span>
     </div>
   );
 }
 
 function BookProgressBars({ session, elapsed }: { session: Session; elapsed: number }) {
+  const { t } = useTranslation();
   const p = session.book!.progress!;
   const ch = p.chapter;
   const chPos = Math.min(ch.duration_ms, ch.position_ms + elapsed);
@@ -435,7 +530,10 @@ function BookProgressBars({ session, elapsed }: { session: Session; elapsed: num
       <div
         className={n.bar}
         role="progressbar"
-        aria-label={`Chapter ${ch.index} progress`}
+        aria-label={t('serverActivity.nowPlaying.book.chapterProgress', {
+          defaultValue: 'Chapter {{chapter}} progress',
+          chapter: ch.index,
+        })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(chPct)}
@@ -443,13 +541,18 @@ function BookProgressBars({ session, elapsed }: { session: Session; elapsed: num
         <span className={n.fill} style={{ transform: `scaleX(${chPct / 100})` }} />
       </div>
       <div className={n.times}>
-        <span>Chapter {clock(chPos)}</span>
+        <span>
+          {t('serverActivity.nowPlaying.book.chapterTime', {
+            defaultValue: 'Chapter {{time}}',
+            time: clock(chPos),
+          })}
+        </span>
         <span>-{clock(ch.duration_ms - chPos)}</span>
       </div>
       <div
         className={cx(n.bar, n.bookBar)}
         role="progressbar"
-        aria-label="Book progress"
+        aria-label={t('serverActivity.nowPlaying.book.progress', { defaultValue: 'Book progress' })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(bookPct)}
@@ -457,8 +560,18 @@ function BookProgressBars({ session, elapsed }: { session: Session; elapsed: num
         <span className={n.fill} style={{ transform: `scaleX(${bookPct / 100})` }} />
       </div>
       <div className={n.times}>
-        <span>Book {Math.round(bookPct)}%</span>
-        <span>{duration(left)} left in the book</span>
+        <span>
+          {t('serverActivity.nowPlaying.book.percent', {
+            defaultValue: 'Book {{percent}}%',
+            percent: Math.round(bookPct),
+          })}
+        </span>
+        <span>
+          {t('serverActivity.nowPlaying.book.left', {
+            defaultValue: '{{duration}} left in the book',
+            duration: duration(left),
+          })}
+        </span>
       </div>
     </>
   );
@@ -467,11 +580,20 @@ function BookProgressBars({ session, elapsed }: { session: Session; elapsed: num
 // ── the open card ──
 
 function CompareTable({ session }: { session: Session }) {
+  const { t } = useTranslation();
+  const notKnown = t('serverActivity.nowPlaying.notKnown', { defaultValue: 'Not known' });
   const pb = session.playback;
-  const rows: { key: string; from: string | null; to: string | null; changed: boolean }[] = [];
+  const rows: {
+    key: string;
+    label: string;
+    from: string | null;
+    to: string | null;
+    changed: boolean;
+  }[] = [];
   if (pb.video) {
     rows.push({
       key: 'Video',
+      label: t('serverActivity.nowPlaying.compare.video', { defaultValue: 'Video' }),
       from: pb.video.source?.label ?? null,
       to: pb.video.stream?.label ?? pb.video.source?.label ?? null,
       changed: pb.video.changed,
@@ -480,6 +602,7 @@ function CompareTable({ session }: { session: Session }) {
   if (pb.audio) {
     rows.push({
       key: 'Audio',
+      label: t('serverActivity.nowPlaying.compare.audio', { defaultValue: 'Audio' }),
       from: pb.audio.source?.label ?? null,
       to: pb.audio.stream?.label ?? pb.audio.source?.label ?? null,
       changed: pb.audio.changed,
@@ -488,6 +611,7 @@ function CompareTable({ session }: { session: Session }) {
   if (pb.subtitles) {
     rows.push({
       key: 'Subtitles',
+      label: t('serverActivity.nowPlaying.compare.subtitles', { defaultValue: 'Subtitles' }),
       from: pb.subtitles.source.label,
       to: pb.subtitles.stream.label,
       changed: pb.subtitles.changed,
@@ -496,6 +620,7 @@ function CompareTable({ session }: { session: Session }) {
   if (pb.container.source || pb.container.stream) {
     rows.push({
       key: 'Container',
+      label: t('serverActivity.nowPlaying.compare.container', { defaultValue: 'Container' }),
       from: pb.container.source,
       to: pb.container.stream ?? pb.container.source,
       changed: pb.container.changed,
@@ -506,6 +631,7 @@ function CompareTable({ session }: { session: Session }) {
     const to = pb.bitrate_kbps.stream ?? from;
     rows.push({
       key: 'Bitrate',
+      label: t('serverActivity.nowPlaying.compare.bitrate', { defaultValue: 'Bitrate' }),
       from: from ? mbps(from) : null,
       to: to ? mbps(to) : null,
       changed: !!from && !!to && Math.abs(from - to) > Math.max(200, from * 0.05),
@@ -517,12 +643,14 @@ function CompareTable({ session }: { session: Session }) {
   if (pb.method === 'direct_play') {
     return (
       <div className={n.asIs}>
-        <div className={n.cmpHead}>The file, played as is</div>
+        <div className={n.cmpHead}>
+          {t('serverActivity.nowPlaying.compare.asIs', { defaultValue: 'The file, played as is' })}
+        </div>
         <dl className={n.asIsList}>
           {rows.map((row) => (
             <div key={row.key}>
-              <dt>{row.key}</dt>
-              <dd>{row.from ?? row.to ?? 'Not known'}</dd>
+              <dt>{row.label}</dt>
+              <dd>{row.from ?? row.to ?? notKnown}</dd>
             </div>
           ))}
         </dl>
@@ -534,20 +662,29 @@ function CompareTable({ session }: { session: Session }) {
       <thead>
         <tr>
           <td />
-          <th scope="col">Source</th>
+          <th scope="col">
+            {t('serverActivity.nowPlaying.compare.source', { defaultValue: 'Source' })}
+          </th>
           <td />
-          <th scope="col">Streaming</th>
+          <th scope="col">
+            {t('serverActivity.nowPlaying.compare.streaming', { defaultValue: 'Streaming' })}
+          </th>
         </tr>
       </thead>
       <tbody>
         {rows.map((row) => (
           <tr key={row.key}>
-            <th scope="row">{row.key}</th>
-            <td>{row.from ?? 'Not known'}</td>
-            <td className={n.cmpArrow} aria-label="becomes">
+            <th scope="row">{row.label}</th>
+            <td>{row.from ?? notKnown}</td>
+            <td
+              className={n.cmpArrow}
+              aria-label={t('serverActivity.nowPlaying.compare.becomes', {
+                defaultValue: 'becomes',
+              })}
+            >
               →
             </td>
-            <td data-changed={row.changed || undefined}>{row.to ?? 'Not known'}</td>
+            <td data-changed={row.changed || undefined}>{row.to ?? notKnown}</td>
           </tr>
         ))}
       </tbody>
@@ -570,9 +707,10 @@ function StreamDetail({
   onControlled: () => void;
   onNavigate: () => void;
 }) {
+  const { t } = useTranslation();
   const stopButton = useRef<HTMLButtonElement>(null);
   const messageButton = useRef<HTMLButtonElement>(null);
-  const t = s.transcoder;
+  const transcoder = s.transcoder;
   const c = s.connection;
   const p = s.player;
   const paused = pausedPhrase(s.pause_count, s.paused_ms);
@@ -602,8 +740,14 @@ function StreamDetail({
             <b>{reason[0]}</b> {reason[1]}
             {s.reason.inferred ? (
               <em>
-                Reason worked out by SoulSync from the stream details.{' '}
-                {s.server === 'plex' ? "Plex doesn't state one." : ''}
+                {t('serverActivity.nowPlaying.detail.inferredReason', {
+                  defaultValue: 'Reason worked out by SoulSync from the stream details.',
+                })}{' '}
+                {s.server === 'plex'
+                  ? t('serverActivity.nowPlaying.detail.plexNoReason', {
+                      defaultValue: "Plex doesn't state one.",
+                    })
+                  : ''}
               </em>
             ) : null}
           </div>
@@ -614,21 +758,54 @@ function StreamDetail({
 
       {s.game ? (
         <div className={n.facts}>
-          <Fact label="Emulating" value={gameRate(s)} sub={gameFrameLine(s) || null} />
           <Fact
-            label="Stream"
-            value={s.bandwidth_kbps ? mbps(s.bandwidth_kbps) : 'Not reported'}
+            label={t('serverActivity.nowPlaying.fact.emulating', { defaultValue: 'Emulating' })}
+            value={gameRate(s)}
+            sub={gameFrameLine(s) || null}
+          />
+          <Fact
+            label={t('serverActivity.nowPlaying.fact.stream', { defaultValue: 'Stream' })}
+            value={
+              s.bandwidth_kbps
+                ? mbps(s.bandwidth_kbps)
+                : t('serverActivity.nowPlaying.notReported', { defaultValue: 'Not reported' })
+            }
             sub={
-              gameSendLine(s) || (s.game.native ? null : 'No game host numbers for this session')
+              gameSendLine(s) ||
+              (s.game.native
+                ? null
+                : t('serverActivity.nowPlaying.game.noHostNumbers', {
+                    defaultValue: 'No game host numbers for this session',
+                  }))
             }
           />
-          <Fact label="Player" value={deviceLabel(p) || 'SoulSync Games'} sub="SoulSync Games" />
           <Fact
-            label="Session"
-            value={s.started_at ? `Started ${timeOfDay(s.started_at)}` : 'Just started'}
+            label={t('serverActivity.nowPlaying.fact.player', { defaultValue: 'Player' })}
+            value={deviceLabel(p) || 'SoulSync Games'}
+            sub="SoulSync Games"
+          />
+          <Fact
+            label={t('serverActivity.nowPlaying.fact.session', { defaultValue: 'Session' })}
+            value={
+              s.started_at
+                ? t('serverActivity.nowPlaying.session.started', {
+                    defaultValue: 'Started {{time}}',
+                    time: timeOfDay(s.started_at),
+                  })
+                : t('serverActivity.nowPlaying.session.justStarted', {
+                    defaultValue: 'Just started',
+                  })
+            }
             sub={[
               s.game.system_name || s.game.system,
-              s.game.players > 1 ? `${s.game.players} players` : null,
+              s.game.players > 1
+                ? t('serverActivity.nowPlaying.game.players', {
+                    count: s.game.players,
+                    defaultValue: '{{count}} players',
+                    defaultValue_one: '{{count}} player',
+                    defaultValue_other: '{{count}} players',
+                  })
+                : null,
               server,
             ]
               .filter(Boolean)
@@ -637,50 +814,86 @@ function StreamDetail({
         </div>
       ) : (
         <div className={n.facts}>
-          {t ? (
+          {transcoder ? (
             <Fact
-              label="Transcoder"
-              value={transcoderEngine(t)}
-              sub={transcoderLine(t)}
-              meter={t.progress_pct}
+              label={t('serverActivity.nowPlaying.fact.transcoder', { defaultValue: 'Transcoder' })}
+              value={transcoderEngine(transcoder)}
+              sub={transcoderLine(transcoder)}
+              meter={transcoder.progress_pct}
             />
           ) : (
             <Fact
-              label="Stream"
+              label={t('serverActivity.nowPlaying.fact.stream', { defaultValue: 'Stream' })}
               value={
                 s.bandwidth_kbps
                   ? mbps(s.bandwidth_kbps)
                   : s.playback.method
                     ? METHOD_LABEL[s.playback.method]
-                    : 'Not reported'
+                    : t('serverActivity.nowPlaying.notReported', {
+                        defaultValue: 'Not reported',
+                      })
               }
               sub={
                 s.playback.method === 'direct_play'
-                  ? 'Sent as stored, nothing converted'
+                  ? t('serverActivity.nowPlaying.detail.sentAsStored', {
+                      defaultValue: 'Sent as stored, nothing converted',
+                    })
                   : s.playback.method
-                    ? 'Repackaged, the picture and sound untouched'
-                    : "The player didn't say how it plays"
+                    ? t('serverActivity.nowPlaying.detail.repackaged', {
+                        defaultValue: 'Repackaged, the picture and sound untouched',
+                      })
+                    : t('serverActivity.nowPlaying.detail.methodUnknown', {
+                        defaultValue: "The player didn't say how it plays",
+                      })
               }
             />
           )}
           <Fact
-            label="Connection"
-            value={[c.remote ? 'Remote' : 'Home', c.ip].filter(Boolean).join(' · ')}
+            label={t('serverActivity.nowPlaying.fact.connection', { defaultValue: 'Connection' })}
+            value={[
+              c.remote
+                ? t('serverActivity.nowPlaying.connection.remote', { defaultValue: 'Remote' })
+                : t('serverActivity.nowPlaying.connection.home', { defaultValue: 'Home' }),
+              c.ip,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             sub={
-              [place ?? (c.remote ? 'Place not known yet' : null), note]
+              [
+                place ??
+                  (c.remote
+                    ? t('serverActivity.nowPlaying.connection.placeUnknown', {
+                        defaultValue: 'Place not known yet',
+                      })
+                    : null),
+                note,
+              ]
                 .filter(Boolean)
                 .join(' · ') || null
             }
           />
           <Fact
-            label="Player"
+            label={t('serverActivity.nowPlaying.fact.player', { defaultValue: 'Player' })}
             value={[p.product || deviceLabel(p), p.version].filter(Boolean).join(' ')}
             sub={playerDetail || null}
           />
           <Fact
-            label="Session"
-            value={s.started_at ? `Started ${timeOfDay(s.started_at)}` : 'Just started'}
-            sub={[paused ?? 'No pauses', server].join(' · ')}
+            label={t('serverActivity.nowPlaying.fact.session', { defaultValue: 'Session' })}
+            value={
+              s.started_at
+                ? t('serverActivity.nowPlaying.session.started', {
+                    defaultValue: 'Started {{time}}',
+                    time: timeOfDay(s.started_at),
+                  })
+                : t('serverActivity.nowPlaying.session.justStarted', {
+                    defaultValue: 'Just started',
+                  })
+            }
+            sub={[
+              paused ??
+                t('serverActivity.nowPlaying.session.noPauses', { defaultValue: 'No pauses' }),
+              server,
+            ].join(' · ')}
           />
         </div>
       )}
@@ -698,7 +911,11 @@ function StreamDetail({
           {s.controls.stop ? (
             <Button tone="stop" onClick={() => setMode('stop')} ref={stopButton}>
               <StopIcon size={11} />
-              {s.game ? 'Stop game…' : 'Stop stream…'}
+              {s.game
+                ? t('serverActivity.nowPlaying.action.stopGame', { defaultValue: 'Stop game…' })
+                : t('serverActivity.nowPlaying.action.stopStream', {
+                    defaultValue: 'Stop stream…',
+                  })}
             </Button>
           ) : s.controls.stop_note ? (
             <span className={n.note}>{s.controls.stop_note}</span>
@@ -706,7 +923,7 @@ function StreamDetail({
           {s.controls.message ? (
             <Button tone="ghost" onClick={() => setMode('message')} ref={messageButton}>
               <MessageIcon size={13} />
-              Send message…
+              {t('serverActivity.nowPlaying.action.sendMessage', { defaultValue: 'Send message…' })}
             </Button>
           ) : null}
           {s.link ? (
@@ -748,6 +965,7 @@ function ControlSheet({
   onCancel: () => void;
   onDone: () => void;
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -755,7 +973,9 @@ function ControlSheet({
   const area = useRef<HTMLTextAreaElement>(null);
   const go = useRef<HTMLButtonElement>(null);
   const fieldId = useId();
-  const device = deviceLabel(s.player) || 'player';
+  const device =
+    deviceLabel(s.player) ||
+    t('serverActivity.nowPlaying.sheet.playerFallback', { defaultValue: 'player' });
   const stop = mode === 'stop';
   // a game's stop is its own Exit: it saves, then ends. its player shows no message
   const game = stop && !!s.game;
@@ -768,7 +988,9 @@ function ControlSheet({
     event.preventDefault();
     if (busy || done) return;
     if (!stop && !text.trim()) {
-      setError('Write a message first.');
+      setError(
+        t('serverActivity.nowPlaying.sheet.writeFirst', { defaultValue: 'Write a message first.' }),
+      );
       area.current?.focus();
       return;
     }
@@ -781,22 +1003,48 @@ function ControlSheet({
     if (!result.ok || !result.data.ok) {
       setError(
         (result.ok ? result.data.error : result.error) ||
-          (stop ? "The stream didn't stop." : "The message didn't send."),
+          (stop
+            ? t('serverActivity.nowPlaying.sheet.didNotStop', {
+                defaultValue: "The stream didn't stop.",
+              })
+            : t('serverActivity.nowPlaying.sheet.didNotSend', {
+                defaultValue: "The message didn't send.",
+              })),
       );
       return;
     }
     if (game) {
-      setDone(`Stopped. ${s.title} saved first, so ${s.user} picks up where they were.`);
+      setDone(
+        t('serverActivity.nowPlaying.sheet.stoppedSaved', {
+          defaultValue: 'Stopped. {{title}} saved first, so {{user}} picks up where they were.',
+          title: s.title,
+          user: s.user,
+        }),
+      );
       onDone();
     } else if (stop) {
       setDone(
         result.data.message_shown === false
-          ? `Stopped. ${s.user}'s ${device} can't show messages, so the stream just ended.`
-          : `Stopped. ${s.user} saw your message.`,
+          ? t('serverActivity.nowPlaying.sheet.stoppedNoMessages', {
+              defaultValue:
+                "Stopped. {{user}}'s {{device}} can't show messages, so the stream just ended.",
+              user: s.user,
+              device,
+            })
+          : t('serverActivity.nowPlaying.sheet.stoppedSawMessage', {
+              defaultValue: 'Stopped. {{user}} saw your message.',
+              user: s.user,
+            }),
       );
       onDone();
     } else {
-      setDone(`Sent. It shows on ${s.user}'s ${device} for a few seconds.`);
+      setDone(
+        t('serverActivity.nowPlaying.sheet.sent', {
+          defaultValue: "Sent. It shows on {{user}}'s {{device}} for a few seconds.",
+          user: s.user,
+          device,
+        }),
+      );
       setTimeout(onCancel, 2200);
     }
   };
@@ -809,22 +1057,44 @@ function ControlSheet({
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) void submit(event);
   };
 
+  const messageWord = t('serverActivity.nowPlaying.sheet.message', { defaultValue: 'Message' });
+
   return (
     <form className={n.sheet} onSubmit={submit} onKeyDown={onKey} data-mode={mode}>
       <div className={n.sheetTitle}>
-        {stop ? `Stop ${s.title} for ${s.user}?` : `Send ${s.user} a message`}
+        {stop
+          ? t('serverActivity.nowPlaying.sheet.stopTitle', {
+              defaultValue: 'Stop {{title}} for {{user}}?',
+              title: s.title,
+              user: s.user,
+            })
+          : t('serverActivity.nowPlaying.sheet.messageTitle', {
+              defaultValue: 'Send {{user}} a message',
+              user: s.user,
+            })}
       </div>
       <div className={n.sheetSub}>
         {game
-          ? 'SoulSync saves the game first, then ends it, the same as Exit in the game.'
+          ? t('serverActivity.nowPlaying.sheet.gameStopSub', {
+              defaultValue:
+                'SoulSync saves the game first, then ends it, the same as Exit in the game.',
+            })
           : stop
-            ? `${s.user}'s ${device} shows this message when the stream ends.`
-            : `It shows on ${s.user}'s ${device}. The stream keeps playing.`}
+            ? t('serverActivity.nowPlaying.sheet.stopSub', {
+                defaultValue: "{{user}}'s {{device}} shows this message when the stream ends.",
+                user: s.user,
+                device,
+              })
+            : t('serverActivity.nowPlaying.sheet.messageSub', {
+                defaultValue: "It shows on {{user}}'s {{device}}. The stream keeps playing.",
+                user: s.user,
+                device,
+              })}
       </div>
       {game ? null : (
         <>
           <label className={n.srOnly} htmlFor={fieldId}>
-            Message
+            {messageWord}
           </label>
           <textarea
             id={fieldId}
@@ -834,11 +1104,25 @@ function ControlSheet({
             maxLength={240}
             value={text}
             disabled={busy || !!done}
-            placeholder={stop ? 'The server administrator ended this stream.' : 'Write a message'}
+            placeholder={
+              stop
+                ? t('serverActivity.nowPlaying.sheet.stopPlaceholder', {
+                    defaultValue: 'The server administrator ended this stream.',
+                  })
+                : t('serverActivity.nowPlaying.sheet.messagePlaceholder', {
+                    defaultValue: 'Write a message',
+                  })
+            }
             onChange={(event) => setText(event.target.value)}
           />
           {presets.length ? (
-            <div className={n.presets} role="group" aria-label="Ready-made messages">
+            <div
+              className={n.presets}
+              role="group"
+              aria-label={t('serverActivity.nowPlaying.sheet.presets', {
+                defaultValue: 'Ready-made messages',
+              })}
+            >
               {presets.map((preset) => (
                 <button
                   key={preset}
@@ -865,7 +1149,7 @@ function ControlSheet({
                   area.current?.focus();
                 }}
               >
-                Custom…
+                {t('serverActivity.nowPlaying.sheet.custom', { defaultValue: 'Custom…' })}
               </button>
             </div>
           ) : null}
@@ -883,20 +1167,24 @@ function ControlSheet({
       ) : (
         <div className={n.sheetRow}>
           <Button tone="ghost" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t('serverActivity.nowPlaying.sheet.cancel', { defaultValue: 'Cancel' })}
           </Button>
           <Button type="submit" tone={stop ? 'go' : 'primary'} busy={busy} disabled={busy} ref={go}>
             {busy
               ? game
-                ? 'Saving…'
+                ? t('serverActivity.nowPlaying.sheet.saving', { defaultValue: 'Saving…' })
                 : stop
-                  ? 'Stopping…'
-                  : 'Sending…'
+                  ? t('serverActivity.nowPlaying.sheet.stopping', { defaultValue: 'Stopping…' })
+                  : t('serverActivity.nowPlaying.sheet.sending', { defaultValue: 'Sending…' })
               : game
-                ? 'Save and stop'
+                ? t('serverActivity.nowPlaying.sheet.saveAndStop', {
+                    defaultValue: 'Save and stop',
+                  })
                 : stop
-                  ? 'Stop stream'
-                  : 'Send message'}
+                  ? t('serverActivity.nowPlaying.sheet.stopStream', { defaultValue: 'Stop stream' })
+                  : t('serverActivity.nowPlaying.sheet.sendMessage', {
+                      defaultValue: 'Send message',
+                    })}
           </Button>
         </div>
       )}
@@ -907,8 +1195,14 @@ function ControlSheet({
 // ── the view ──
 
 function NowPlayingSkeleton() {
+  const { t } = useTranslation();
   return (
-    <div aria-busy="true" aria-label="Loading what's playing">
+    <div
+      aria-busy="true"
+      aria-label={t('serverActivity.nowPlaying.loading', {
+        defaultValue: "Loading what's playing",
+      })}
+    >
       <div className={n.pulse}>
         <div className={n.pulseGrid}>
           {[0, 1, 2].map((i) => (
@@ -972,6 +1266,7 @@ export function NowPlaying({
   onClose: () => void;
   onSeeHistory: () => void;
 }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const sessions = data?.ok ? data.sessions : [];
   const shown = usePresence(sessions, (x) => x.id);
@@ -987,7 +1282,17 @@ export function NowPlaying({
 
   if (!data) {
     if (loading) return <NowPlayingSkeleton />;
-    return <ErrorState message={error || "Couldn't load what's playing."} onRetry={onRetry} />;
+    return (
+      <ErrorState
+        message={
+          error ||
+          t('serverActivity.nowPlaying.errors.load', {
+            defaultValue: "Couldn't load what's playing.",
+          })
+        }
+        onRetry={onRetry}
+      />
+    );
   }
 
   if (!data.ok) {
@@ -995,7 +1300,9 @@ export function NowPlaying({
       return (
         <EmptyState
           icon={<ServerIcon size={22} />}
-          title="Connect Plex or Jellyfin"
+          title={t('serverActivity.nowPlaying.empty.noServerTitle', {
+            defaultValue: 'Connect Plex or Jellyfin',
+          })}
           action={
             <Button
               tone="ghost"
@@ -1004,26 +1311,41 @@ export function NowPlaying({
                 void window.navigateToPage?.('settings');
               }}
             >
-              Open Settings
+              {t('serverActivity.nowPlaying.empty.openSettings', {
+                defaultValue: 'Open Settings',
+              })}
             </Button>
           }
         >
-          Server Activity shows who is playing what on your media server, how it plays and why. Add
-          Plex or Jellyfin under Settings, Connections, and streams appear here.
+          {t('serverActivity.nowPlaying.empty.noServerBody', {
+            defaultValue:
+              'Server Activity shows who is playing what on your media server, how it plays and why. Add Plex or Jellyfin under Settings, Connections, and streams appear here.',
+          })}
         </EmptyState>
       );
     }
     return (
       <EmptyState
         icon={<ServerIcon size={22} />}
-        title={data.reason === 'unreachable' ? "Can't reach your server" : 'Something went wrong'}
+        title={
+          data.reason === 'unreachable'
+            ? t('serverActivity.nowPlaying.empty.unreachableTitle', {
+                defaultValue: "Can't reach your server",
+              })
+            : t('serverActivity.nowPlaying.empty.genericTitle', {
+                defaultValue: 'Something went wrong',
+              })
+        }
         action={
           <Button tone="ghost" onClick={onRetry}>
-            Try again
+            {t('serverActivity.nowPlaying.empty.tryAgain', { defaultValue: 'Try again' })}
           </Button>
         }
       >
-        {data.message || 'SoulSync asked the media server what is playing and got no answer.'}
+        {data.message ||
+          t('serverActivity.nowPlaying.empty.noAnswerBody', {
+            defaultValue: 'SoulSync asked the media server what is playing and got no answer.',
+          })}
       </EmptyState>
     );
   }
@@ -1052,15 +1374,19 @@ export function NowPlaying({
       ) : (
         <EmptyState
           icon={<QuietIcon size={22} />}
-          title="Nothing playing right now"
+          title={t('serverActivity.nowPlaying.empty.nothingPlayingTitle', {
+            defaultValue: 'Nothing playing right now',
+          })}
           action={
             <Button tone="ghost" onClick={onSeeHistory}>
-              See history
+              {t('serverActivity.nowPlaying.empty.seeHistory', { defaultValue: 'See history' })}
             </Button>
           }
         >
-          Streams show up here the moment someone presses play, on Plex or Jellyfin. What was played
-          before is in History.
+          {t('serverActivity.nowPlaying.empty.nothingPlayingBody', {
+            defaultValue:
+              'Streams show up here the moment someone presses play, on Plex or Jellyfin. What was played before is in History.',
+          })}
         </EmptyState>
       )}
     </div>

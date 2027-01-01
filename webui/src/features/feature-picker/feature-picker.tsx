@@ -20,7 +20,8 @@ import type { FeatureDef, FeaturesPayload, FeaturesSave } from '@/shell/features
 
 import { DialogFrame } from '@/components/dialog';
 import { Switch } from '@/components/form/form';
-import { SIDE_LABELS, type SideId, isFeaturesLocked } from '@/platform/features';
+import { t as i18nT, useTranslation } from '@/i18n';
+import { type SideId, isFeaturesLocked } from '@/platform/features';
 
 import styles from './feature-picker.module.css';
 import { FreeUpSpace } from './free-up-space';
@@ -28,16 +29,71 @@ import { FeatureIcon } from './icons';
 
 /** the parts an admin turns on or off for the whole server (#3051), and what
  *  each one is. only the ones the server says it can switch are drawn. */
-const SERVER_SIDES: { id: SideId; desc: string }[] = [
-  { id: 'music', desc: 'Your music library, playlists and discovery.' },
-  { id: 'video', desc: 'Movies, shows and YouTube channels.' },
-  { id: 'games', desc: 'The retro library and server-hosted play.' },
-  { id: 'audiobooks', desc: 'Books, authors you follow and your shelf.' },
-  { id: 'podcasts', desc: 'Shows you subscribe to and their episodes.' },
-];
+const SERVER_SIDE_IDS: SideId[] = ['music', 'video', 'games', 'audiobooks', 'podcasts'];
+
+function serverSideDesc(id: SideId): string {
+  if (id === 'music') {
+    return i18nT('customize.picker.sideDesc.music', {
+      defaultValue: 'Your music library, playlists and discovery.',
+    });
+  }
+  if (id === 'video') {
+    return i18nT('customize.picker.sideDesc.video', {
+      defaultValue: 'Movies, shows and YouTube channels.',
+    });
+  }
+  if (id === 'games') {
+    return i18nT('customize.picker.sideDesc.games', {
+      defaultValue: 'The retro library and server-hosted play.',
+    });
+  }
+  if (id === 'audiobooks') {
+    return i18nT('customize.picker.sideDesc.audiobooks', {
+      defaultValue: 'Books, authors you follow and your shelf.',
+    });
+  }
+  return i18nT('customize.picker.sideDesc.podcasts', {
+    defaultValue: 'Shows you subscribe to and their episodes.',
+  });
+}
+
+function sideLabel(id: SideId): string {
+  if (id === 'music') {
+    return i18nT('customize.picker.sides.music', { defaultValue: 'Music' });
+  }
+  if (id === 'video') {
+    return i18nT('customize.picker.sides.video', { defaultValue: 'Movies & TV' });
+  }
+  if (id === 'games') {
+    return i18nT('customize.picker.sides.games', { defaultValue: 'Games' });
+  }
+  if (id === 'audiobooks') {
+    return i18nT('customize.picker.sides.audiobooks', { defaultValue: 'Audiobooks' });
+  }
+  return i18nT('customize.picker.sides.podcasts', { defaultValue: 'Podcasts' });
+}
 
 /** the pages no choice can hide, shown so nobody worries they'll lose them */
-const ALWAYS = ['Search', 'Library', 'Watchlist', 'Wishlist', 'Downloads', 'Settings'];
+const ALWAYS_IDS = ['search', 'library', 'watchlist', 'wishlist', 'downloads', 'settings'] as const;
+
+function alwaysLabel(id: (typeof ALWAYS_IDS)[number]): string {
+  if (id === 'search') {
+    return i18nT('customize.picker.always.search', { defaultValue: 'Search' });
+  }
+  if (id === 'library') {
+    return i18nT('customize.picker.always.library', { defaultValue: 'Library' });
+  }
+  if (id === 'watchlist') {
+    return i18nT('customize.picker.always.watchlist', { defaultValue: 'Watchlist' });
+  }
+  if (id === 'wishlist') {
+    return i18nT('customize.picker.always.wishlist', { defaultValue: 'Wishlist' });
+  }
+  if (id === 'downloads') {
+    return i18nT('customize.picker.always.downloads', { defaultValue: 'Downloads' });
+  }
+  return i18nT('customize.picker.always.settings', { defaultValue: 'Settings' });
+}
 
 type ShellGlobals = {
   isPageAllowed?: (page: string) => boolean;
@@ -59,6 +115,7 @@ export function reachable(feature: FeatureDef, g: ShellGlobals = window as Shell
 }
 
 export function FeaturePicker() {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<FeaturesPayload | null>(null);
   const [off, setOff] = useState<string[]>([]);
@@ -74,7 +131,11 @@ export function FeaturePicker() {
       setData(payload);
       setOff(payload.off);
     } else {
-      setError("Couldn't load your choices. Try again in a moment.");
+      setError(
+        i18nT('customize.picker.loadFailed', {
+          defaultValue: "Couldn't load your choices. Try again in a moment.",
+        }),
+      );
     }
   }, []);
 
@@ -105,7 +166,11 @@ export function FeaturePicker() {
         })
         .catch(() => {
           setOff(before);
-          setError("That didn't save. Check your connection and try again.");
+          setError(
+            i18nT('customize.picker.saveFailed', {
+              defaultValue: "That didn't save. Check your connection and try again.",
+            }),
+          );
         })
         .finally(() => setBusy(false));
     },
@@ -141,7 +206,9 @@ export function FeaturePicker() {
       if (!res.ok || !body?.success) {
         setError(
           (res.status === 409 && body?.error) ||
-            "That didn't save. Check your connection and try again.",
+            t('customize.picker.saveFailed', {
+              defaultValue: "That didn't save. Check your connection and try again.",
+            }),
         );
         return;
       }
@@ -151,7 +218,11 @@ export function FeaturePicker() {
       // the menu and the open page follow at once
       void window.SoulSyncFeatures?.load();
     } catch {
-      setError("That didn't save. Check your connection and try again.");
+      setError(
+        t('customize.picker.saveFailed', {
+          defaultValue: "That didn't save. Check your connection and try again.",
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -160,13 +231,25 @@ export function FeaturePicker() {
   /** off is off for everyone, so it asks when someone else would lose it */
   const setSide = async (side: SideId, on: boolean) => {
     const others = data?.background?.[side]?.others ?? 0;
-    const label = SIDE_LABELS[side];
+    const label = sideLabel(side);
     if (!on && others > 0 && window.showConfirmDialog) {
       const ok = await window.showConfirmDialog({
-        title: `Turn off ${label} for everyone?`,
-        message: `${others} other ${others === 1 ? 'profile still uses' : 'profiles still use'} it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back.`,
-        confirmText: 'Turn off',
-        cancelText: 'Cancel',
+        title: t('customize.picker.confirm.turnOffTitle', {
+          defaultValue: 'Turn off {{label}} for everyone?',
+          label,
+        }),
+        message: t('customize.picker.confirm.turnOff', {
+          count: others,
+          label,
+          defaultValue_one:
+            "{{count}} other profile still uses it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back.",
+          defaultValue_other:
+            "{{count}} other profiles still use it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back.",
+        }),
+        confirmText: t('customize.picker.confirm.turnOffConfirm', {
+          defaultValue: 'Turn off',
+        }),
+        cancelText: t('customize.picker.confirm.cancel', { defaultValue: 'Cancel' }),
       });
       if (!ok) return;
     }
@@ -177,10 +260,20 @@ export function FeaturePicker() {
     const others = data?.music_only?.others ?? 0;
     if (on && others > 0 && window.showConfirmDialog) {
       const ok = await window.showConfirmDialog({
-        title: 'Music only for everyone?',
-        message: `${others} other ${others === 1 ? 'profile still uses' : 'profiles still use'} movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.`,
-        confirmText: 'Music only',
-        cancelText: 'Cancel',
+        title: t('customize.picker.confirm.musicOnlyTitle', {
+          defaultValue: 'Music only for everyone?',
+        }),
+        message: t('customize.picker.confirm.musicOnly', {
+          count: others,
+          defaultValue_one:
+            "{{count}} other profile still uses movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.",
+          defaultValue_other:
+            "{{count}} other profiles still use movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.",
+        }),
+        confirmText: t('customize.picker.confirm.musicOnlyConfirm', {
+          defaultValue: 'Music only',
+        }),
+        cancelText: t('customize.picker.confirm.cancel', { defaultValue: 'Cancel' }),
       });
       if (!ok) return;
     }
@@ -216,33 +309,54 @@ export function FeaturePicker() {
   const shown = features.filter((f) => !off.includes(f.id)).length;
   const name = (window as ShellGlobals)._currentProfileName;
   const musicOnly = data?.music_only;
-  const serverSides = SERVER_SIDES.filter((s) => data?.background?.[s.id]);
+  const serverSides = SERVER_SIDE_IDS.filter((id) => data?.background?.[id]);
   // a server that runs nothing has no way back in, so the last one stays on
-  const onForAll = serverSides.filter((s) => !goneForAll(s.id));
-  const lastOn = serverSides.length > 1 && onForAll.length === 1 ? onForAll[0]?.id : null;
+  const onForAll = serverSides.filter((id) => !goneForAll(id));
+  const lastOn = serverSides.length > 1 && onForAll.length === 1 ? onForAll[0] : null;
   // search and library are pages of music, movies and games
   const always = (['music', 'video', 'games'] as const).every(goneForAll)
-    ? ALWAYS.slice(2)
-    : ALWAYS;
+    ? ALWAYS_IDS.slice(2)
+    : ALWAYS_IDS;
+  const tally = t('customize.picker.status.tally', {
+    defaultValue: '{{shown}} of {{total}} extras on{{forName}}',
+    shown,
+    total: features.length,
+    forName: name
+      ? t('customize.picker.status.forProfile', {
+          defaultValue: ' for {{name}}',
+          name,
+        })
+      : '',
+  });
 
   return (
     <DialogFrame
       open={open}
       onOpenChange={setOpen}
-      aria-label="Make SoulSync yours"
+      aria-label={t('customize.picker.title', { defaultValue: 'Make SoulSync yours' })}
       viewportClassName={styles.viewport}
       className={styles.popup}
     >
       <div className={styles.head}>
         <div>
-          <Dialog.Title className={styles.title}>Make SoulSync yours</Dialog.Title>
+          <Dialog.Title className={styles.title}>
+            {t('customize.picker.title', { defaultValue: 'Make SoulSync yours' })}
+          </Dialog.Title>
           <Dialog.Description className={styles.lead}>
             {locked
-              ? 'An admin set what this profile shows. Ask them if you want something changed.'
-              : 'Show only what you use. Hidden parts come back with one switch.'}
+              ? t('customize.picker.leadLocked', {
+                  defaultValue:
+                    'An admin set what this profile shows. Ask them if you want something changed.',
+                })
+              : t('customize.picker.lead', {
+                  defaultValue: 'Show only what you use. Hidden parts come back with one switch.',
+                })}
           </Dialog.Description>
         </div>
-        <Dialog.Close className={styles.close} aria-label="Close">
+        <Dialog.Close
+          className={styles.close}
+          aria-label={t('customize.picker.close', { defaultValue: 'Close' })}
+        >
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -258,7 +372,11 @@ export function FeaturePicker() {
       <div className={styles.body}>
         {/* "Simple" is music and little else: no choice on a server without it */}
         {goneForAll('music') ? null : (
-          <div className={styles.presets} role="radiogroup" aria-label="Start from">
+          <div
+            className={styles.presets}
+            role="radiogroup"
+            aria-label={t('customize.picker.startFrom', { defaultValue: 'Start from' })}
+          >
             {(data?.presets ?? []).map((p) => (
               <button
                 key={p.id}
@@ -278,14 +396,23 @@ export function FeaturePicker() {
         )}
 
         {musicOnly ? (
-          <section className={styles.group} aria-label="For the whole server">
-            <h3 className={styles.groupLabel}>For the whole server</h3>
+          <section
+            className={styles.group}
+            aria-label={t('customize.picker.server.title', {
+              defaultValue: 'For the whole server',
+            })}
+          >
+            <h3 className={styles.groupLabel}>
+              {t('customize.picker.server.title', { defaultValue: 'For the whole server' })}
+            </h3>
             <p className={styles.groupNote}>
-              What you turn off here is off for everyone, and nothing of it runs. Nothing is
-              deleted, and turning it back on needs no restart.
+              {t('customize.picker.server.note', {
+                defaultValue:
+                  'What you turn off here is off for everyone, and nothing of it runs. Nothing is deleted, and turning it back on needs no restart.',
+              })}
             </p>
             <div className={styles.rows}>
-              {serverSides.map(({ id, desc }) => {
+              {serverSides.map((id) => {
                 const on = !goneForAll(id);
                 return (
                   <Fragment key={id}>
@@ -295,14 +422,18 @@ export function FeaturePicker() {
                       </span>
                       <span className={styles.text}>
                         <span className={styles.rowTitle} id={`fp-server-${id}`}>
-                          {SIDE_LABELS[id]}
+                          {sideLabel(id)}
                         </span>
                         <span className={styles.rowDesc}>
                           {!on
-                            ? 'Off for everyone. Nothing of it runs.'
+                            ? t('customize.picker.server.offForEveryone', {
+                                defaultValue: 'Off for everyone. Nothing of it runs.',
+                              })
                             : lastOn === id && !musicOnly.fixed
-                              ? 'The only one on. Turn another one on first.'
-                              : desc}
+                              ? t('customize.picker.server.onlyOneOn', {
+                                  defaultValue: 'The only one on. Turn another one on first.',
+                                })
+                              : serverSideDesc(id)}
                         </span>
                       </span>
                       <Switch
@@ -313,9 +444,7 @@ export function FeaturePicker() {
                       />
                     </label>
                     {/* the others keep using music's database, so it frees nothing */}
-                    {on || id === 'music' ? null : (
-                      <FreeUpSpace side={id} label={SIDE_LABELS[id]} />
-                    )}
+                    {on || id === 'music' ? null : <FreeUpSpace side={id} label={sideLabel(id)} />}
                   </Fragment>
                 );
               })}
@@ -325,12 +454,18 @@ export function FeaturePicker() {
                 </span>
                 <span className={styles.text}>
                   <span className={styles.rowTitle} id="fp-music-only">
-                    Music only
+                    {t('customize.picker.server.musicOnly', { defaultValue: 'Music only' })}
                   </span>
                   <span className={styles.rowDesc}>
                     {musicOnly.fixed
-                      ? 'Set by SOULSYNC_MUSIC_ONLY on the server. Take it out and restart to change it here.'
-                      : 'All of the others off with one switch. Off again, they come back as they were.'}
+                      ? t('customize.picker.server.musicOnlyFixed', {
+                          defaultValue:
+                            'Set by SOULSYNC_MUSIC_ONLY on the server. Take it out and restart to change it here.',
+                        })
+                      : t('customize.picker.server.musicOnlyNote', {
+                          defaultValue:
+                            'All of the others off with one switch. Off again, they come back as they were.',
+                        })}
                   </span>
                 </span>
                 <Switch
@@ -345,11 +480,13 @@ export function FeaturePicker() {
         ) : null}
 
         <div className={styles.always}>
-          <span className={styles.groupLabel}>Always here</span>
+          <span className={styles.groupLabel}>
+            {t('customize.picker.always.title', { defaultValue: 'Always here' })}
+          </span>
           <div className={styles.chips}>
-            {always.map((label) => (
-              <span key={label} className={styles.chip}>
-                {label}
+            {always.map((id) => (
+              <span key={id} className={styles.chip}>
+                {alwaysLabel(id)}
               </span>
             ))}
           </div>
@@ -398,23 +535,31 @@ export function FeaturePicker() {
           {error ? (
             <span className={styles.error}>{error}</span>
           ) : busy ? (
-            'Saving…'
+            t('customize.picker.status.saving', { defaultValue: 'Saving…' })
           ) : data && locked ? (
-            `${shown} of ${features.length} extras on${name ? ` for ${name}` : ''}. Set by an admin.`
+            t('customize.picker.status.locked', {
+              defaultValue: '{{tally}}. Set by an admin.',
+              tally,
+            })
           ) : data ? (
-            `${shown} of ${features.length} extras on${name ? ` for ${name}` : ''}. Each profile picks its own.`
+            t('customize.picker.status.own', {
+              defaultValue: '{{tally}}. Each profile picks its own.',
+              tally,
+            })
           ) : (
-            'Loading…'
+            t('customize.picker.status.loading', { defaultValue: 'Loading…' })
           )}
         </span>
         <span className={styles.actions}>
           {/* back to what an admin set for new profiles, everything if nothing */}
           {data && !locked && !data.follows_default ? (
             <button type="button" className={styles.reset} onClick={resetToDefault} disabled={busy}>
-              Reset to default
+              {t('customize.picker.reset', { defaultValue: 'Reset to default' })}
             </button>
           ) : null}
-          <Dialog.Close className={styles.done}>Done</Dialog.Close>
+          <Dialog.Close className={styles.done}>
+            {t('customize.picker.done', { defaultValue: 'Done' })}
+          </Dialog.Close>
         </span>
       </div>
     </DialogFrame>

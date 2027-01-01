@@ -8,6 +8,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import styles from './feature-picker.module.css';
 
 type SpaceItem = {
@@ -40,7 +42,11 @@ type ConfirmFn = (opts: {
 /** a, b and c */
 export function listWords(words: string[]): string {
   if (words.length < 2) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return i18nT('customize.space.listJoiner', {
+    defaultValue: '{{head}} and {{last}}',
+    head: words.slice(0, -1).join(', '),
+    last: words[words.length - 1],
+  });
 }
 
 export function formatBytes(n: number): string {
@@ -70,6 +76,7 @@ const RESTORES_HERE = ['games', 'audiobooks'];
 /** the backups Free up space kept of this side's database, each with a
  *  Restore: the side is off, so nothing holds the file and it swaps now */
 export function KeptBackups({ side, label }: { side: string; label: string }) {
+  const { t } = useTranslation();
   const [backups, setBackups] = useState<KeptBackup[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
@@ -95,12 +102,17 @@ export function KeptBackups({ side, label }: { side: string; label: string }) {
 
   const restore = async (b: KeptBackup) => {
     const ok = await ask({
-      title: `Restore ${label}?`,
-      message:
-        `This puts back the database from ${b.label}. What's there now is set aside, not deleted. ` +
-        'Turn the side back on afterwards.',
-      confirmText: 'Restore',
-      cancelText: 'Cancel',
+      title: t('customize.space.restoreTitle', {
+        defaultValue: 'Restore {{label}}?',
+        label,
+      }),
+      message: t('customize.space.restoreMessage', {
+        defaultValue:
+          "This puts back the database from {{name}}. What's there now is set aside, not deleted. Turn the side back on afterwards.",
+        name: b.label,
+      }),
+      confirmText: t('customize.space.restoreConfirm', { defaultValue: 'Restore' }),
+      cancelText: t('customize.space.cancel', { defaultValue: 'Cancel' }),
     });
     if (!ok) return;
     setBusy(true);
@@ -117,11 +129,21 @@ export function KeptBackups({ side, label }: { side: string; label: string }) {
       } | null;
       setMessage(
         res.ok && body?.success
-          ? `Restored. Turn ${label} back on to use it.`
-          : (body?.error ?? "That didn't work. Try again in a moment."),
+          ? t('customize.space.restored', {
+              defaultValue: 'Restored. Turn {{label}} back on to use it.',
+              label,
+            })
+          : (body?.error ??
+              t('customize.space.failedMoment', {
+                defaultValue: "That didn't work. Try again in a moment.",
+              })),
       );
     } catch {
-      setMessage("That didn't work. Check your connection and try again.");
+      setMessage(
+        t('customize.space.failed', {
+          defaultValue: "That didn't work. Check your connection and try again.",
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -129,13 +151,24 @@ export function KeptBackups({ side, label }: { side: string; label: string }) {
 
   if (!backups?.length && !message) return null;
   return (
-    <div className={styles.space} role="group" aria-label={`Kept backups of ${label}`}>
+    <div
+      className={styles.space}
+      role="group"
+      aria-label={t('customize.space.keptBackups', {
+        defaultValue: 'Kept backups of {{label}}',
+        label,
+      })}
+    >
       {(backups ?? []).map((b) => (
         <div key={b.name} className={styles.spaceItem}>
           <span className={styles.subText}>
             {b.label[0].toUpperCase() + b.label.slice(1)}{' '}
             <span className={styles.spaceSize}>{formatBytes(b.size_bytes)}</span>
-            <span className={styles.rowDesc}>Kept for good, never rotated out.</span>
+            <span className={styles.rowDesc}>
+              {t('customize.space.keptForGood', {
+                defaultValue: 'Kept for good, never rotated out.',
+              })}
+            </span>
           </span>
           <button
             type="button"
@@ -143,7 +176,7 @@ export function KeptBackups({ side, label }: { side: string; label: string }) {
             onClick={() => void restore(b)}
             disabled={busy}
           >
-            Restore
+            {t('customize.space.restore', { defaultValue: 'Restore' })}
           </button>
         </div>
       ))}
@@ -157,6 +190,7 @@ export function KeptBackups({ side, label }: { side: string; label: string }) {
 }
 
 export function FreeUpSpace({ side, label }: { side: string; label: string }) {
+  const { t } = useTranslation();
   const [plan, setPlan] = useState<SpacePlan | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -176,7 +210,11 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
       setPlan(body);
       setPicked(body.items.filter((i) => i.default).map((i) => i.id));
     } catch {
-      setMessage("Couldn't see what it takes up. Try again in a moment.");
+      setMessage(
+        t('customize.space.loadFailed', {
+          defaultValue: "Couldn't see what it takes up. Try again in a moment.",
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -189,16 +227,36 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
     const total = items.reduce((n, i) => n + i.bytes, 0);
     const db = items.some((i) => i.kind === 'database');
     const ok = await ask({
-      title: `Free up ${formatBytes(total)} from ${label}?`,
-      message:
-        `This removes ${listWords(items.map((i) => i.label.toLowerCase()))}. ` +
-        (db
-          ? 'A backup of the database is made first and kept for good, and nothing is removed if it fails. '
-          : '') +
-        'Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back' +
-        (db ? ', or restore the backup.' : '.'),
-      confirmText: 'Free up space',
-      cancelText: 'Keep it',
+      title: t('customize.space.freeTitle', {
+        defaultValue: 'Free up {{size}} from {{label}}?',
+        size: formatBytes(total),
+        label,
+      }),
+      message: [
+        t('customize.space.removeIntro', {
+          defaultValue: 'This removes {{items}}.',
+          items: listWords(items.map((i) => i.label.toLowerCase())),
+        }),
+        db
+          ? t('customize.space.dbBackup', {
+              defaultValue:
+                'A backup of the database is made first and kept for good, and nothing is removed if it fails.',
+            })
+          : '',
+        db
+          ? t('customize.space.filesNoteDb', {
+              defaultValue:
+                'Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back, or restore the backup.',
+            })
+          : t('customize.space.filesNote', {
+              defaultValue:
+                'Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back.',
+            }),
+      ]
+        .filter(Boolean)
+        .join(' '),
+      confirmText: t('customize.space.freeConfirm', { defaultValue: 'Free up space' }),
+      cancelText: t('customize.space.keepIt', { defaultValue: 'Keep it' }),
       destructive: true,
     });
     if (!ok) return;
@@ -216,13 +274,29 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
         setMessage(body.error);
         return;
       }
-      const parts = [`Freed ${formatBytes(body.freed_bytes ?? 0)}.`];
-      if (body.backups?.length) parts.push(`Backup kept: ${body.backups.join(', ')}.`);
+      const parts = [
+        t('customize.space.freed', {
+          defaultValue: 'Freed {{size}}.',
+          size: formatBytes(body.freed_bytes ?? 0),
+        }),
+      ];
+      if (body.backups?.length) {
+        parts.push(
+          t('customize.space.backupKept', {
+            defaultValue: 'Backup kept: {{names}}.',
+            names: body.backups.join(', '),
+          }),
+        );
+      }
       for (const e of body.errors ?? []) parts.push(e.error);
       setMessage(parts.join(' '));
       setPlan(null);
     } catch {
-      setMessage("That didn't work. Check your connection and try again.");
+      setMessage(
+        t('customize.space.failed', {
+          defaultValue: "That didn't work. Check your connection and try again.",
+        }),
+      );
     } finally {
       setBusy(false);
     }
@@ -238,7 +312,7 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
             onClick={() => void load()}
             disabled={busy}
           >
-            Free up space
+            {t('customize.space.free', { defaultValue: 'Free up space' })}
           </button>
           {message ? (
             <span className={styles.rowDesc} role="status">
@@ -255,13 +329,20 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
   if (!plan.items.length) {
     return (
       <p className={styles.subNote} role="status">
-        {plan.note || 'Nothing left to free.'}
+        {plan.note || t('customize.space.nothingToFree', { defaultValue: 'Nothing left to free.' })}
       </p>
     );
   }
 
   return (
-    <div className={styles.space} role="group" aria-label={`Free up space from ${label}`}>
+    <div
+      className={styles.space}
+      role="group"
+      aria-label={t('customize.space.freeFrom', {
+        defaultValue: 'Free up space from {{label}}',
+        label,
+      })}
+    >
       {plan.items.map((item) => (
         <label key={item.id} className={styles.spaceItem}>
           <input
@@ -286,7 +367,7 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
           onClick={() => setPlan(null)}
           disabled={busy}
         >
-          Cancel
+          {t('customize.space.cancel', { defaultValue: 'Cancel' })}
         </button>
         <button
           type="button"
@@ -294,7 +375,7 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
           onClick={() => void free()}
           disabled={busy || !picked.length}
         >
-          Remove
+          {t('customize.space.remove', { defaultValue: 'Remove' })}
         </button>
       </div>
       {message ? (

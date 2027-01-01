@@ -1,0 +1,52 @@
+{
+  "label": {
+    "catalog": {
+      "filterAll": "Все",
+      "filterMissing": "Отсутствует",
+      "filterOwned": "В библиотеке",
+      "sortArtist": "Артист А–Я",
+      "sortNewest": "Сначала новые",
+      "sortOldest": "Сначала старые"
+    },
+    "empty": {
+      "missing": "В этом лейбле нет релизов, отсутствующих в библиотеке.",
+      "none": "Пока нет релизов.",
+      "owned": "В этом лейбле нет релизов из библиотеки."
+    },
+    "hero": {
+      "eyebrow": "Лейбл звукозаписи",
+      "metaArtists_few": "{{count}} артиста",
+      "metaArtists_many": "{{count}} артистов",
+      "metaArtists_one": "{{count}} артист",
+      "metaArtists_other": "{{count}} артиста",
+      "metaReleases_few": "{{count}} релиза",
+      "metaReleases_many": "{{count}} релизов",
+      "metaReleases_one": "{{count}} релиз",
+      "metaReleases_other": "{{count}} релиза"
+    },
+    "page": {
+      "back": "← Назад",
+      "fallbackName": "Лейбл",
+      "loadFailed": "Не удалось загрузить каталог этого лейбла.",
+      "loading": "Загружаем каталог лейбла…",
+      "loadingMore": "Загружаем ещё…"
+    },
+    "release": {
+      "goToArtist": "Перейти к артисту",
+      "missing": "Отсутствует",
+      "openFailed": "Не удалось открыть этот релиз",
+      "openLoading": "Загружаем альбом…",
+      "openNoTracks": "Для этого релиза не найдено треков",
+      "owned": "✓ В библиотеке"
+    },
+    "watch": {
+      "add": "Добавить в список просмотра",
+      "failed": "Не удалось обновить список просмотра",
+      "fullBacklog": "Весь архив",
+      "loading": "Загрузка…",
+      "monitor": "Отслеживание",
+      "newReleases": "Новые релизы",
+      "watching": "Отслеживается…"
+    }
+  }
+}

@@ -9,6 +9,7 @@ import type { KeyboardEvent } from 'react';
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 import type { Tab } from './tabs';
@@ -55,6 +56,7 @@ function usePresets(open: boolean): string[] {
 }
 
 export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
+  const { t } = useTranslation();
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(false);
   const [narrow, setNarrow] = useState(false);
@@ -164,10 +166,13 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
         <header className={d.head}>
           <h2 id={titleId} className={d.title}>
             <span className={d.liveDot} data-live={streams > 0 || undefined} aria-hidden="true" />
-            Server Activity
+            {t('serverActivity.title', { defaultValue: 'Server Activity' })}
           </h2>
           {servers.length ? (
-            <ul className={d.servers} aria-label="Servers">
+            <ul
+              className={d.servers}
+              aria-label={t('serverActivity.servers', { defaultValue: 'Servers' })}
+            >
               {servers.map((srv) => {
                 const word = serverWord(srv.server);
                 const named =
@@ -175,7 +180,12 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
                     ? `${word} · ${srv.name}`
                     : word;
                 const logo = SERVER_LOGOS[srv.server];
-                const said = `${named}${srv.reachable ? '' : ', not answering'}`;
+                const said = srv.reachable
+                  ? named
+                  : t('serverActivity.serverNotAnswering', {
+                      defaultValue: '{{name}}, not answering',
+                      name: named,
+                    });
                 // the server's own mark, its health as a dot on it, its name
                 // on hover: three names wrapped badly in the header
                 return (
@@ -194,7 +204,12 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
               })}
             </ul>
           ) : null}
-          <button type="button" className={d.close} aria-label="Close" onClick={onClose}>
+          <button
+            type="button"
+            className={d.close}
+            aria-label={t('serverActivity.close', { defaultValue: 'Close' })}
+            onClick={onClose}
+          >
             <CloseIcon size={18} />
           </button>
         </header>
@@ -202,21 +217,28 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
         <div className={d.bar}>
           <Segmented<Tab>
             role="tablist"
-            label="Server Activity views"
+            label={t('serverActivity.views', { defaultValue: 'Server Activity views' })}
             value={tab}
             onChange={onTab}
             idFor={tabId}
             controls={panelId}
             options={[
-              { value: 'now', label: 'Now playing', count: data?.ok ? streams : null },
-              { value: 'history', label: 'History' },
-              { value: 'stats', label: 'Stats' },
+              {
+                value: 'now',
+                label: t('serverActivity.tab.nowPlaying', { defaultValue: 'Now playing' }),
+                count: data?.ok ? streams : null,
+              },
+              {
+                value: 'history',
+                label: t('serverActivity.tab.history', { defaultValue: 'History' }),
+              },
+              { value: 'stats', label: t('serverActivity.tab.stats', { defaultValue: 'Stats' }) },
             ]}
           />
           <span className={d.barEnd}>
             {tab === 'stats' ? (
               <Segmented<number>
-                label="Range"
+                label={t('serverActivity.rangeTitle', { defaultValue: 'Range' })}
                 value={statsDays}
                 onChange={setStatsDays}
                 options={RANGES}
@@ -228,10 +250,20 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
                 className={d.widthToggle}
                 onClick={() => setNarrow((x) => !x)}
                 aria-pressed={narrow}
-                title={narrow ? 'Make the drawer wide again' : 'Make the drawer narrow'}
+                title={
+                  narrow
+                    ? t('serverActivity.drawer.widenHint', {
+                        defaultValue: 'Make the drawer wide again',
+                      })
+                    : t('serverActivity.drawer.narrowHint', {
+                        defaultValue: 'Make the drawer narrow',
+                      })
+                }
               >
                 {narrow ? <WidenIcon size={14} /> : null}
-                {narrow ? 'Widen' : 'Narrow'}
+                {narrow
+                  ? t('serverActivity.drawer.widen', { defaultValue: 'Widen' })
+                  : t('serverActivity.drawer.narrow', { defaultValue: 'Narrow' })}
                 {narrow ? null : <NarrowIcon size={14} />}
               </button>
             ) : null}

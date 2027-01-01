@@ -1,0 +1,48 @@
+{
+  "label": {
+    "catalog": {
+      "filterAll": "All",
+      "filterMissing": "Missing",
+      "filterOwned": "Owned",
+      "sortArtist": "Artist A–Z",
+      "sortNewest": "Newest first",
+      "sortOldest": "Oldest first"
+    },
+    "empty": {
+      "missing": "No missing releases in this label.",
+      "none": "No releases to show.",
+      "owned": "No owned releases in this label."
+    },
+    "hero": {
+      "eyebrow": "Record Label",
+      "metaArtists_one": "{{count}} artist",
+      "metaArtists_other": "{{count}} artists",
+      "metaReleases_one": "{{count}} release",
+      "metaReleases_other": "{{count}} releases"
+    },
+    "page": {
+      "back": "← Back",
+      "fallbackName": "Label",
+      "loadFailed": "Could not load this label’s catalog.",
+      "loading": "Loading label catalog…",
+      "loadingMore": "Loading more…"
+    },
+    "release": {
+      "goToArtist": "Go to artist",
+      "missing": "Missing",
+      "openFailed": "Could not open this release",
+      "openLoading": "Loading album...",
+      "openNoTracks": "No tracks found for this release",
+      "owned": "✓ Owned"
+    },
+    "watch": {
+      "add": "Add to Watchlist",
+      "failed": "Could not update watchlist",
+      "fullBacklog": "Full backlog",
+      "loading": "Loading...",
+      "monitor": "Monitor",
+      "newReleases": "New releases",
+      "watching": "Watching..."
+    }
+  }
+}

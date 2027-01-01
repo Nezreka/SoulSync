@@ -54,6 +54,34 @@ i18next.use(initReactI18next).init({
 /** Key lookup for code outside React (legacy shell modules, event handlers). */
 export const t = i18next.t.bind(i18next) as typeof i18next.t;
 
+/** Language names are written in their own language — a person looking for
+ *  Russian should not have to read "Russian" in English. */
+const LANGUAGE_NAMES: Record<string, string> = {
+  en: 'English',
+  ru: 'Русский',
+  de: 'Deutsch',
+  fr: 'Français',
+  es: 'Español',
+  it: 'Italiano',
+  pt: 'Português',
+  pl: 'Polski',
+  uk: 'Українська',
+  zh: '中文',
+  ja: '日本語',
+  ko: '한국어',
+};
+
+/** What to call a language on a picker: its own name where it is known. */
+export function languageLabel(code: string): string {
+  if (LANGUAGE_NAMES[code]) return LANGUAGE_NAMES[code];
+  try {
+    // the browser knows every tag; the map above only covers the common ones
+    return new Intl.DisplayNames([code], { type: 'language' }).of(code) || code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
+}
+
 /** Every language on disk, with where it came from and how complete it is. */
 export function availablePacks(): LanguagePack[] {
   const packs = shell.packs;
@@ -82,11 +110,18 @@ async function loadLanguage(language: string): Promise<void> {
   if (payload.resources) i18next.addResourceBundle(language, BUNDLE, payload.resources, true, true);
 }
 
-/** Switch the interface language and persist it on the profile (docs/adr/0006). */
+/** Switch the interface language and persist it on the profile (docs/adr/0006).
+ *  The cookie goes first: before a profile exists (the setup flow) it is the
+ *  only place the shell can read the choice from. */
 export async function setLanguage(language: string): Promise<void> {
   if (language !== initialLanguage) await loadLanguage(language);
   await i18next.changeLanguage(language);
   document.documentElement.lang = language;
+  try {
+    document.cookie = `soulsync_lang=${encodeURIComponent(language)}; path=/; max-age=31536000; samesite=lax`;
+  } catch {
+    // a browser that refuses the cookie still gets the language for this page
+  }
   try {
     await fetch('/api/i18n/preference', {
       method: 'POST',

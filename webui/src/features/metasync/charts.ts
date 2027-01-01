@@ -14,6 +14,8 @@
  * open a chart differently.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export interface SinChart {
   key: string;
   name: string;
@@ -45,8 +47,17 @@ export async function fetchSinCharts(): Promise<SinChart[]> {
 
 /** What a chart card says under its name. */
 export function sinChartStatus(chart: SinChart): string {
-  const tracks = `${chart.track_count} track${chart.track_count === 1 ? '' : 's'}`;
-  return chart.playlist_id ? `${tracks} · in your playlists` : tracks;
+  const tracks = i18nT('metasync.chart.tracks', {
+    count: chart.track_count,
+    defaultValue_one: '{{count}} track',
+    defaultValue_other: '{{count}} tracks',
+  });
+  return chart.playlist_id
+    ? i18nT('metasync.chart.inPlaylists', {
+        defaultValue: '{{tracks}} · in your playlists',
+        tracks,
+      })
+    : tracks;
 }
 
 const PENDING_KEY = 'soulsync:open-mirrored';
@@ -65,10 +76,15 @@ export async function openSinChart(chart: SinChart): Promise<string | null> {
       playlist_id?: number;
       error?: string;
     };
-    if (!response.ok || !payload.playlist_id) return payload.error || 'Could not open that chart';
+    if (!response.ok || !payload.playlist_id) {
+      return (
+        payload.error ||
+        i18nT('metasync.chart.couldNotOpen', { defaultValue: 'Could not open that chart' })
+      );
+    }
     playlistId = payload.playlist_id;
   } catch {
-    return 'Could not open that chart';
+    return i18nT('metasync.chart.couldNotOpen', { defaultValue: 'Could not open that chart' });
   }
   try {
     window.sessionStorage.setItem(PENDING_KEY, String(playlistId));

@@ -537,6 +537,48 @@ def resolve_language(requested: Optional[str], config_dir: Optional[Path] = None
     return SOURCE_LANGUAGE
 
 
+def from_accept_language(header: Optional[str], config_dir: Optional[Path] = None) -> str:
+    """The language a browser asks for, when the person has not chosen one yet.
+
+    `Accept-Language: ru-RU,ru;q=0.9,en;q=0.8` — tags are tried in the order
+    the browser ranks them (q=0 drops one), and the first one SoulSync has a
+    catalog for wins. `*` and anything unknown fall through to the next tag;
+    nothing matching at all is English. Only a hint: a language the profile or
+    the `soulsync_lang` cookie carries is looked at before this is ever called.
+    """
+    if not header:
+        return SOURCE_LANGUAGE
+    known = available_languages(config_dir)
+    by_lower = {name.lower(): name for name in known}
+    candidates: list = []
+    for index, part in enumerate(str(header).split(",")):
+        piece = part.strip()
+        if not piece:
+            continue
+        tag, _, params = piece.partition(";")
+        weight = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    weight = float(value)
+                except ValueError:
+                    weight = 0.0
+        if weight > 0:
+            candidates.append((-weight, index, tag.strip()))
+    candidates.sort()
+    for _, _, tag in candidates:
+        normalised = normalise_tag(tag)
+        if not normalised:
+            continue
+        if normalised.lower() in by_lower:
+            return by_lower[normalised.lower()]
+        base = normalised.split("-")[0].lower()
+        if base in by_lower:
+            return by_lower[base]
+    return SOURCE_LANGUAGE
+
+
 def for_client(lang: str, profile_id: Optional[int] = None,
                config_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Payload the browser needs: one merged tree plus the resolved language."""

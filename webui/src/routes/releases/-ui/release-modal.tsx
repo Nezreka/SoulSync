@@ -9,12 +9,14 @@
 import { useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
-import { outIn } from '@/lib/out-in';
+import { dateLocale, useTranslation } from '@/i18n';
+import { daysUntil } from '@/lib/out-in';
 
 import type { CalendarRelease } from '../../calendar/-calendar.types';
 
 import { setReleaseWanted, wantAnnounced } from '../-releases.api';
-import { MO_FULL, WD_FULL, parseISO } from '../../calendar/-calendar.model';
+import { releaseStateWord } from '../-releases.state';
+import { parseISO } from '../../calendar/-calendar.model';
 import { Art } from '../../calendar/-ui/art';
 import { RELEASE_WHY, releaseTypeLabel } from '../../calendar/-ui/calendar-views';
 import styles from '../../calendar/-ui/calendar.module.css';
@@ -24,7 +26,12 @@ const toast = (message: string, type: string) => window.showToast?.(message, typ
 
 function longDate(iso: string): string {
   const d = parseISO(iso);
-  return `${WD_FULL[d.getDay()]}, ${MO_FULL[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  return new Intl.DateTimeFormat(dateLocale(), {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(d);
 }
 
 export function ReleaseModal({
@@ -38,9 +45,33 @@ export function ReleaseModal({
   onClose: () => void;
   onChanged: () => void;
 }) {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const known = typeof release.id === 'number';
   const out = release.date <= today;
+  // "Out tomorrow" / "Out in 14 days" / "Out Nov 25": the words are the page's
+  // (lib/out-in.ts keeps them English for the player's own pages)
+  const until = (() => {
+    const days = daysUntil(release.date);
+    if (!days) return '';
+    if (days === 1) return t('releases.modal.outTomorrow', { defaultValue: 'Out tomorrow' });
+    if (days <= 60) {
+      return t('releases.modal.outInDays', {
+        count: days,
+        defaultValue_one: 'Out in {{count}} day',
+        defaultValue_other: 'Out in {{count}} days',
+      });
+    }
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(release.date ?? '');
+    if (!m) return '';
+    const day = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    const shown: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric' };
+    if (day.getFullYear() !== new Date().getFullYear()) shown.year = 'numeric';
+    return t('releases.modal.outDate', {
+      defaultValue: 'Out {{date}}',
+      date: day.toLocaleDateString(dateLocale(), shown),
+    });
+  })();
 
   const wantable = known || !!release.musicbrainz_release_group_id;
 
@@ -55,14 +86,23 @@ export function ReleaseModal({
       toast(
         wanted
           ? out
-            ? `Wanted: ${release.title} goes on the wishlist`
-            : `Wanted: the wishlist gets ${release.title} when it's out`
-          : `No longer wanted: ${release.title}`,
+            ? t('releases.modal.wantedOut', {
+                defaultValue: 'Wanted: {{title}} goes on the wishlist',
+                title: release.title,
+              })
+            : t('releases.modal.wantedUpcoming', {
+                defaultValue: "Wanted: the wishlist gets {{title}} when it's out",
+                title: release.title,
+              })
+          : t('releases.modal.unwanted', {
+              defaultValue: 'No longer wanted: {{title}}',
+              title: release.title,
+            }),
         'success',
       );
       onChanged();
     } catch {
-      toast('Couldn’t change it', 'error');
+      toast(t('releases.modal.changeFailed', { defaultValue: 'Couldn’t change it' }), 'error');
     } finally {
       setBusy(false);
     }
@@ -77,7 +117,12 @@ export function ReleaseModal({
       className={styles.modal}
     >
       <div data-release-modal="">
-        <button type="button" className={styles.modalClose} aria-label="Close" onClick={onClose}>
+        <button
+          type="button"
+          className={styles.modalClose}
+          aria-label={t('releases.modal.close', { defaultValue: 'Close' })}
+          onClick={onClose}
+        >
           ×
         </button>
         <div className={styles.modalBody}>
@@ -91,22 +136,34 @@ export function ReleaseModal({
               </div>
               <h3 className={styles.modalEpTitle}>{release.title}</h3>
               <div className={styles.modalWhen}>
-                {out ? 'Out ' : 'Out on '}
-                {longDate(release.date)}
-                {outIn(release.date) ? <strong> · {outIn(release.date)}</strong> : null}
+                {out
+                  ? t('releases.modal.out', {
+                      defaultValue: 'Out {{date}}',
+                      date: longDate(release.date),
+                    })
+                  : t('releases.modal.outOn', {
+                      defaultValue: 'Out on {{date}}',
+                      date: longDate(release.date),
+                    })}
+                {until ? <strong> · {until}</strong> : null}
               </div>
               <div className={styles.modalState}>
-                <StatePill state={release.acq} large />
+                <StatePill state={release.acq} large label={releaseStateWord(t, release.acq)} />
                 <span className={styles.why}>{RELEASE_WHY[release.state]}</span>
               </div>
               {release.on_watchlist && (
                 <div className={styles.modalTags}>
-                  <span>On your watchlist</span>
+                  <span>
+                    {t('releases.modal.onWatchlist', { defaultValue: 'On your watchlist' })}
+                  </span>
                 </div>
               )}
               {!known && (
                 <p className={styles.modalOvNone}>
-                  From MusicBrainz. Your library doesn&apos;t list it yet; wanting it adds it.
+                  {t('releases.modal.fromMb', {
+                    defaultValue:
+                      "From MusicBrainz. Your library doesn't list it yet; wanting it adds it.",
+                  })}
                 </p>
               )}
             </div>
@@ -114,11 +171,14 @@ export function ReleaseModal({
         </div>
         <div className={styles.modalActions}>
           <a className={styles.btnGhost} href={`/library?artist=${release.artist_id}`}>
-            Open {release.artist_name}
+            {t('releases.modal.openArtist', {
+              defaultValue: 'Open {{name}}',
+              name: release.artist_name,
+            })}
           </a>
           {known ? (
             <a className={styles.btnGhost} href={`/library?album=${release.id}`}>
-              Open the release
+              {t('releases.modal.openRelease', { defaultValue: 'Open the release' })}
             </a>
           ) : release.musicbrainz_release_group_id ? (
             <a
@@ -127,7 +187,7 @@ export function ReleaseModal({
               target="_blank"
               rel="noreferrer"
             >
-              On MusicBrainz
+              {t('releases.modal.onMusicBrainz', { defaultValue: 'On MusicBrainz' })}
             </a>
           ) : null}
           {wantable && release.state !== 'owned' ? (
@@ -138,7 +198,7 @@ export function ReleaseModal({
                 disabled={busy}
                 onClick={() => void want(false)}
               >
-                Don&apos;t want it
+                {t('releases.modal.dontWant', { defaultValue: "Don't want it" })}
               </button>
             ) : (
               <button
@@ -147,7 +207,11 @@ export function ReleaseModal({
                 disabled={busy}
                 onClick={() => void want(true)}
               >
-                {busy ? 'Saving…' : out ? 'Want it' : 'Get it when it’s out'}
+                {busy
+                  ? t('releases.modal.saving', { defaultValue: 'Saving…' })
+                  : out
+                    ? t('releases.modal.want', { defaultValue: 'Want it' })
+                    : t('releases.modal.getWhenOut', { defaultValue: 'Get it when it’s out' })}
               </button>
             )
           ) : null}

@@ -5,6 +5,9 @@ import type { LabelRelease, LabelWatchState } from './-label-detail.types';
 import { fetchLabelCatalogPage, fetchOwnedKeys } from './-label-detail.api';
 import { releaseKey } from './-label-detail.helpers';
 
+/** The last-resort heading when neither the catalog nor the url names the label. */
+export const LABEL_FALLBACK_NAME = 'Label';
+
 export interface LabelCatalogState {
   releases: LabelRelease[];
   owned: ReadonlySet<string>;
@@ -82,7 +85,7 @@ export function useLabelCatalog(labelId: string, initialName: string): LabelCata
         if (nextPage === 1) {
           // 'Label' is the vanilla's last-resort heading: the browse call that
           // linked here may not have carried a name at all.
-          setName(data.label?.name || nameRef.current || 'Label');
+          setName(data.label?.name || nameRef.current || LABEL_FALLBACK_NAME);
           setTotal(data.total || 0);
           setArtistCount(data.artist_count || 0);
           setWatch({ watching: Boolean(data.is_watching), backlog: Boolean(data.backlog) });

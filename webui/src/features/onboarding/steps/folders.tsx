@@ -6,15 +6,17 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { FolderKey, PathCheck } from '../types';
 
 import { checkPaths } from '../api';
-import { FOLDER_INFO, folderRows, formatBytes, hasMusic, serverLabel } from '../plan';
+import { folderHint, folderName, folderRows, formatBytes, hasMusic, serverLabel } from '../plan';
 import { useOnboarding } from '../store';
 import { Chip, s, StepFrame } from '../ui';
 
 export function FoldersStep() {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const env = useOnboarding((st) => st.env);
   const update = useOnboarding((st) => st.update);
@@ -35,13 +37,13 @@ export function FoldersStep() {
 
   useEffect(() => {
     let live = true;
-    const t = window.setTimeout(async () => {
+    const timer = window.setTimeout(async () => {
       const res = await checkPaths(Object.fromEntries(rows.map((r) => [r, draft.folders[r]])));
       if (live) setChecks(res);
     }, 350);
     return () => {
       live = false;
-      window.clearTimeout(t);
+      window.clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
@@ -56,45 +58,81 @@ export function FoldersStep() {
 
   const status = (row: FolderKey) => {
     const c = checks[row];
-    if (!c) return <Chip tone="busy">Checking</Chip>;
-    if (c.state === 'ok' && c.note) return <Chip tone="warn">Needs a look</Chip>;
+    if (!c)
+      return (
+        <Chip tone="busy">
+          {t('onboarding.steps.folders.checking', { defaultValue: 'Checking' })}
+        </Chip>
+      );
+    if (c.state === 'ok' && c.note)
+      return (
+        <Chip tone="warn">
+          {t('onboarding.steps.folders.needsLook', { defaultValue: 'Needs a look' })}
+        </Chip>
+      );
     if (c.state === 'ok')
       return (
         <Chip tone="ok">
-          {c.free_bytes != null ? `${formatBytes(c.free_bytes)} free` : 'Ready'}
+          {c.free_bytes != null
+            ? t('onboarding.steps.folders.free', {
+                defaultValue: '{{space}} free',
+                space: formatBytes(c.free_bytes),
+              })
+            : t('onboarding.steps.folders.ready', { defaultValue: 'Ready' })}
         </Chip>
       );
-    if (c.state === 'create') return <Chip>Created on first use</Chip>;
-    return <Chip tone="warn">Needs a look</Chip>;
+    if (c.state === 'create')
+      return (
+        <Chip>
+          {t('onboarding.steps.folders.createdOnUse', { defaultValue: 'Created on first use' })}
+        </Chip>
+      );
+    return (
+      <Chip tone="warn">
+        {t('onboarding.steps.folders.needsLook', { defaultValue: 'Needs a look' })}
+      </Chip>
+    );
   };
 
   return (
     <StepFrame
       step="folders"
       wide
-      title="Where files live"
+      title={t('onboarding.steps.folders.title', { defaultValue: 'Where files live' })}
       lead={
         hasMusic(draft.purposes)
-          ? 'Downloads land in one folder. SoulSync checks, tags and files them into your library, so your server never sees a half-finished album.'
-          : 'Downloads land in one folder, then SoulSync checks and files them where your server looks.'
+          ? t('onboarding.steps.folders.leadMusic', {
+              defaultValue:
+                'Downloads land in one folder. SoulSync checks, tags and files them into your library, so your server never sees a half-finished album.',
+            })
+          : t('onboarding.steps.folders.leadOther', {
+              defaultValue:
+                'Downloads land in one folder, then SoulSync checks and files them where your server looks.',
+            })
       }
     >
       {hasMusic(draft.purposes) ? (
         <div
           className={s.pipeline}
           role="img"
-          aria-label="Downloads are checked and tagged, then filed into your music library, which your server reads"
+          aria-label={t('onboarding.steps.folders.pipelineAria', {
+            defaultValue:
+              'Downloads are checked and tagged, then filed into your music library, which your server reads',
+          })}
         >
           <div className={s.pipeNode}>
-            <span>1</span>Downloads
+            <span>1</span>
+            {t('onboarding.steps.folders.pipelineDownloads', { defaultValue: 'Downloads' })}
           </div>
           <div className={s.pipeLine} />
           <div className={`${s.pipeNode} ${s.accent}`}>
-            <span>2</span>Checked and tagged
+            <span>2</span>
+            {t('onboarding.steps.folders.pipelineChecked', { defaultValue: 'Checked and tagged' })}
           </div>
           <div className={s.pipeLine} />
           <div className={s.pipeNode}>
-            <span>3</span>Music library
+            <span>3</span>
+            {t('onboarding.steps.folders.pipelineLibrary', { defaultValue: 'Music library' })}
           </div>
           <div className={s.pipeLine} />
           <div className={s.pipeNode}>
@@ -121,8 +159,14 @@ export function FoldersStep() {
           </svg>
           <span>
             {env.docker
-              ? 'SoulSync is running in Docker, so these are paths inside the container. Your compose file decides which real folders they point to, so most people leave them alone.'
-              : "SoulSync is running on its own, so these are real folders on this machine. Point them wherever you like, they're created if they don't exist."}
+              ? t('onboarding.steps.folders.calloutDocker', {
+                  defaultValue:
+                    'SoulSync is running in Docker, so these are paths inside the container. Your compose file decides which real folders they point to, so most people leave them alone.',
+                })
+              : t('onboarding.steps.folders.calloutStandalone', {
+                  defaultValue:
+                    "SoulSync is running on its own, so these are real folders on this machine. Point them wherever you like, they're created if they don't exist.",
+                })}
           </span>
         </div>
       ) : null}
@@ -136,16 +180,20 @@ export function FoldersStep() {
               <div className={s.folderRow}>
                 <div className={s.grow} style={{ gap: 2 }}>
                   <label htmlFor={`ob-folder-${row}`} style={{ fontSize: 14, fontWeight: 500 }}>
-                    {FOLDER_INFO[row].name}
+                    {folderName(row)}
                   </label>
-                  <span className={s.sub}>{FOLDER_INFO[row].hint}</span>
+                  <span className={s.sub}>{folderHint(row)}</span>
                 </div>
                 <input
                   id={`ob-folder-${row}`}
                   className={`${s.input} ${s.folderInput}`}
                   value={draft.folders[row]}
                   spellCheck={false}
-                  placeholder={env?.docker ? '/media/…' : 'Pick a folder'}
+                  placeholder={
+                    env?.docker
+                      ? '/media/…'
+                      : t('onboarding.steps.folders.pickFolder', { defaultValue: 'Pick a folder' })
+                  }
                   onChange={(e) => update((d) => void (d.folders[row] = e.target.value))}
                 />
                 {status(row)}
@@ -162,10 +210,18 @@ export function FoldersStep() {
               ) : null}
               {theirs?.length && named ? (
                 <p className={s.note}>
-                  {named} reads this library from {theirs.join(', ')}.
+                  {t('onboarding.steps.folders.serverReads', {
+                    defaultValue: '{{name}} reads this library from {{paths}}.',
+                    name: named,
+                    paths: theirs.join(', '),
+                  })}
                   {theirs.includes(draft.folders[row].trim())
-                    ? ' Same folder, good.'
-                    : ' Make sure that is this same folder, seen from its side.'}
+                    ? t('onboarding.steps.folders.sameFolder', {
+                        defaultValue: ' Same folder, good.',
+                      })
+                    : t('onboarding.steps.folders.otherSide', {
+                        defaultValue: ' Make sure that is this same folder, seen from its side.',
+                      })}
                 </p>
               ) : null}
             </div>

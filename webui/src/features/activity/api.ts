@@ -4,6 +4,7 @@
  * gets their own jobs, an admin every one. Errors come back as values.
  */
 
+import { t as i18nT } from '@/i18n';
 import { appURL } from '@/platform/url-base';
 
 export type JobState =
@@ -64,7 +65,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> 
     });
   } catch (error) {
     if ((error as Error)?.name === 'AbortError') throw error;
-    return { ok: false, error: "Couldn't reach SoulSync.", status: 0 };
+    return {
+      ok: false,
+      error: i18nT('activity.api.unreachable', { defaultValue: "Couldn't reach SoulSync." }),
+      status: 0,
+    };
   }
   let body: unknown = null;
   try {
@@ -74,7 +79,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> 
   }
   if (!response.ok) {
     const said = (body as { error?: string } | null)?.error;
-    return { ok: false, error: said || 'Something went wrong.', status: response.status };
+    return {
+      ok: false,
+      error:
+        said || i18nT('activity.api.somethingWentWrong', { defaultValue: 'Something went wrong.' }),
+      status: response.status,
+    };
   }
   return { ok: true, data: body as T };
 }

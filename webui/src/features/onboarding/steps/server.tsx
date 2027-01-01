@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import type { LibraryInfo, ServerKind, ServerLibraries } from '../types';
 
@@ -72,6 +73,7 @@ function LibraryPills({
 }
 
 function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
+  const { t } = useTranslation();
   const update = useOnboarding((st) => st.update);
   const [pin, setPin] = useState<{ code: string; id: string } | null>(null);
   const [error, setError] = useState('');
@@ -85,7 +87,11 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
     setError('');
     try {
       const started = await startPlexPin();
-      if (!started.success) throw new Error(started.error || "Plex didn't answer");
+      if (!started.success)
+        throw new Error(
+          started.error ||
+            t('onboarding.steps.server.plexNoAnswer', { defaultValue: "Plex didn't answer" }),
+        );
       setPin({ code: started.code, id: started.request_id });
       window.open('https://plex.tv/link', 'plex-link', 'width=520,height=720');
       const deadline = Date.now() + 4 * 60 * 1000;
@@ -93,12 +99,21 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
         if (Date.now() > deadline) {
           window.clearInterval(timer.current);
           setPin(null);
-          setError('That code ran out. Try again.');
+          setError(
+            t('onboarding.steps.server.codeRanOut', {
+              defaultValue: 'That code ran out. Try again.',
+            }),
+          );
           return;
         }
         try {
           const status = await checkPlexPin(started.request_id);
-          if (status.expired) throw new Error('That code ran out. Try again.');
+          if (status.expired)
+            throw new Error(
+              t('onboarding.steps.server.codeRanOut', {
+                defaultValue: 'That code ran out. Try again.',
+              }),
+            );
           if (status.success && status.token) {
             window.clearInterval(timer.current);
             setPin(null);
@@ -110,11 +125,23 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
         } catch (e) {
           window.clearInterval(timer.current);
           setPin(null);
-          setError(e instanceof Error ? e.message : 'Plex sign-in failed');
+          setError(
+            e instanceof Error
+              ? e.message
+              : t('onboarding.steps.server.plexSignInFailed', {
+                  defaultValue: 'Plex sign-in failed',
+                }),
+          );
         }
       }, 2000);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Plex sign-in failed');
+      setError(
+        e instanceof Error
+          ? e.message
+          : t('onboarding.steps.server.plexSignInFailed', {
+              defaultValue: 'Plex sign-in failed',
+            }),
+      );
     }
   }
 
@@ -123,14 +150,14 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
       <div className={s.grid2}>
         <Field
           id="ob-plex-url"
-          label="Plex address"
+          label={t('onboarding.steps.server.plexAddress', { defaultValue: 'Plex address' })}
           placeholder="http://192.168.1.20:32400"
           value={server.url}
           onChange={(e) => update((d) => void (d.server.url = e.target.value))}
         />
         <Field
           id="ob-plex-token"
-          label="Plex token"
+          label={t('onboarding.steps.server.plexToken', { defaultValue: 'Plex token' })}
           type="password"
           value={server.token}
           onChange={(e) => update((d) => void (d.server.token = e.target.value))}
@@ -143,8 +170,13 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {pin ? (
         <p className={s.note} style={{ color: '#a1a1aa' }}>
-          A Plex window opened. Enter <span className={s.code}>{pin.code}</span> at plex.tv/link and
-          this finishes by itself.
+          {t('onboarding.steps.server.plexPinBefore', {
+            defaultValue: 'A Plex window opened. Enter',
+          })}{' '}
+          <span className={s.code}>{pin.code}</span>{' '}
+          {t('onboarding.steps.server.plexPinAfter', {
+            defaultValue: 'at plex.tv/link and this finishes by itself.',
+          })}
         </p>
       ) : (
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -154,14 +186,20 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
             style={{ background: '#e5a00d', color: '#1a1305' }}
             onClick={begin}
           >
-            Sign in with Plex
+            {t('onboarding.steps.server.signInWithPlex', { defaultValue: 'Sign in with Plex' })}
           </button>
           <button type="button" className={s.quiet} onClick={() => setManual(true)}>
-            Enter an address and token instead
+            {t('onboarding.steps.server.enterManual', {
+              defaultValue: 'Enter an address and token instead',
+            })}
           </button>
         </div>
       )}
-      {pin ? <Spinner label="Waiting for Plex" /> : null}
+      {pin ? (
+        <Spinner
+          label={t('onboarding.steps.server.waitingForPlex', { defaultValue: 'Waiting for Plex' })}
+        />
+      ) : null}
       {error ? (
         <p className={s.error} role="alert">
           {error}
@@ -172,6 +210,7 @@ function PlexSignIn({ discoveredUrl }: { discoveredUrl?: string }) {
 }
 
 export function ServerStep() {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const found = useOnboarding((st) => st.found);
   const update = useOnboarding((st) => st.update);
@@ -264,8 +303,11 @@ export function ServerStep() {
   return (
     <StepFrame
       step="server"
-      title="Where do you watch and listen?"
-      lead="SoulSync tells your server when new things land, and checks what you already own before it downloads anything."
+      title={t('onboarding.steps.server.title', { defaultValue: 'Where do you watch and listen?' })}
+      lead={t('onboarding.steps.server.lead', {
+        defaultValue:
+          'SoulSync tells your server when new things land, and checks what you already own before it downloads anything.',
+      })}
     >
       {featured ? (
         <section className={s.card}>
@@ -276,14 +318,25 @@ export function ServerStep() {
             <div className={s.grow}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span className={s.strong}>{server.serverName || featured.name}</span>
-                {found[featured.id] ? <span className={s.found}>Found on your network</span> : null}
+                {found[featured.id] ? (
+                  <span className={s.found}>
+                    {t('onboarding.steps.server.foundNetwork', {
+                      defaultValue: 'Found on your network',
+                    })}
+                  </span>
+                ) : null}
               </div>
-              <span className={s.sub}>{server.url || 'Not found nearby, enter its address'}</span>
+              <span className={s.sub}>
+                {server.url ||
+                  t('onboarding.steps.server.notFoundNearby', {
+                    defaultValue: 'Not found nearby, enter its address',
+                  })}
+              </span>
             </div>
             {server.connected ? (
               <span className={s.connected}>
                 <CheckIcon size={16} stroke={2.6} />
-                Connected
+                {t('onboarding.steps.server.connected', { defaultValue: 'Connected' })}
               </span>
             ) : null}
           </div>
@@ -295,16 +348,20 @@ export function ServerStep() {
                 <div className={s.grid2}>
                   <Field
                     id="ob-jf-url"
-                    label="Jellyfin address"
+                    label={t('onboarding.steps.server.jellyfinAddress', {
+                      defaultValue: 'Jellyfin address',
+                    })}
                     placeholder="http://192.168.1.20:8096"
                     value={server.url}
                     onChange={(e) => set((x) => void (x.url = e.target.value))}
                   />
                   <Field
                     id="ob-jf-key"
-                    label="API key"
+                    label={t('onboarding.steps.server.apiKey', { defaultValue: 'API key' })}
                     type="password"
-                    placeholder="Dashboard, API Keys"
+                    placeholder={t('onboarding.steps.server.jellyfinKeyHint', {
+                      defaultValue: 'Dashboard, API Keys',
+                    })}
                     value={server.apiKey}
                     onChange={(e) => set((x) => void (x.apiKey = e.target.value))}
                   />
@@ -314,20 +371,22 @@ export function ServerStep() {
                 <div className={s.grid3}>
                   <Field
                     id="ob-nd-url"
-                    label="Navidrome address"
+                    label={t('onboarding.steps.server.navidromeAddress', {
+                      defaultValue: 'Navidrome address',
+                    })}
                     placeholder="http://192.168.1.20:4533"
                     value={server.url}
                     onChange={(e) => set((x) => void (x.url = e.target.value))}
                   />
                   <Field
                     id="ob-nd-user"
-                    label="Username"
+                    label={t('onboarding.steps.server.username', { defaultValue: 'Username' })}
                     value={server.username}
                     onChange={(e) => set((x) => void (x.username = e.target.value))}
                   />
                   <Field
                     id="ob-nd-pass"
-                    label="Password"
+                    label={t('onboarding.steps.server.password', { defaultValue: 'Password' })}
                     type="password"
                     value={server.password}
                     onChange={(e) => set((x) => void (x.password = e.target.value))}
@@ -338,16 +397,22 @@ export function ServerStep() {
                 <div className={s.grid2}>
                   <Field
                     id="ob-ma-url"
-                    label="Music Assistant address"
+                    label={t('onboarding.steps.server.musicAssistantAddress', {
+                      defaultValue: 'Music Assistant address',
+                    })}
                     placeholder="http://192.168.1.20:8095"
                     value={server.url}
                     onChange={(e) => set((x) => void (x.url = e.target.value))}
                   />
                   <Field
                     id="ob-ma-token"
-                    label="Long-lived token"
+                    label={t('onboarding.steps.server.longLivedToken', {
+                      defaultValue: 'Long-lived token',
+                    })}
                     type="password"
-                    placeholder="Settings, Users, create token"
+                    placeholder={t('onboarding.steps.server.musicAssistantTokenHint', {
+                      defaultValue: 'Settings, Users, create token',
+                    })}
                     value={server.token}
                     onChange={(e) => set((x) => void (x.token = e.target.value))}
                   />
@@ -357,7 +422,7 @@ export function ServerStep() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 14 }}>
                   <button type="button" className={s.light} onClick={connect} disabled={checking}>
                     {checking ? <Spinner /> : null}
-                    Connect
+                    {t('onboarding.steps.server.connect', { defaultValue: 'Connect' })}
                   </button>
                   {message ? (
                     <span className={s.error} role="alert">
@@ -373,37 +438,53 @@ export function ServerStep() {
             </div>
           ) : (
             <div className={cx(s.cardDivider, s.section)} style={{ gap: 18 }}>
-              {!libs ? <Spinner label="Reading libraries" /> : null}
+              {!libs ? (
+                <Spinner
+                  label={t('onboarding.steps.server.readingLibraries', {
+                    defaultValue: 'Reading libraries',
+                  })}
+                />
+              ) : null}
               {libs && music ? (
                 <LibraryPills
-                  label="Music library"
+                  label={t('onboarding.steps.server.musicLibrary', {
+                    defaultValue: 'Music library',
+                  })}
                   libs={libs.music}
                   value={server.musicLibrary}
-                  unit={server.kind === 'plex' || server.kind === 'jellyfin' ? 'albums' : ''}
-                  onPick={(t) => set((x) => void (x.musicLibrary = t))}
+                  unit={
+                    server.kind === 'plex' || server.kind === 'jellyfin'
+                      ? t('onboarding.steps.server.unitAlbums', { defaultValue: 'albums' })
+                      : ''
+                  }
+                  onPick={(title) => set((x) => void (x.musicLibrary = title))}
                 />
               ) : null}
               {libs && video ? (
                 <>
                   <LibraryPills
-                    label="Movies library"
+                    label={t('onboarding.steps.server.moviesLibrary', {
+                      defaultValue: 'Movies library',
+                    })}
                     libs={libs.movies}
                     value={server.moviesLibrary}
-                    unit="films"
-                    onPick={(t) => set((x) => void (x.moviesLibrary = t))}
+                    unit={t('onboarding.steps.server.unitFilms', { defaultValue: 'films' })}
+                    onPick={(title) => set((x) => void (x.moviesLibrary = title))}
                   />
                   <LibraryPills
-                    label="TV library"
+                    label={t('onboarding.steps.server.tvLibrary', { defaultValue: 'TV library' })}
                     libs={libs.tv}
                     value={server.tvLibrary}
-                    unit="shows"
-                    onPick={(t) => set((x) => void (x.tvLibrary = t))}
+                    unit={t('onboarding.steps.server.unitShows', { defaultValue: 'shows' })}
+                    onPick={(title) => set((x) => void (x.tvLibrary = title))}
                   />
                 </>
               ) : null}
               {libs && !libs.music.length && !libs.movies.length && !libs.tv.length ? (
                 <p className={s.note}>
-                  No libraries came back. You can pick them later in Settings.
+                  {t('onboarding.steps.server.noLibraries', {
+                    defaultValue: 'No libraries came back. You can pick them later in Settings.',
+                  })}
                 </p>
               ) : null}
             </div>
@@ -413,9 +494,17 @@ export function ServerStep() {
 
       <section className={s.section}>
         <span className={s.label} style={{ color: '#a1a1aa' }}>
-          {featured ? 'Or use something else' : 'Pick your server'}
+          {featured
+            ? t('onboarding.steps.server.orElse', { defaultValue: 'Or use something else' })
+            : t('onboarding.steps.server.pickServer', { defaultValue: 'Pick your server' })}
         </span>
-        <div className={s.grid3} role="radiogroup" aria-label="Media server">
+        <div
+          className={s.grid3}
+          role="radiogroup"
+          aria-label={t('onboarding.steps.server.mediaServerAria', {
+            defaultValue: 'Media server',
+          })}
+        >
           {others.map((x) => (
             <button
               key={x.id}
@@ -427,7 +516,14 @@ export function ServerStep() {
             >
               <span className={s.optionTitle}>{x.name}</span>
               <span className={s.optionDesc}>
-                {found[x.id] ? `Found at ${found[x.id]}` : 'Not found nearby. Enter its address'}
+                {found[x.id]
+                  ? t('onboarding.steps.server.foundAt', {
+                      defaultValue: 'Found at {{url}}',
+                      url: found[x.id] ?? '',
+                    })
+                  : t('onboarding.steps.server.notFoundEnter', {
+                      defaultValue: 'Not found nearby. Enter its address',
+                    })}
               </span>
             </button>
           ))}
@@ -439,18 +535,25 @@ export function ServerStep() {
             onClick={() => pick('soulsync')}
           >
             <span className={s.optionHead}>
-              <span className={s.optionTitle}>No server</span>
+              <span className={s.optionTitle}>
+                {t('onboarding.steps.server.noServer', { defaultValue: 'No server' })}
+              </span>
               <span className={s.radio} aria-hidden="true" />
             </span>
             <span className={s.optionDesc}>
-              SoulSync keeps the library and plays it in the browser
+              {t('onboarding.steps.server.noServerDesc', {
+                defaultValue: 'SoulSync keeps the library and plays it in the browser',
+              })}
             </span>
           </button>
         </div>
         {server.kind === 'soulsync' ? (
           <p className={s.note}>
-            Good choice to start with. You can add {serverLabel('plex')}, Jellyfin or Navidrome any
-            time.
+            {t('onboarding.steps.server.noServerNote', {
+              defaultValue:
+                'Good choice to start with. You can add {{server}}, Jellyfin or Navidrome any time.',
+              server: serverLabel('plex'),
+            })}
           </p>
         ) : null}
       </section>
