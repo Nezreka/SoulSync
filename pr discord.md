@@ -1,26 +1,13 @@
-**SoulSync 3.8.0 is out** :musical_note:
-It was to be 3.7.6.
+**SoulSync 3.8.1 is out** :musical_note:
 
-**Skins.** 47 looks for Now Playing on the web, 15 of them a whole player, from a 1995 desktop to a stack of hi-fi. Make one and share it on your server.
+A small update, mostly for one bug: in 3.8.0 a click on a person in Settings > People did nothing, so nobody could change what someone is allowed to do. That works again (#3198). Sorry about that, and thanks to @qfish for the report.
 
-**Together.** A jukebox everybody picks for, guests by link without an account, a catalog of shared playlists to mirror or copy, friends on other servers, and a friend's music in your own library.
+**Pair with a short code.** Type the code your TV shows in Settings > Devices, or on a phone you already paired, under Link a device. A TV opens with that code in the Android app 1.0.36.
 
-**Music.** Hear names the song around you, also on the lock screen. DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994). Albums say who made them, and a setlist becomes a playlist (#3114).
+**Downloads in any alphabet.** Music apps can download songs with Japanese, Cyrillic or other letters in the file name, thanks to @Claniel (#3200).
 
-**Films and shows start in your language**, with subtitles when you need them.
+**Languages.** The setup asks for yours on its first page, and until you pick one SoulSync uses the one your browser asks for. The setup, Released, Server Activity and more are in Russian now, thanks to @fenihx (#3199).
 
-**Anime** is a library of its own, thanks to @PapaBearDoes.
+Coming from 3.7.5 or older? The big changes came with 3.8.0, please read its notes first.
 
-**On your computer.** An app for Windows, Mac and Linux opens your server, or runs one there without Docker (#3141).
-
-**Your library.** Every change to your metadata is written down and can be taken back, thanks to @nick2000713 (#3056).
-
-**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins add news, lights and more (#3138).
-
-**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 s, and the manager rests under the player.
-
-**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you shared one, make new keys.
-
-**Fixes.** #3004 to #3192. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
-
-With app 1.0.33, Roku 0.3.31, MetaSync 0.5.0 and Processync 0.3.2. Full notes on GitHub.
+Full notes on GitHub.
