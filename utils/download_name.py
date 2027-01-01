@@ -15,6 +15,9 @@ def attachment(name: str) -> str:
     hold latin-1, and gunicorn hangs up without an answer on anything else, so
     other letters go in as filename*, with a plain name for whatever can't read
     that"""
+    # no line breaks in a header. and a linux file name can hold bytes that are
+    # no letter at all, which can't be written as utf-8 either
+    name = "".join(c for c in name if c >= " " and c != "\x7f").encode("utf-8", "replace").decode()
     if _plain(name) == name:
         return f'attachment; filename="{name}"'
     stem, ext = os.path.splitext(name)

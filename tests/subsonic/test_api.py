@@ -355,6 +355,8 @@ def test_stream_raw_with_range(lib, env):
 @pytest.mark.parametrize("name", ["01 - 夜に駆ける.mp3", "Группа крови.mp3", "Don’t Stop.mp3", "Señorita.mp3",
                                   'The "Live" One.mp3'])
 def test_a_download_keeps_its_name_in_any_script(env, tmp_path, name):
+    if os.name == "nt" and '"' in name:
+        pytest.skip("windows has no quotes in file names")
     pid, _ = env.profile()
     app = env.app(pid)
     path = tmp_path / name

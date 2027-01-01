@@ -17,3 +17,15 @@ def test_the_real_name_and_a_plain_one(name, plain):
     said = attachment(name)
     assert said.isascii() and f'filename="{plain}"' in said
     assert parse_options_header(said) == ("attachment", {"filename": name})
+
+
+@pytest.mark.parametrize("name, kept", [
+    ("caf\udce9.mp3", "caf?.mp3"),  # latin-1 bytes on a linux disk
+    ("夜\udce9.mp3", "夜?.mp3"),
+    ("One\nTwo.mp3", "OneTwo.mp3"),
+    ("夜\r\nX: 1.mp3", "夜X: 1.mp3"),
+])
+def test_a_broken_name_still_gives_a_header(name, kept):
+    said = attachment(name)
+    assert said.isascii() and said.isprintable()
+    assert parse_options_header(said) == ("attachment", {"filename": kept})
