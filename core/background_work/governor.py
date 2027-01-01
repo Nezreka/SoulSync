@@ -63,6 +63,10 @@ SAMPLE_SECONDS = 2.0
 PAUSE_AT = {HEAVY: 55.0, MEDIUM: 80.0}
 RESUME_UNDER = {HEAVY: 35.0, MEDIUM: 60.0}
 RESUME_AFTER = 20.0
+# a server whose usual day sits between the two lines never gets "under", so
+# one spike would stop its intros for good (#3223). this long without another
+# one is room as well
+STEADY_AFTER = 300.0
 STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
 NIGHT = (1, 7)
@@ -237,6 +241,8 @@ class Governor:
         # per cost class: is it paused, and since when has there been room
         self._paused: Dict[str, Optional[str]] = {HEAVY: None, MEDIUM: None}
         self._room_since: Dict[str, Optional[float]] = {HEAVY: None, MEDIUM: None}
+        # and since when it has been under the line that pauses
+        self._steady_since: Dict[str, Optional[float]] = {HEAVY: None, MEDIUM: None}
         self._jobs: Dict[str, Dict[str, Any]] = {}
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
@@ -374,7 +380,7 @@ class Governor:
                 was = self._paused[cost]
                 if why:
                     self._paused[cost] = why
-                    self._room_since[cost] = None
+                    self._room_since[cost] = self._steady_since[cost] = None
                 elif was:
                     # a cpu pause waits for real room (under RESUME_UNDER). any
                     # other reason (memory, a stall, a cpu conversion) resumes
@@ -389,6 +395,9 @@ class Governor:
                             self._paused[cost] = None
                     else:
                         self._room_since[cost] = None
+                    self._steady_since[cost] = self._steady_since[cost] or now
+                    if now - self._steady_since[cost] >= STEADY_AFTER:
+                        self._paused[cost] = None
             for job, pids in self._by_job.items():
                 cost = self._jobs.get(job, {}).get("cost", HEAVY)
                 stop = bool(self._reason_for(cost))

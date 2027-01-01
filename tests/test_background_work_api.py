@@ -86,6 +86,25 @@ def test_live_returns_three_lanes_and_the_machine(client, monkeypatch):
     assert "foreground_cpu" in body["pressure"]
 
 
+@pytest.mark.parametrize("more, shown", [
+    ({"authenticated": False}, False),                        # tidal without an account
+    ({"authenticated": True}, True),
+    ({}, True),                                               # a service that needs no login
+    ({"authenticated": False, "using_free": True}, True),     # spotify without one still looks up
+    ({"authenticated": False, "current_item": "A song"}, True),
+])
+def test_a_service_nobody_connected_is_not_waiting(monkeypatch, more, shown):
+    from types import SimpleNamespace
+
+    from core.enrichment import api as enrichment, services
+    monkeypatch.setattr(services, "all_services", lambda: [SimpleNamespace(id="tidal", display_name="Tidal")])
+    monkeypatch.setattr(enrichment, "stats_at_hand", lambda svc: {
+        "running": True, "idle": False, "progress": {"tracks": {"matched": 0, "total": 11675}}, **more})
+    lane = bw.enrichment_lane()
+    assert [j["label"] for j in lane["jobs"]] == (["Tidal"] if shown else [])
+    assert lane["active"] is shown
+
+
 def test_no_video_lane_while_that_side_is_off(client, monkeypatch):
     """#2973: "the status menu always has a video monitoring process idle". the
     strip said "intros and credits, the server is busy" on a server that runs
