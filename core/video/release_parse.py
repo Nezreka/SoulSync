@@ -8,7 +8,7 @@ the search UI both rely on this to validate that a hit actually matches what was
 searched (a season search must return the *whole* season, etc.).
 
 Pure + regex-only (no DB, no network) so it's unit-tested in isolation. Isolated —
-imports only re/typing; the music side never imports it.
+imports only the shared name comparison; the music side never imports it.
 """
 
 from __future__ import annotations
@@ -16,8 +16,9 @@ from __future__ import annotations
 import os
 import re
 import unicodedata
-from difflib import SequenceMatcher
 from typing import Any
+
+from core.acceleration import ratio as sequence_ratio
 
 # Resolution — first match wins (most specific first).
 _RES = [
@@ -834,7 +835,7 @@ def names_episode(text: Any, episode_titles: Any) -> bool:
     def same(name: str) -> bool:
         if name in wants or name.replace(" ", "") in {w.replace(" ", "") for w in wants}:
             return True
-        return len(name) >= 12 and any(SequenceMatcher(None, name, w).ratio() >= 0.9 for w in wants)
+        return len(name) >= 12 and any(sequence_ratio(name, w) >= 0.9 for w in wants)
 
     whole = normalize_title(said)
     if whole and same(whole):
