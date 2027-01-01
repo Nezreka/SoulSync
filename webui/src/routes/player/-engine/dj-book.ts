@@ -110,6 +110,10 @@ export class DjBook {
   private kept = new Set<string>();
   /** taken out by hand: they don't come again */
   private refused = new Set<number>();
+  /** sent away for others. there are none: they come back */
+  private swapped: number[] = [];
+  /** ...and that's what just happened */
+  noOthers = false;
   /** ...and where they stood in the queue: one that's back was brought back */
   private gone = new Set<string>();
   /** the picks that were still to come when it last looked */
@@ -139,6 +143,8 @@ export class DjBook {
     this.mode = mode;
     this.start = mode?.holds ? (now?.song ?? null) : null;
     this.shuffled = null;
+    this.swapped = [];
+    this.noOthers = false;
     this.clean();
     return out;
   }
@@ -146,7 +152,9 @@ export class DjBook {
   /** the same again with other songs: the ones waiting go and don't come back. gives their rows */
   others(rows: readonly DjRow[], at: number): Set<string> {
     const out = rows.slice(at + 1).filter(this.mine);
-    for (const song of songsOf(out)) this.refused.add(song);
+    this.swapped = songsOf(out);
+    this.noOthers = false;
+    for (const song of this.swapped) this.refused.add(song);
     this.clean();
     return new Set(out.map((r) => r.row));
   }
@@ -301,6 +309,13 @@ export class DjBook {
     const m = this.mode;
     // another queue by now
     if (m?.id !== ask.mode || !rows[at] || !rows.some((r) => ask.rows.includes(r.row))) return [];
+    const back = got.picks.length ? [] : this.swapped;
+    this.swapped = [];
+    this.noOthers = back.length > 0;
+    if (back.length) {
+      for (const song of back) this.refused.delete(song);
+      return [];
+    }
     const there = new Set(songsOf(rows));
     const fresh = got.picks.filter((p) => !there.has(p.song) && there.add(p.song));
     const line = (after: string, picks: DjPick<T>[]): DjPut<T>[] =>

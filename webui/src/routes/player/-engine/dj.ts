@@ -40,6 +40,7 @@ export interface DjServer {
 
 export const NEEDS_A_SONG = 'The DJ needs a song from your library.';
 export const AWAY = "Your server didn't answer. It tries again with the next song.";
+export const NO_OTHERS = 'There are no others that fit, so the same ones stay.';
 export const NO_MORE = 'The DJ has nothing more to play here.';
 const WORDS: Record<number, string> = {
   403: "This profile can't use the DJ.",
@@ -168,7 +169,8 @@ export class MusicDj {
       return;
     }
     if (this.turn !== mine) return;
-    this.show({ busy: false, line: got.picks.length ? null : (got.message ?? null) });
+    const same = this.book.noOthers ? NO_OTHERS : null;
+    this.show({ busy: false, line: got.picks.length ? same : (got.message ?? null) });
     const { queue } = this.engine.getState();
     const puts = this.book.take(ask, got, this.rows(queue), queue.index, this.names.next);
     // nothing to put in: on to the songs after these

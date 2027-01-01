@@ -8,7 +8,7 @@ import type { DjAsk, DjMode } from './dj-book';
 import type { EngineDeps } from './engine';
 import type { PlayItem } from './types';
 
-import { AWAY, MusicDj, NEEDS_A_SONG, NO_MORE, type DjGot, type DjServer } from './dj';
+import { AWAY, MusicDj, NEEDS_A_SONG, NO_MORE, NO_OTHERS, type DjGot, type DjServer } from './dj';
 import { PlayerEngine } from './engine';
 
 const mode = (id: string, holds = false): DjMode => ({ id, name: id, about: '', holds });
@@ -297,6 +297,31 @@ describe('what people do meanwhile', () => {
     await settle();
     expect(t.line()).toBe('*1 (1002) 2 (1003)');
     expect(t.asks.at(-1)?.exclude).toEqual(expect.arrayContaining([1000, 1001]));
+  });
+
+  it('other songs: the same ones stay when there are no others', async () => {
+    const t = setup();
+    t.server.songs.mockImplementation(async (ask) => {
+      const fits = [50, 51, 52].filter((x) => !ask.exclude.includes(x) && !ask.queue.includes(x));
+      return {
+        picks: fits.map((song) => ({ at: 0, mode: 'artist', song, track: track(song) })),
+        planned: 1,
+        message: fits.length ? undefined : 'Nothing else fits.',
+      };
+    });
+    await t.play(songs(1, 2));
+    await t.choose(ARTIST);
+    expect(t.line()).toBe('*1 (50) (51) (52) 2');
+    t.dj.others();
+    await settle();
+    expect(t.line()).toBe('*1 (50) (51) (52) 2');
+    expect(t.dj.getState()).toMatchObject({ mode: ARTIST, line: NO_OTHERS });
+    // one taken out by hand doesn't come along
+    t.engine.remove(2);
+    await settle();
+    t.dj.others();
+    await settle();
+    expect(t.line()).toBe('*1 (50) (52) 2');
   });
 
   it('something else played is the end of it', async () => {
