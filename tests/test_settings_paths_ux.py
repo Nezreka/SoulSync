@@ -71,8 +71,10 @@ def test_docs_and_setup_tell_the_same_story():
     # the docs name the card as Library > Folders titles it (settings-bic phase 7)
     assert "Additional music libraries" in _DOCS
     # setup says downloads and music library, never the old transfer words
-    assert "name: 'Downloads'" in _SETUP and "name: 'Music library'" in _SETUP
-    assert "Transfer" not in _SETUP.split("FOLDER_INFO", 1)[1].split("};", 1)[0]
+    words = _SETUP[_SETUP.index("const FOLDER_NAME"):_SETUP.index("export function folderName")]
+    assert "download: () => t('" in words and "defaultValue: 'Downloads'" in words
+    assert "library: () => t('" in words and "defaultValue: 'Music library'" in words
+    assert "transfer" not in words.lower()
 
 
 def test_podcasts_folder_field_present():
