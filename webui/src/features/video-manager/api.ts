@@ -296,7 +296,7 @@ export function fetchPackNumbering(id: number): Promise<PackNumbering> {
   return send<PackNumbering>(`/api/video/detail/show/${id}/pack-numbering`);
 }
 
-/** null puts the show's packs back on TMDB's own numbering */
+/** null puts the show's packs back on the library's own numbering */
 export function savePackNumbering(
   id: number,
   groupId: string | null,

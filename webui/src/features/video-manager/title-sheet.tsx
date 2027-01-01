@@ -298,7 +298,7 @@ export function TitleSheet({
     try {
       await savePackNumbering(id, value || null);
       setSavedOrder(value || null);
-      toast(picked ? `Packs read in ${picked.name}` : "Packs read in TMDB's numbering");
+      toast(picked ? `Packs read in ${picked.name}` : "Packs read in the library's numbering");
     } catch (e) {
       setPacks(before);
       setSavedOrder(before?.current?.id ?? null);
@@ -518,7 +518,7 @@ export function TitleSheet({
                   disabled={!packs}
                   onChange={(e) => void changePackNumbering(e.target.value)}
                 >
-                  <option value="">TMDB's own numbering</option>
+                  <option value="">The library's own numbering</option>
                   {packs?.current && !packs.groups.some((g) => g.id === packs.current?.id) ? (
                     <option value={packs.current.id}>{packs.current.name}</option>
                   ) : null}
@@ -533,7 +533,7 @@ export function TitleSheet({
                   {packs?.note ??
                     (packs && !packs.groups.length
                       ? 'TMDB and TVDB have no other order for this show.'
-                      : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where TMDB has them.")}
+                      : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where your library has them, and the library's own seasons stay as they are.")}
                 </span>
               </label>
             ) : null}

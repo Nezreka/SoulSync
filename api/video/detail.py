@@ -197,7 +197,7 @@ def register_routes(bp):
         show, and the one its packs follow. note says which of the two didn't
         answer."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import describe_groups, describe_tvdb
+        from core.video.pack_numbering import describe_groups, describe_tvdb, read_order
 
         from . import get_video_db
         db = get_video_db()
@@ -221,6 +221,14 @@ def register_routes(bp):
             except Exception as exc:  # noqa: BLE001 - said on the sheet
                 logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
                 quiet.append("TVDB")
+        if current and not quiet and "aired" not in current:
+            # picked before an order kept its episodes' days, which is what
+            # finds them in a library that is cut another way (#3224)
+            try:
+                db.set_show_pack_numbering(library_id, read_order(
+                    db, clients, library_id, tmdb_id, tvdb_id, current["id"]) or current)
+            except Exception as exc:  # noqa: BLE001 - the saved one still works
+                logger.info("re-reading the order of show %s failed: %s", library_id, exc)
         out = {"success": True, "current": cur, "groups": groups}
         if quiet:
             out["note"] = "%s didn't answer. Try again in a minute." % " and ".join(quiet)
@@ -229,11 +237,11 @@ def register_routes(bp):
     @bp.route("/detail/show/<int:library_id>/pack-numbering", methods=["PUT"])
     def video_show_pack_numbering_set(library_id):
         """Body {group_id}: the TMDB episode group (or "tvdb:<order>") this
-        show's packs are numbered by, or null for TMDB's own numbering (admin;
-        the suffix is admin-gated for writes). The translation is read now and
-        kept, so imports never wait on TMDB or TVDB."""
+        show's packs are numbered by, or null for the library's own numbering
+        (admin; the suffix is admin-gated for writes). The translation is read
+        now and kept, so imports never wait on TMDB or TVDB."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import TVDB_PREFIX, build, build_tvdb
+        from core.video.pack_numbering import TVDB_PREFIX, read_order
 
         from . import get_video_db
         db = get_video_db()
@@ -245,15 +253,7 @@ def register_routes(bp):
         group_id = str(group_id)
         whose = "TVDB" if group_id.startswith(TVDB_PREFIX) else "TMDB"
         try:
-            if whose == "TVDB":
-                tvdb, tvdb_id = build_clients(db)["tvdb"], _show_ids(db, library_id)[1]
-                kind = group_id[len(TVDB_PREFIX):]
-                order = next((o for o in tvdb.season_orders(tvdb_id) if o["type"] == kind), None)
-                numbering = build_tvdb(order, tvdb.order_episodes(tvdb_id, kind),
-                                       tvdb.order_episodes(tvdb_id, "official"),
-                                       db.episode_days(library_id)) if order else None
-            else:
-                numbering = build(build_clients(db)["tmdb"].episode_group(group_id))
+            numbering = read_order(db, build_clients(db), library_id, *_show_ids(db, library_id), group_id)
         except Exception as exc:  # noqa: BLE001 - said on the sheet
             logger.info("%s order %s failed: %s", whose, group_id, exc)
             return jsonify({"success": False,

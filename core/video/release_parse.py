@@ -508,6 +508,9 @@ def extract_title(release_name: Any) -> str:
     m = _META_BOUNDARY.search(t)         # first quality/scope token wins if it comes earlier
     if m and _spaces(t[:m.start()]) and (cut is None or m.start() < cut):
         cut = m.start()
+    run = _episode_run(t)                # '[Group] Frieren - 01-28 [1080p]' is Frieren (#3225)
+    if run and _spaces(t[:run.start()]) and (cut is None or run.start() < cut):
+        cut = run.start()
     if cut is None:
         cut = len(t)
     return _spaces(t[:cut])
@@ -516,6 +519,28 @@ def extract_title(release_name: Any) -> str:
 _VIDEO_EXT = re.compile(r"(?i)\.(?:mkv|mp4|avi|m4v|mov|ts|wmv|mpe?g|webm)$")
 _DASH_NUMBER_END = re.compile(
     r"(?<!\d)\s+[-\u2013]\s+(?!(?:19|20)\d\d(?!\d))(\d{1,4})(?:v\d+)?(?:\s*\[[^\]]*\])*\s*$")
+
+
+# 'Hunter x Hunter (2011) (001-148)', 'Show - 01 ~ 64 [1080p]': an anime batch
+# names its first and last episode, and no season
+_EPISODE_RUN = re.compile(r"(?<!\w)(?<!\d\.)e?0{0,3}1\s?[-–~]\s?e?(\d{2,4})(?:v\d)?(?!\w)", re.I)
+
+
+def _episode_run(text: str):
+    """the match, None without one. 'Apollo 1 - 1967' is a year"""
+    m = _EPISODE_RUN.search(text)
+    return m if m and int(m.group(1)) > 1 and not 1900 <= int(m.group(1)) <= 2099 else None
+
+
+def episode_run_end(parsed: dict) -> int | None:
+    """the last episode of a batch that runs from episode 1 and names no
+    season, or None (#3225)"""
+    if parsed.get("season") is not None:
+        return None
+    if parsed.get("episode") is not None:
+        return parsed.get("episode_end") if parsed["episode"] == 1 else None
+    m = _episode_run(str(parsed.get("title") or ""))
+    return int(m.group(1)) if m else None
 
 
 def has_absolute_episode(release_name: Any, absolute: Any) -> bool:
