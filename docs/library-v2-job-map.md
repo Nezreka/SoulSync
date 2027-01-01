@@ -181,6 +181,7 @@ from a soundtrack no longer opens a second album under its singer.
 | Re-tag | writes the album artist a source vouches for over anything, else keeps a real name (#800); with "fill missing" the difference is a finding |
 | Reorganize | moves the files to where the library files the release |
 | Use File Tags | the other direction, with Re-tag's own idea of a difference |
+| One Genre per Album | neither direction: decides the genre again by the import's rules (`core/metadata/one_genre.py`) and, once approved, writes it into the album and its files |
 
 ## 🔒 The lock: one gate for every automated change
 

@@ -17,8 +17,9 @@ export interface TagFillRun {
   batch_id: string;
   /** queue: the worker's own pass. job: a Library Re-tag run */
   /** queue: on its own; job: the Library Re-tag job; edition: an album's
-   *  edition written into its files (Other versions) */
-  source: 'queue' | 'job' | 'edition' | string;
+   *  edition written into its files (Other versions); genre: the preferred
+   *  genre source knew the album later (#3217) */
+  source: 'queue' | 'job' | 'edition' | 'genre' | string;
   at: string | null;
   files: number;
   fields: number;
@@ -206,7 +207,9 @@ export function runWords(run: TagFillRun): string {
       ? i18nT('tools.tagFillsApi.source.job', { defaultValue: 'Library Re-tag' })
       : run.source === 'edition'
         ? i18nT('tools.tagFillsApi.source.edition', { defaultValue: 'Edition switch' })
-        : i18nT('tools.tagFillsApi.source.queue', { defaultValue: 'on its own' });
+        : run.source === 'genre'
+          ? i18nT('tools.tagFillsApi.source.genre', { defaultValue: 'Genre source' })
+          : i18nT('tools.tagFillsApi.source.queue', { defaultValue: 'on its own' });
   if (run.undone >= run.files) {
     return i18nT('tools.tagFillsApi.run.undoneLine', {
       when,

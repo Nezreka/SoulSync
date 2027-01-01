@@ -37,6 +37,8 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 ## tags
 
+- **one genre for an album, the same in soulsync and in your files (#3217).** a new download decides it once, and the library and every song of the album get that one. a genre source you prefer answers alone when it knows the album, the artist's own genres only count when nobody knows the album's, and compilations keep one per song. if your preferred source finds the album later, the files follow.
+- **for the music you already have there's a tool, one genre per album (#3217).** nothing changes by itself: it's off, and when you run it on the tools page it lists the albums whose library and files don't say the same, with a new genre for both. you apply the ones you want, and undo puts both back.
 - **a blank isrc and blank source ids fill themselves (#3218)**, like a genre or a year does. your tag embedding switches decide which, one that's already in the file is never replaced, and an undo takes them out again.
 - **a genre or year difference isn't filed when those two are switched off (#3215).** the findings that held nothing else close by themselves on the next run.
 - **what's found after a file was right again is filed at once (#3214)** and doesn't wait a week anymore.
@@ -63,6 +65,6 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 ## thanks
 
-pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found ten of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere** and qfish on discord.
+pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found eleven of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere** and qfish on discord.
 
-tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3216, #3218, #3219 and #3221, those ran with made-up files, albums and answers.
+tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219 and #3221, those ran with made-up files, albums and answers.

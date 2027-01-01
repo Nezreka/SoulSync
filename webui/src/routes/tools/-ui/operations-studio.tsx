@@ -113,6 +113,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
     jobIds: [
       'album_tag_consistency',
       'use_file_tags',
+      'one_genre',
       'compilation_origins',
       'artist_merge_review',
       'provider_id_check',
@@ -133,6 +134,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
     findingTypes: [
       'album_tag_inconsistency',
       'file_tags_differ',
+      'album_genre_differs',
       'compilation_track_origin',
       'artist_merge_made',
       'artist_merge_doubt',

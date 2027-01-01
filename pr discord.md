@@ -6,9 +6,11 @@ First of all for one bug: in 3.8.0 a click on a person in Settings > People did 
 
 **SoundCloud playlists.** Paste a link under Playlists > Add playlist and it's mirrored like the others, private share links too (#3207).
 
-**Better picks.** A retry no longer brings the slowed or instrumental version (#3208), the same bad file isn't downloaded again from somebody else (#3210), and a title Soulseek never answers is searched by its artists (#3212). Thanks to @PfannkuchenWolf for ten reports.
+**Better picks.** A retry no longer brings the slowed or instrumental version (#3208), the same bad file isn't downloaded again from somebody else (#3210), and a title Soulseek never answers is searched by its artists (#3212). Thanks to @PfannkuchenWolf for eleven reports.
 
 **Better matches.** A MusicBrainz outage no longer writes songs off (#3213), and the right one of several artists with the same name is taken (#3216). A blank ISRC and source IDs fill themselves (#3218).
+
+**One genre per album**, the same in SoulSync and in your files (#3217). New downloads get it, and an optional tool on the Tools page does it for the music you have, with undo.
 
 **Jellyfin** comes back by itself when it was away for a moment (#3221).
 

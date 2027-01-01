@@ -73,6 +73,10 @@ def retag_options(options=None) -> Dict[str, Any]:
         # ``stored_differences`` calls a change, never a placeholder over a
         # real file value, so the write may not do more than that
         result['approved'] = True
+    if raw.get('exact_genres') is True:
+        # the album's one genre decision (#3217): a file with more genres than
+        # the library gets the library's too
+        result['exact_genres'] = True
     if raw.get('clear'):
         # identity tags the catalogue holds no value for any more: an approved
         # finding takes them out of the file (MBID Mismatch)
@@ -1147,6 +1151,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     data = _db_data_for_row(conn, fresh[0])
             _release_manual_fields(data, row['id'], overwrite_manual)
             data = _gate_extra_tags(data, policy, legacy)
+            if policy.get('exact_genres'):
+                data['_exact_genres'] = True
             if file_is_the_track:
                 data['_title_hand_set'] = True
             if policy['lyrics'] == 'fetch' and ('fields' not in policy or 'lyrics' in policy['fields']):

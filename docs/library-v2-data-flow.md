@@ -494,6 +494,7 @@ Anybody may fill an empty field. Replacing a value has one owner, the refresh
 | length | only an empty one. The song on disk is as long as it is |
 | year, release date | the owner by the source order, never a later year once the album is out. An album pinned by hand has that release's |
 | cover, genres | the cover order, the genre order |
+| genres of an album an import decided (`genres_decided`, #3217) | only a source the settings name, and the files follow (`one_genre.follow`). Any provider, when all there was were the artist's genres |
 | anything else | the first provider in the metadata order that knows it, once per refresh |
 | a value somebody took back | not written again, by a source or from the file (`field_history.refused`) |
 

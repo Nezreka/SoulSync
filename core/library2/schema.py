@@ -481,6 +481,9 @@ _ADDED_COLUMNS = (
     # one vocabulary (core/library2/genre_source.py). NULL: from before
     ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
     ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
+    # #3217: the genres decided once for the album and its files, as they were
+    # written into the files. NULL: nobody decided, every album from before
+    ("lib2_albums", "genres_decided", "ALTER TABLE lib2_albums ADD COLUMN genres_decided TEXT"),
     # which provider wrote the release date and year (#2951, album_facts)
     ("lib2_albums", "date_source", "ALTER TABLE lib2_albums ADD COLUMN date_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's

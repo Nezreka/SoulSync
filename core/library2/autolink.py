@@ -1688,6 +1688,12 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
             # covered by the last precache run, so warm its artwork now instead
             # of leaving the first browse on the cold path.
             _warm_new_artwork(db, conn, album_id)
+            if fill_known_tags:
+                # #3217: the genre this import decided, for the album too
+                from core.library2.one_genre import settle as settle_genre
+                _companions = [str(p) for p in context.get('_companion_file_paths') or []]
+                settle_genre(db, [file_id, *(r[0] for p in _companions for r in conn.execute(
+                    "SELECT id FROM lib2_track_files WHERE path=?", (p,)).fetchall())], context)
             from core.library2.validation import refresh_imported_metadata
             context['_metadata_status'] = refresh_imported_metadata(
                 db, [file_path, *(context.get('_companion_file_paths') or [])],

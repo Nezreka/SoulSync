@@ -346,6 +346,9 @@ export const FINDING_TYPE_LABELS: Record<string, string> = {
   get short_preview_track() {
     return i18nT('tools.core.typeLabels.shortPreviewTrack', { defaultValue: 'Preview Clip' });
   },
+  get album_genre_differs() {
+    return i18nT('tools.core.typeLabels.albumGenreDiffers', { defaultValue: 'Two Genres' });
+  },
   get genre_cleanup() {
     return i18nT('tools.core.typeLabels.genreCleanup', { defaultValue: 'Genres' });
   },
@@ -455,6 +458,9 @@ export const FINDING_FIXABLE_TYPES: Record<string, string> = {
   },
   get fake_lossless() {
     return i18nT('tools.core.fixLabels.fakeLossless', { defaultValue: 'Re-download' });
+  },
+  get album_genre_differs() {
+    return i18nT('tools.core.fixLabels.albumGenreDiffers', { defaultValue: 'Use New Genre' });
   },
   get genre_cleanup() {
     return i18nT('tools.core.fixLabels.genreCleanup', { defaultValue: 'Clean Genres' });
@@ -572,6 +578,9 @@ export const FINDING_ACTION_LABELS: Record<string, string> = {
     return i18nT('tools.core.actionLabels.removedDuplicates', {
       defaultValue: 'Duplicates Removed',
     });
+  },
+  get one_genre() {
+    return i18nT('tools.core.actionLabels.oneGenre', { defaultValue: 'New Genre Used' });
   },
   get genres_applied() {
     return i18nT('tools.core.actionLabels.genresApplied', { defaultValue: 'Genres Applied' });

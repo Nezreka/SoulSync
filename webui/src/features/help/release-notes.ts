@@ -128,6 +128,12 @@ export const RELEASES: Release[] = [
         page: 'tools',
       },
       {
+        title: 'One genre per album',
+        icon: 'music',
+        desc: 'New downloads get the same genre in SoulSync and in the files. For the music you have, One Genre per Album on the Tools page shows both and a new one, off by default and with Undo (#3217).',
+        page: 'tools',
+      },
+      {
         title: 'Outages are waited out',
         icon: 'refresh',
         desc: 'Jellyfin comes back by itself, and a song asked while MusicBrainz was down is asked again (#3213, #3221).',

@@ -305,10 +305,7 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
 
     ``{'fields': [...], 'path': resolved, ...}`` or ``{'skip': reason}``.
     Reads the database and stats the file; writes nothing."""
-    from core.library2.paths import resolve_lib2_path
     from core.library2.status import _coerce_tags
-    from core.library2.validation import album_is_hand_tagged
-    from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
 
     config = _config(config)
     if mode not in ('fill', 'update'):
@@ -330,18 +327,36 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
         fields = [f for f in fields if f not in held]
         if not fields:
             return {'skip': 'held'}
-        if album_is_hand_tagged(conn, row['track_id']):
-            return {'skip': 'hand_tagged'}
-        locked = _locked(conn, row['album_id'], row['primary_artist_id'])
-        if locked:
-            return {'skip': 'locked'}
+        kept = kept_by_hand(conn, row)
+        if kept:
+            return {'skip': kept}
         if _dismissed(conn, row['path'], row['track_id']):
             return {'skip': 'dismissed'}
-    path = resolve_lib2_path(row['path'], config)
+    found = path_to_write(database, row['path'], config)
+    if found.get('skip'):
+        return found
+    return {'fields': fields, 'path': found['path'], 'stored_path': row['path'], 'track_id': int(row['track_id']),
+            'album_id': row['album_id']}
+
+
+def kept_by_hand(conn, row) -> Optional[str]:
+    """why nothing is written into this album's files on its own, or None"""
+    from core.library2.validation import album_is_hand_tagged
+    if album_is_hand_tagged(conn, row['track_id']):
+        return 'hand_tagged'
+    return 'locked' if _locked(conn, row['album_id'], row['primary_artist_id']) else None
+
+
+def path_to_write(database, stored: str, config) -> Dict[str, Any]:
+    """``{'path': ...}`` of a library file that may be written right now, or
+    ``{'skip': reason}``. Only looks at the file, opens nothing."""
+    from core.library2.paths import resolve_lib2_path
+    from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
+    path = resolve_lib2_path(stored, config)
     if not path or not os.path.isfile(path):
         return {'skip': 'missing'}
     keys = hand_tagged_path_keys(database)
-    if is_hand_tagged_path(row['path'], keys) or is_hand_tagged_path(path, keys):
+    if is_hand_tagged_path(stored, keys) or is_hand_tagged_path(path, keys):
         return {'skip': 'hand_tagged'}
     if _in_folder(path, _working_folders(config)):
         return {'skip': 'in_progress'}
@@ -352,8 +367,7 @@ def plan_file(database, file_id: int, mode: str, config=None) -> Dict[str, Any]:
         return {'skip': 'missing'}
     if not _writable(path):
         return {'skip': 'read_only'}
-    return {'fields': fields, 'path': path, 'stored_path': row['path'], 'track_id': int(row['track_id']),
-            'album_id': row['album_id']}
+    return {'path': path}
 
 
 def _record(database, *, batch_id, source, mode, file_id, plan, change, hold) -> Optional[int]:
@@ -726,13 +740,19 @@ def record_job_changes(database, changes: List[Dict[str, Any]], *, batch_id: str
     for change in changes or []:
         if not change.get('fields') and not change.get('cover'):
             continue
-        _record(database, batch_id=batch_id, source='job', mode=mode, file_id=change.get('file_id'),
-                plan={'track_id': track_id, 'album_id': album_id, 'stored_path': change.get('path')},
-                change=change, hold=set())
+        record_written(database, change, batch_id=batch_id, mode=mode, track_id=track_id, album_id=album_id)
         written += 1
     return written
 
 
+def record_written(database, change: Dict[str, Any], *, batch_id: str, source: str = 'job', mode: str = 'update',
+                   track_id=None, album_id=None) -> None:
+    """keep one file's automatic write, so it can be listed and undone"""
+    _record(database, batch_id=batch_id, source=source, mode=mode, file_id=change.get('file_id'),
+            plan={'track_id': track_id, 'album_id': album_id, 'stored_path': change.get('path')},
+            change=change, hold=set())
+
+
 __all__ = ['MODES', 'SETTING', 'fill_mode', 'plan_file', 'fill_file', 'drain', 'summary',
            'batch_files', 'undo_fill', 'undo_batch', 'start_undo_batch', 'undo_state',
-           'record_job_changes', 'ensure_schema']
+           'record_job_changes', 'record_written', 'kept_by_hand', 'path_to_write', 'ensure_schema']

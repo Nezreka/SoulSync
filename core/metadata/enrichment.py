@@ -280,6 +280,9 @@ def enhance_file_metadata(file_path: str, context: dict, artist: dict, album_inf
                 embed_source_ids(audio_file, metadata, context, runtime=runtime,
                                  on_resolved=_write_core_tags)
                 _write_core_tags()   # (a no-op unless the lookups never got that far)
+                # #3217: what the file got as its genre, for the library album
+                from core.metadata import one_genre
+                one_genre.remember(context, metadata, cfg)
 
             # a various-artists album is flagged a compilation, after the album
             # artist is final (core/metadata/tag_keep.py)

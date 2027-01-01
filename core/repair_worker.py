@@ -195,6 +195,8 @@ FINDING_TYPE_META = {
                                  'confirm': 'The listed songs are retagged and filed under their original albums. The compilation keeps the rest, or goes if nothing is left.'},
     'file_tags_differ':         {'label': 'File Tags Differ', 'verb': 'Use File Tags',
                                  'confirm': 'The Library takes these values from the files, as manual edits. No file is changed.'},
+    'album_genre_differs':      {'label': 'Two Genres', 'verb': 'Use New Genre',
+                                 'confirm': 'The Library and every file of the album get the new genre. Undo on the finding puts both back.'},
     'incomplete_album':         {'label': 'Incomplete Albums', 'verb': 'Fill Album'},
     'path_mismatch':            {'label': 'Path Mismatch', 'verb': 'Reorganize'},
     'missing_lossy_copy':       {'label': 'Missing Lossy Copy', 'verb': 'Convert'},
@@ -277,6 +279,7 @@ JOB_CATEGORIES = {
     'track_number_repair': 'Tags & metadata',
     'album_tag_consistency': 'Tags & metadata',
     'use_file_tags': 'Tags & metadata',
+    'one_genre': 'Tags & metadata',
     'compilation_origins': 'Tags & metadata',
     'artist_merge_review': 'Tags & metadata',
     'library_retag': 'Tags & metadata',
@@ -2766,6 +2769,8 @@ class RepairWorker:
             return self._stop_event.is_set() or self._held or not self.enabled or queued
 
         try:
+            from core.library2 import one_genre
+            one_genre.follow(self.db, self._config_manager, should_stop=stop)
             return tag_fill.drain(self.db, self._config_manager, should_stop=stop)
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             logger.warning("Fill empty tags pass failed: %s", exc, exc_info=True)
@@ -4245,8 +4250,11 @@ class RepairWorker:
         status, entity_id, details_json = row[0], row[1], row[2]
         details = json.loads(details_json) if details_json else {}
         changes = (details.get('applied') or {}).get('changes') or []
+        # what the library's album said before goes back after the files (#3217)
+        albums = [c['library'] for c in changes if c.get('library')]
+        changes = [c for c in changes if not c.get('library')]
         # 'pending' too: a bulk fill leaves the finding open for what differs
-        if status not in ('resolved', 'pending') or not changes:
+        if status not in ('resolved', 'pending') or not (changes or albums):
             return {'success': False, 'error': 'Nothing recorded to undo for this finding'}
 
         from core.library2.retag import _persist_file_tags
@@ -4277,6 +4285,10 @@ class RepairWorker:
                         'error': result.get('error') or 'The old tags could not be written back'}
             restored.extend(result.get('restored_fields') or [])
             kept.extend(result.get('kept_fields') or [])
+        for album in albums:
+            from core.library2 import one_genre
+            one_genre.take_back(self.db, album)
+            restored.append('genre')
         conn = None
         try:
             conn = self.db._get_connection()
@@ -5137,6 +5149,7 @@ class RepairWorker:
             'metadata_gap': self._fix_metadata_gap,
             'album_tag_inconsistency': self._fix_album_tag_inconsistency,
             'file_tags_differ': self._fix_file_tags_differ,
+            'album_genre_differs': self._fix_album_genre_differs,
             'compilation_track_origin': self._fix_compilation_track_origin,
             'artist_merge_made': self._fix_artist_merge_made,
             'artist_merge_doubt': self._fix_artist_merge_doubt,
@@ -9099,6 +9112,38 @@ class RepairWorker:
             return {'success': True, 'action': 'already_matching',
                     'message': 'The Library already says what the files say'}
         return {'success': True, 'action': 'used_file_tags', 'message': ', '.join(parts).capitalize()}
+
+    def _fix_album_genre_differs(self, entity_type, entity_id, file_path, details):
+        """One genre for the album and its files (#3217): the one the finding
+        showed. What both said before is kept on the finding for Undo."""
+        album_id = _lib2_id(entity_id)
+        if album_id is None:
+            return {'success': False, 'error': 'No album in finding'}
+        genres = [str(g) for g in details.get('new_genres') or [] if str(g).strip()]
+        if not genres:
+            return {'success': False, 'error': 'Finding has no genre to write'}
+        from core.library2 import one_genre, retag
+        conn = self.db._get_connection()
+        try:
+            track_ids = retag.album_track_ids(conn, album_id)
+            by_hand = one_genre.chosen_by_hand(conn, album_id)
+        finally:
+            conn.close()
+        if by_hand:
+            return {'success': False, 'skipped_by_design': True,
+                    'error': "You set this album's genre yourself since, so it was left alone"}
+        done = one_genre.put(self.db, album_id, track_ids, genres, details.get('by'))
+        if done.get('error'):
+            return {'success': False, 'retryable': True, 'error': done['error']}
+        written, failed = int(done.get('written') or 0), int(done.get('failed') or 0)
+        before = ', '.join(one_genre.genre_names(done['library']['genres']))
+        changes = [{'library': done['library'], 'path': '',
+                    'fields': [{'key': 'genre', 'label': 'Genre', 'before': before, 'after': ', '.join(genres)}]},
+                   *(done.get('changes') or [])]
+        message = f"{', '.join(genres)}: the album and {written} file(s)"
+        if failed:
+            message += f". {failed} file(s) could not be written and keep theirs"
+        return {'success': True, 'action': 'one_genre', 'message': message, 'changes': changes}
 
     def _fix_album_release_year_mismatch(self, entity_type, entity_id, file_path, details):
         """The album's files that are behind the library's original release

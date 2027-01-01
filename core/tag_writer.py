@@ -928,7 +928,12 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
             # parent genre like Pop). write_tags_to_file applies the SAME
             # check before writing, so this preview always matches the
             # actual write outcome.
-            if genre_write_value_is_subset_of_existing(file_str, db_str):
+            if db_data.get('_exact_genres'):
+                # one genre for the album and its files (#3217): only the same
+                # genres in another order are the same
+                changed = {g.casefold() for g in _genre_tokens(file_str)} != {
+                    g.casefold() for g in _genre_tokens(db_str)}
+            elif genre_write_value_is_subset_of_existing(file_str, db_str):
                 changed = False
 
         if db_key == 'bpm':
