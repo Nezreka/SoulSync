@@ -21,6 +21,7 @@ import {
   type LiveChannel,
   type LiveDiagnostics,
 } from '../-lib/live';
+import { stationLogo } from '../-lib/live-guide';
 import { useLivePresence } from './playback/presence';
 
 /** seconds of sound with no picture before the player asks for a conversion */
@@ -204,7 +205,10 @@ export function LivePlayerModal({
           name: channel.display_name,
           number: Number.isInteger(number) && number > 0 ? number : null,
         },
-        meta: { title: programTitle || channel.display_name, artwork: channel.logo ?? undefined },
+        meta: {
+          title: programTitle || channel.display_name,
+          artwork: stationLogo(channel.logo) ?? undefined,
+        },
       };
     },
     onClose,

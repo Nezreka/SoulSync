@@ -4,6 +4,8 @@
  * one timeline (#2672): the same rows, time controls, search and favorites.
  */
 
+import { appURL } from '@/platform/url-base';
+
 import type { Channel } from './channels';
 import type { LiveChannel, LiveProgram } from './live';
 import type { GuideProgram, LiveFacts } from './schedule';
@@ -44,9 +46,25 @@ export function liveChannelToGuideChannel(
     liveChannelId: ch.id,
     number: Number.isFinite(parsedNum) ? parsedNum : undefined,
     numberLabel: ch.guide_number?.trim() || undefined,
-    logo: ch.logo ?? ch.logo_url ?? null,
+    logo: stationLogo(ch.logo ?? ch.logo_url),
     groups: ch.groups ?? (ch.group_title ? [ch.group_title] : []),
   };
+}
+
+/**
+ * a station's logo as this page can show it. tuners and iptv playlists mostly
+ * have plain http ones, often in the home network, and a page opened over https
+ * may not load those: the server fetches them
+ */
+export function stationLogo(
+  url: string | null | undefined,
+  secure = window.location.protocol === 'https:',
+): string | null {
+  if (!url) return null;
+  if (url.startsWith('/')) return appURL(url);
+  return secure && /^http:\/\//i.test(url)
+    ? appURL(`/api/image-proxy?url=${encodeURIComponent(url)}`)
+    : url;
 }
 
 /** a broadcast call sign in a channel's guide id: "KTVI.us", "KTVIDT",

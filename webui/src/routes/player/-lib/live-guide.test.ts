@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { LiveChannel, LiveProgram } from './live';
 
 import { tuneIn } from '../-ui/playback/tuner';
-import { NO_GUIDE_DATA, liveChannelToGuideChannel, liveSchedule } from './live-guide';
+import { NO_GUIDE_DATA, liveChannelToGuideChannel, liveSchedule, stationLogo } from './live-guide';
 
 const CH: LiveChannel = {
   id: 'c103',
@@ -132,5 +132,21 @@ describe("a station's second line (#2712)", () => {
       PROGS,
     );
     expect(named.blurb).toBe('Local');
+  });
+});
+
+describe('a station logo on an https page', () => {
+  it('asks the server for a plain http one, which the browser would refuse', () => {
+    expect(stationLogo('http://192.0.2.7:9191/logos/3?a=1&b=2', true)).toBe(
+      '/api/image-proxy?url=http%3A%2F%2F192.0.2.7%3A9191%2Flogos%2F3%3Fa%3D1%26b%3D2',
+    );
+  });
+
+  it('leaves the rest alone', () => {
+    expect(stationLogo('https://l.test/fox.png', true)).toBe('https://l.test/fox.png');
+    expect(stationLogo('/static/fox.png', true)).toBe('/static/fox.png');
+    expect(stationLogo('http://l.test/fox.png', false)).toBe('http://l.test/fox.png');
+    expect(stationLogo(null, true)).toBeNull();
+    expect(stationLogo('', true)).toBeNull();
   });
 });
