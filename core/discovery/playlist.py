@@ -218,7 +218,8 @@ def run_playlist_discovery_worker(playlists, automation_id=None, deps: PlaylistD
                 # or the one the enrichment workers found for the same song in
                 # the library. a synced mirror is just its own source + id.
                 from core.discovery.direct_match import direct_source_match
-                from core.playlists.track_origin import origin_ids
+                from core.playlists.track_origin import _extra, origin_ids
+                from core.discovery.exact_upload import exact_upload
                 direct_track = None
                 direct_by = source
                 for id_source, id_value in origin_ids(db, source, track).items():
@@ -559,6 +560,19 @@ def run_playlist_discovery_worker(playlists, automation_id=None, deps: PlaylistD
                         current_item=f'{track_name} - {artist_name}',
                         log_line=f'{track_name} → {matched_data["name"]} ({best_confidence:.2f})', log_type='success')
                 else:
+                    upload = exact_upload(source, track.get('source_track_id'), _extra(track), track_name,
+                                          artist_name, duration_ms, track.get('image_url'))
+                    if upload:
+                        db.update_mirrored_track_extra_data(track_id, upload)
+                        total_discovered += 1
+                        logger.info(f"[{i+1}/{len(undiscovered_tracks)}] Exact upload: {track_name} by {artist_name}")
+                        deps.update_automation_progress(automation_id,
+                            progress=((total_skipped + total_discovered + total_failed) / max(1, grand_total)) * 100,
+                            processed=total_discovered + total_failed,
+                            current_item=f'{track_name} - {artist_name}',
+                            log_line=f'{track_name} by {artist_name} → the SoundCloud upload itself', log_type='success')
+                        time.sleep(0.15)
+                        continue
                     # Auto Wing It fallback — mark as discovered with stub metadata
                     stub = deps.build_discovery_wing_it_stub(track_name, artist_name, duration_ms)
                     extra_data = {

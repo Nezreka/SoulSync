@@ -34,6 +34,7 @@ import {
 import { linkKind, makeFromLook, startLook, type LinkLook } from '../../-lib/playlist-from-link';
 import { songCount, sourceName } from '../../-lib/playlists';
 import { readerOf, useMyPlugins } from '../../-lib/plugins';
+import { useLook } from '../../-lib/use-link-look';
 import { MoreButton, openContextMenu, type ContextMenuTarget } from '../context-menu';
 import { Empty, PlayerLink, styles as k } from '../kit';
 import { longPress } from '../long-press';
@@ -43,7 +44,7 @@ import sh from '../sheet.module.css';
 import { useStage } from '../stage';
 import f from './followed-playlists.module.css';
 import { LinkCopies } from './link-copies';
-import { BeforeLook, LookResult, useLook } from './link-look';
+import { BeforeLook, LookResult } from './link-look';
 import { PlaylistCover } from './playlist-cover';
 
 /** the lists that change when a follow does */
@@ -69,7 +70,7 @@ const NOT_HERE =
   'It plays on its own page. Whoever made the link can also let its files be copied: that\'s "Let them download the files" where they made it.';
 
 /** paste a link, see what it is, then add it: someone's shared playlist to
- * follow, music to copy here, or a setlist or a drive to make one of */
+ * follow, music to copy here, or a soundcloud playlist, a setlist or a drive to make one of */
 export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?: string }) {
   const changed = useFollowsChanged();
   const queryClient = useQueryClient();
@@ -187,7 +188,7 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
   return (
     <Sheet
       title="Add by link"
-      subtitle="SoulSync, setlist.fm or Google Maps"
+      subtitle="SoulSync, SoundCloud, setlist.fm or Google Maps"
       onClose={onClose}
       footer={
         <>
@@ -244,8 +245,8 @@ export function AddByLink({ onClose, start = '' }: { onClose: () => void; start?
         <BeforeLook url={url} reader={reader} />
       ) : (
         <p className={f.does}>
-          Three kinds of link work: music shared from another SoulSync, a show or an artist on
-          setlist.fm, and driving directions shared from Google Maps.
+          Four kinds of link work: music shared from another SoulSync, a playlist on SoundCloud, a
+          show or an artist on setlist.fm, and driving directions shared from Google Maps.
           {theirs.length ? ` Your plugins read ${theirs.join(', ')} too.` : null}
         </p>
       )}

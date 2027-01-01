@@ -68,7 +68,7 @@ const NOTHING_PASTED = () =>
 const UNRECOGNISED = () =>
   i18nT('sync.urlDetect.unrecognised', {
     defaultValue:
-      'That link is not one we can read. Paste a playlist or album link from Spotify, Apple Music, Deezer or YouTube.',
+      'That link is not one we can read. Paste a playlist or album link from Spotify, Apple Music, Deezer, YouTube or SoundCloud.',
   });
 
 /**

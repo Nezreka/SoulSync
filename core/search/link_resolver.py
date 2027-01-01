@@ -334,11 +334,15 @@ def parse_any_music_link(raw: Any) -> Optional[ParsedLink]:
                 canonical_url=f"https://on.soundcloud.com/{segs[0]}",
             )
         if len(segs) >= 3 and segs[1].lower() == "sets":
+            # a private set only opens with the secret its link ends in
+            from core.playlists.soundcloud_sets import parse_link as parse_soundcloud_set
+            secret = (parse_soundcloud_set(full_url) or {}).get("secret")
+            page = f"{segs[0]}/sets/{segs[2]}" + (f"/{secret}" if secret else "")
             return ParsedLink(
                 service="soundcloud",
                 kind="playlist",
-                item_id=f"{segs[0]}/sets/{segs[2]}",
-                canonical_url=f"https://soundcloud.com/{segs[0]}/sets/{segs[2]}",
+                item_id=page,
+                canonical_url=f"https://soundcloud.com/{page}",
             )
         if len(segs) >= 2 and segs[0].lower() not in ("discover", "search", "stream", "you"):
             return ParsedLink(
@@ -994,6 +998,14 @@ def _public_playlist(tgt: ParsedLink, http_get: Callable[[str], Optional[str]]) 
             "total_tracks": len(found["tracks"]), "external_urls": {tgt.service: tgt.canonical_url}}
 
 
+def _soundcloud_set(url: str) -> Dict[str, Any]:
+    from core.playlists import soundcloud_sets
+    found = soundcloud_sets.read(url)
+    return {"id": found["key"], "title": found["name"], "uploader": found["owner"], "thumbnail": found["image_url"],
+            "entries": [{"id": s["id"], "title": s["title"], "uploader": s["artist"],
+                         "duration": s["duration_ms"] / 1000} for s in found["tracks"]]}
+
+
 def makes_a_playlist(raw: str, service: str, ident: str, url: str, title: str, said: str) -> Dict[str, Any]:
     """the answer for a link that holds no songs itself"""
     return {"available": True, "query": raw, "input_service": service, "source": service, "resolved_via": service,
@@ -1186,6 +1198,9 @@ def resolve_music_link(
             try:
                 if soundcloud_extract is not None:
                     sc_info = soundcloud_extract(tgt.canonical_url)
+                elif tgt.kind == "playlist":
+                    # a song at a time takes minutes for a long one
+                    sc_info = _soundcloud_set(tgt.canonical_url)
                 else:
                     sc_client = get_client("soundcloud")
                     if sc_client is not None and hasattr(sc_client, "_extract_url_info"):
@@ -1407,6 +1422,8 @@ def resolve_music_link(
         "library": library,
         "actions": actions,
     }
+    if parsed.service == "soundcloud" and resolved["kind"] == "playlist":
+        result["from_link"] = True      # the player can make it one of your playlists
 
     if use_cache and client_resolver is None and http_get is None:
         with _cache_lock:

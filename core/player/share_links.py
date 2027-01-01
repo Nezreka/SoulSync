@@ -519,6 +519,7 @@ def playlist_metadata(db, row: Mapping[str, Any], *, for_server: bool = False) -
     plays by (none: the maker can't play it either)"""
     from core.player.share_cover import stamp
     from core.playlists.naming import effective_mirrored_name
+    from core.playlists.source_refs import said_about
     from core.playlists.track_status import parse_extra
     playlist = playlist_row(db, row)
     if playlist is None:
@@ -534,7 +535,7 @@ def playlist_metadata(db, row: Mapping[str, Any], *, for_server: bool = False) -
             if row["mode"] == "stream":
                 song["id"] = plays.get(n)
         tracks.append(song)
-    return {"name": effective_mirrored_name(playlist), "description": playlist.get("description") or "",
+    return {"name": effective_mirrored_name(playlist), "description": said_about(playlist),
             "source": playlist.get("source"), "count": len(tracks), "tracks": tracks, "cover": stamp(playlist)}
 
 
@@ -556,6 +557,7 @@ def create_playlist(db, profile_id: int, playlist_id: Any, mode: Any, *,
     mirrored playlists. it doesn't run out and opening it uses nothing up;
     it stands until it's ended. making one where one stands replaces it, so
     asking for a link always hands back an address that works"""
+    from core.playlists.source_refs import said_about
     now = time.time() if now is None else now
     if mode not in MODES:
         raise Shut(400, "bad_mode", "Say whether people play it from here, or take the list of songs.")
@@ -572,7 +574,7 @@ def create_playlist(db, profile_id: int, playlist_id: Any, mode: Any, *,
         end(db, old["id"], now=now)
     count = len(db.get_mirrored_playlist_tracks(playlist_id, profile_id=int(profile_id)) or [])
     about = {"title": playlist.get("name") or "", "subtitle": f"{count} song" + ("s" if count != 1 else ""),
-             "overview": playlist.get("description") or "", "art": None, "wide": None, "count": count}
+             "overview": said_about(playlist), "art": None, "wide": None, "count": count}
     token = secrets.token_urlsafe(24)
     with db._get_connection() as conn:
         cur = conn.execute(

@@ -25,6 +25,7 @@ const SOURCE_ICON_CLASSES: Readonly<Record<string, string>> = {
   youtube: 'youtube-icon',
   ytmusic: 'ytmusic-icon',
   beatport: 'beatport-icon',
+  soundcloud: 'soundcloud-icon',
   itunes: 'itunes-icon',
   itunes_link: 'itunes-icon',
   'itunes-link': 'itunes-icon',

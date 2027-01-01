@@ -1,27 +1,13 @@
-/** what a setlist, a drive or a plugin's link would make, before it's a playlist */
-
-import { useQuery } from '@tanstack/react-query';
+/** what a pasted link would make, before it's a playlist */
 
 import { runtime } from '../../-lib/format';
-import { linkKind, readLook, type LinkLook } from '../../-lib/playlist-from-link';
+import { linkKind, type LinkLook } from '../../-lib/playlist-from-link';
 import { songCount } from '../../-lib/playlists';
 import f from './followed-playlists.module.css';
 
-/** the look as it goes: asked about every second until it's done */
-export function useLook(started: LinkLook | null) {
-  const { data, error } = useQuery({
-    queryKey: ['player', 'playlist-from-link', started?.id],
-    queryFn: () => readLook(started!.id),
-    enabled: started !== null,
-    initialData: started ?? undefined,
-    refetchInterval: (q) => (q.state.data?.state === 'working' && !q.state.error ? 1000 : false),
-    refetchOnWindowFocus: false,
-    retry: 2,
-  });
-  return { look: started ? (data ?? started) : null, lost: error };
-}
-
 const BEFORE = {
+  soundcloud:
+    'You get a playlist of its songs. What your library doesn’t have can be downloaded, and a song no catalog knows is fetched from SoundCloud itself when your server downloads from there.',
   setlist:
     'A show becomes a playlist in the order they played it. An artist’s page becomes everything they play on their current tour.',
   trip: 'You get a playlist as long as the drive, with artists from the towns on the way. OpenStreetMap works out the route, so it sees where you start and end. SoulSync doesn’t keep the link.',

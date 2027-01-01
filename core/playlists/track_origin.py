@@ -72,6 +72,12 @@ def _extra(track: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
+def upload_isrc(extra: Any) -> str:
+    """the isrc soundcloud gave for a song of one of its playlists, or ''"""
+    upload = extra.get('upload') if isinstance(extra, dict) else None
+    return str(upload.get('isrc') or '') if isinstance(upload, dict) else ''
+
+
 _FOLD_TTL_S = 600
 _fold_lock = threading.Lock()
 _fold_cache: Dict[str, Any] = {"at": 0.0, "db": None, "map": {}}
@@ -166,6 +172,9 @@ def origin_ids(db: Any, playlist_source: str, track: Dict[str, Any]) -> Dict[str
         if source == 'file':
             found = file_ref(sid)
             return {found[0]: found[1]} if found else {}
+        if source == 'soundcloud':
+            code = upload_isrc(_extra(track))
+            return {'isrc': code} if code else {}
         return {source: sid} if sid else {}
     ids: Dict[str, str] = {}
     origin = _extra(track).get('origin')

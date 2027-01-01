@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { takePendingMirroredOpen } from '@/features/metasync/charts';
 import { takeAddPlaylist, takeSetupPlaylistLink } from '@/features/onboarding/handoff';
 import { useTranslation } from '@/i18n';
+import { linkService } from '@/routes/player/-lib/playlist-from-link';
 
 import type { MirroredMatch, ServerPlaylist } from '../-sync.server';
 import type { SyncTabId } from '../-sync.shell';
@@ -111,6 +112,8 @@ export function SyncPage({
    * sheet closes — opening it is what mounts it.
    */
   const [addOpen, setAddOpen] = useState(false);
+  // a link setup was given that the sheet itself looks at
+  const [addLink, setAddLink] = useState('');
   /** what the header's status line says, from the Mirrored library */
   const [summary, setSummary] = useState<SyncLibrarySummary | null>(null);
   /** Add › Start fresh: bumping one opens that tab's create row */
@@ -147,6 +150,10 @@ export function SyncPage({
     if (!url) return;
     const detection = detectPlaylistUrl(url);
     if (isDetected(detection)) routeAdd(DETECTED_SOURCE_TAB_IDS[detection.source], url);
+    else if (linkService(url)) {
+      setAddLink(url);
+      setAddOpen(true);
+    }
   }, [routeAdd]);
 
   /**
@@ -446,7 +453,16 @@ export function SyncPage({
   return (
     <ImportLandingProvider value={importLanding}>
       {addOpen && (
-        <AddPlaylistSheet onRoute={routeAdd} onNew={startNew} onClose={() => setAddOpen(false)} />
+        <AddPlaylistSheet
+          onRoute={routeAdd}
+          onNew={startNew}
+          onMade={onImported}
+          start={addLink}
+          onClose={() => {
+            setAddOpen(false);
+            setAddLink('');
+          }}
+        />
       )}
       <SyncShell
         panels={panels}

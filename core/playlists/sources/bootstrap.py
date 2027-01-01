@@ -22,6 +22,7 @@ from core.playlists.sources.base import (
     SOURCE_QOBUZ,
     SOURCE_SETLISTFM,
     SOURCE_SHARED,
+    SOURCE_SOUNDCLOUD,
     SOURCE_SOULSYNC_DISCOVERY,
     SOURCE_SPOTIFY,
     SOURCE_SPOTIFY_PUBLIC,
@@ -39,6 +40,7 @@ from core.playlists.sources.qobuz import QobuzPlaylistSource
 from core.playlists.sources.registry import PlaylistSourceRegistry
 from core.playlists.sources.setlistfm import SetlistFMPlaylistSource
 from core.playlists.sources.shared import SharedPlaylistSource
+from core.playlists.sources.soundcloud import SoundCloudPlaylistSource
 from core.playlists.sources.soulsync_discovery import (
     SoulSyncDiscoveryPlaylistSource,
 )
@@ -97,6 +99,7 @@ def build_playlist_source_registry(
     )
     reg.register(SOURCE_SETLISTFM, lambda: SetlistFMPlaylistSource())
     reg.register(SOURCE_PLUGIN, lambda: PluginPlaylistSource())
+    reg.register(SOURCE_SOUNDCLOUD, lambda: SoundCloudPlaylistSource())
 
     _no_auth = lambda: None
     reg.register(

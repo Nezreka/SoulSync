@@ -28829,7 +28829,7 @@ class MusicDatabase:
                     tracks = self._curated_refresh(cursor, playlist_id, tracks)
 
                 # Replace all tracks
-                from core.playlists.source_refs import stable_source_track_id
+                from core.playlists.source_refs import only_a_hint, stable_source_track_id
                 cursor.execute("DELETE FROM mirrored_playlist_tracks WHERE playlist_id=?", (playlist_id,))
                 for i, t in enumerate(tracks):
                     # File-import / iTunes-only tracks arrive with no native id; give
@@ -28841,7 +28841,7 @@ class MusicDatabase:
                     if extra and not isinstance(extra, str):
                         extra = json.dumps(extra)
                     # Restore preserved discovery data if the incoming track doesn't have its own
-                    if not extra and sid and sid in old_extra_map:
+                    if sid and sid in old_extra_map and (not extra or only_a_hint(extra)):
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at')
                     # an edit hands back every row it had, its missing date too
@@ -30066,8 +30066,12 @@ class MusicDatabase:
                         " AND (extra_data IS NULL OR "
                         "IFNULL(json_extract(extra_data, '$.manual_match'), 0) != 1)"
                     )
+                # which soundcloud upload a song is stays: that's not a match, and
+                # only the source can say it again
                 cursor.execute(
-                    "UPDATE mirrored_playlist_tracks SET extra_data = NULL "
+                    "UPDATE mirrored_playlist_tracks SET extra_data = CASE "
+                    "WHEN json_valid(extra_data) AND json_type(extra_data, '$.upload') = 'object' "
+                    "THEN json_object('discovered', json('false'), 'upload', json_extract(extra_data, '$.upload')) END "
                     "WHERE playlist_id = ?" + owner_sql + manual_sql,
                     [playlist_id, *owner_params],
                 )

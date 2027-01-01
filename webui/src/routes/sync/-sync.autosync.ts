@@ -332,6 +332,8 @@ export function autoSyncSourceLabel(source: string | null | undefined): string {
     deezer: 'Deezer',
     qobuz: 'Qobuz',
     beatport: 'Beatport',
+    soundcloud: 'SoundCloud',
+    setlistfm: 'setlist.fm',
     file: i18nT('sync.autosync.sourceFileImports', { defaultValue: 'File Imports' }),
     itunes_link: i18nT('sync.autosync.sourceItunesLink', { defaultValue: 'iTunes Link' }),
     listenbrainz: 'ListenBrainz',

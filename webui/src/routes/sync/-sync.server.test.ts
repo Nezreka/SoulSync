@@ -397,6 +397,7 @@ describe('the three compare labels + icons (298, 312-314, 323-326)', () => {
       newpipe: '▶️',
       setlistfm: '🎤',
       road_trip: '🚗',
+      soundcloud: '☁️',
     });
     // 314: three keys only, and deezer's purple circle here means JELLYFIN.
     expect(COMPARE_SERVER_ICONS).toEqual({ plex: '🟠', jellyfin: '🟣', navidrome: '🔵' });

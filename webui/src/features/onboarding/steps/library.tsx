@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { linkService } from '@/routes/player/-lib/playlist-from-link';
 import {
   DETECTED_SOURCE_SERVICE_LABELS,
   detectPlaylistUrl,
@@ -104,11 +105,14 @@ export function LibraryStep() {
     defaultValue:
       "SoulSync keeps a copy in step with the original and fetches what you're missing.",
   });
-  if (link && isDetected(detection))
+  const service = isDetected(detection)
+    ? DETECTED_SOURCE_SERVICE_LABELS[detection.source]
+    : linkService(link);
+  if (link && service)
     linkHint = t('onboarding.steps.library.linkRecognised', {
       defaultValue:
         '{{service}} recognised. It opens on the Sync page when setup finishes, ready to mirror.',
-      service: DETECTED_SOURCE_SERVICE_LABELS[detection.source],
+      service,
     });
   else if (link && !isDetected(detection)) linkHint = detection.error;
 

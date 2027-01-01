@@ -980,6 +980,8 @@
       "lidarrWorksByArtist": "Lidarr работает по артистам, поэтому получает артистов, а не отдельные песни. Сколько загружать по каждому, зависит от настроек списка в Lidarr.",
       "lineFormat": "Формат строки:",
       "linesReadAs": "Строки читаются как:",
+      "linkNoAnswer": "Ссылка не отвечает. Попробуйте чуть позже.",
+      "linkNotAdded": "Не удалось добавить плейлист. Попробуйте ещё раз.",
       "load": "Загрузить",
       "loadPlaylist": "Загрузить плейлист",
       "loading": "Загрузка...",
@@ -2569,7 +2571,7 @@
       "tabDeezerLink": "Ссылка Deezer",
       "tabItunesLink": "Ссылка iTunes",
       "tabSpotifyLink": "Ссылка Spotify",
-      "unrecognised": "Эту ссылку мы не можем прочитать. Вставьте ссылку на плейлист или альбом из Spotify, Apple Music, Deezer или YouTube.",
+      "unrecognised": "Эту ссылку мы не можем прочитать. Вставьте ссылку на плейлист или альбом из Spotify, Apple Music, Deezer, YouTube или SoundCloud.",
       "wrongTab": "Это ссылка {{service}}. Вставьте её на вкладке {{tab}}, чтобы загрузить.",
       "youtubeNotPlaylist": "Это ссылка YouTube, но не на плейлист. Откройте плейлист и скопируйте его URL."
     },

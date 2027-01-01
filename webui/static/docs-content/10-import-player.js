@@ -297,6 +297,14 @@ Copy the address of a show on [setlist.fm](https://www.setlist.fm) and paste it 
 
 An admin adds a free setlist.fm key once, in **Settings › Connections › Concerts**.
 
+## A playlist from SoundCloud
+
+Copy the link of a playlist on SoundCloud (they call it a set) and paste it into **Playlists › Add by link**, into the search field, or on the manager's **Playlists** page under **+ Add playlist**. The link of a private playlist works too when you copy it with SoundCloud's **Share** button.
+
+It's read again whenever your playlists refresh. Songs are looked up like those of any other playlist. One that no catalog knows, like a remix or an edit, is fetched as exactly that upload, when SoundCloud is one of your download sources.
+
+SoundCloud doesn't let SoulSync read your likes. Put them in a playlist there and paste that one.
+
 ## A playlist for a drive
 
 In Google Maps, set up driving directions, press **Share** and copy the link. Paste it the same way. You get music by artists who come from the towns along the road, about where you pass them, and it lasts as long as the drive.
