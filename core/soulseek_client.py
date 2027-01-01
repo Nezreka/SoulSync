@@ -707,7 +707,10 @@ class SoulseekClient(DownloadSourcePlugin):
         return None
     
     async def search(self, query: str, timeout: int = None, progress_callback=None,
-                     extra_extensions=None) -> tuple[List[TrackResult], List[AlbumResult]]:
+                     extra_extensions=None, response_limit: int = None
+                     ) -> tuple[List[TrackResult], List[AlbumResult]]:
+        """``response_limit``: how many people may answer, slskd stops at 250 by
+        itself. only for a search so wide that the song may sit behind them"""
         if not self.base_url:
             logger.debug("Soulseek client not configured")
             return [], []
@@ -721,7 +724,8 @@ class SoulseekClient(DownloadSourcePlugin):
             # Rate limiting applies inside the gate: a search waiting its turn
             # must not reserve a creation slot it cannot use yet.
             await self._wait_for_rate_limit()
-            return await self._run_search(query, timeout, progress_callback, extra_extensions)
+            return await self._run_search(query, timeout, progress_callback, extra_extensions,
+                                          **({'response_limit': response_limit} if response_limit else {}))
 
     async def _create_search(self, search_data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """POST the search, retrying while slskd refuses it.
@@ -751,7 +755,8 @@ class SoulseekClient(DownloadSourcePlugin):
         )
 
     async def _run_search(self, query: str, timeout: int, progress_callback=None,
-                          extra_extensions=None) -> tuple[List[TrackResult], List[AlbumResult]]:
+                          extra_extensions=None, response_limit: int = None
+                          ) -> tuple[List[TrackResult], List[AlbumResult]]:
         """The search itself; `search` holds the in-flight gate around it."""
         from core.settings import config_manager
         try:
@@ -768,7 +773,9 @@ class SoulseekClient(DownloadSourcePlugin):
                 'minimumResponseFileCount': 1,
                 'minimumPeerUploadSpeed': min_speed_bytes
             }
-            
+            if response_limit:
+                search_data['responseLimit'] = int(response_limit)
+
             logger.debug(f"Search data: {search_data}")
             logger.debug(f"Making POST request to: {self.base_url}/api/v0/searches")
             

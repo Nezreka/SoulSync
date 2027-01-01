@@ -195,13 +195,42 @@ def _primary_only_exclusions(orch, exclude):
         return None, exclude
 
 
-async def _search_fallback_source(client, query, track_hint, profile_id):
+async def _search_fallback_source(client, query, track_hint, profile_id, **how):
     """Direct hybrid retries carry the same identity/profile as the main search."""
     from core.downloads.track_hint import track_hint_context
     from core.quality.source_map import quality_profile_context
 
     with track_hint_context(track_hint), quality_profile_context(profile_id):
-        return await client.search(query, timeout=20)
+        return await client.search(query, timeout=20, **how)
+
+
+class _SoulseekSilence:
+    """whether Soulseek was asked for this song and nobody had a word for any of
+    the queries (#3212)"""
+
+    def __init__(self):
+        self.asked = self.answers = 0
+
+    def heard(self, results) -> None:
+        self.asked += 1
+        self.answers += sum(1 for r in results or ()
+                            if _resolve_worker_source(getattr(r, 'username', '')) == 'soulseek')
+
+    def __bool__(self) -> bool:
+        return self.asked > 0 and not self.answers
+
+
+def _asks_soulseek(orch, excluded) -> bool:
+    """does a search through the orchestrator reach Soulseek"""
+    try:
+        mode = getattr(orch, 'mode', '')
+        if mode != 'hybrid':
+            return mode == 'soulseek'
+        return 'soulseek' not in {str(s).lower() for s in excluded or ()} and any(
+            _source_key(orch, name) == 'soulseek' for name in _hybrid_source_order(orch))
+    except Exception as exc:  # noqa: BLE001 - then the extra search isn't made
+        logger.debug("[Modal Worker] could not tell whether soulseek was asked: %s", exc)
+        return False
 
 
 def _candidate_ordering(track_info: Optional[dict] = None):
@@ -1070,6 +1099,53 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
             and getattr(deps.download_orchestrator, 'mode', '') == 'hybrid'
         )
         _ran_on = {}
+        _silence = _SoulseekSilence()
+
+        def _by_artists_alone() -> bool:
+            """no title query got a single answer from Soulseek: ask once more for
+            the two artists and pick the song out of what they made together
+            (#3212). True when it started, or the task is gone"""
+            from core.downloads.search_queries import ARTISTS_ALONE_RESPONSES, artists_alone_query
+            wide = artists_alone_query(track)
+            client = deps.download_orchestrator.client('soulseek') if wide else None
+            if not client or wide.casefold() in {q.casefold() for q in search_queries}:
+                return False
+            with tasks_lock:
+                if task_id not in download_tasks or download_tasks[task_id]['status'] == 'cancelled':
+                    return True
+                download_tasks[task_id]['current_query'] = wide
+                download_tasks[task_id].pop('search_live', None)
+            logger.info(f"[Modal Worker] Nobody on Soulseek answered for '{track.name}', asking for the artists alone: '{wide}'")
+            try:
+                found, folders = deps.run_async(_search_fallback_source(
+                    client, wide, _track_hint, _profile_id, response_limit=ARTISTS_ALONE_RESPONSES))
+                found = track_candidates(found, folders)
+                fitting = _judge(deps, found, track, wide, _profile_id, decision_pool) if found else []
+            except Exception as exc:  # noqa: BLE001 - one search more, the chain goes on without it
+                logger.warning(f"[Modal Worker] The search for the artists alone failed: {exc}")
+                return False
+            if not fitting:
+                search_diagnostics.append(f'"{wide}" (the artists alone): '
+                                          + (f'{len(found)} results but none is the song' if found else 'no results found'))
+                return False
+            with tasks_lock:
+                if task_id not in download_tasks or download_tasks[task_id]['status'] == 'cancelled':
+                    return True
+                download_tasks[task_id]['cached_candidates'] = fitting[:CACHED_CANDIDATES_KEPT]
+            if not _attempt_with_tier_fallthrough(
+                    deps, task_id, batch_id, track, found, fitting, wide, _profile_id, decision_pool,
+                    quality_first=_best_quality, quality_targets=_quality_targets):
+                search_diagnostics.append(f'"{wide}" (the artists alone): {len(fitting)} passed filters '
+                                          'but download failed to start')
+                return False
+            _record_decision(deps, task_id, decision_pool, 'chosen', track, _profile_id, cached_first,
+                             provenance=_provenance)
+            with tasks_lock:
+                used = dict(download_tasks.get(task_id) or {})
+            if used.get('filename') and used.get('username'):
+                deps.store_batch_source(batch_id, used['username'], used['filename'])
+            return True
+
         for query_index, query in enumerate(search_queries):
             # Cancellation check before each query
             with tasks_lock:
@@ -1196,6 +1272,8 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                         set()).add(query)
                 # files inside soulseek folder groups are candidates too (#2228)
                 tracks_result = track_candidates(tracks_result, _albums_result)
+                if _asks_soulseek(deps.download_orchestrator, _exclude_sources):
+                    _silence.heard(tracks_result)
                 logger.debug(f"Search completed for task {task_id}, got {len(tracks_result) if tracks_result else 0} results")
 
                 # CRITICAL: Check cancellation immediately after search returns
@@ -1322,6 +1400,9 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                 search_diagnostics.append(f'"{query}": search error — {e}')
                 continue
 
+        if _silence and not (cached_first and _searched_queries) and _by_artists_alone():
+            return
+
         # === HYBRID FALLBACK: If primary source failed, try remaining sources directly ===
         # The orchestrator's hybrid search stops at the first source with results, even if
         # those results all fail quality filtering. Try remaining sources individually.
@@ -1367,6 +1448,7 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                     # had in the loop (it was first then) is not run again.
                     _had = _ran_on.get(_source_key(orch, fallback_source), set())
                     fb_queries = [q for q in search_queries if q not in _had]
+                    _fb_silence = _SoulseekSilence()
                     for fb_query in fb_queries:
                         if _source_blocked(task_id, fallback_source):
                             # it had the track and is cooling down (#2414)
@@ -1382,6 +1464,8 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                             fb_results, _fb_albums = deps.run_async(_search_fallback_source(
                                 fb_client, fb_query, _track_hint, _profile_id))
                             fb_results = track_candidates(fb_results, _fb_albums)
+                            if _source_key(orch, fallback_source) == 'soulseek':
+                                _fb_silence.heard(fb_results)
                             with tasks_lock:
                                 if task_id not in download_tasks or download_tasks[task_id]['status'] == 'cancelled':
                                     return
@@ -1421,6 +1505,9 @@ def _download_track_worker(task_id: str, batch_id: Optional[str], deps: TaskWork
                         except Exception as e:
                             logger.error(f"[Hybrid Fallback] {fallback_source} search failed: {e}")
                             continue
+
+                    if _fb_silence and not _had and _by_artists_alone():
+                        return
 
                     logger.warning(f"[Hybrid Fallback] {fallback_source} returned no valid candidates")
 

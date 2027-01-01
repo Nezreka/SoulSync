@@ -94,4 +94,28 @@ def automatic_search_queries(matching_engine: Any, track: Any, other_names: Any 
     return unique
 
 
-__all__ = ["automatic_search_queries"]
+#: how many people may answer the search below. slskd stops at 250, and with no
+#: title in it the song may sit with the 251st
+ARTISTS_ALONE_RESPONSES = 1000
+
+
+def artists_alone_query(track: Any) -> str:
+    """The song's first two artists and nothing else, '' when it has one.
+
+    Some titles get no answer from Soulseek at all ("RATATATA"), while the files
+    are there and found by their artists (#3212). One artist's name alone would
+    bring everything they ever made, two together are nearly only what they made
+    together. Not one of ``automatic_search_queries``: it is asked once, last,
+    and only on Soulseek."""
+    from core.matching_engine import _collapse_spaced_characters
+
+    names, seen = [], set()
+    for artist in getattr(track, "artists", None) or ():
+        name = strip_exclusion_dashes(_collapse_spaced_characters(str(artist or "")) or str(artist or "")).strip()
+        if name and name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
+    return " ".join(names[:2]) if len(names) > 1 else ""
+
+
+__all__ = ["ARTISTS_ALONE_RESPONSES", "artists_alone_query", "automatic_search_queries"]

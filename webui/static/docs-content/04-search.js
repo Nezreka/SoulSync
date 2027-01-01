@@ -93,6 +93,8 @@ Torrent and Usenet search each Prowlarr indexer on its own, so one slow or broke
 
 ![Downloads, Sources: the music order, Soulseek tried first, then YouTube, then Qobuz](dl-sources.jpg)
 
+Soulseek answers some titles with nothing, however many people share the song. When every search for a song by two or more artists comes back empty, SoulSync asks Soulseek once more with the artists' names alone and picks the song out of what comes back.
+
 > [!TIP]
 > **Hybrid mode** is recommended for most users. It tries your primary source first, then falls back through your configured priority order. Order all sources via drag-and-drop in Settings → Downloads.
 
