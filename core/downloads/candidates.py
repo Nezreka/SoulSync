@@ -46,6 +46,7 @@ from core.download_plugins.release_identity import (
     dedupe_release_candidates, release_sources,
 )
 from core.downloads.peer_observation import peer_availability_key, peer_speed
+from core.downloads.same_file import Copies
 from core.text.normalize import normalize_key
 from core.runtime_state import (
     download_tasks,
@@ -677,7 +678,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         # legacy callers that don't send it keep the existing bypass.
         quality_overridden = user_manual_pick and bool(task.get('_override_quality', False))
         manual_skip_acoustid = bool(task.get('_manual_skip_acoustid', True))
+        wanted_info = task.get('track_info') or {}
 
+    # what was refused for this song, from anybody. read on every walk: the
+    # copies stand in the same list as the one that just failed (#3210)
+    copies = None if user_manual_pick else Copies(deps.get_database, track, wanted_info, candidates)
     # what an upgrade has to beat, worked out once on the first candidate
     upgrade_basis = _UNSET_BASIS
     upgrade_refusals = 0
@@ -770,7 +775,14 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                 continue
         except Exception as e:
             logger.debug("failed-blocklist check failed: %s", e)
-        
+
+        refused = copies.refuse(candidate) if copies is not None else None
+        if refused is not None:
+            logger.info("[Modal Worker] Skipping %s: the same file (%s bytes) was refused before (%s)",
+                        source_key, refused.size, refused.reason)
+            _note_start_failure(task_id, 'the same file from somebody else was already refused')
+            continue
+
         # #2060: an upgrade only starts a download that can be better than the
         # file it would replace. Fail-open: a check that cannot be made is not
         # a refusal, the import still measures what arrives.

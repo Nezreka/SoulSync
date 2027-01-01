@@ -387,7 +387,8 @@ def _lift_doubted_copies(context):
         artist = get_import_clean_artist(
             context, default=(artist_ctx.get("name", "") if isinstance(artist_ctx, dict) else ""))
         title = get_import_clean_title(context, default=get_import_original_search(context).get("title", ""))
-        lifted = get_database().lift_soft_quarantine_blocks(artist, title)
+        lifted = get_database().lift_soft_quarantine_blocks(
+            artist, title, get_import_original_search(context).get("size"))
         if lifted:
             logger.info(f"[Quarantine] Approved {artist} - {title}: let {lifted} doubted copies back in")
     except Exception as exc:  # noqa: BLE001
