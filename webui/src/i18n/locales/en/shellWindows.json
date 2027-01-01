@@ -101,9 +101,6 @@
       "addedTracks_other": "Added {{count}} tracks to your Wishlist",
       "onWishlist": "On Wishlist"
     },
-    "errorReporting": {
-      "framesLeftOut": "    ... {{count}} more frames left out"
-    },
     "features": {
       "keepEverything": "Keep everything",
       "offerText": "Hide the rest. It keeps working and comes back any time.",

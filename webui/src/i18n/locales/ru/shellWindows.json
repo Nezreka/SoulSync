@@ -107,9 +107,6 @@
       "addedTracks_other": "Добавлено {{count}} трека в «Список желаний»",
       "onWishlist": "В списке желаний"
     },
-    "errorReporting": {
-      "framesLeftOut": "    ... скрыто кадров: {{count}}"
-    },
     "features": {
       "keepEverything": "Оставить всё",
       "offerText": "Скройте остальное. Оно продолжает работать и в любой момент вернётся.",
