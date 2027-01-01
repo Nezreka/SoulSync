@@ -147,9 +147,12 @@ def test_no_watch_table_is_nothing_to_do(tmp_path):
         conn, title="Right Song", artist="Some Band", message=MISMATCH) == []
 
 
-def test_the_automatic_redownload_is_written_down(tmp_path):
+def test_the_automatic_redownload_is_written_down(tmp_path, monkeypatch):
     """the repair worker's side: each automatic re-download leaves a watch"""
+    from core.library2 import paths
     from tests.repair_jobs.test_acoustid_clear_redownload import _worker
+    # _worker puts its own in its place, and only its own file puts it back
+    monkeypatch.setattr(paths, "resolve_lib2_path", paths.resolve_lib2_path)
     worker, fixed = _worker(tmp_path, {'auto_redownload_clear': True})
     worker.transfer_folder = str(tmp_path / "music")
     assert worker._redownload_clear_cases('acoustid_scanner') == 2

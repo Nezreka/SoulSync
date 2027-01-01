@@ -89,6 +89,7 @@ export const RELEASES: Release[] = [
       'Grab whole show looks for one pack first for anime and for shows with one season too, and a batch that names its episodes, like 001-148, counts as the whole show (#3225).',
       'Packs numbered by another order land on the right episodes when your library has the seasons of TVDB. Every file goes by the day its episode aired, and an order that moves no file says so (#3224).',
       "A Processync machine asking for work doesn't make SoulSync go over the whole library again. On a big one that was most of a CPU core all day (#3223).",
+      'After one busy moment the intros and credits job waited until the server was almost idle, and some servers never are. Five calm minutes are enough now. Services you have no login for are gone from the background work list (#3223).',
       'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226).',
       'Channel logos show in the guide on an https page too.',
       "Pair a device with the short code it shows: type it in Settings, Devices, see who is asking and let it in or not. A phone you already paired can do it too, under Link a device in the app's settings, and asks for your PIN or password each time.",

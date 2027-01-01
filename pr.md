@@ -20,6 +20,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **grab whole show looks for a pack for every show (#3225).** it never did for anime and for shows with one season, those went episode by episode. a batch that names its episodes, like `001-148`, counts as the whole show now too.
 - **packs in another order land on the right episodes (#3224).** when your library has a show's seasons the way tvdb cuts them, an order you picked under packs numbered by could be off: hunter x hunter was four episodes off after episode 58. every file goes by the day its episode aired now, and an order that moves no file says so.
 - **a processync machine doesn't keep the server busy when there's nothing to do (#3223).** every time it asked for work, soulsync went over the whole library again. on a big library that was most of a cpu core all day.
+- **background work doesn't get stuck on "the server is busy" (#3223).** after one busy moment the intros and credits job waited until the server was almost idle, which some servers never are. five calm minutes are enough now. services you have no login for (tidal, qobuz…) aren't in the background work list anymore.
 - **channel logos show on an https page** in the guide, when the playlist only gives a plain http address.
 - **the setup scrolls on a phone**, and its colour dots are round there.
 
