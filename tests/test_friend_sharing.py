@@ -44,6 +44,17 @@ def _ask(path, who=FRIEND, env=REMOTE, method="GET", viewer="Mia", sign_as=None)
     return c.open(path, method=method, headers=headers, environ_overrides=env)
 
 
+@pytest.mark.parametrize("name, header, read", [
+    ("José", "José", "José"),                               # as every version sends it
+    ("Иван", "UTF-8''%D0%98%D0%B2%D0%B0%D0%BD", "Иван"),
+    ("caf\udce9", "UTF-8''caf%3F", "caf?"),                # bytes that are no letter
+    ("Two\r\nLines", "UTF-8''Two%0D%0ALines", "TwoLines"),
+])
+def test_the_viewers_name_in_a_header(name, header, read):
+    assert SH.write_viewer(name) == header
+    assert SH.read_viewer(header) == read
+
+
 def test_nothing_is_shared_until_the_admin_says(friend):
     r = _ask("/api/player/libraries")
     assert (r.status_code, r.get_json()["error"]) == (403, "nothing_shared")

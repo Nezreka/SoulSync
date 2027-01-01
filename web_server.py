@@ -1111,7 +1111,7 @@ def _friend_server_gate():
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
     sharing.become(g, row, share, hidden, perms, limited=limited is not None,
-                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
+                   viewer=sharing.read_viewer(request.headers.get(sharing.VIEWER_HEADER) or ""))
     if request.url_rule.rule in friend_music.ROUTES:
         from werkzeug.datastructures import ImmutableMultiDict
         request.args = ImmutableMultiDict(friend_music.options(request.args))
