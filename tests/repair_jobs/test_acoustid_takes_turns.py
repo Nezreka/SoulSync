@@ -74,3 +74,54 @@ def test_a_listed_files_run_is_never_cut(tmp_path, monkeypatch):
 
 def test_the_job_takes_turns():
     assert AcoustIDScannerJob.resumes_by_itself is True
+
+
+def test_a_pass_cut_by_a_restart_gets_its_turn_back(tmp_path):
+    import sqlite3
+    import threading
+    from types import SimpleNamespace
+    from core.repair_worker import RepairWorker
+    worker = RepairWorker.__new__(RepairWorker)
+    db_path = tmp_path / "w.db"
+    worker.db = SimpleNamespace(_get_connection=lambda: sqlite3.connect(db_path))
+    worker._jobs = {'acoustid_scanner': AcoustIDScannerJob()}
+    worker._unfinished = {}
+    worker._config_manager = SimpleNamespace(get=lambda key, default=None: (
+        "lib2:500" if key == 'repair.jobs.acoustid_scanner.checkpoint_id' else default))
+    worker._lock = threading.Lock()
+    worker._load_unfinished_passes()
+    assert 'acoustid_scanner' in worker._unfinished
+    worker._unfinished = {}
+    worker._config_manager = SimpleNamespace(get=lambda key, default=None: default)
+    worker._load_unfinished_passes()
+    assert worker._unfinished == {}
+
+
+def test_after_a_restart_the_pass_that_waited_longest_goes_first(tmp_path):
+    import sqlite3
+    import threading
+    from types import SimpleNamespace
+    from core.repair_worker import RepairWorker
+    db_path = tmp_path / "w.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE lib2_job_passes (job_id TEXT, pass_started_at TEXT, last_full_at TEXT)")
+    conn.executemany("INSERT INTO lib2_job_passes VALUES (?, '2026-12-27 10:00:00', NULL)",
+                     [('mbid_mismatch_detector',), ('album_completeness',)])
+    conn.execute("CREATE TABLE repair_job_runs (job_id TEXT, started_at TEXT)")
+    conn.executemany("INSERT INTO repair_job_runs VALUES (?, ?)", [
+        ('mbid_mismatch_detector', '2026-12-27 20:48:42'),
+        ('album_completeness', '2026-12-27 21:52:57'),
+        ('acoustid_scanner', '2026-12-27 19:42:04')])
+    conn.commit()
+    conn.close()
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db = SimpleNamespace(_get_connection=lambda: sqlite3.connect(db_path))
+    sliced = SimpleNamespace(runs_in_slices=True)
+    worker._jobs = {'mbid_mismatch_detector': sliced, 'album_completeness': sliced,
+                    'acoustid_scanner': AcoustIDScannerJob()}
+    worker._unfinished = {}
+    worker._config_manager = SimpleNamespace(get=lambda key, default=None: (
+        "lib2:500" if key == 'repair.jobs.acoustid_scanner.checkpoint_id' else default))
+    worker._lock = threading.Lock()
+    worker._load_unfinished_passes()
+    assert list(worker._unfinished) == ['acoustid_scanner', 'mbid_mismatch_detector', 'album_completeness']

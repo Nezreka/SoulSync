@@ -265,6 +265,157 @@ def _track_plan(context) -> list:
 VERIFIED_CUTOFF_SLACK_S = 600
 
 
+def clear_rule_from(settings: Dict[str, Any]) -> Dict[str, float]:
+    """the thresholds of a "clearly another song" finding, from the job settings"""
+    def num(key, default):
+        try:
+            return float(settings.get(key, default))
+        except (TypeError, ValueError):
+            return default
+    return {'fingerprint': num('clear_min_fingerprint', 0.95),
+            'artist': num('clear_min_artist_similarity', 0.60),
+            'title': num('clear_max_title_similarity', 0.50)}
+
+
+def _one_title_holds_the_other(expected_title, heard_title) -> bool:
+    """"NIGHT CALLS - WITH SOME GUEST" against "NIGHT CALLS", "Harbour Prod. by
+    Someone Else" against "Harbour": one title with words added is the same
+    song, however low the similarity of the two strings"""
+    from core.matching.audio_verification import _annotations_kept, normalize
+    for read in (normalize, _annotations_kept):
+        a, b = read(expected_title or ''), read(heard_title or '')
+        if not a or not b:
+            continue
+        short, long_ = sorted((a, b), key=len)
+        if short == long_ or f' {short} ' in f' {long_} ':
+            return True
+    return False
+
+
+def _scripts(text) -> set:
+    """the writing systems of a title's letters: 'latin' or the first word of
+    the Unicode name (HANGUL, CJK, CYRILLIC, ...)"""
+    import unicodedata
+    found = set()
+    for ch in str(text or ''):
+        if not ch.isalpha():
+            continue
+        if ch.isascii():
+            found.add('latin')
+            continue
+        name = unicodedata.name(ch, '')
+        first = name.split(' ', 1)[0] if name else ''
+        found.add('latin' if first == 'LATIN' else first or 'other')
+    return found
+
+
+def _titles_in_other_scripts(expected_title, heard_title) -> bool:
+    """"Doll" against "인형": a title and its translation compare as nothing
+    alike, and are often the same song"""
+    a, b = _scripts(expected_title), _scripts(heard_title)
+    return bool(a) and bool(b) and not (a & b)
+
+
+# a catalogue number names a classical work: "Swimmers, S. 366",
+# "Morgen, Op.27, No.4", "Suite in G Minor, HWV 452". The same work is
+# titled many ways (by its number, its words, its movement), so a title
+# that compares as nothing alike is no sign of other music
+_WORK_NUMBER = re.compile(
+    r'(?:^|[\s,(:;])(?:(?:op|opus|hwv|bwv|kv|rv|hob|trv|woo|sz|wwv)\.?|[ksdl]\.)\s*\d', re.I)
+# a track of a DJ mix or a locked groove runs into the next one, and an a
+# cappella is a stem: the fingerprint hears its neighbour, not wrong audio
+_RUNS_INTO_OTHERS = re.compile(r'\b(?:mixed|continuous mix|dj mix|locked groove|a ?cappella)\b', re.I)
+_PLAIN_WORDS = {'remix', 'remixed', 'version', 'edit', 'radio', 'extended', 'original', 'live',
+                'remaster', 'remastered', 'acoustic', 'instrumental', 'english', 'spanish',
+                'mix', 'feat', 'featuring', 'with', 'reprise', 'intro', 'outro', 'there', 'their',
+                'about', 'never', 'other'}
+
+
+def _classical_work(*titles) -> bool:
+    return any(_WORK_NUMBER.search(str(t or '')) for t in titles)
+
+
+def _runs_into_others(*titles) -> bool:
+    return any(_RUNS_INTO_OTHERS.search(str(t or '')) for t in titles)
+
+
+def _core_words(title) -> set:
+    """the words of a title before any bracket or dash tail, at least five
+    letters and not a version word"""
+    from core.matching.audio_verification import normalize
+    head = re.split(r'\s[-\u2013\u2014]\s|[(\[]', str(title or ''), maxsplit=1)[0]
+    return {w for w in normalize(head).split() if len(w) >= 5 and w not in _PLAIN_WORDS}
+
+
+def _share_a_word_or_part(expected_title, heard_title) -> bool:
+    """"El Gran Baboomba" against "Il grande Baboomba", "Our Time / Everybody
+    Says Don't" against "Our Time / Anyone Can Whistle": a word or a medley
+    part in common is a translation, a spelling or a medley, not other music"""
+    from core.matching.audio_verification import normalize
+    if _core_words(expected_title) & _core_words(heard_title):
+        return True
+    parts = lambda t: {normalize(x) for x in str(t or '').split('/') if normalize(x)}  # noqa: E731
+    a, b = parts(expected_title), parts(heard_title)
+    return len(a) > 1 and len(b) > 1 and bool(a & b)
+
+
+_ARTIST_SPLIT = re.compile(r'\s+(?:feat\.?|ft\.?|featuring|with|x|vs\.?)\s+|\s*[&,;/+]\s*', re.I)
+
+
+def _same_artist(expected_artist, heard_artist) -> bool:
+    """one artist named in both: the whole name of one of the expected
+    artists is a whole name in the heard credit, or the other way round.
+    A shared word ("Lina e Rivers", "BIG RIVERS") is not the same artist"""
+    from core.matching.audio_verification import normalize
+
+    def names(credit):
+        whole = normalize(credit or '')
+        parts = {normalize(x) for x in _ARTIST_SPLIT.split(str(credit or ''))}
+        return {n for n in parts | {whole} if n}
+    a, b = names(expected_artist), names(heard_artist)
+    return bool(a & b)
+
+
+def is_clear_case(rule, *, fingerprint, title_sim, artist_sim, ambiguous, force_imported,
+                  expected_title=None, heard_title=None,
+                  expected_artist=None, heard_artist=None) -> bool:
+    """Another song by the same artist, with nothing to doubt: the fingerprint
+    is sure of one recording, the artist agrees and the title does not. A
+    different artist can be a wrong library credit rather than wrong audio, a
+    close title another version or spelling, a title held in the other the
+    same song with words added, and several recordings no single answer:
+    those wait for a person. With both titles given the title similarity is
+    worked out again here (a stored one can predate a better comparison)."""
+    try:
+        if expected_title is not None and heard_title is not None:
+            from core.matching.audio_verification import normalize
+            if not normalize(expected_title or '') or not normalize(heard_title or '') \
+                    or str(heard_title).strip() == '?':
+                return False      # nothing to compare is never clear
+            if _one_title_holds_the_other(expected_title, heard_title):
+                return False
+            if _titles_in_other_scripts(expected_title, heard_title):
+                return False
+            if _classical_work(expected_title, heard_title):
+                return False
+            if _runs_into_others(expected_title, heard_title):
+                return False
+            if _share_a_word_or_part(expected_title, heard_title):
+                return False
+        if expected_artist is not None and heard_artist is not None \
+                and not _same_artist(expected_artist, heard_artist):
+            return False      # a wrong library credit, not wrong audio
+        if expected_title is not None and heard_title is not None:
+            from core.matching.audio_verification import similarity
+            title_sim = similarity(expected_title, heard_title)
+        return (not ambiguous and not force_imported
+                and float(fingerprint) >= rule['fingerprint']
+                and float(artist_sim) >= rule['artist']
+                and float(title_sim) < rule['title'])
+    except (TypeError, ValueError, KeyError):
+        return False
+
+
 @register_job
 class AcoustIDScannerJob(RepairJob):
     job_id = 'acoustid_scanner'
@@ -289,7 +440,12 @@ class AcoustIDScannerJob(RepairJob):
         '- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, '
         'so a run that gets cut off picks up close to where it stopped\n'
         '- Skip Verified: Off by default. When on, tracks already marked verified are '
-        'not fingerprinted again unless the file changed since the last clean run'
+        'not fingerprinted again unless the file changed since the last clean run\n'
+        '- Auto Redownload Clear: Off by default. When on, a finding that is clearly '
+        'another song by the same artist is re-downloaded when the run ends (the wrong '
+        'file goes to the deleted-files folder): the fingerprint at least Clear Min '
+        'Fingerprint, the artist at least Clear Min Artist Similarity, the title below '
+        'Clear Max Title Similarity, and one single recording. Everything else waits for you'
     )
     icon = 'repair-icon-acoustid'
     default_enabled = True
@@ -300,6 +456,10 @@ class AcoustIDScannerJob(RepairJob):
         'artist_similarity': 0.60,
         'batch_size': 200,
         'skip_verified': False,
+        'auto_redownload_clear': False,
+        'clear_min_fingerprint': 0.95,
+        'clear_min_artist_similarity': 0.60,
+        'clear_max_title_similarity': 0.50,
     }
     auto_fix = False  # User chooses fix action per finding
     supports_file_scope = True
@@ -307,6 +467,12 @@ class AcoustIDScannerJob(RepairJob):
     # a turn at a time and lets the other jobs in, and the next turn carries on
     # from the checkpoint. A scoped run (artist, listed files) is never sliced
     resumes_by_itself = True
+
+    def pass_left_unfinished(self, config_manager) -> bool:
+        """a whole-library pass stopped part way (a turn, a restart)"""
+        if not config_manager:
+            return False
+        return config_manager.get(f'repair.jobs.{self.job_id}.checkpoint_id', None) is not None
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
@@ -317,6 +483,7 @@ class AcoustIDScannerJob(RepairJob):
         artist_threshold = settings.get('artist_similarity', 0.60)
         batch_size = settings.get('batch_size', 200)
         skip_verified = bool(settings.get('skip_verified'))
+        self._clear_rule = clear_rule_from(settings)
         verified_cutoff = None
         if skip_verified:
             verified_cutoff = self._get_cfg(context, 'verified_cutoff')
@@ -1023,6 +1190,15 @@ class AcoustIDScannerJob(RepairJob):
                 'ambiguous': _ambiguous,
                 'candidates': _cand_labels[:10],
                 'candidates_detail': _cand_detail[:10],
+                # clearly another song by the same artist: marked whether or
+                # not the automatic re-download is on, so it can be judged
+                # before anyone turns it on
+                'clear_case': is_clear_case(
+                    getattr(self, '_clear_rule', None) or clear_rule_from({}),
+                    fingerprint=best_score, title_sim=title_sim, artist_sim=artist_sim,
+                    ambiguous=_ambiguous, force_imported=verif_status == 'force_imported',
+                    expected_title=expected.get('title') or '', heard_title=matched_title,
+                    expected_artist=expected_artist or '', heard_artist=matched_artist or ''),
             }
             subject = expected.get('lib2_subject')
             if subject:
