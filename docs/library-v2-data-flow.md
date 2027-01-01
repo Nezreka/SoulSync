@@ -300,6 +300,10 @@ The rules these keep:
    artist's id. It is a vote, the votes are counted, and a tie is no answer.
 6. **Not sure is no match.** An empty id is asked for again, a wrong one spreads.
    An id that is there stays until something speaks against it.
+   A title or a name in another script speaks neither for nor against it. There
+   the place and the length speak: a song at its place and as long is never
+   another one, and as long to the second it is the one, unless somebody we can
+   read is credited with it.
 7. **A wrong match goes with all it brought.** Through `hand_back`, never by
    emptying the id: its cover, date, genres, tracklist and discography are the
    stranger's too. Then the right one is looked for.

@@ -960,6 +960,9 @@ class iTunesClient:
                     'id': str(item.get('trackId', '')),
                     'name': item.get('trackName', ''),
                     'artists': [{'name': clean_artist}],  # List of dicts like Spotify
+                    # the song's own line. the artist's page has one name, often in another
+                    # script, and leaves out everybody else on the song (#3209)
+                    'credited_as': item.get('artistName'),
                     'album': track_album,  # CRITICAL: Include album info like Spotify does
                     'duration_ms': item.get('trackTimeMillis', 0),
                     'track_number': item.get('trackNumber', 0),

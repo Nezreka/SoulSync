@@ -505,6 +505,40 @@ def test_songs_take_no_ids_from_a_strangers_list(conn, sources):
     assert "tidal" not in ids(conn, "album", album_id) and songs(conn, album_id) == ["1998"]
 
 
+def winning_live(ruler):
+    """apple's us list of a japanese compilation: english titles, one composer's name left in japanese"""
+    from core.library2.provider_adapters import TracklistProviderResult, TracklistTrack
+    items = [{"id": f"i{place}", "name": name, "duration_ms": ms, "track_number": place, "disc_number": disc,
+              "artists": [{"name": by}], "credited_as": line} for name, ms, disc, place, by, line in (
+                  ("Make Debut!", 251000, 1, 1, "康 貞蘭", "Zhenlan Kang"),
+                  ("Ruler of Japan", ruler, 2, 14, "Azusa Chiba", "Azusa Chiba & Haruna Kubo"),
+                  ("Flower", 230000, 3, 5, "Haruna Kubo", "Haruna Kubo"))]
+    return TracklistProviderResult(provider="itunes", provider_entity_id="1813837020", tracks=tuple(
+        TracklistTrack.from_item(item, provider="itunes") for item in items))
+
+
+@pytest.mark.parametrize("ruler, stays", [(298347, True), (211000, False)])
+def test_a_translated_release_keeps_its_match_and_cover(conn, caplog, monkeypatch, ruler, stays):
+    """#3209: six seconds after the import the right release was taken for a stranger's"""
+    from core.library2 import track_identity_reconcile as R
+    said = []
+    monkeypatch.setattr(R.logger, "info", lambda text, *values: said.append(text % values))
+    mine = track(conn, "Various Artists", "WINNING LIVE 17", "日本総大将", track_number=14, disc_number=2,
+                 duration=298346, credit="千葉 梓; 久保早瑠菜", album_cols={
+                     "external_ids": j({"itunes": "1813837020"}), "image_url": "https://mzstatic/cover.jpg",
+                     "genres": j(["Anime"]), "genres_source": "itunes",
+                     "enrichment": j({"itunes": {"image_url": "https://mzstatic/cover.jpg", "genres": ["Anime"]}})})
+    tagged(conn, mine, title="日本総大将", artist="千葉 梓; 久保早瑠菜", duration_ms=298346, track_number=14, disc_number=2)
+    album_id = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (mine,)).fetchone()[0]
+    R.reconcile_album_track_provider_ids(conn, album_id, provider_results=[winning_live(ruler)])
+    now = row(conn, "album", album_id)
+    assert ("itunes" in ids(conn, "album", album_id)) is stays
+    assert (now["image_url"] == "https://mzstatic/cover.jpg") is stays
+    assert (json.loads(now["genres"]) == ["Anime"]) is stays
+    # and when one does go, the log says so
+    assert bool(said) is not stays and all("itunes" in line and f"#{album_id}" in line for line in said)
+
+
 # --- once, for a library an older SoulSync filled -----------------------------
 
 

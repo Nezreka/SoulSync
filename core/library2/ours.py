@@ -102,6 +102,7 @@ def song_of(record: Any) -> Dict[str, Any]:
     """a song of a source's tracklist, the way ``whose_album`` reads it"""
     hit = read(record)
     return {"title": hit.title, "duration_ms": hit.length, "artists": hit.artists,
+            "credited_as": field(record, "credited_as"),
             "track_number": number(field(record, "track_number", "trackNumber", "track_position")),
             "disc_number": number(field(record, "disc_number", "volumeNumber", "media_number", "disk_number"))}
 
