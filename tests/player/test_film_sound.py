@@ -227,6 +227,41 @@ def route(monkeypatch, tmp_path):
     return app.test_client(), state
 
 
+def test_a_cast_film_sounds_the_way_the_sender_has_it(route, monkeypatch):
+    client, state = route
+    monkeypatch.setattr(PS, "_cast_needs_transcode", lambda *a, **k: state.get("needs", False))
+
+    def cast(kind="movie", **body):
+        return client.post("/api/player/cast-token", json={"item_type": kind, "item_id": "5", "audio": 0, **body}).get_json()
+
+    def asked(said):
+        return said["stream_path"].split("&", 1)[1] if "&" in said["stream_path"] else ""
+    # nothing asked for: the file as it is
+    for body in ({}, {"even": "off", "voices": False}, {"even": ["on"], "voices": "no"}):
+        said = cast(**body)
+        assert not said["transcoded"] and "/cast-stream/" in said["stream_path"] and asked(said) == ""
+    said = cast(even="night", voices=True, level=True)
+    assert said["hls"] and "/cast-hls/movie/5/index.m3u8" in said["stream_path"]
+    assert asked(said) == "even=night&voices=1&level=1"
+    # and its pieces are made that way, the level worked out once
+    pieces = [line for line in client.get(said["stream_path"]).get_data(as_text=True).splitlines() if "seg/" in line]
+    assert pieces and all("even=night&voices=1&level_db=-8" in p and "level=1" not in p for p in pieces)
+    path = pieces[0] if pieces[0].startswith("/") else said["stream_path"].split("index.m3u8")[0] + pieces[0]
+    assert client.get(path).data == b"TS"
+    plan = state["made"][-1]["plan"]
+    assert (plan.even, plan.voices, plan.level) == ("night", True, -8.0)
+    # one level for all is no reason to convert a film, and comes along when it is
+    assert not cast(level=True)["transcoded"]
+    state["needs"] = True
+    assert asked(cast(level=True)) == "level=1"
+    # only films and shows have this
+    state["needs"] = False
+    assert not cast("audiobook", even="on", voices=True)["transcoded"]
+    # without a converter it plays as it is
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    assert not cast(even="on")["transcoded"]
+
+
 def test_playable_says_the_converter_can_do_it(route, monkeypatch):
     client, _ = route
     body = client.get("/api/player/playable/movie/5").get_json()

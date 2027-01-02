@@ -1818,6 +1818,20 @@ def _connect_tls_kind() -> str:
         return ""
 
 
+def _cast_sound(body: dict, converted: bool) -> str:
+    """how films sound on the sender goes along to the tv, as the query of its
+    stream ("" for as it is). the converter makes it, so one level for all of
+    them only comes with a film that's converted anyway"""
+    from core.player import film_sound
+    even = film_sound.mode(str(body.get("even") or ""))
+    out = f"&even={even}" if even else ""
+    if _truthy(body.get("voices")):
+        out += "&voices=1"
+    if _truthy(body.get("level")) and (out or converted):
+        out += "&level=1"
+    return out
+
+
 @bp.route("/api/player/cast-token", methods=["POST"])
 @requires_any(*SECTIONS)
 @device_playback
@@ -1863,8 +1877,11 @@ def create_cast_token():
         or _cast_needs_transcode(item_type, source, cast_decl=cast_decl)
     )
     from core.player import transcode as T
-    use_hls = bool(needs_tx and dur_sec and dur_sec > 0 and T.ffmpeg_path())
-    pick_qs = ""
+    in_pieces = bool(dur_sec and dur_sec > 0 and T.ffmpeg_path())
+    sound_qs = _cast_sound(body, needs_tx) if in_pieces and item_type in VIDEO_TYPES else ""
+    needs_tx = needs_tx or bool(sound_qs)
+    use_hls = needs_tx and in_pieces
+    pick_qs = sound_qs
     if pick_audio:
         pick_qs += f"&audio={pick_audio}"
     if pick_burn is not None:
