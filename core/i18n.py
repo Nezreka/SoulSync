@@ -71,6 +71,24 @@ def personal_root(profile_id: int, config_dir: Optional[Path] = None) -> Path:
     return instance_root(config_dir) / "profiles" / str(int(profile_id))
 
 
+def _rooted(ns: str, tree: Dict[str, Any]) -> Dict[str, Any]:
+    """A section under its namespace's whole path, which is how every file
+    carries it: `settings.page` is `{"settings": {"page": {...}}}`. Left alone
+    when it is that already. The first segment alone doesn't say so:
+    `settings.server` has a key of its own called `settings`."""
+    parts = ns.split(".")
+    if len(parts) > 1 and list(tree) == [ns] and isinstance(tree[ns], dict):
+        tree = tree[ns]     # how 3.8.0 stored an uploaded pack
+    node: Any = tree
+    for part in parts:
+        node = node.get(part) if isinstance(node, dict) else None
+    if node is not None:
+        return tree
+    for part in reversed(parts):
+        tree = {part: tree}
+    return tree
+
+
 def _read_json(path: Path) -> Dict[str, Any]:
     try:
         stat = path.stat()
@@ -93,6 +111,8 @@ def _read_json(path: Path) -> Dict[str, Any]:
         return {}
 
     data = raw if isinstance(raw, dict) else {}
+    if list(data) == [path.stem] and "." in path.stem:
+        data = _rooted(path.stem, data)     # a pack uploaded to 3.8.0
     with _cache_lock:
         _cache[key] = data
     return data
@@ -679,11 +699,7 @@ def write_namespace(lang: str, ns: str, tree: Dict[str, Any], *,
     settings files (8 373 keys) out of reach — a pack covering every key came back
     at 71%.
     """
-    if ns.split(".", 1)[0] not in tree:
-        rooted: Any = tree
-        for part in reversed(ns.split(".")):
-            rooted = {part: rooted}
-        tree = rooted
+    tree = _rooted(ns, tree)
     base = personal_root(profile_id, config_dir) if profile_id else instance_root(config_dir)
     target = base / lang / f"{ns}.json"
     target.parent.mkdir(parents=True, exist_ok=True)

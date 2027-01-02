@@ -206,6 +206,24 @@ def test_a_hand_written_settings_section_gets_the_dotted_root(config):
     )
 
 
+def test_a_hand_written_server_section_has_a_settings_key_of_its_own(config):
+    """`settings.server` holds a `settings` key, which is no root."""
+    flat = {"settings": {"title": "Server"}, "other": {"title": "Anderes"}}
+    i18n.write_namespace("de", "settings.server", flat, config_dir=config)
+    written = json.loads((config / "i18n" / "de" / "settings.server.json").read_text(encoding="utf-8"))
+    assert written == {"settings": {"server": flat}}
+
+
+def test_a_pack_stored_by_380_reads_right_without_a_new_upload(config):
+    """3.8.0 wrote the dotted name around a downloaded section."""
+    (config / "i18n" / "de").mkdir(parents=True, exist_ok=True)
+    page = {"settings": {"page": {"headings": {"apiKeys": "API-Schlüssel"}}}}
+    (config / "i18n" / "de" / "settings.page.json").write_text(
+        json.dumps({"settings.page": page}), encoding="utf-8")
+    i18n.invalidate()
+    assert i18n.translate("de", "settings.page.headings.apiKeys", None, config) == "API-Schlüssel"
+
+
 def test_upload_refuses_a_non_admin(config, client, monkeypatch):
     monkeypatch.setattr(profile_context, "is_admin_request", lambda: False)
     response = _as(client, 1).post(

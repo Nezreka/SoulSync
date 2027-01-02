@@ -79,6 +79,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **the setup asks for your language on its first page (#3199).**
 - **until somebody picks a language, soulsync uses the one their browser asks for.** if that's not what you want, pick yours in settings > appearance.
 - **more of it in russian, thanks @fenihx (#3199):** the setup, released, the label page, server activity, the activity drawer, customize and active sources.
+- **a language pack you upload keeps its settings texts (#3231, thanks @fenihx).** downloaded and uploaded again it lost all of them. one you uploaded to 3.8.0 is read right now too.
 - **and all the shell's windows, thanks @fenihx (#3203):** my account, the track details, signing in, the pages behind a share link, tag health and more.
 
 ## for timesync
