@@ -71,19 +71,20 @@
   opacity: 0.5;
 }
 
-/* a vignette, so words and controls read over any visual */
+/* a vignette in the page's own colour, so words and controls read over any
+   visual: black would swallow the dark words of a light theme */
 .bg::after {
   position: absolute;
   inset: 0;
   background:
     linear-gradient(
       to bottom,
-      var(--black-a60),
+      rgba(var(--pl-ink-rgb), 0.6),
       transparent 18%,
       transparent 70%,
-      var(--black-a80)
+      rgba(var(--pl-ink-rgb), 0.8)
     ),
-    radial-gradient(ellipse at center, transparent 40%, var(--black-a60));
+    radial-gradient(ellipse at center, transparent 40%, rgba(var(--pl-ink-rgb), 0.6));
   content: '';
 }
 

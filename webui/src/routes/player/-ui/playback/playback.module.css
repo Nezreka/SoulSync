@@ -123,7 +123,7 @@
   height: calc(var(--u) * 0.24);
   overflow: hidden;
   border-radius: var(--radius-pill);
-  background: var(--elev-a15);
+  background: var(--line-a15);
   transform: translateY(-50%);
   transition: height var(--dur-fast) ease;
 }
@@ -147,7 +147,7 @@
 }
 
 .seekBuffered {
-  background: var(--elev-a25);
+  background: var(--line-a25);
 }
 
 .seekPlayed {
@@ -385,11 +385,11 @@
     linear-gradient(
       to right,
       transparent calc(var(--full) - 1px),
-      var(--elev-a50) calc(var(--full) - 1px),
-      var(--elev-a50) calc(var(--full) + 1px),
+      var(--line-a50) calc(var(--full) - 1px),
+      var(--line-a50) calc(var(--full) + 1px),
       transparent calc(var(--full) + 1px)
     ),
-    linear-gradient(to right, var(--pl-text) 0 var(--fill), var(--elev-a15) var(--fill) 100%);
+    linear-gradient(to right, var(--pl-text) 0 var(--fill), var(--line-a15) var(--fill) 100%);
   appearance: none;
   cursor: pointer;
 }
@@ -399,15 +399,15 @@
     linear-gradient(
       to right,
       transparent calc(var(--full) - 1px),
-      var(--white-a50) calc(var(--full) - 1px),
-      var(--white-a50) calc(var(--full) + 1px),
+      var(--line-a50) calc(var(--full) - 1px),
+      var(--line-a50) calc(var(--full) + 1px),
       transparent calc(var(--full) + 1px)
     ),
     linear-gradient(
       to right,
       var(--pl-text) 0 var(--full),
       var(--warning) var(--full) var(--fill),
-      var(--white-a15) var(--fill) 100%
+      var(--line-a15) var(--fill) 100%
     );
 }
 
@@ -801,6 +801,70 @@ a.nowTitle:hover {
 }
 
 /* ── video: full ─────────────────────────────────────────────────────── */
+
+/* what lies on a film or on black keeps the dark themes' colours in the light
+   ones too: dark words, dark buttons and subtitles without a shadow could hardly
+   be seen on a picture. a skin of the big player brings its own */
+:is(
+    :root[data-theme='light'],
+    :root[data-theme='paper'],
+    :root[data-theme='retro'],
+    :root[data-theme='brutalist'],
+    :root[data-theme='aero'],
+    :root[data-theme='gameboy']
+  )
+  :is(.full, .mini, .stats, .seekHint, .nowArtExpand, .banner):not([data-skin] *) {
+  --night-ink: 255, 255, 255;
+  --night-gold: 245, 185, 66;
+  --night-amber: 251, 191, 36;
+  --night-red: 252, 165, 165;
+  --pl-ink-rgb: 7, 7, 10;
+  --pl-raise-rgb: 20, 20, 28;
+  --pl-bg: rgba(var(--pl-ink-rgb), 1);
+  --pl-panel: rgba(var(--pl-raise-rgb), 0.72);
+  --pl-panel-solid: rgba(var(--pl-raise-rgb), 1);
+  --bg-raised: rgba(var(--pl-raise-rgb), 1);
+  --pl-text: rgb(var(--night-ink));
+  --text-1: rgb(var(--night-ink));
+  --pl-text-2: rgba(var(--night-ink), 0.7);
+  --pl-text-3: rgba(var(--night-ink), 0.5);
+  --pl-line: rgba(var(--night-ink), 0.08);
+  --accent-ink: var(--accent);
+  --accent-light-ink: var(--accent-light);
+  --gold: rgb(var(--night-gold));
+  --warning: rgb(var(--night-amber));
+  --danger-light: rgb(var(--night-red));
+  --fg-a30: rgba(var(--night-ink), 0.3);
+  --fg-a40: rgba(var(--night-ink), 0.4);
+  --fg-a50: rgba(var(--night-ink), 0.5);
+  --fg-a70: rgba(var(--night-ink), 0.7);
+  --fg-a85: rgba(var(--night-ink), 0.85);
+  --elev-a04: rgba(var(--night-ink), 0.04);
+  --elev-a05: rgba(var(--night-ink), 0.05);
+  --elev-a06: rgba(var(--night-ink), 0.06);
+  --elev-a08: rgba(var(--night-ink), 0.08);
+  --elev-a10: rgba(var(--night-ink), 0.1);
+  --elev-a15: rgba(var(--night-ink), 0.15);
+  --elev-a16: rgba(var(--night-ink), 0.16);
+  --elev-a20: rgba(var(--night-ink), 0.2);
+  --elev-a25: rgba(var(--night-ink), 0.25);
+  --elev-a50: rgba(var(--night-ink), 0.5);
+  --line-a08: rgba(var(--night-ink), 0.08);
+  --line-a12: rgba(var(--night-ink), 0.12);
+  --line-a15: rgba(var(--night-ink), 0.15);
+  --line-a20: rgba(var(--night-ink), 0.2);
+  --line-a25: rgba(var(--night-ink), 0.25);
+  --line-a40: rgba(var(--night-ink), 0.4);
+  --line-a50: rgba(var(--night-ink), 0.5);
+  --well-a40: rgba(var(--black-rgb), 0.4);
+  --shadow-a50: rgba(var(--black-rgb), 0.5);
+  --shadow-a60: rgba(var(--black-rgb), 0.6);
+  --shadow-a70: rgba(var(--black-rgb), 0.7);
+  --tshadow-a50: rgba(var(--black-rgb), 0.5);
+  --tshadow-a90: rgba(var(--black-rgb), 0.9);
+
+  color: var(--pl-text);
+}
 
 .full {
   position: fixed;
@@ -1334,7 +1398,7 @@ a.nowTitle:hover {
 .mini {
   position: fixed;
   right: calc(var(--u) * 1.2);
-  bottom: calc(var(--pl-bar, calc(var(--u) * 5.5)) + var(--u) * 1);
+  bottom: calc(var(--pl-bar, calc(var(--u) * 5.5)) + var(--pl-foot, 0px) + var(--u) * 1);
   z-index: 3;
   width: min(42vw, calc(var(--u) * 22));
   overflow: hidden;
@@ -2573,7 +2637,7 @@ a.nowTitle:hover {
 .reminder {
   position: fixed;
   right: calc(var(--u) * 1.5);
-  bottom: calc(var(--pl-bar, calc(var(--u) * 5.5)) + var(--u) * 1.2);
+  bottom: calc(var(--pl-bar, calc(var(--u) * 5.5)) + var(--pl-foot, 0px) + var(--u) * 1.2);
   z-index: 9;
   display: flex;
   align-items: center;
