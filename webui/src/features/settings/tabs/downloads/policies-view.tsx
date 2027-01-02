@@ -38,7 +38,7 @@ const SCOPE_HINT: Record<PolicyScope, string> = {
   get shared() {
     return i18nT('settings.downloads.policies.scopeHintShared', {
       defaultValue:
-        'Shared torrent safety rules, and what each kind of download does side by side.',
+        'Shared safety rules for downloads, and what each kind of download does side by side.',
     });
   },
   get music() {

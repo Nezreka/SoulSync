@@ -511,7 +511,7 @@
         "scopeHintAudiobooks": "Seeding, retention, and post-import cleanup rules for Audiobooks. Saves with the page.",
         "scopeHintGames": "Seeding, cartridge-set cleanup, and DAT hash-verification policies for Games.",
         "scopeHintMusic": "How music downloads run, retry, seed, and clean up. Saves with the page.",
-        "scopeHintShared": "Shared torrent safety rules, and what each kind of download does side by side.",
+        "scopeHintShared": "Shared safety rules for downloads, and what each kind of download does side by side.",
         "scopeHintVideo": "How movie and TV downloads fail over, seed (with per-indexer rules), and clean up. Saves at once.",
         "scopeMusic": "Music",
         "scopeShared": "Shared",

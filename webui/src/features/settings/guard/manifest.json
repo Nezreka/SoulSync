@@ -835,6 +835,40 @@
       "asked": "pause",
       "shows": ["download_source.torrent_stall_action"]
     },
+    "#usenet-stall-timeout": {
+      "sel": "#usenet-stall-timeout",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "40",
+      "to": "41",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "usenet_stall_timeout_seconds": 2460
+          }
+        }
+      },
+      "asked": "41",
+      "shows": ["download_source.usenet_stall_timeout_seconds"]
+    },
+    "#usenet-stall-action": {
+      "sel": "#usenet-stall-action",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "abandon",
+      "to": "pause",
+      "saves": {
+        "settings": {
+          "download_source": {
+            "usenet_stall_action": "pause"
+          }
+        }
+      },
+      "asked": "pause",
+      "shows": ["download_source.usenet_stall_action"]
+    },
     "#stream-source": {
       "sel": "#stream-source",
       "kind": "select",
@@ -12289,7 +12323,7 @@
       "to": "GUA-RDP",
       "saves": null,
       "asked": "guard-probe",
-      "noSave": "Link a device: the code on a TV's screen, looked up when Continue is pressed; nothing is saved"
+      "noSave": "Link a device: the code on a TV's screen, looked up when Next is pressed; nothing is saved"
     },
     "#devices-own-toggle": {
       "sel": "#devices-own-toggle",
@@ -15897,7 +15931,7 @@
     "#stg-behaviour-shared \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-shared",
-      "count": 3,
+      "count": 5,
       "sides": ["music", "video"],
       "scenario": "music"
     },
