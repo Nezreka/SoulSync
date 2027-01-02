@@ -1,0 +1,42 @@
+name: Record the settings guard
+on:
+  push:
+    branches: [guard-record]
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+      - run: npm ci
+      - name: Record
+        run: SETTINGS_GUARD=write npx vitest run src/features/settings/guard/settings-guard.test.tsx
+      - name: Directory
+        if: always()
+        run: SETTINGS_GUARD=write npx vitest run src/features/settings/guard/settings-directory.test.tsx
+      - name: Snapshot
+        if: always()
+        run: SETTINGS_PAGE_SNAPSHOT=write npx vitest run src/features/settings/settings-page-markup.test.tsx
+      - name: Check
+        if: always()
+        run: npx vitest run src/features/settings/guard src/features/settings/settings-page-markup.test.tsx src/test/settings-navigation.test.tsx
+      - name: What changed
+        if: always()
+        run: |
+          mkdir -p ../out
+          git status --short | tee ../out/status.txt
+          git diff --name-only --relative=webui | cat
+          cd .. && git diff --name-only | while read -r f; do mkdir -p "out/$(dirname "$f")"; cp "$f" "out/$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guard
+          path: out
