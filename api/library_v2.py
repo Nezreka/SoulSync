@@ -1750,9 +1750,11 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        from core.profile_visibility import current_rules
+        clean = current_rules().hide_explicit
         if request.args.get("friends"):
             return _with_friends("albums", limit, "title", lambda conn, search, sort, at: Q.list_albums(
-                conn, search=search, sort=sort, page=at, limit=limit))
+                conn, search=search, sort=sort, page=at, limit=limit, hide_explicit=clean))
         with closing(_conn()) as conn:
             albums, total = Q.list_albums(
                 conn, search=request.args.get("search", ""),
@@ -1766,7 +1768,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 genre=request.args.get("genre", ""),
                 label=request.args.get("label", ""),
                 # #2332: holiday music only | hide it
-                holiday=request.args.get("holiday", ""))
+                holiday=request.args.get("holiday", ""),
+                hide_explicit=clean)
             albums = _hidden_out(conn, albums, "album")
         for album in albums:
             _apply_artwork_urls(album, "album")
@@ -2385,9 +2388,12 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        from core.profile_visibility import current_rules
+        clean = current_rules().hide_explicit
         if request.args.get("friends"):
             return _with_friends("artists", limit, "name", lambda conn, search, sort, at: Q.list_artists(
-                conn, search=search, sort=sort, page=at, limit=limit, include_size=False))
+                conn, search=search, sort=sort, page=at, limit=limit, include_size=False,
+                hide_explicit=clean))
         with closing(_conn()) as conn:
             # perf25-03/rev25-06/rev25-11: the disk-space roll-up needs a
             # window function over every file of the page's artists — by far
@@ -2427,7 +2433,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                             review_filter=request.args.get("review", ""),
                                             direction=request.args.get("dir", ""),
                                             completeness=completeness,
-                                            credit=request.args.get("credit", ""))
+                                            credit=request.args.get("credit", ""),
+                                            hide_explicit=clean)
             artists = _hidden_out(conn, artists, "artist")
         for a in artists:
             _apply_artwork_urls(a, "artist")

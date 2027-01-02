@@ -167,6 +167,18 @@ def album_explicit_sql(al: str = "al", overrides: bool = True) -> str:
     return explicit_sql(f"COALESCE({_override('release_group', f'{al}.id')}, {al}.explicit)")
 
 
+def clean_artist_sql(ar: str = "ar", overrides: bool = True) -> str:
+    """``ar`` has something that isn't explicit: no releases yet, or one with no
+    tracks yet or a clean track. an artist who is explicit through and through
+    isn't listed."""
+    return (f"(NOT EXISTS (SELECT 1 FROM lib2_albums al0 WHERE al0.primary_artist_id = {ar}.id)"
+            f" OR EXISTS (SELECT 1 FROM lib2_albums al WHERE al.primary_artist_id = {ar}.id"
+            f" AND NOT {album_explicit_sql('al', overrides)}"
+            " AND (NOT EXISTS (SELECT 1 FROM lib2_tracks t0 WHERE t0.album_id = al.id)"
+            " OR EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id"
+            f" AND NOT {track_explicit_sql('t', 'al', overrides)}))))")
+
+
 def _has_overrides(conn) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
                         "AND name='lib2_metadata_overrides'").fetchone() is not None

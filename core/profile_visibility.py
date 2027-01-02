@@ -241,7 +241,12 @@ def _visible_music_ids(
 
     from core.library2.sql_util import owned_sql
     from core.library_scope import library_scope
-    from core.subsonic.library import _has_overrides, album_explicit_sql, track_explicit_sql
+    from core.subsonic.library import (
+        _has_overrides,
+        album_explicit_sql,
+        clean_artist_sql,
+        track_explicit_sql,
+    )
 
     overrides = _has_overrides(conn)
     out: Set[int] = set()
@@ -273,24 +278,7 @@ def _visible_music_ids(
                 if use_scope:
                     clauses.append(owned_sql("artist", "ar"))
                 if rules.hide_explicit:
-                    # Keep artists with no albums yet, or at least one non-explicit
-                    # album that has either no tracks yet or a non-explicit track.
-                    # Hide artists whose entire catalog in the library is explicit.
-                    clean_album = f"NOT {album_explicit_sql('al', overrides)}"
-                    clean_track = f"NOT {track_explicit_sql('t', 'al', overrides)}"
-                    clauses.append(
-                        "("
-                        "NOT EXISTS (SELECT 1 FROM lib2_albums al0 WHERE al0.primary_artist_id = ar.id) "
-                        "OR EXISTS ("
-                        "  SELECT 1 FROM lib2_albums al "
-                        f"  WHERE al.primary_artist_id = ar.id AND {clean_album} "
-                        "  AND ("
-                        "    NOT EXISTS (SELECT 1 FROM lib2_tracks t0 WHERE t0.album_id = al.id) "
-                        f"    OR EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {clean_track})"
-                        "  )"
-                        ")"
-                        ")"
-                    )
+                    clauses.append(clean_artist_sql("ar", overrides))
                 sql = f"SELECT ar.id FROM lib2_artists ar WHERE {' AND '.join(clauses)}"
             else:
                 return set(wanted)

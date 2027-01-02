@@ -4982,6 +4982,37 @@ def test_hidden_songs_dont_starve_paged_songs_list_or_deep_quick_search(api, mon
     assert unfiltered_all - unfiltered_clean >= 10
 
 
+def test_hidden_albums_and_artists_dont_starve_a_page(api, monkeypatch):
+    """the same for the other two lists (#3233): a page is cut from what the
+    profile may see, and the total counts only that"""
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    for n in range(6):
+        # an explicit release, and artists who have nothing else
+        t = lib2_seed.track(conn, f"Zzz Loud {n}", f"Zzz A Loud {n}", "x", explicit=1)
+        conn.execute("UPDATE lib2_albums SET explicit=1 WHERE id=(SELECT album_id FROM lib2_tracks WHERE id=?)", (t,))
+    for n in range(3):
+        lib2_seed.track(conn, f"Zzz Mild {n}", f"Zzz B Mild {n}", "x", explicit=0)
+    conn.commit()
+    conn.close()
+
+    def ask(what, page):
+        got = client.get(f"/api/library/v2/{what}?search=zzz&limit=2&page={page}").get_json()
+        return [r.get("title") or r["name"] for r in got[what]], got["pagination"]
+
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: False)
+    assert ask("albums", 1)[1]["total_count"] == 9
+    assert ask("artists", 1)[1]["total_count"] == 9
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    for what, name in (("albums", "Zzz B Mild"), ("artists", "Zzz Mild")):
+        rows, pages = ask(what, 1)
+        assert rows == [f"{name} 0", f"{name} 1"]
+        assert (pages["total_count"], pages["total_pages"], pages["has_next"]) == (3, 2, True)
+        rows, pages = ask(what, 2)
+        assert rows == [f"{name} 2"] and pages["has_next"] is False
+
+
 
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;

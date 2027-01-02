@@ -447,7 +447,8 @@ def read_artist_page(conn, *, search: str = "", sort: str = "name", monitored: s
                  completeness: Dict[str, Any] | None = None,
                  credit: str = "",
                  ids_only: bool = False,
-                 collection: bool = False) -> Tuple[List[Dict[str, Any]], int]:
+                 collection: bool = False,
+                 hide_explicit: bool = False) -> Tuple[List[Dict[str, Any]], int]:
     """Paginated artist overview with per-artist roll-up stats.
 
     ``monitored`` filters the list: ``'all'`` (default), ``'monitored'``, or
@@ -592,6 +593,11 @@ def read_artist_page(conn, *, search: str = "", sort: str = "name", monitored: s
             .replace("_", "\\_")
         )
         params["like"] = f"%{escaped}%"
+    if hide_explicit:
+        # here and not after the page is cut, or a page comes back short and
+        # the total counts the ones left out (#3233)
+        from core.subsonic.library import _has_overrides, clean_artist_sql
+        clauses.append(clean_artist_sql("a", _has_overrides(conn)))
     # the monitored flag THIS library sees: the shared library's global
     # column, or an own library's rules (#1199)
     artist_monitored = monitored_sql("artist", "a")

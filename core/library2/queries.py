@@ -322,7 +322,8 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
                  review_filter: str = "",
                  direction: str = "",
                  completeness: Dict[str, Any] | None = None,
-                 credit: str = "") -> Tuple[List[Dict[str, Any]], int]:
+                 credit: str = "",
+                 hide_explicit: bool = False) -> Tuple[List[Dict[str, Any]], int]:
     """Library-v2 display adapter over the shared artist page reader.
 
     include_upgradable adds each card's "could be better" count, judged by
@@ -336,7 +337,8 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
         watchlist_filter=watchlist_filter, source_filter=source_filter,
         quality_filter=quality_filter, profile_id=profile_id,
         review_filter=review_filter, direction=direction,
-        completeness=completeness, credit=credit, collection=True)
+        completeness=completeness, credit=credit, collection=True,
+        hide_explicit=hide_explicit)
     projected = project_metadata_many(
         conn,
         entity_type="artist",
@@ -486,7 +488,8 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
                 page: int = 1, limit: int = 75, letter: str = "all",
                 source_filter: str = "",
                 review_filter: str = "", genre: str = "",
-                label: str = "", holiday: str = "") -> Tuple[List[Dict[str, Any]], int]:
+                label: str = "", holiday: str = "",
+                hide_explicit: bool = False) -> Tuple[List[Dict[str, Any]], int]:
     """The whole library by release (upstream's album browse, A07).
 
     The releases the artist list counts -- a library row, or one this library
@@ -565,6 +568,10 @@ def list_albums(conn, *, search: str = "", sort: str = "title", monitored: str =
         params["holiday_ids"] = json.dumps(holiday_album_ids())
         filters.append(("" if holiday == "only" else "NOT ")
                        + "(al.id IN (SELECT value FROM json_each(:holiday_ids)))")
+    if hide_explicit:
+        # before the page is cut and counted, like the songs (#3233)
+        from core.subsonic.library import _has_overrides, album_explicit_sql
+        filters.append(f"NOT {album_explicit_sql('al', _has_overrides(conn))}")
     order = _ALBUM_SORTS.get(sort, _ALBUM_SORTS["title"])
     offset = (page - 1) * limit
     joined = ("FROM lib2_albums al LEFT JOIN lib2_artists ar"
