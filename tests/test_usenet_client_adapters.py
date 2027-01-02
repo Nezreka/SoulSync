@@ -314,6 +314,52 @@ def _live_sab(slots, calls=None):
     return adapter
 
 
+@pytest.mark.parametrize('slot, queue, held', [
+    ({'status': 'Downloading'}, {'paused': False}, False),
+    ({'status': 'Downloading'}, {'paused': True}, True),       # by hand, schedule, quota, while unpacking
+    ({'status': 'Downloading', 'priority': 'Force'}, {'paused': True}, False),
+    ({'status': 'Propagating'}, {'paused': False}, True),
+    ({'status': 'Grabbing'}, {'paused': False}, False),
+])
+def test_sab_says_when_it_holds_a_job_back_itself(slot, queue, held) -> None:
+    """a paused SAB goes on calling its jobs Downloading (build_queue)"""
+    status = _sab_with_config()._parse_queue_slot(
+        {'nzo_id': 'n', 'percentage': '30', 'mb': '100', 'mbleft': '70', **slot}, queue)
+    assert status.held_back is held
+
+
+def test_sab_paused_reaches_the_status_of_one_job(fresh_queue_cache):
+    adapter = _sab_with_config()
+    adapter._call_sync = lambda mode, **_kw: {'queue': {'paused': True, 'slots': [
+        {'nzo_id': 'n', 'status': 'Downloading', 'percentage': '30', 'mb': '100', 'mbleft': '70'}]}}
+    assert adapter._get_status_sync('n').held_back is True
+    assert adapter._get_all_sync()[0].held_back is True
+
+
+def test_sab_waits_behind_is_about_the_order_not_the_data(fresh_queue_cache):
+    sab = _live_sab([('a', 'Downloading', '10'), ('me', 'Downloading', '60')])
+    assert sab._waits_behind_sync('me') is True
+    assert sab._waits_behind_sync('a') is False
+
+
+def test_sab_waits_behind_when_the_queue_cannot_be_read(fresh_queue_cache):
+    adapter = _sab_with_config()
+    adapter._call_sync = lambda *_a, **_kw: None
+    assert adapter._waits_behind_sync('me') is True
+
+
+@pytest.mark.parametrize('word, waiting', [
+    ('QUEUED', True),          # its turn hasn't come, or NZBGet is paused
+    ('PP_QUEUED', True),       # all there, waits for its unpacking
+    ('DOWNLOADING', False),
+    ('PAUSED', False),
+    ('UNPACKING', False),
+])
+def test_nzbget_says_when_a_job_only_waits(word, waiting) -> None:
+    status = NZBGetAdapter.__new__(NZBGetAdapter)._parse_group({'NZBID': 1, 'NZBName': 'x', 'Status': word})
+    assert status.waiting_in_queue is waiting
+
+
 LIVE = [('ahs', 'Downloading', '50'), ('mon9', 'Downloading', '0'),
         ('mon10', 'Downloading', '0')]
 

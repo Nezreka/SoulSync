@@ -89,7 +89,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("download_plugins.usenet")
 
-DEFAULT_USENET_STALL_TIMEOUT_SECONDS = 10 * 60
+# half an hour, not the torrents' ten minutes: SAB itself leaves a news server
+# alone for ten minutes when it doesn't answer or has too many connections, and
+# the job went just before it would have gone on
+DEFAULT_USENET_STALL_TIMEOUT_SECONDS = 30 * 60
 DEFAULT_USENET_STALL_ACTION = "abandon"
 _VALID_USENET_STALL_ACTIONS = ("abandon", "pause")
 # States where the Usenet client is meant to be pulling NZB metadata or article
@@ -97,6 +100,9 @@ _VALID_USENET_STALL_ACTIONS = ("abandon", "pause")
 # PAR2/unpack states ('verifying', 'repairing', 'extracting') and 'paused'
 # intentionally do NOT accrue download-stall time.
 _USENET_STALLABLE_STATES = frozenset({"downloading", "queued"})
+# the most one look may add to the time without progress. a PC that slept for
+# the night (Windows counts that) has not watched a job do nothing for hours
+_USENET_LONGEST_LOOK_SECONDS = 120.0
 
 
 def get_usenet_stall_timeout() -> float:
@@ -140,9 +146,10 @@ class UsenetStallTracker:
 
     Pure + clock-injected so tests drive it without sleeping. Holds the stall
     clock while ``waiting_in_queue`` is True (SAB/NZBGet running another job
-    ahead of this one) or while post-download PAR2/unpack phases run, while
-    still timing wedged ``Grabbing``/``Propagating`` placeholders and stalled
-    article downloads.
+    ahead of this one), while the client holds the job back itself
+    (``held_back``: paused as a whole, a post that is still spreading) or while
+    post-download PAR2/unpack phases run, while still timing wedged
+    ``Grabbing`` placeholders and stalled article downloads.
     """
 
     def __init__(self, timeout_seconds: float):
@@ -150,17 +157,22 @@ class UsenetStallTracker:
         self._last_downloaded = -1
         self._last_progress = -1.0
         self._had_nzb: Optional[bool] = None
-        self._progress_since: Optional[float] = None
+        self._seen: Optional[float] = None
+        # seconds we watched it make no progress
+        self.idle = 0.0
 
     def is_stalled(self, status: Any, now: float) -> bool:
-        if self.timeout <= 0 or status is None:
+        if status is None:
             return False
+        looked = 0.0 if self._seen is None else now - self._seen
+        self._seen = now
 
         downloaded = int(getattr(status, "downloaded", 0) or 0)
         progress = float(getattr(status, "progress", 0.0) or 0.0)
         raw_size = getattr(status, "size", None)
         fetching_nzb = getattr(status, "fetching_nzb", False) is True
-        waiting_in_queue = getattr(status, "waiting_in_queue", False) is True
+        waiting = (getattr(status, "waiting_in_queue", False) is True
+                   or getattr(status, "held_back", False) is True)
         state = str(getattr(status, "state", "") or "").lower()
 
         has_nzb = (not fetching_nzb) and (
@@ -176,19 +188,29 @@ class UsenetStallTracker:
         self._last_downloaded = downloaded
         self._last_progress = progress
 
-        if progressed:
-            self._progress_since = now
+        if progressed or waiting or state not in _USENET_STALLABLE_STATES:
+            self.idle = 0.0
             return False
 
-        if waiting_in_queue or state not in _USENET_STALLABLE_STATES:
-            self._progress_since = now
-            return False
+        self.idle += min(max(looked, 0.0), _USENET_LONGEST_LOOK_SECONDS)
+        return self.timeout > 0 and self.idle >= self.timeout
 
-        if self._progress_since is None:
-            self._progress_since = now
-            return False
 
-        return (now - self._progress_since) >= self.timeout
+def _is_dead(stall: UsenetStallTracker, adapter: Any, job_id: Any) -> bool:
+    """Nothing moved for so long that it won't any more, and no other job is in
+    its way. SAB calls a job that was moved down its queue half done
+    ``Downloading`` too; its queue is only read here, not on every poll."""
+    if stall.idle < (stall.timeout or DEFAULT_USENET_STALL_TIMEOUT_SECONDS):
+        return False
+    ask = getattr(adapter, "waits_behind", None)
+    try:
+        behind = callable(ask) and run_async(ask(str(job_id))) is True
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("queue order of usenet job %s not read: %s", job_id, exc)
+        behind = True
+    if behind:
+        stall.idle = 0.0
+    return not behind
 
 
 def _remove_completed_mode() -> str:
@@ -1196,7 +1218,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             delete_files = submission_row.get('cancel_remove_files', row is None)
             if not cancelled:
                 row['job_id'] = job_id
-                row['adopted_existing_job'] = adopted_existing_job
                 row['state'] = 'InProgress, Downloading'
         if cancelled:
             # Upstream: cancellation can precede the submit response and its
@@ -1266,15 +1287,10 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             self._mark_error(download_id, "No usenet client configured")
             return
 
-        with self._lock:
-            adopted = bool(
-                (self.active_downloads.get(download_id) or {}).get('adopted_existing_job')
-            )
         wrote_downloading = False
         deadline = time.monotonic() + _POLL_TIMEOUT_SECONDS
         last_save_path: Optional[str] = None
         last_incomplete_path: Optional[str] = None
-        last_status = None
         # Stability gate for the incomplete_path fallback below (P2-21,
         # sibling of the same fix in album_bundle.poll_album_download):
         # the snapshot + path it was taken for, so a poll returning the
@@ -1330,7 +1346,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
 
             if status.state != 'error':
                 misses.reset()
-            last_status = status
 
             if not wrote_downloading and status.state not in _COMPLETE_STATES \
                     and status.state not in ('failed', 'error'):
@@ -1452,8 +1467,8 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                     )
                     return
 
-            if stall.is_stalled(status, time.monotonic()):
-                timeout_min = round(stall_timeout / 60, 1)
+            if stall.is_stalled(status, time.monotonic()) and _is_dead(stall, adapter, job_id):
+                timeout_min = f"{stall_timeout / 60:g}"
                 action = get_usenet_stall_action()
                 self._mark_error(
                     download_id,
@@ -1464,7 +1479,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                     job_id,
                     action,
                     adapter=adapter,
-                    adopted=adopted,
                     owner_id=download_id,
                 )
                 with self._lock:
@@ -1485,19 +1499,15 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             self._finalize_download(download_id, final.save_path or last_save_path)
             return
         self._mark_error(download_id, "Usenet download timed out")
-        check_status = final if final is not None else last_status
-        check_state = str(getattr(check_status, 'state', '') or '').lower()
-        if (
-            check_status is not None
-            and check_state not in _COMPLETE_STATES
-            and check_state != 'failed'
-            and not getattr(check_status, 'removed_by_user', False)
-        ):
+        # a big release on a slow line is still coming in after all that time.
+        # it stays, and the next try finds it there (_find_reusable_client_job):
+        # thrown away it would start from nothing every time and never finish
+        stall.is_stalled(final, time.monotonic())
+        if _is_dead(stall, adapter, job_id):
             self._cleanup_usenet_job(
                 job_id,
                 get_usenet_stall_action(),
                 adapter=adapter,
-                adopted=adopted,
                 owner_id=download_id,
             )
 
@@ -1677,8 +1687,9 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                         row['_settled_at'] = time.monotonic()
         return cancel_confirmed
 
-    def _shared_with_others(self, job_id: str, download_id: str) -> bool:
-        """whether another live track grab follows this client job"""
+    def _shared_with_others(self, job_id: str, download_id: str, *, unsure: bool = False) -> bool:
+        """whether another live track grab follows this client job. ``unsure``:
+        the answer when nobody can say"""
         conn = _grabs_conn()
         if conn is None:
             with self._lock:
@@ -1690,7 +1701,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
             return _job_still_needed(conn, job_id, download_id) > 0
         except Exception as exc:  # noqa: BLE001
             logger.debug("sharer lookup for %s failed: %s", download_id[:8], exc)
-            return False
+            return unsure
         finally:
             conn.close()
 
@@ -1700,22 +1711,19 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         action: str,
         *,
         adapter: Any = None,
-        adopted: bool = False,
         owner_id: str = "",
     ) -> str:
-        """Remove (abandon + delete partial files) or pause a stalled/timed-out
-        Usenet job so it does not stay orphaned in SABnzbd/NZBGet.
+        """Remove (abandon + delete partial files) or pause a dead Usenet job so
+        it does not stay orphaned in SABnzbd/NZBGet.
 
-        Jobs that were already in the client before this grab (``adopted``) or
-        that other active downloads still follow are left untouched.
+        One that other active downloads still follow is left untouched. One
+        picked up from an earlier try is not special: only jobs SoulSync sent
+        itself are ever picked up (``_our_client_jobs``), and a dead one left
+        there is picked up again by every try after this one.
         """
         if not job_id:
             return "removed"
-        if adopted:
-            logger.info("Usenet job %s was in the client before this grab, leaving it there",
-                        job_id)
-            return "left in your client, it was there before"
-        if self._shared_with_others(str(job_id), owner_id):
+        if self._shared_with_others(str(job_id), owner_id, unsure=True):
             logger.info("Usenet job %s is shared with other active downloads, detaching",
                         job_id)
             return "detached (shared with other downloads)"
@@ -1723,18 +1731,18 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         verb = "paused" if action == "pause" else "removed"
         client = adapter if adapter is not None else get_active_usenet_adapter()
         if client is None:
-            return verb
+            return "left in your client"
         try:
             if action == "pause":
-                pause_fn = getattr(client, "pause", None)
-                if callable(pause_fn):
-                    run_async(pause_fn(str(job_id)))
+                done = run_async(client.pause(str(job_id)))
             else:
-                remove_fn = getattr(client, "remove", None)
-                if callable(remove_fn):
-                    run_async(remove_fn(str(job_id), delete_files=True))
+                done = run_async(client.remove(str(job_id), delete_files=True))
         except Exception as exc:  # noqa: BLE001
             logger.warning("Usenet cleanup (%s) on %s failed: %s", action, job_id, exc)
+            done = False
+        if not done:
+            logger.warning("Usenet job %s could not be %s", job_id, verb)
+            return f"it could not be {verb}, have a look in your client"
         return verb
 
     def _persisted_cancel(self, download_id: str) -> bool:
@@ -1914,7 +1922,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         shared['album'] = True
         job_id = None
         fetch_error = None
-        adopted_existing_job = False
         if not leader:
             if not shared['ready'].wait(timeout=600):
                 result['error'] = 'Usenet: the shared release never reached the client'
@@ -1931,7 +1938,6 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
         else:
             job_id = _find_reusable_client_job(adapter, picked.title, picked.size)
             if job_id:
-                adopted_existing_job = True
                 logger.info("[Usenet album] Adopting existing client job %s for '%s'",
                             job_id, picked.title)
             else:
@@ -1996,7 +2002,7 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 _emit(state, **extra)
 
         def _stalled(status, now) -> bool:
-            return stall.is_stalled(status, now)
+            return stall.is_stalled(status, now) and _is_dead(stall, adapter, job_id)
 
         def _on_stall() -> str:
             nonlocal stalled_out, cleaned_up
@@ -2006,13 +2012,12 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 job_id,
                 get_usenet_stall_action(),
                 adapter=adapter,
-                adopted=adopted_existing_job,
                 owner_id=grab_id,
             )
             cleaned_up = True
             return (
                 f"Usenet download stalled (no progress for "
-                f"{round(stall_timeout / 60, 1)} min) — {verb}"
+                f"{stall_timeout / 60:g} min) — {verb}"
             )
 
         save_path = poll_album_download(
@@ -2045,19 +2050,13 @@ class UsenetDownloadPlugin(DownloadSourcePlugin):
                 else 'Usenet download failed or timed out'
             )
             self._update_grab(grab_id, status=STATUS_FAILED, error=result['error'])
-            last_state = str(getattr(last_status, 'state', '') or '').lower()
-            if (
-                not cleaned_up
-                and last_status is not None
-                and last_state not in _COMPLETE_STATES
-                and last_state != 'failed'
-                and not getattr(last_status, 'removed_by_user', False)
-            ):
+            # out of time, or out of sight for a few polls while SAB restarts or
+            # moves it to its history: only a dead one goes, see _poll_job
+            if not cleaned_up and _is_dead(stall, adapter, job_id):
                 self._cleanup_usenet_job(
                     job_id,
                     get_usenet_stall_action(),
                     adapter=adapter,
-                    adopted=adopted_existing_job,
                     owner_id=grab_id,
                 )
             # only the client's own word that it failed counts against the release:

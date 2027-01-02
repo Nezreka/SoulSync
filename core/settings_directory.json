@@ -463,6 +463,21 @@
     "label": "Completed downloads folder, as SoulSync sees it (optional)",
     "type": "string"
   },
+  "download_source.usenet_stall_action": {
+    "label": "When a usenet download stalls",
+    "help": "Abandon takes the job and its partial data out of your client and tries the next release.",
+    "options": [
+      "abandon",
+      "pause"
+    ],
+    "type": "string"
+  },
+  "download_source.usenet_stall_timeout_seconds": {
+    "label": "Stalled usenet timeout",
+    "help": "Give up on a music download from usenet that makes no progress for this long.",
+    "min": 0,
+    "type": "number"
+  },
   "download_source.youtube_album_bundle": {
     "label": "Download whole albums from YouTube Music",
     "help": "For an album, find the album itself on YouTube Music and download its playlist, instead of searching for each song.",

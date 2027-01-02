@@ -25,6 +25,7 @@ import {
   MusicSeedingPolicies,
   MusicUsenetPolicy,
   TorrentSafetyPolicies,
+  UsenetSafetyPolicies,
 } from '../source-panels-more';
 import { useVideoDownloads, videoDownloads } from '../video-downloads';
 import { VideoSeedingGoals, VideoUsenetBlocks } from '../video-source-blocks';
@@ -303,13 +304,14 @@ export function PoliciesView({
         <div className={s.cards}>
           <Card
             title={t('settings.downloads.policies.releaseSelectionTitle', {
-              defaultValue: 'Release selection and stalled torrents',
+              defaultValue: 'Release selection and stalled downloads',
             })}
             hint={t('settings.downloads.policies.releaseSelectionHint', {
-              defaultValue: 'Default torrent safety rules before and during a download',
+              defaultValue: 'Default safety rules before and during a download',
             })}
           >
             <TorrentSafetyPolicies store={store} />
+            <UsenetSafetyPolicies store={store} />
             <Row
               label={t('settings.downloads.policies.autoStartTorrentsLabel', {
                 defaultValue: 'Auto-start added torrents',

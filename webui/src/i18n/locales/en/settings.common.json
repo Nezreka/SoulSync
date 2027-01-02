@@ -1506,6 +1506,12 @@
           "perMinute": "a minute",
           "seconds": "seconds"
         },
+        "usenetSafety": {
+          "stallActionHelp": "Abandon takes the job and its partial data out of your client and tries the next release. Pause keeps it there for you to look at, and the next release is tried too.",
+          "stallActionLabel": "When a usenet download stalls",
+          "stallTimeoutHelp": "Give up on a music download from usenet that makes no progress for this long. Waiting behind other jobs, a paused client and unpacking don't count. 0 turns it off.",
+          "stallTimeoutLabel": "Stalled usenet timeout"
+        },
         "usenet": {
           "apiKeyHelp": "In SABnzbd: Config, General, API Key. SABnzbd only.",
           "apiKeyPlaceholder": "SABnzbd API key",

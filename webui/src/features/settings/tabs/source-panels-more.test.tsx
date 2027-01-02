@@ -20,6 +20,7 @@ import {
   ProwlarrPanel,
   TorrentPanel,
   TorrentSafetyPolicies,
+  UsenetSafetyPolicies,
   UsenetPanel,
   YoutubePanel,
   restingClock,
@@ -284,6 +285,31 @@ describe('the torrent client', () => {
     expect(dot.className).toBe('ind-status-dot ind-status-dot-error');
     // kept under the tile's id, which the row reads (#2453: it sat under torrent_client)
     expect(model.getState().said.torrent).toBe('login refused');
+  });
+});
+
+describe('a usenet download that stalls (#3236)', () => {
+  it('shows minutes, half an hour when nothing is stored, and keeps 0 as off', async () => {
+    act(() => store.hydrate({ download_source: {} }));
+    render(<UsenetSafetyPolicies store={store} />);
+    expect(input('usenet-stall-timeout').value).toBe('30');
+    fireEvent.change(input('usenet-stall-timeout'), { target: { value: '0' } });
+    fireEvent.change(document.getElementById('usenet-stall-action')!, {
+      target: { value: 'pause' },
+    });
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({
+      download_source: { usenet_stall_timeout_seconds: 0, usenet_stall_action: 'pause' },
+    });
+  });
+
+  it('saves the default when emptied', async () => {
+    act(() => store.hydrate({ download_source: { usenet_stall_timeout_seconds: 2400 } }));
+    render(<UsenetSafetyPolicies store={store} />);
+    expect(input('usenet-stall-timeout').value).toBe('40');
+    fireEvent.change(input('usenet-stall-timeout'), { target: { value: '' } });
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ download_source: { usenet_stall_timeout_seconds: 1800 } });
   });
 });
 

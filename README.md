@@ -604,7 +604,7 @@ Use one, or build a **hybrid chain** in the order you prefer. If a source can't 
 | **SoundCloud** | anonymous; a free account's token gets the original file when the uploader allows downloads |
 | **Lidarr** | hand an album to Lidarr's indexers: an album request is one lookup (by MusicBrainz release group when known), one add and one search, then SoulSync imports the tracks. In a hybrid chain a "Whole album via Lidarr" switch in the download dialogs and the wishlist picks Lidarr or the next source |
 | **Torrent** | Prowlarr and/or Jackett search; qBittorrent, Transmission, Deluge or aria2; seeding goals; archive extraction; an option to start SoulSync's torrents on a qBittorrent that adds them stopped |
-| **Usenet** | Prowlarr search; SABnzbd or NZBGet, sent the NZB file itself (no Prowlarr link or api key in their queue); remote path mappings |
+| **Usenet** | Prowlarr search; SABnzbd or NZBGet, sent the NZB file itself (no Prowlarr link or api key in their queue); a download that stalls is taken out of the client and the next release is tried; remote path mappings |
 
 > [!NOTE]
 > Amazon Music is retired as a download source. The public proxy it relied on is gone, and saved chains drop it on their own.

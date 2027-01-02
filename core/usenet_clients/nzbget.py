@@ -39,11 +39,18 @@ _NZBGET_STATE_MAP = {
     "REPAIRING":          "repairing",
     "VERIFYING_REPAIRED": "verifying",
     "RENAMING":           "extracting",
+    "POST_UNPACK_RENAMING":   "extracting",
+    "POST_DOWNLOAD_RENAMING": "extracting",
     "UNPACKING":          "extracting",
     "MOVING":             "extracting",
     "EXECUTING_SCRIPT":   "extracting",
     "PP_FINISHED":        "completed",
 }
+
+
+# NZBGet calls a group DOWNLOADING only while it is: everything that waits, for
+# its turn, for a paused NZBGet, or finished for its unpacking, is queued
+_NZBGET_WAITING_STATES = {"QUEUED", "PP_QUEUED"}
 
 
 def _map_state(nzbget_state: str) -> str:
@@ -208,6 +215,7 @@ class NZBGetAdapter:
             # ignoring its incomplete_path.
             save_path=None,
             category=group.get('Category'),
+            waiting_in_queue=(group.get('Status') or '') in _NZBGET_WAITING_STATES,
         )
 
     def _parse_history(self, entry: dict) -> UsenetStatus:

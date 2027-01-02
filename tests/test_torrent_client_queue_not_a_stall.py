@@ -158,6 +158,15 @@ def test_video_does_not_fail_a_usenet_job_waiting_its_turn_in_sab(monkeypatch):
     assert row["progress_at"] > old_clock
 
 
+def test_video_does_not_fail_a_usenet_job_the_client_holds_back(monkeypatch):
+    """a paused SAB goes on calling its jobs Downloading (#3236)"""
+    row = _old_row("usenet")
+    old_clock = row["progress_at"]
+    failed = _video_tick(monkeypatch, row, _status(state='downloading', held_back=True))
+    assert failed == []
+    assert row["progress_at"] > old_clock
+
+
 def test_video_usenet_grabbing_or_propagating_stays_on_the_clock(monkeypatch):
     failed = _video_tick(monkeypatch, _old_row("usenet"),
                          _status(state='queued', waiting_in_queue=False))

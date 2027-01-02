@@ -1316,6 +1316,77 @@ export function TorrentSafetyPolicies({ store }: { store: SettingsStore }) {
   );
 }
 
+/** the same for usenet jobs of the music side (#3236): stall timeout & action */
+export function UsenetSafetyPolicies({ store }: { store: SettingsStore }) {
+  const { t } = useTranslation();
+  const settings = useSettings(store);
+  const d = (settings.download_source || {}) as Record<string, unknown>;
+  const setSource = (key: string, value: unknown) => store.set('download_source', key, value);
+  const stall = d.usenet_stall_timeout_seconds;
+
+  return (
+    <>
+      <Row
+        field
+        label={t('settings.common.sourcePanelsMore.usenetSafety.stallTimeoutLabel', {
+          defaultValue: 'Stalled usenet timeout',
+        })}
+        htmlFor="usenet-stall-timeout"
+        help={t('settings.common.sourcePanelsMore.usenetSafety.stallTimeoutHelp', {
+          defaultValue:
+            "Give up on a music download from usenet that makes no progress for this long. Waiting behind other jobs, a paused client and unpacking don't count. 0 turns it off.",
+        })}
+      >
+        <DraftNumber
+          store={store}
+          id="usenet-stall-timeout"
+          unit={t('settings.common.sourcePanelsMore.unit.minutes', { defaultValue: 'minutes' })}
+          min="0"
+          step="1"
+          placeholder="30"
+          // stored in seconds, shown in minutes
+          value={text(stall === undefined || stall === null ? 30 : Math.round(Number(stall) / 60))}
+          save={(raw) => {
+            const m = parseInt(raw, 10);
+            setSource('usenet_stall_timeout_seconds', (Number.isFinite(m) && m >= 0 ? m : 30) * 60);
+          }}
+        />
+      </Row>
+      <Row
+        field
+        label={t('settings.common.sourcePanelsMore.usenetSafety.stallActionLabel', {
+          defaultValue: 'When a usenet download stalls',
+        })}
+        htmlFor="usenet-stall-action"
+        help={t('settings.common.sourcePanelsMore.usenetSafety.stallActionHelp', {
+          defaultValue:
+            'Abandon takes the job and its partial data out of your client and tries the next release. Pause keeps it there for you to look at, and the next release is tried too.',
+        })}
+      >
+        <Select
+          id="usenet-stall-action"
+          value={str(d.usenet_stall_action, 'abandon')}
+          onChange={(event) => setSource('usenet_stall_action', event.target.value || 'abandon')}
+          options={[
+            {
+              value: 'abandon',
+              label: t('settings.common.sourcePanelsMore.torrentSafety.stallActionAbandon', {
+                defaultValue: 'Abandon and remove it',
+              }),
+            },
+            {
+              value: 'pause',
+              label: t('settings.common.sourcePanelsMore.torrentSafety.stallActionPause', {
+                defaultValue: 'Pause it in the client',
+              }),
+            },
+          ]}
+        />
+      </Row>
+    </>
+  );
+}
+
 /** Music torrent seeding & retention goals */
 export function MusicSeedingPolicies({ store }: { store: SettingsStore }) {
   const { t } = useTranslation();

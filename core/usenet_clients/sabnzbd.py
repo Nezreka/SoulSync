@@ -229,7 +229,7 @@ class SABnzbdAdapter:
         if queue and isinstance(queue.get('queue'), dict):
             for slot in queue['queue'].get('slots', []) or []:
                 if str(slot.get('nzo_id') or '') == job_id:
-                    status = self._parse_queue_slot(slot)
+                    status = self._parse_queue_slot(slot, queue['queue'])
                     # nothing downloaded yet and another job ahead of it: it is
                     # waiting its turn, whatever SAB calls its status
                     if not status.waiting_in_queue and status.progress <= 0 \
@@ -291,7 +291,7 @@ class SABnzbdAdapter:
         queue = self._call_sync('queue')
         if queue and isinstance(queue.get('queue'), dict):
             for slot in queue['queue'].get('slots', []) or []:
-                out.append(self._parse_queue_slot(slot))
+                out.append(self._parse_queue_slot(slot, queue['queue']))
         # History — completed / failed jobs SAB still tracks
         history = self._call_sync('history', limit=50)
         if history and isinstance(history.get('history'), dict):
@@ -299,7 +299,20 @@ class SABnzbdAdapter:
                 out.append(self._parse_history_slot(slot))
         return out
 
-    def _parse_queue_slot(self, slot: dict) -> UsenetStatus:
+    async def waits_behind(self, job_id: str) -> bool:
+        """Is another job ahead of this one, whatever it has downloaded already?
+        ``waiting_in_queue`` only asks for a job without any data. One that was
+        moved down the queue half done reads ``Downloading`` and doesn't move.
+        True as well when the queue can't be read: this is asked before a job
+        is given up on and deleted."""
+        return await run_control(self._waits_behind_sync, job_id)
+
+    def _waits_behind_sync(self, job_id: str) -> bool:
+        if job_id not in [nzo for nzo, _ in self._queue_order() or []]:
+            return True
+        return self._behind_another_job(job_id)
+
+    def _parse_queue_slot(self, slot: dict, queue: Optional[dict] = None) -> UsenetStatus:
         try:
             percentage = float(slot.get('percentage') or 0.0)
         except (TypeError, ValueError):
@@ -325,6 +338,11 @@ class SABnzbdAdapter:
             category=slot.get('cat'),
             waiting_in_queue=(slot.get('status') or '').lower() in _SAB_WAITING_STATES,
             fetching_nzb=(slot.get('status') or '').lower() == 'grabbing',
+            # a paused SAB goes on calling its jobs Downloading. only a job with
+            # Force priority runs all the same
+            held_back=(slot.get('status') or '').lower() == 'propagating'
+            or ((queue or {}).get('paused') is True
+                and str(slot.get('priority') or '').lower() != 'force'),
         )
 
     def _parse_history_slot(self, slot: dict) -> UsenetStatus:

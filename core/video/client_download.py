@@ -93,7 +93,8 @@ def process_client_download(dl: dict, *, get_status: Callable[[str, str], Any],
         source = str(dl.get("source") or "").lower()
         if (source == "torrent"
                 and str(getattr(status, "state", "") or "").lower() == "queued") \
-                or (source in ("usenet", "friend") and getattr(status, "waiting_in_queue", False) is True):
+                or (source in ("usenet", "friend") and (getattr(status, "waiting_in_queue", False) is True
+                                                        or getattr(status, "held_back", False) is True)):
             patch["_client_queued"] = True
         # still fetching the NZB (SAB's 'Grabbing' placeholder): the job is about
         # to drop out of sight while the client adds its files, so the monitor

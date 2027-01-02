@@ -58,6 +58,12 @@ class UsenetStatus:
     # with grabbing/propagating, which can hang and must stay stall-timed.
     # Adapters that can't tell leave it False.
     waiting_in_queue: bool = False
+    # True while the client isn't working on this job by its own choice, though
+    # nothing else says so: the whole client is paused (by hand, on a schedule,
+    # out of quota or disk, while it unpacks another job) and still lists the
+    # job as ``Downloading``, or the post is given time to spread
+    # (``Propagating``). never a stall, however long it takes
+    held_back: bool = False
     # True while the client is still fetching the NZB for a job it has just
     # been handed (SAB's ``Grabbing`` placeholder). The job's files are not in
     # yet, and SAB lists the job in neither its queue nor its history while it

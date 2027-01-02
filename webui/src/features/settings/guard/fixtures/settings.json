@@ -73,6 +73,8 @@
     "stream_source": "active",
     "torrent_min_seeders": 0,
     "torrent_stall_timeout_seconds": 1200,
+    "usenet_stall_timeout_seconds": 2400,
+    "usenet_stall_action": "abandon",
     "youtube_album_bundle": true
   },
   "experimental": {

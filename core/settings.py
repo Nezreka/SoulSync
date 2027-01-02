@@ -715,6 +715,12 @@ class ConfigManager:
                 # its partial data, fail the download so the next source can
                 # try) or "pause" (pause in the client, leave for the user).
                 "torrent_stall_action": "abandon",
+                # The same for a usenet job (#3236). Longer, because SABnzbd
+                # leaves a news server alone for 10 minutes by itself when it
+                # doesn't answer. A job that waits behind others, a paused
+                # client and unpacking don't count. 0 disables.
+                "usenet_stall_timeout_seconds": 30 * 60,        # 30 minutes
+                "usenet_stall_action": "abandon",
                 # Minimum indexer-reported seeders before a torrent is queued
                 # at all (#1139). Picking the "most seeded" release still picks
                 # a dead one when the whole field is on zero, and the grab then
