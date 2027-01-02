@@ -314,10 +314,9 @@ export function LivePlayerModal({
           <button
             type="button"
             className="dlc-btn"
-            aria-pressed={sound.voices}
             onClick={() => getEngine().setFilmSound({ voices: !sound.voices })}
           >
-            Clear voices
+            Clear voices: {sound.voices ? 'On' : 'Off'}
           </button>
           <button
             type="button"
