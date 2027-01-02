@@ -32,6 +32,11 @@ TABLE = "acoustid_redownload_watch"
 # default); a watch outliving that has nothing left to restore
 KEEP_S = 30 * 86400
 DISMISS_ACTION = "acoustid_redownload_heard_same"
+# the wishlist dropped the re-download, the song being owned under another
+# row: no download will ever be judged, so the re-download is undone. The
+# finding is set aside, not reopened: reopened, the next turn would re-download
+# it again and the wishlist drop it again
+NOT_TRIED_ACTION = "acoustid_redownload_not_tried"
 
 
 def _ensure(conn) -> None:
@@ -158,7 +163,7 @@ def keep_original_if_heard_same(conn, *, title: str, artist: str, message: str,
         return []
 
 
-def _restore(conn, finding_id, original, transfer) -> str:
+def _restore(conn, finding_id, original, transfer, action: str = DISMISS_ACTION) -> str:
     """the original's path once it is back, '' when it could not come back"""
     from core.library import deleted_quarantine
     entry_id = _entry_for(transfer, original) if transfer and original else None
@@ -178,10 +183,77 @@ def _restore(conn, finding_id, original, transfer) -> str:
     conn.execute(
         "UPDATE repair_findings SET status='dismissed', user_action=?,"
         " resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?",
-        (DISMISS_ACTION, int(finding_id)))
+        (action, int(finding_id)))
     conn.execute(f"DELETE FROM {TABLE} WHERE finding_id=?", (finding_id,))
     conn.commit()
     return str(next(iter(targets.values())))
+
+
+def keep_original_if_owned_elsewhere(conn, *, title: str, artist: str,
+                                     track_id: Optional[int] = None,
+                                     now: Optional[float] = None) -> list:
+    """The wishlist took ``title`` by ``artist`` out as already owned: another
+    row of the library has the song (the same album filed twice, a single
+    and its album). An automatic re-download of it never reaches a download,
+    so AcoustID never judges a new copy and the original would wait in the
+    deleted-files folder until retention purges it. Each such re-download
+    whose track still has no file is undone: the original comes back and its
+    finding is set aside. ``track_id`` is the library track the wishlist row
+    was for, and it must be the watched track itself: a title alone could
+    name another profile's copy of the song, so a row that doesn't say which
+    track it is for changes nothing. Returns the paths that came back.
+    Commits. Never raises."""
+    try:
+        if track_id is None:
+            return []
+        now = time.time() if now is None else now
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone()
+        if not exists:
+            return []
+        rows = conn.execute(
+            f"SELECT finding_id, track_id, expected_title, expected_artist, heard_title,"
+            f" original_path, transfer_folder FROM {TABLE} WHERE created_at >= ?",
+            (now - KEEP_S,)).fetchall()
+        back = []
+        for (finding_id, w_track, w_title, w_artist, _heard, original,
+             transfer) in (tuple(r) for r in rows):
+            if w_track is None or int(track_id) != int(w_track):
+                continue
+            if _track_has_a_file(conn, w_track):
+                conn.execute(f"DELETE FROM {TABLE} WHERE finding_id=?", (finding_id,))
+                conn.commit()
+                continue
+            restored = _restore(conn, finding_id, original, transfer, action=NOT_TRIED_ACTION)
+            if restored:
+                back.append(restored)
+                logger.info(
+                    'AcoustID re-download of "%s" by %s was dropped by the wishlist, the song '
+                    'being in the library under another row: nothing was downloaded to judge, '
+                    'the original file is back (finding %s)', w_title, w_artist, finding_id)
+        return back
+    except Exception as exc:  # noqa: BLE001 - the original stays restorable by hand
+        logger.warning("AcoustID re-download check skipped: %s", exc, exc_info=True)
+        return []
+
+
+def note_wishlist_owned_elsewhere(music_database: Any, track: Any) -> list:
+    """The wishlist sweep's hook, for a row it took out as already owned.
+    Never raises."""
+    try:
+        if not isinstance(track, dict):
+            return []
+        artists = track.get('artists') or []
+        first = artists[0] if artists else ''
+        artist = first.get('name', '') if isinstance(first, dict) else str(first or '')
+        from contextlib import closing
+        with closing(music_database._get_connection()) as conn:
+            return keep_original_if_owned_elsewhere(
+                conn, title=str(track.get('name') or ''), artist=artist,
+                track_id=_wanted_track(track))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AcoustID re-download check skipped: %s", exc)
+        return []
 
 
 def _wanted_track(track_info: Any) -> Optional[int]:
