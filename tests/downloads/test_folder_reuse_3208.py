@@ -1,6 +1,8 @@
 """the batch's last uploader folder is tried before a search. it takes what the
 search would take, and never goes back to a folder this song just failed from."""
 
+import asyncio
+
 import pytest
 
 from core.downloads import folder_reuse
@@ -140,6 +142,79 @@ def test_a_retry_searches_instead_of_asking_the_same_uploader(batch):
     # what the monitor leaves behind: the file is used, and who it was from is cleared
     task["used_sources"] = {"peer_" + files[0].filename}
     assert web_server._try_source_reuse("t3208", "b3208", YI) is False
+    assert web_server._try_source_reuse("t3208", "b3208", YI) is False
     assert handed == []
-    assert kept["last_good_source"] is None and kept["source_folder_tracks"] is None
-    assert f"peer:{SINGLE}" in kept["failed_sources"]
+    # one refused file is that song's matter: the others still use the folder (#3228)
+    assert kept["last_good_source"] and not kept.get("failed_sources")
+
+
+WAKING = _track("The World Is Waking", ["Metal Radio"], "Yi")
+SHORE = _track("Shore", ["Metal Radio"], "Yi")
+
+
+@pytest.fixture
+def album(batch):
+    """the folder has two more songs, and the batch two more tasks"""
+    from core.runtime_state import download_tasks
+    web_server, kept, task, handed, files = batch
+    more = [_file(SINGLE, "03. Metal Radio - The World Is Waking.flac"), _file(SINGLE, "04. Metal Radio - Shore.flac")]
+    kept["source_folder_tracks"] = files + more
+    task["used_sources"] = {"peer_" + files[0].filename}
+    for name in ("t2", "t3"):
+        download_tasks[name] = {"status": "searching"}
+    yield web_server, kept, download_tasks, handed, more
+    for name in ("t2", "t3"):
+        download_tasks.pop(name, None)
+
+
+def test_the_next_song_still_comes_from_the_folder(album):
+    web_server, _kept, _tasks, handed, more = album
+    assert web_server._try_source_reuse("t3208", "b3208", YI) is False
+    assert web_server._try_source_reuse("t2", "b3208", WAKING) is True
+    assert handed == more[:1]
+
+
+def test_a_second_song_that_failed_there_gives_the_folder_up(album):
+    web_server, kept, tasks, handed, more = album
+    tasks["t2"]["used_sources"] = {"peer_" + more[0].filename}
+    assert web_server._try_source_reuse("t3208", "b3208", YI) is False
+    assert web_server._try_source_reuse("t2", "b3208", WAKING) is False
+    assert kept["failed_sources"] == {f"peer:{SINGLE}"} and kept["last_good_source"] is None
+    assert web_server._try_source_reuse("t3", "b3208", SHORE) is False
+    assert handed == []
+
+
+def test_a_folder_that_starts_nothing_counts_the_same(album, monkeypatch):
+    web_server, kept, _tasks, _handed, _more = album
+    monkeypatch.setattr(web_server, "_attempt_download_with_candidates", lambda *a: False)
+    assert web_server._try_source_reuse("t2", "b3208", WAKING) is False
+    assert kept["last_good_source"] and not kept.get("failed_sources")
+    assert web_server._try_source_reuse("t3", "b3208", SHORE) is False
+    assert kept["failed_sources"] == {f"peer:{SINGLE}"}
+
+
+class _Peer:
+    """every folder of everybody holds one song"""
+
+    async def browse_user_directory(self, username, folder):
+        return [folder]
+
+    def parse_browse_results_to_tracks(self, username, files, directory):
+        return [_file(directory, "01. Somebody - Yi.flac")]
+
+
+def test_the_song_that_failed_does_not_take_the_others_along(album, monkeypatch):
+    """it searches and finds its file at somebody else's. that folder used to
+    become the batch's, and the album came from two rips all the same"""
+    web_server, kept, tasks, _handed, _more = album
+    monkeypatch.setattr(web_server, "download_orchestrator", _Peer())
+    monkeypatch.setattr(web_server, "run_async", asyncio.run)
+    assert web_server._try_source_reuse("t3208", "b3208", YI) is False
+    other = "theirs\\Yi\\01. Yi.flac"
+    tasks["t3208"].update(username="other", filename=other)
+    web_server._store_batch_source("b3208", "other", other)
+    assert kept["last_good_source"]["username"] == "peer"
+    # a song the folder just doesn't have moves the batch on, as before
+    tasks["t2"].update(username="third", filename=other)
+    web_server._store_batch_source("b3208", "third", other)
+    assert kept["last_good_source"]["username"] == "third"

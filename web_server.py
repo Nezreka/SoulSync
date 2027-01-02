@@ -18661,8 +18661,7 @@ def _try_source_reuse(task_id, batch_id, track):
         return False
 
     source_username = last_source.get('username')
-    source_folder = last_source.get('folder_path', '')
-    source_key = f"{source_username}:{source_folder}"
+    source_key = folder_reuse.key(last_source)
 
     # Check if this source+folder has already failed for this batch
     with tasks_lock:
@@ -18685,14 +18684,11 @@ def _try_source_reuse(task_id, batch_id, track):
         had_one = folder_reuse.already_tried(task.get('used_sources'), source_username, source_tracks)
 
     if had_one or (prev_username and prev_download_id and prev_username == source_username):
-        _sr.info(f"Task {task_id} already failed from source {source_key} — marking as failed")
         with tasks_lock:
-            if batch_id in download_batches:
-                if 'failed_sources' not in download_batches[batch_id]:
-                    download_batches[batch_id]['failed_sources'] = set()
-                download_batches[batch_id]['failed_sources'].add(source_key)
-                download_batches[batch_id]['last_good_source'] = None
-                download_batches[batch_id]['source_folder_tracks'] = None
+            gone = batch_id in download_batches and folder_reuse.song_failed(
+                download_batches[batch_id], source_key, task_id)
+        _sr.info(f"Task {task_id} already failed from source {source_key}, it searches by itself"
+                 f"{' and the batch stops using that folder' if gone else ''}")
         return False
 
     _sr.info(f"Checking reused source for task {task_id}: {source_key}")
@@ -18700,7 +18696,7 @@ def _try_source_reuse(task_id, batch_id, track):
     # Score each folder track against current track
     candidates = folder_reuse.files_for(matching_engine, track, source_tracks, _sr.info)
     if not candidates:
-        _sr.info(f"No folder tracks matched above 0.70 for task {task_id}")
+        _sr.info(f"Nothing in that folder is the song of task {task_id}")
         return False
 
     # best first already; filter by quality preference
@@ -18736,19 +18732,17 @@ def _try_source_reuse(task_id, batch_id, track):
         _sr.info(f"SUCCESS — Downloaded from reused source for task {task_id}")
         return True
 
-    # Source failed — mark as failed so it's never tried again for this batch
+    # nothing started: this song searches, the folder is out at the second one
     with tasks_lock:
-        if batch_id in download_batches:
-            if 'failed_sources' not in download_batches[batch_id]:
-                download_batches[batch_id]['failed_sources'] = set()
-            download_batches[batch_id]['failed_sources'].add(source_key)
-            download_batches[batch_id]['last_good_source'] = None
-            download_batches[batch_id]['source_folder_tracks'] = None
-    _sr.info(f"FAILED — Source {source_key} failed for task {task_id}, added to failed_sources")
+        gone = batch_id in download_batches and folder_reuse.song_failed(
+            download_batches[batch_id], source_key, task_id)
+    _sr.info(f"FAILED: source {source_key} gave task {task_id} nothing"
+             f"{', the batch stops using that folder' if gone else ''}")
     return False
 
 def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
+    from core.downloads import folder_reuse
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
     if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin', 'torrent', 'usenet'):
@@ -18764,6 +18758,9 @@ def _store_batch_source(batch_id, username, filename):
         is_wishlist = batch.get('playlist_id', '') == 'wishlist'
         if not is_album and not is_wishlist:
             _sr.info(f"Skipped — not album ({is_album}) and not wishlist ({is_wishlist})")
+            return
+        if folder_reuse.stays(batch, download_tasks, username, filename):
+            _sr.info("Skipped: that song only found its file elsewhere, the batch keeps its folder")
             return
         # Don't store a source+folder that already failed for this batch
         failed_sources = batch.get('failed_sources', set())
