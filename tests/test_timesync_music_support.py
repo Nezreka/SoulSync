@@ -221,3 +221,63 @@ def test_timesync_device_always_hides_explicit():
     with app.test_request_context("/api/player/playlists"):
         g.device = {"id": 1, "app": "TimeSync", "kind": "music"}
         assert M.hides_explicit() is True
+
+
+def test_hpss_v2_separates_drums_and_sustained_melodic_parts():
+    sr = BM.SR
+    dur = 12.0
+    n = int(sr * dur)
+    rng = np.random.default_rng(7)
+    pcm = (0.004 * rng.standard_normal(n)).astype(np.float32)
+
+    # 1) Crisp 120 BPM percussive kick (65 Hz) on beats 0, 2 and broadband snare (240 Hz + 3200 Hz noise crack) on beats 1, 3.
+    offset = 0.25
+    beat = 0.5
+    k = 0
+    while offset + k * beat < dur - 0.8:
+        pos = int((offset + k * beat) * sr)
+        span = int(0.045 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        env = np.exp(-seg * 65.0)
+        if k % 2 == 0:
+            pcm[pos:pos + span] += 0.85 * env * np.sin(2.0 * math.pi * 65.0 * seg)
+        else:
+            crack = rng.standard_normal(span).astype(np.float32)
+            pcm[pos:pos + span] += 0.55 * env * np.sin(2.0 * math.pi * 240.0 * seg)
+            pcm[pos:pos + span] += 0.45 * env * np.sin(2.0 * math.pi * 3200.0 * seg) + 0.15 * env * crack
+        k += 1
+
+    # 2) Sustained harmonic vocal/lead notes (0.7s long!) climbing from 440 Hz -> 1100 Hz every 2 beats.
+    freqs = [440.0, 660.0, 880.0, 1100.0]
+    for m in range(10):
+        pos = int((offset + m * 1.0) * sr)
+        span = int(0.70 * sr)
+        if pos + span >= n:
+            break
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        fade = np.minimum(seg / 0.015, 1.0) * np.minimum((0.70 - seg) / 0.04, 1.0)
+        f0 = freqs[m % len(freqs)]
+        pcm[pos:pos + span] += 0.42 * fade * np.sin(2.0 * math.pi * f0 * seg)
+
+    bm = BM.build_from_pcm(77, pcm, sr=sr, bpm_hint=120.0, duration=dur)
+    assert bm["version"] == 2
+    assert bm["source"] == "analysis"
+    parts = bm["parts"]
+    assert len(parts["drums"]["kick"]) >= 6
+    assert len(parts["drums"]["snare"]) >= 6
+    assert len(parts["vocals"]) >= 5
+    # Verify pitch centroids actually vary across the climbing melody and sustained notes register holds > 0.3s!
+    pitches = [row[2] for row in parts["vocals"]]
+    holds = [row[3] for row in parts["vocals"]]
+    assert max(pitches) - min(pitches) >= 0.20, f"expected pitch contour spread, got {pitches}"
+    assert any(h >= 0.30 for h in holds), f"expected sustained vocal hold >= 0.30s, got {holds}"
+
+
+def test_hpss_chunked_matches_unchunked_exactly(monkeypatch):
+    y = _clicks(120.0, 0.15, 22.0)
+    monkeypatch.setattr(BM, "BLOCK", 10 ** 9)
+    whole = BM._stft_hpss_features(y)
+    monkeypatch.setattr(BM, "BLOCK", 120)
+    chunked = BM._stft_hpss_features(y)
+    for k in whole:
+        np.testing.assert_allclose(whole[k], chunked[k], rtol=1e-4, atol=1e-5, err_msg=f"mismatch in {k}")
