@@ -208,7 +208,7 @@ export function QualityMenu({ quality }: { quality: Quality }) {
 export const EVEN_CHOICES: readonly { key: Even; label: string; detail: string }[] = [
   { key: 'off', label: 'Off', detail: 'As it was mixed, explosions and all' },
   { key: 'on', label: 'On', detail: 'Loud scenes come down, quiet ones up' },
-  { key: 'night', label: 'Night', detail: "The same, harder, so it doesn't wake anybody" },
+  { key: 'night', label: 'Night', detail: 'Harder, so nobody wakes up' },
 ];
 
 /** the file's audio tracks by language, channels and codec, its loud scenes, its voices and audio sync */

@@ -74,6 +74,14 @@ describe('even sound', () => {
     expect(again.picks[0]?.sound).toEqual({ even: 'night', voices: false });
   });
 
+  it('is asked for again when it plays: before a click a page has no sound to change', async () => {
+    const t = setup(() => ({}), [['even', 'on']]);
+    await t.play();
+    t.shaped.length = 0;
+    t.media.video!.emit('playing');
+    expect(t.shaped).toEqual([{ even: 'on', voices: false }]);
+  });
+
   it('is for an advert in the break too, and never for a song', async () => {
     const t = setup(() => ({}), [['even', 'on']]);
     await t.play('commercial');
