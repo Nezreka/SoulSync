@@ -184,6 +184,26 @@ def of_show(db: Any, show_id: Any) -> Optional[Order]:
     return current(db, row[0]) if row and row[0] else None
 
 
+def still(db: Any, show_id: Any, order: Optional[Order]) -> bool:
+    """whether a show is numbered as it was when ``order`` was looked up (None
+    for the usual one), and nobody is changing it. a list of episodes takes a
+    while to fetch: it's written down only when this still holds"""
+    try:
+        conn = db._get_connection()
+        try:
+            row = conn.execute("SELECT o.* FROM show_season_orders o JOIN shows s ON s.tmdb_id=o.tmdb_id "
+                               "WHERE s.id=?", (int(show_id),)).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return order is None
+        now = _from_db(row)
+        return not now.run and order is not None and (now.id, now.rows) == (order.id, order.rows)
+    except (AttributeError, sqlite3.Error, TypeError, ValueError, KeyError, IndexError):
+        logger.debug("season order of show %s unreadable", show_id, exc_info=True)
+        return order is None
+
+
 def save(conn: Any, order: Order) -> None:
     conn.execute(
         "INSERT INTO show_season_orders (tmdb_id, order_id, name, rows, seasons, before, run, read_at, newer) "
@@ -441,6 +461,13 @@ def extend(db: Any, order: Order, fetched: Dict[int, Any], tvdb_id: Any = None) 
                 read_at=_now() if fresh else order.read_at, newer=newer)
     conn = db._get_connection()
     try:
+        conn.execute("BEGIN IMMEDIATE")
+        kept = conn.execute("SELECT * FROM show_season_orders WHERE tmdb_id=?", (int(order.tmdb_id),)).fetchone()
+        now = _from_db(kept) if kept else None
+        if not now or now.run or (now.id, now.rows) != (order.id, order.rows):
+            # changed by hand while TMDB was asked: that one counts
+            conn.rollback()
+            return order
         save(conn, out)
         conn.commit()
     finally:
@@ -448,11 +475,13 @@ def extend(db: Any, order: Order, fetched: Dict[int, Any], tvdb_id: Any = None) 
     return out
 
 
-def sync_episodes(db: Any, show_id: int, order: Order, fetched: Dict[int, Any], tvdb_id: Any = None) -> Dict[Number, dict]:
+def sync_episodes(db: Any, show_id: int, order: Order, fetched: Dict[int, Any], tvdb_id: Any = None) -> Optional[Dict[Number, dict]]:
     """write a show's TMDB seasons into the library under its order's numbers,
     and what each is released as. {here: episode} as written, the shape
-    settle_episodes takes."""
+    settle_episodes takes. None when the order was changed meanwhile."""
     order = extend(db, order, fetched, tvdb_id)
+    if not still(db, show_id, order):
+        return None
     whole = {n: {r.tmdb for r in order.season(n)} for n in {r.here[0] for r in order.rows}}
     listed: Dict[Number, dict] = {}
     for snum, data in sorted((fetched or {}).items()):

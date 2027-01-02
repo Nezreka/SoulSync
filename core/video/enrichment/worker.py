@@ -369,8 +369,8 @@ class VideoEnrichmentWorker:
         must move."""
         from core.video import season_order
         order = season_order.of_show(self.db, show_id)
-        if order and order.run:
-            return      # its numbers are changing right now, the next pass has them
+        if not season_order.still(self.db, show_id, order):
+            return      # its numbers are changing right now, it's synced after that
         seasons = season_numbers
         if order and (not seasons or self.service != "tmdb"):
             # the library's season numbers are the order's: ask for the ones
@@ -392,6 +392,8 @@ class VideoEnrichmentWorker:
         for snum in seasons:
             try:
                 got = self.client.season_episodes(tv_id, snum)
+                if not season_order.still(self.db, show_id, order):
+                    return
                 if isinstance(got, list) and order:
                     for gnum, eps in season_order.file_under(order, snum, got, by="release").items():
                         self.db.backfill_episodes(show_id, gnum, eps)
@@ -410,6 +412,8 @@ class VideoEnrichmentWorker:
             # a show kept in another season order (#3224)
             try:
                 listed = season_order.sync_episodes(self.db, show_id, order, fetched, tvdb_id)
+                if listed is None:
+                    return
             except Exception:
                 whole = False
                 logger.exception("episode backfill failed: show %s in its season order", show_id)

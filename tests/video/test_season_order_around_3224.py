@@ -80,6 +80,64 @@ def test_a_new_episode_counts_on_and_nothing_else_moves(db, show, tmdb):  # noqa
     assert order.here((2, 4)) == (3, 3) and order.here((3, 1)) == (4, 1)
 
 
+def test_a_change_during_the_sync_counts(db, root, tmdb):  # noqa: F811
+    """TMDB's seasons are on their way while the order is changed"""
+    show = _show(db, root, source="soulsync", have=TMDB[:3])
+    real, turn = type(tmdb).season_episodes, ["dvd", None]
+
+    class Slow:
+        enabled = True
+
+        def season_episodes(self, tv, n):
+            got = real(tmdb, tv, n)
+            if n == 2 and turn:
+                _go(db, show, turn.pop(0))
+            return got
+    for left in (DVD, TMDB):
+        VideoEnrichmentWorker(db, "tmdb", Slow())._cascade_episodes(show, SHOW, [1, 2])
+        assert sorted(_ids(db, show).values()) == sorted(left)
+        assert db.episode_sync_next()["id"] == show          # and once more, in its numbers
+
+
+def test_an_order_picked_while_the_old_one_is_read_again_counts(db, show, tmdb, monkeypatch):  # noqa: F811
+    from tests.video.test_season_order_change_3224 import _group
+    old = so.current(db, SHOW)
+    old.read_at = "2020-01-01 00:00:00"
+    real = so.read
+
+    def meanwhile(*a, **k):
+        got = real(*a, **k)
+        monkeypatch.setattr(so, "read", real)
+        tmdb.group = _group({t: ((1, n) if n < 7 else (2, 1)) for n, t in enumerate(TMDB, start=1)})
+        _go(db, show, "dvd")
+        return got
+    monkeypatch.setattr(so, "read", meanwhile)
+    tmdb.days[(2, 4)] = "2011-02-04"
+    assert so.sync_episodes(db, show, old, {2: tmdb.season_episodes(SHOW, 2)}) is None
+    now = so.current(db, SHOW)
+    assert now.here((2, 2)) == (1, 6) and now.here((2, 3)) == (2, 1)
+    assert {n[0] for n in _ids(db, show).values()} == {1, 2}
+
+
+def test_a_waiting_show_doesnt_hold_up_the_others(db, root, tmdb):  # noqa: F811
+    from tests.video.test_season_order_change_3224 import _tree
+    show = _show(db, root, source="soulsync")
+    other = db.upsert_show_tree("soulsync", {**_tree(root, {}), "server_id": "o", "title": "Paper Planets", "tmdb_id": 7})
+    _sql(db, "UPDATE shows SET episodes_synced=1")
+    _go(db, show)
+    _go(db, show, None)
+    assert _sql(db, "SELECT id FROM shows WHERE episodes_synced=0") == [(show,)]       # a change asks for it
+    _sql(db, "UPDATE shows SET episodes_synced=0")
+    assert db.episode_sync_next()["id"] == show
+    _sql(db, "INSERT INTO show_season_orders (tmdb_id, order_id, name, rows, run) VALUES (?, '', '', '[]', ?)",
+         SHOW, '{"state": "waiting"}')
+    assert db.episode_sync_next()["id"] == other
+    before = _titles(db, show)
+    tmdb.days[(2, 4)] = "2011-02-04"
+    VideoEnrichmentWorker(db, "tmdb", tmdb)._cascade_episodes(show, SHOW, [1, 2])
+    assert _titles(db, show) == before
+
+
 def test_tvdbs_episodes_are_filed_by_their_release_numbers(db, show):  # noqa: F811
     class Tvdb:
         enabled = True

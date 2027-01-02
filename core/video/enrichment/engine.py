@@ -356,7 +356,7 @@ class VideoEnrichmentEngine:
             return
         from core.video import season_order
         order = season_order.of_show(self.db, show_id)
-        if order and order.run:
+        if not season_order.still(self.db, show_id, order):
             return
         if order:
             season_nums = sorted({r.release[0] for r in order.rows if r.tmdb[0] in set(season_nums or [])})
@@ -366,6 +366,8 @@ class VideoEnrichmentEngine:
             except Exception:   # noqa: BLE001 - one bad season shouldn't abort the refresh
                 logger.debug("tvdb season fetch failed (%s S%s)", tvdb_id, sn, exc_info=True)
                 continue
+            if not season_order.still(self.db, show_id, order):
+                return
             if eps:
                 try:
                     # TVDB may cut the show at other places: its S2E1 is then

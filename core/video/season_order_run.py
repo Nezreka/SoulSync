@@ -623,9 +623,16 @@ def _forget_run(db: Any, tmdb_id: int) -> None:
         conn.execute("UPDATE show_season_orders SET run=NULL WHERE tmdb_id=?", (int(tmdb_id),))
         conn.execute("DELETE FROM show_season_orders WHERE tmdb_id=? AND order_id=''", (int(tmdb_id),))
         conn.execute("DELETE FROM show_season_order_steps WHERE tmdb_id=?", (int(tmdb_id),))
+        _sync_again(conn, tmdb_id)
         conn.commit()
     finally:
         conn.close()
+
+
+def _sync_again(conn: Any, tmdb_id: Any) -> None:
+    """TMDB's list is read once more when the numbers stand: what came in
+    while they changed had nowhere to go"""
+    conn.execute("UPDATE shows SET episodes_synced=0 WHERE tmdb_id=?", (int(tmdb_id),))
 
 
 def _servers_back(source: Any, sets: List[dict]) -> None:
@@ -745,6 +752,7 @@ def _renumber(db: Any, p: Plan, marks: Dict[str, Any]) -> None:
         else:
             conn.execute("DELETE FROM show_season_orders WHERE tmdb_id=?", (p.tmdb_id,))
         conn.execute("DELETE FROM show_season_order_steps WHERE tmdb_id=?", (p.tmdb_id,))
+        _sync_again(conn, p.tmdb_id)
         conn.commit()
     except BaseException:
         conn.rollback()

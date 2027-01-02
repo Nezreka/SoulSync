@@ -3191,12 +3191,15 @@ class VideoDatabase:
     def episode_sync_next(self) -> dict | None:
         """A matched show (has tmdb_id) whose FULL episode list hasn't been pulled
         yet — for the TMDB worker's background episode-sync pass, so library cards
-        show real owned/total without the user opening each one."""
+        show real owned/total without the user opening each one. one that is
+        changing to another season order has its turn after that (#3224)."""
         conn = self._get_connection()
         try:
             row = conn.execute(
                 "SELECT id, title, year, tmdb_id FROM shows "
-                "WHERE tmdb_id IS NOT NULL AND episodes_synced=0 ORDER BY id LIMIT 1").fetchone()
+                "WHERE tmdb_id IS NOT NULL AND episodes_synced=0 AND NOT EXISTS (SELECT 1 FROM "
+                "show_season_orders o WHERE o.tmdb_id=shows.tmdb_id AND o.run IS NOT NULL) "
+                "ORDER BY id LIMIT 1").fetchone()
             return dict(row) if row else None
         finally:
             conn.close()
