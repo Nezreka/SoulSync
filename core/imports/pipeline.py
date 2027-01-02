@@ -2300,6 +2300,17 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                                 file_path, context, verification_msg,
                                 trigger='acoustid_unverified' if _skip_as_fail or not verification_failed
                                 else 'acoustid')
+                            if verification_failed and not _skip_as_fail:
+                                # an automatic AcoustID re-download heard as the
+                                # same other song again keeps the original file
+                                from core.repair_jobs.acoustid_redownload_watch import (
+                                    note_quarantined_download,
+                                )
+                                _back = note_quarantined_download(
+                                    expected_track, expected_artist, verification_msg,
+                                    context.get('track_info'))
+                                if _back:
+                                    context['_acoustid_original_back'] = _back[0]
                             return
                     else:
                         logger.warning("AcoustID verification not run: missing track/artist info")
@@ -3694,6 +3705,27 @@ def post_process_matched_download_with_verification(context_key, context, file_p
                 matched_downloads_context.pop(context_key, None)
             _remember_quarantine(task_id, f"verification failed: {failure_msg}")
             _judged = not context.get('_acoustid_not_asked')     # else nothing speaks against the file
+            _original_back = context.get('_acoustid_original_back')
+            if _judged and _original_back:
+                # an automatic AcoustID re-download heard as the same other song
+                # again: the original was right and is back in the library
+                # (core/repair_jobs/acoustid_redownload_watch.py). the song is
+                # owned, so no next candidate and no wishlist row
+                logger.info(
+                    f"AcoustID mismatch for task {task_id} repeats the one that re-downloaded "
+                    f"it: kept the original file, no further candidates: {failure_msg}"
+                )
+                try:
+                    from core.wishlist.removal_guard import REASON_ALREADY_OWNED
+                    check_and_remove_from_wishlist(context, published_path=str(_original_back),
+                                                   reason=REASON_ALREADY_OWNED)
+                except Exception as exc:  # noqa: BLE001 - the wishlist cleanup catches it later
+                    logger.warning("wishlist not settled for a kept original: %s", exc)
+                with tasks_lock:
+                    if task_id in download_tasks:
+                        _mark_task_completed(task_id, context.get('track_info'))
+                _notify_download_completed(batch_id, task_id, success=True)
+                return
             if _judged and _requeue_quarantined_task_for_retry(task_id, batch_id, 'acoustid'):
                 logger.info(
                     f"AcoustID mismatch for task {task_id} — retrying next-best candidate: {failure_msg}"

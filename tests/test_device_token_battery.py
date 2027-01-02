@@ -107,6 +107,7 @@ OPTED_IN = {
     "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
     "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
     "player_stream.stream": A.PLAYBACK,
+    "player_stream.track_beatmap": A.PLAYBACK,
     "player_stream.transcode": A.PLAYBACK,
     "player_stream.transcode_start": A.PLAYBACK,
     "player_stream.speedtest": A.PLAYBACK,

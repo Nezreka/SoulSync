@@ -97,10 +97,25 @@ def _server_stream(conn, track_id: int) -> Optional[str]:
     return build(str(row[0])) if row and row[0] else None
 
 
+_CLEAN_ONLY_APPS = frozenset({"timesync"})
+
+
+def _is_clean_only_device() -> bool:
+    """Apps in ``_CLEAN_ONLY_APPS`` (e.g. TimeSync) are unconditionally
+    non-explicit regardless of the paired profile's settings."""
+    from flask import g, has_request_context
+    if not has_request_context():
+        return False
+    dev = getattr(g, "device", None) or {}
+    return str(dev.get("app") or "").strip().lower() in _CLEAN_ONLY_APPS
+
+
 def hides_explicit() -> bool:
     """the profile hides explicit music: its permission, else its legacy
     restriction (the same two the music side's content guard reads).
     unreadable is hidden: a kids guard fails closed."""
+    if _is_clean_only_device():
+        return True
     try:
         from core.permissions import restricted
         if restricted("music.hide_explicit"):

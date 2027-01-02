@@ -17,6 +17,10 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **the right artist of several with the same name (#3216).** musicbrainz was asked by the name alone, and a namesake's id and genres ended up in the file. the album or the song says who is meant now.
 - **a show that's left under your other video server no longer decides what's anime (#3204, thanks @PapaBearDoes).** with plex and jellyfin both connected, a normal show could end up in the anime folder. the main tv library has its own anime switch now.
 - **episodes named by their title import (#3206).** a file whose own title is the episode's name was refused as another show, and so was one that's only called `S05E01.mkv`.
+- **grab whole show looks for a pack for every show (#3225).** it never did for anime and for shows with one season, those went episode by episode. a batch that names its episodes, like `001-148`, counts as the whole show now too.
+- **packs in another order land on the right episodes (#3224).** when your library has a show's seasons the way tvdb cuts them, an order you picked under packs numbered by could be off: hunter x hunter was four episodes off after episode 58. every file goes by the day its episode aired now, and an order that moves no file says so.
+- **a processync machine doesn't keep the server busy when there's nothing to do (#3223).** every time it asked for work, soulsync went over the whole library again. on a big library that was most of a cpu core all day.
+- **background work doesn't get stuck on "the server is busy" (#3223).** after one busy moment the intros and credits job waited until the server was almost idle, which some servers never are. five calm minutes are enough now. services you have no login for (tidal, qobuz…) aren't in the background work list anymore.
 - **channel logos show on an https page** in the guide, when the playlist only gives a plain http address.
 - **the setup scrolls on a phone**, and its colour dots are round there.
 
@@ -33,7 +37,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **the same bad file isn't downloaded again from somebody else (#3210).** when a soulseek file was the wrong length or the wrong song, its copies from other users are skipped for that song. approving one lets them back in, and a file you pick by hand is always downloaded.
 
 - **a title soulseek never answers (#3212).** some titles get no results at all, whoever shares the song. a song by two or more artists is then searched once more by the artists alone.
-- **wrong songs can replace themselves (#3219, #3222, thanks @rogerr90).** the acoustid scanner can download a song again when the file is clearly another song by the same artist, at most 25 a day. it's off by default, the wrong file goes to the deleted-files folder, and locked or hand-tagged files and ones you approved are never touched. a scan that a restart cut off goes on where it was.
+- **wrong songs can replace themselves (#3219, #3222, #3227, thanks @rogerr90).** the acoustid scanner can download a song again when the file is clearly another song by the same artist, at most 25 a day. it's off by default, the wrong file goes to the deleted-files folder, and locked or hand-tagged files and ones you approved are never touched. when the new copy is heard as the same other song again, acoustid is the one that's wrong: your old file comes back and it stops looking. a scan that a restart cut off goes on where it was.
 
 ## tags
 
@@ -57,6 +61,11 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **more of it in russian, thanks @fenihx (#3199):** the setup, released, the label page, server activity, the activity drawer, customize and active sources.
 - **and all the shell's windows, thanks @fenihx (#3203):** my account, the track details, signing in, the pages behind a share link, tag health and more.
 
+## for timesync
+
+- **a song as an mp3** for an app that plays nothing else, with `?format=mp3`, and **its beats** for a rhythm game: an even grid, the hits in three bands and how much energy each part has. both are made once and kept (#3226).
+- **timesync never gets explicit songs**, whatever the profile allows.
+
 ## small things
 
 - a paired phone can delete the social page it made.
@@ -65,6 +74,6 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 ## thanks
 
-pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found eleven of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere** and qfish on discord.
+pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found eleven of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere**, and Thibs and qfish on discord.
 
-tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219 and #3221, those ran with made-up files, albums and answers.
+tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219, #3221, #3224 and #3225, those ran with made-up files, albums, shows and answers. the beats were measured on real songs, where a steady one stays within about 10 ms to its end.

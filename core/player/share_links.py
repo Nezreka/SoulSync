@@ -80,6 +80,7 @@ VISIT_ROUTES: Dict[str, Any] = {
     "/api/player/tracks/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
     "/api/player/subtitle/<item_type>/<path:item_id>": lambda a: (a["item_type"], str(a["item_id"])),
     "/api/player/lyrics/track/<int:track_id>": lambda a: ("track", str(a["track_id"])),
+    "/api/player/beatmap/track/<int:track_id>": lambda a: ("track", str(a["track_id"])),
 }
 # and what a party link's visitor may ask of the room they're in
 PARTY_ROUTES: Dict[str, Tuple[str, ...]] = {

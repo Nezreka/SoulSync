@@ -1553,12 +1553,14 @@ class RepairWorker:
                 done_today.append(now)
                 if self._config_manager:
                     self._config_manager.set(log_key, done_today)
+                original = self._clear_case_original_path(d)
                 outcome = self.fix_finding(fid, fix_action='redownload')
                 if outcome.get('success'):
                     fixed += 1
                     logger.info('AcoustID auto re-download: "%s" by %s was "%s" (finding %s)',
                                 d.get('expected_title'), d.get('expected_artist'),
                                 d.get('acoustid_title'), fid)
+                    self._watch_clear_redownload(fid, d, original)
                 elif outcome.get('locked') or outcome.get('skipped_by_design'):
                     # a locked album, or a fix that says it is a person's: nothing
                     # was touched, so the day keeps its turn and the next one goes
@@ -1582,6 +1584,43 @@ class RepairWorker:
         except Exception as exc:  # noqa: BLE001 - the findings stay for a person
             logger.warning("AcoustID auto re-download skipped: %s", exc, exc_info=True)
             return 0
+
+    def _clear_case_original_path(self, details) -> str:
+        """the file on disk the re-download is about to move, as the
+        deleted-files folder will record it"""
+        path = details.get('_finding_path') or ''
+        if not path or os.path.isfile(path):
+            return path
+        try:
+            from core.library2.paths import resolve_lib2_path
+            return resolve_lib2_path(path, config_manager=self._config_manager) or path
+        except Exception:  # noqa: BLE001
+            return path
+
+    def _watch_clear_redownload(self, finding_id, details, original_path) -> None:
+        """write the re-download down: if the new download is heard as the
+        same other song, the original comes back (acoustid_redownload_watch)"""
+        try:
+            from core.repair_jobs import acoustid_redownload_watch
+            track_id = (details.get('library_v2') or {}).get('track_id')
+            try:
+                track_id = int(track_id) if track_id is not None else None
+            except (TypeError, ValueError):
+                track_id = None
+            transfer = getattr(self, 'transfer_folder', '') or ''
+            conn = self.db._get_connection()
+            try:
+                acoustid_redownload_watch.record(
+                    conn, finding_id=int(finding_id), track_id=track_id,
+                    expected_title=details.get('expected_title') or '',
+                    expected_artist=details.get('expected_artist') or '',
+                    heard_title=details.get('acoustid_title') or '',
+                    original_path=original_path or '', transfer_folder=transfer)
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - the re-download itself went through
+            logger.warning("AcoustID auto re-download of finding %s not watched: %s",
+                           finding_id, exc)
 
     def _clear_case_stale(self, details, hand_tagged, is_hand_tagged_path):
         """why a clear finding must wait for a person now, or '' when the

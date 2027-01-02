@@ -20,10 +20,12 @@ def season_plan(mode: str, missing: int, min_missing: int, *,
     """the steps in order, each tried when the one before found nothing"""
     if mode == "episodes_only":
         return [EPISODES]
-    # daily and anime shows number their own way, and a pack of a season that
-    # still airs can't exist yet
+    # daily shows number their own way, and a pack of a season that still airs
+    # can't exist yet. the wishlist keeps anime out as well, nobody looks at
+    # what it takes; here somebody pressed the button, and anime comes in packs
+    # more than anything (#3225)
     fits = (missing >= max(2, min_missing) and not airing
-            and str(series_type or "").lower() not in ("daily", "anime"))
+            and str(series_type or "").lower() != "daily")
     if fits and mode == "packs_only":
         return [PACK]
     if fits and mode == "prefer_packs":

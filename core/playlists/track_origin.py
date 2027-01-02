@@ -90,8 +90,10 @@ def _accented_artist_keys(db: Any) -> Dict[str, List[str]]:
     compared unidecoded name_norm). only those names need the fold, a small
     slice of the table, read at most every ten minutes"""
     now = time.monotonic()
+    # the file, not the handle: every thread has a handle of its own (#3223)
+    library = str(getattr(db, "database_path", None) or "") or db
     with _fold_lock:
-        if _fold_cache["db"] is db and now - _fold_cache["at"] < _FOLD_TTL_S:
+        if _fold_cache["db"] == library and now - _fold_cache["at"] < _FOLD_TTL_S:
             return _fold_cache["map"]
     from core.text.normalize import normalize_for_comparison
     fold: Dict[str, List[str]] = {}
@@ -101,7 +103,7 @@ def _accented_artist_keys(db: Any) -> Dict[str, List[str]]:
             if key:
                 fold.setdefault(normalize_for_comparison(key), []).append(key)
     with _fold_lock:
-        _fold_cache.update(at=now, db=db, map=fold)
+        _fold_cache.update(at=now, db=library, map=fold)
     return fold
 
 

@@ -894,15 +894,13 @@ def _pack_show_context(db, dl) -> dict:
             n = 0
             if shows:
                 first = shows[0]
-                # packs numbered by another TMDB order (#2861)
-                from core.video.pack_numbering import translation
-                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
-                out["numbering"] = translation(row[0]) if row and row[0] else None
+                library = {}
                 # counted the way db.episode_absolute_number counts
                 for s, e, air, title, has_file in conn.execute(
                         "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "
                         "WHERE show_id = ? AND episode_number IS NOT NULL "
                         "ORDER BY season_number, episode_number", (first,)):
+                    library[(s, e)] = (air, title)
                     if air:
                         out["air_dates"].setdefault(str(air)[:10], (s, e))
                     if s == 0 and title and not has_file:
@@ -911,6 +909,10 @@ def _pack_show_context(db, dl) -> dict:
                     if s and s > 0:
                         n += 1
                         out["absolute_map"][n] = (s, e)
+                # packs numbered by another order (#2861)
+                from core.video.pack_numbering import translation
+                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
+                out["numbering"] = translation(row[0], library) if row and row[0] else None
                 marks = ",".join("?" * len(shows))
                 out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
                     "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "

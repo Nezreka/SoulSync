@@ -591,6 +591,11 @@ def _judge_kwargs(body: dict, scope: str) -> dict:
         out["want_alt"] = ctx_alt(body)
     if scope == "season" and _flag(body.get("with_episodes")):
         out["season_episodes"] = True
+    if scope == "series":
+        try:
+            out["show_episodes"] = int(body.get("episodes") or 0) or None
+        except (TypeError, ValueError):
+            pass    # a search without it still finds what calls itself complete
     out["census"] = body.get("_census")
     return out
 
@@ -888,7 +893,8 @@ def _torrent_lane_hits(body, scope, title, want_season, want_episode, source):
 
 def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None, want_year=None,
                    want_title=None, blocked_users=None, want_date=None, want_absolute=None,
-                   want_alt=None, season_episodes=False, census=None, pack_episode_count=None) -> list:
+                   want_alt=None, season_episodes=False, census=None, pack_episode_count=None,
+                   show_episodes=None) -> list:
     """Parse → evaluate → rank a list of raw indexer hits against the quality profile.
     Shared by the mock search and the live slskd start/poll endpoints.
 
@@ -902,9 +908,11 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     the wanted season is judged as that episode instead of rejected as "not a
     full-season pack", so the season's packs and its episodes list together.
     ``census`` = the show's {(season, episode): have}; each row then says what it
-    covers and how much of it you have (``cover``)."""
+    covers and how much of it you have (``cover``). ``show_episodes`` = how many
+    episodes the show has: an anime batch that runs from 1 to there is the whole
+    show, though it names no season and doesn't say complete (#3225)."""
     from core.video.custom_formats import load_formats
-    from core.video.release_parse import parse_release, search_title
+    from core.video.release_parse import episode_run_end, parse_release, search_title
     from core.video.release_rank import apply_formats, indexer_line, rank_values, scope_fit, sort_by_scope
     from core.video.quality_eval import evaluate_release
     # Custom formats (P3): loaded once per evaluation batch; scored per hit
@@ -934,6 +942,8 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     results = []
     for hit in raw:
         parsed = parse_release(_parse_text(hit))
+        if scope == "series" and show_episodes and (episode_run_end(parsed) or 0) >= show_episodes:
+            parsed.update(is_series_pack=True, episode=None, episode_end=None)
         size_gb = round((hit.get("size_bytes") or 0) / (1024 ** 3), 1)
         # Swarm health is a TORRENT concept. Usenet and Soulseek hits have no
         # seeders (Prowlarr leaves the field None for usenet), and a defensive 0
