@@ -5050,6 +5050,39 @@ def test_clean_tracks_on_explicit_album_stay_visible_while_untagged_fall_back(ap
     assert t_clean and t_null  # keep referenced ids clear
 
 
+def test_an_explicit_single_whose_song_says_clean_stays_hidden(api, monkeypatch):
+    """the release says explicit and none of its songs does: one of the two is
+    wrong, and a kid doesn't get to find out which. marking the song clean by
+    hand settles it"""
+    from core.library2.explicit import explicit_track_ids, library_track_is_explicit
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    one = lib2_seed.track(conn, "Solita Artist", "Solita Single", "Solita Song", explicit=0)
+    album = conn.execute("SELECT album_id FROM lib2_tracks WHERE id=?", (one,)).fetchone()[0]
+    conn.execute("UPDATE lib2_albums SET explicit = 1 WHERE id = ?", (album,))
+    conn.commit()
+
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+
+    def seen():
+        songs = client.get("/api/library/v2/songs?search=solita&owned_only=1").get_json()["songs"]
+        found = client.get("/api/library/v2/quick-search?q=solita").get_json()
+        artists = client.get("/api/library/v2/artists?search=solita").get_json()["artists"]
+        return [len(songs), len(found["songs"]), len(artists)]
+
+    assert seen() == [0, 0, 0]
+    # the lists and the guard in front of the stream say the same
+    assert explicit_track_ids(conn, [one]) == {one}
+    assert library_track_is_explicit(conn, lib2_track_id=one)
+    conn.execute("INSERT INTO lib2_metadata_overrides (entity_type, entity_id, field_name, value_json) "
+                 "VALUES ('track', ?, 'explicit', '0')", (one,))
+    conn.commit()
+    assert seen() == [1, 1, 1]
+    assert explicit_track_ids(conn, [one]) == set()
+    conn.close()
+
+
 
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;

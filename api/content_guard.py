@@ -288,10 +288,15 @@ def _clean_album_tracks(tracks, album_explicit):
 
     On a clean/unknown album, drop tracks flagged explicit. On an explicit
     album, keep tracks explicitly marked clean (0/False) and drop tracks
-    flagged explicit or with no flag of their own (NULL/missing).
+    flagged explicit or with no flag of their own (NULL/missing). When none of
+    its songs is the explicit one, one of the flags is wrong: none are kept,
+    until somebody marks one by hand (core.subsonic.library.track_explicit_sql).
     """
     if not is_explicit(album_explicit):
         return _clean(tracks)
+    if not any(isinstance(x, dict) and (is_explicit(x.get("explicit")) or "explicit" in (x.get("user_overrides") or ()))
+               for x in tracks or []):
+        return [x for x in tracks or [] if not isinstance(x, dict)]
     out = []
     for x in tracks or []:
         if not isinstance(x, dict):

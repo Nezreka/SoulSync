@@ -43,6 +43,7 @@ def lib(mdb):
             ("clean", clean, 0),
             ("clean", dirty, 0),
             ("dirty", dirty, None),
+            ("dirty", dirty, 1),
             ("dirty", clean, 1),
         ):
             tid = _x(mdb, "INSERT INTO lib2_tracks (album_id, title, track_number, duration, explicit) "

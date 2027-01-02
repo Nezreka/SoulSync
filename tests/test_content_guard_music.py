@@ -60,6 +60,7 @@ def tracks():
         'unknown': (base + 5, al_clean, None, f'/music/kids_{base}/A/03 unknown.flac'),
         'clean_on_explicit_album': (base + 6, al_expl, 0, f'/music/kids_{base}/B/01 clean.flac'),
         'unknown_on_explicit_album': (base + 7, al_expl, None, f'/music/kids_{base}/B/02 unknown.flac'),
+        'explicit_on_explicit_album': (base + 8, al_expl, 1, f'/music/kids_{base}/B/03 explicit.flac'),
     }
     with db._get_connection() as conn:
         conn.execute("INSERT INTO lib2_artists (id, name) VALUES (?, ?)", (ar, f'Artist {base}'))
@@ -261,6 +262,12 @@ def test_lib2_album_page_drops_explicit_tracks(kid, member, monkeypatch):
     assert len(_client_as(member).get('/api/library/v2/albums/1').get_json()['album']['tracks']) == 3
     album['explicit'] = True
     assert [t['id'] for t in _client_as(kid).get('/api/library/v2/albums/1').get_json()['album']['tracks']] == [2]
+    # explicit, and not one song of it says so: one of the two is wrong, a kid sees none
+    album['tracks'] = [{'id': 2, 'explicit': False}]
+    assert _client_as(kid).get('/api/library/v2/albums/1').get_json()['album']['tracks'] == []
+    # until somebody said so by hand
+    album['tracks'] = [{'id': 2, 'explicit': False, 'user_overrides': {'explicit': '0'}}, {'id': 3, 'explicit': None}]
+    assert [t['id'] for t in _client_as(kid).get('/api/library/v2/albums/1').get_json()['album']['tracks']] == [2]
 
 
 def test_lib2_track_page_refuses_an_explicit_track(kid, member, tracks, monkeypatch):
@@ -286,7 +293,7 @@ def test_lib2_play_queue_drops_explicit_files(kid, member, tracks):
         tracks['clean']['id'], tracks['unknown']['id'], tracks['clean_on_explicit_album']['id'],
     ])
     got = _client_as(member).get(f'/api/library/v2/artists/{artist_id}/play-queue').get_json()['files']
-    assert len(got) == 5
+    assert len(got) == len(tracks)
 
 
 def test_kid_still_hears_the_library_track_it_was_allowed(kid, tmp_path):

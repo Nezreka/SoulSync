@@ -156,12 +156,27 @@ def track_explicit_sql(t: str = "t", al: str = "al", overrides: bool = True) -> 
     """The track is explicit when its own flag says so; only when the track
     has no flag of its own (NULL/blank) does it fall back to its release's
     flag, after the user's overrides. Clean tracks (0/false) on an explicit
-    album stay visible and playable."""
-    if not overrides:
-        return explicit_sql(f"COALESCE(NULLIF({t}.explicit, ''), {al}.explicit)")
-    tv = f"COALESCE({_override('track', f'{t}.id')}, {t}.explicit)"
-    av = f"COALESCE({_override('release_group', f'{al}.id')}, {al}.explicit)"
-    return explicit_sql(f"COALESCE(NULLIF({tv}, ''), {av})")
+    album stay visible and playable.
+
+    an explicit album without one explicit song contradicts itself (a single
+    marked explicit whose only song says clean): one of the two is wrong, so
+    its songs stay hidden until somebody marks them clean by hand."""
+    av = f"{al}.explicit"
+    by_hand = ""
+    if overrides:
+        av = f"COALESCE({_override('release_group', f'{al}.id')}, {av})"
+        said = _override("track", f"{t}.id")
+        by_hand = f" WHEN NULLIF({said}, '') IS NOT NULL THEN {explicit_sql(said)}"
+    return (f"(CASE{by_hand}"
+            f" WHEN NULLIF({t}.explicit, '') IS NULL THEN {explicit_sql(av)}"
+            f" WHEN {explicit_sql(f'{t}.explicit')} THEN 1"
+            f" WHEN {explicit_sql(av)} THEN NOT {explicit_song_on_sql(f'{al}.id')}"
+            " ELSE 0 END)")
+
+
+def explicit_song_on_sql(album_id: str) -> str:
+    """one of the release's songs is marked explicit, by its source"""
+    return f"EXISTS (SELECT 1 FROM lib2_tracks sib WHERE sib.album_id = {album_id} AND {explicit_sql('sib.explicit')})"
 
 
 def album_explicit_sql(al: str = "al", overrides: bool = True) -> str:

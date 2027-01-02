@@ -5,7 +5,10 @@ the catalogue is lib2, so the same question is answered here. A track's own
 flag is authoritative after the user's metadata overrides
 (``lib2_metadata_overrides``): a track explicitly marked clean (0/false) stays
 clean even on an explicit album, while a track with no flag of its own
-(NULL/blank) falls back to its release's flag.
+(NULL/blank) falls back to its release's flag. an explicit album without one
+explicit song contradicts itself: its songs count as explicit until somebody
+marks them clean by hand. core.subsonic.library.track_explicit_sql is the same
+rule for lists.
 """
 
 from __future__ import annotations
@@ -23,11 +26,15 @@ def _overrides_present(conn: Any) -> bool:
 
 
 def _flags_sql(conn: Any) -> str:
-    """SELECT of (track id, effective track flag, effective release flag)."""
+    """SELECT of (track id, effective track flag, effective release flag, is a
+    clean flag to be believed on an explicit release)."""
+    from core.subsonic.library import explicit_song_on_sql
+    known = explicit_song_on_sql("t.album_id")
     if not _overrides_present(conn):
-        return ("SELECT t.id, t.explicit, al.explicit FROM lib2_tracks t "
+        return (f"SELECT t.id, t.explicit, al.explicit, {known} FROM lib2_tracks t "
                 "LEFT JOIN lib2_albums al ON al.id = t.album_id ")
-    return ("SELECT t.id, COALESCE(ot.value_json, t.explicit), COALESCE(oa.value_json, al.explicit) "
+    return ("SELECT t.id, COALESCE(NULLIF(ot.value_json, ''), t.explicit), COALESCE(oa.value_json, al.explicit), "
+            f"(NULLIF(ot.value_json, '') IS NOT NULL OR {known}) "
             "FROM lib2_tracks t "
             "LEFT JOIN lib2_albums al ON al.id = t.album_id "
             "LEFT JOIN lib2_metadata_overrides ot ON ot.entity_type = 'track' "
@@ -36,14 +43,14 @@ def _flags_sql(conn: Any) -> str:
             " AND oa.entity_id = t.album_id AND oa.field_name = 'explicit' ")
 
 
-def _track_is_explicit(track_flag: Any, album_flag: Any) -> bool:
-    if track_flag is not None and str(track_flag).strip() != "":
-        return is_explicit(track_flag)
-    return is_explicit(album_flag)
+def _track_is_explicit(track_flag: Any, album_flag: Any, believed: Any) -> bool:
+    if track_flag is None or str(track_flag).strip() == "":
+        return is_explicit(album_flag)
+    return is_explicit(track_flag) or (is_explicit(album_flag) and not believed)
 
 
 def _any_explicit(rows) -> bool:
-    return any(_track_is_explicit(r[1], r[2]) for r in rows)
+    return any(_track_is_explicit(r[1], r[2], r[3]) for r in rows)
 
 
 def explicit_track_ids(conn: Any, track_ids: Iterable[Any]) -> Set[int]:
@@ -58,7 +65,7 @@ def explicit_track_ids(conn: Any, track_ids: Iterable[Any]) -> Set[int]:
         return set()
     marks = ",".join("?" * len(ids))
     rows = conn.execute(_flags_sql(conn) + f"WHERE t.id IN ({marks})", sorted(ids)).fetchall()
-    return {int(r[0]) for r in rows if _track_is_explicit(r[1], r[2])}
+    return {int(r[0]) for r in rows if _track_is_explicit(r[1], r[2], r[3])}
 
 
 def _strict_int(value: str) -> Optional[int]:
