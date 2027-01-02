@@ -1059,10 +1059,9 @@ def poll_album_download(
       cleanup hook that returns the failure reason. Injected rather than
       imported because what counts as a stall is protocol-specific: a
       torrent can sit forever on "downloading metadata" with a byte counter
-      that ticks up from protocol noise, which is what
-      ``torrent_stall.StallTracker`` knows how to see through. Usenet has no
-      equivalent — SAB either downloads or errors — so the usenet caller
-      passes neither and the loop behaves exactly as before.
+      that ticks up from protocol noise (``torrent_stall.StallTracker``),
+      while a usenet job exempts ``waiting_in_queue`` slots and post-download
+      PAR2/unpack phases (``usenet.UsenetStallTracker``).
 
       This is #1139: the per-track torrent path already tracked stalls, but
       the album-bundle path did not, so a dead magnet held an album batch for
