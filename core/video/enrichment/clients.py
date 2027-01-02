@@ -864,6 +864,17 @@ class TMDBClient:
                 "poster_url": (self.IMG + data["poster_path"]) if data.get("poster_path") else None,
                 "episodes": out}
 
+    def season_numbers(self, tv_id):
+        """the seasons a show has episodes in, specials (0) included. raises
+        on a TMDB error"""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/" + str(tv_id), params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return sorted(int(s["season_number"]) for s in (r.json() or {}).get("seasons") or []
+                      if s.get("season_number") is not None and s.get("episode_count") != 0)
+
     def episode_groups(self, tv_id):
         """The other orderings TMDB knows for a show (DVD, story arc, a
         country's split...): [{id, name, type, group_count, episode_count,

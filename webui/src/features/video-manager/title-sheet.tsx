@@ -4,7 +4,7 @@
  * album, for a movie or a show.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 
@@ -28,6 +28,7 @@ import { channelsLabel, codecName, formatDate, formatSize, languageCodes, plural
 import { ChangeList, EpisodesTab, OrderRefile, PadlockIcon, PosterPicker } from './manager-extras';
 import { openTitle } from './manager-page';
 import { posterUrl, ResBadge } from './manager-views';
+import { SeasonOrderField } from './season-order';
 import { EMPTY_FILTERS } from './types';
 import s from './video-manager.module.css';
 
@@ -306,6 +307,12 @@ export function TitleSheet({
     }
   };
 
+  const reordered = useCallback(() => {
+    setFiles(null);
+    setChangesMade(null);
+    onChanged();
+  }, [onChanged]);
+
   const togglePadlock = async () => {
     const next = !locked;
     setLocked(next);
@@ -509,6 +516,7 @@ export function TitleSheet({
                 </span>
               </label>
             ) : null}
+            {kind === 'show' ? <SeasonOrderField showId={id} onChanged={reordered} /> : null}
             {kind === 'show' ? (
               <label className={s.field}>
                 <span className={s.fieldLabel}>Packs numbered by</span>

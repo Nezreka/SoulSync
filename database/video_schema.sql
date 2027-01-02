@@ -1433,6 +1433,29 @@ CREATE TABLE IF NOT EXISTS episode_scene_numbers (
     PRIMARY KEY (show_id, season_number, episode_number)
 );
 
+-- ── a show kept in another season order (#3224) ──
+-- by the show's TMDB id, not its row: a media server can give a show a new
+-- id, and one show can sit in two libraries. counts while shows has it.
+-- core/video/season_order.py reads and writes it.
+CREATE TABLE IF NOT EXISTS show_season_orders (
+    tmdb_id  INTEGER PRIMARY KEY,
+    order_id TEXT NOT NULL,          -- a TMDB episode group, 'tvdb:dvd', or '' while the usual order is put back
+    name     TEXT NOT NULL DEFAULT '',
+    rows     TEXT NOT NULL,          -- JSON [[season, episode, tmdb s, e, release s, e, air date, in the order], ...]
+    seasons  TEXT,                   -- JSON {season: its name}
+    before   TEXT,                   -- JSON: the numbers, seasons and server setting it had in the usual order
+    run      TEXT,                   -- JSON: a change that is being made or waits for the media server
+    read_at  TEXT,
+    newer    INTEGER NOT NULL DEFAULT 0   -- TMDB or TVDB changed the order since
+);
+
+-- how far a change's file moves are, apart from the long row above: written
+-- before every move, so one cut off by a crash can be put back
+CREATE TABLE IF NOT EXISTS show_season_order_steps (
+    tmdb_id INTEGER PRIMARY KEY,
+    step    INTEGER NOT NULL DEFAULT 0
+);
+
 -- ── series type for shows not in any library yet ──
 -- a show's series type normally comes from its library row (set by hand, or
 -- the show sits in a library marked anime). a show that is followed, wished

@@ -985,6 +985,21 @@ def _video_turn_on_chores():
 # handlers); this one runs each time the side comes on after that
 _video_chores = _sides.register("video", "video turn-on chores", _video_turn_on_chores, start_now=False)
 _video_chores.running = not _sides.is_off("video")
+
+
+def _put_back_season_orders():
+    """a change of a show's season order that a stop cut in half (#3224)"""
+    def look():
+        try:
+            from api.video import get_video_db
+            from core.video.season_order_run import recover
+            recover(get_video_db())
+        except Exception:  # noqa: BLE001 - asked again when the show is opened or scanned
+            logger.warning("Could not look for a season order cut off by the last stop", exc_info=True)
+    threading.Thread(target=look, daemon=True, name="video-season-order-recover").start()
+
+
+_sides.register("video", "season orders cut off", _put_back_season_orders)
 _sides.register("video", "video live progress", _wire_video_emitters)
 _sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
                 alive=lambda: _video_repair().running, module="core.video.repair.worker")

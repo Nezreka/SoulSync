@@ -583,6 +583,10 @@ def _packable_episode(item: Dict[str, Any]) -> bool:
         return False
     if item.get("episode_number") is None or item.get("season_number") is None:
         return False
+    if item.get("alt_exclusive"):
+        # its show is kept in another order (#3224): a pack of its season
+        # here is a pack of another one
+        return False
     if str(item.get("series_type") or "").strip().lower() in ("daily", "anime"):
         return False
     return bool(item.get("show_tmdb_id") and item.get("show_title"))

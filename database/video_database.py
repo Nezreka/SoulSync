@@ -2038,7 +2038,10 @@ class VideoDatabase:
             # Per-season poster backfill (TMDB) — fills only seasons the server
             # left without art.
             seasons_meta = (metadata or {}).get("seasons")
-            if matched and seasons_meta and tbl == "shows":
+            if matched and seasons_meta and tbl == "shows" and not conn.execute(
+                    # TMDB's seasons aren't this show's (#3224)
+                    "SELECT 1 FROM show_season_orders o JOIN shows s ON s.tmdb_id=o.tmdb_id WHERE s.id=?",
+                    (item_id,)).fetchone():
                 for s in seasons_meta:
                     sn, purl = s.get("season_number"), s.get("poster_url")
                     if sn is None or not purl:
@@ -7331,6 +7334,18 @@ class VideoDatabase:
         show are pruned. Returns the show row id. ``preserve_enrichment`` keeps
         enrichment-owned fields (status etc.) the server left blank (default); a FULL
         scan passes False for a clean reset."""
+        from core.video.season_order_run import arriving
+        known = item.get("server_id")
+        item = arriving(self, server_source, item)
+        if item is None:
+            # its season order just changed and the server still has the old
+            # names (#3224): the library stays as it is until it has the new
+            conn = self._get_connection()
+            try:
+                return conn.execute("SELECT id FROM shows WHERE server_source=? AND server_id=?",
+                                    (server_source, str(known))).fetchone()["id"]
+            finally:
+                conn.close()
         conn = self._get_connection()
         try:
             # musicagine's rename report: some servers (Jellyfin/Emby show
@@ -15797,11 +15812,18 @@ class VideoDatabase:
         or its episode list isn't in the library (can't be derived).
 
         ``show_id`` counts on that show row (the one a file is named by, so the
-        importer and mass rename agree); left out, the show's first row."""
+        importer and mass rename agree); left out, the show's first row, and a
+        show kept in another season order is counted as it aired: that is what
+        its releases are numbered by (#3224)."""
         try:
             s, e = int(season_number), int(episode_number)
         except (TypeError, ValueError):
             return None
+        if show_id is None:
+            from core.video.season_order import release_absolute
+            aired = release_absolute(self, show_tmdb_id, s, e)
+            if aired:
+                return aired
         if s < 1 or e < 1:
             return None
         conn = self._get_connection()

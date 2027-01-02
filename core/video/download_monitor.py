@@ -913,6 +913,13 @@ def _pack_show_context(db, dl) -> dict:
                 from core.video.pack_numbering import translation
                 row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
                 out["numbering"] = translation(row[0], library) if row and row[0] else None
+                from core.video.season_order import current
+                order = current(db, tmdb_id, conn)
+                if order:
+                    # kept in another season order (#3224): its packs are
+                    # numbered as they are released, not as they are filed
+                    out["numbering"] = out["numbering"] or order.release_map()
+                    out["absolute_map"] = {n: r.here for r in order.rows if (n := order.absolute(r.here))}
                 marks = ",".join("?" * len(shows))
                 out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
                     "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "

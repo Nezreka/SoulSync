@@ -496,6 +496,7 @@ def _with_title_identity(db, src) -> dict:
         body["tmdb_id"] = tmdb
     body = _with_release_identity(body, scope, ident)
     body = _with_episode_numbering(db, body, scope)
+    body = _with_release_season(db, body, scope)
     return _with_census(db, body, scope)
 
 
@@ -510,7 +511,9 @@ def _episode_numbering_facts(db, tmdb, season, episode, tvdb_id=None) -> dict:
     episode, the same facts the wishlist search carries
     (video_process_wishlist.search_context). best-effort, never raises."""
     import time as _time
-    key = (str(tmdb), int(season), int(episode), str(tvdb_id or ""))
+    from core.video.season_order import current
+    order = current(db, tmdb)
+    key = (str(tmdb), int(season), int(episode), str(tvdb_id or ""), order.id if order else "")
     now = _time.monotonic()
     hit = _NUMBERING_MEMO.get(key)
     if hit and now - hit[0] < _NUMBERING_TTL_SECONDS:
@@ -571,6 +574,24 @@ def _with_episode_numbering(db, body: dict, scope: str) -> dict:
     for k, v in facts.items():
         if body.get(k) in (None, ""):
             body[k] = v
+    return body
+
+
+def _with_release_season(db, body: dict, scope: str) -> dict:
+    """a season of a show kept in another order, asked for by the number it's
+    released under (#3224). what the grab keeps is still the library's season:
+    only those episodes are taken out of the pack"""
+    if scope != "season" or not body.get("tmdb_id"):
+        return body
+    from core.video.season_order import release_season
+    seasons = release_season(db, body["tmdb_id"], body.get("season")) if body.get("season") not in (None, "") else None
+    if not seasons:
+        return body
+    if len(seasons) == 1:
+        body["season"] = seasons[0]
+    else:
+        body["_spread"] = ("This season's episodes are released in seasons %s. Search the whole show, or one "
+                           "episode at a time." % " and ".join(", ".join(map(str, seasons)).rsplit(", ", 1)))
     return body
 
 
@@ -2157,6 +2178,8 @@ def register_routes(bp):
         title = body.get("title") or ""
         source = str(body.get("source") or "").lower()
         want_season, want_episode, season_end = _search_ints(body)
+        if body.get("_spread") and not custom_query(body):
+            return jsonify({"scope": scope, "results": [], "queries": [], "error": body["_spread"]})
         profile, _pid = _profile_for_request(get_video_db(), body)
         live = False
         partial_note = None
@@ -2238,8 +2261,10 @@ def register_routes(bp):
         title = body.get("title") or ""
         source = str(body.get("source") or "").lower()
         want_season, want_episode, season_end = _search_ints(body)
-        queries = _search_queries(body, source, scope, title, want_season, want_episode)
         typed = custom_query(body)
+        if body.get("_spread") and not typed:
+            return jsonify({"queries": [], "error": body["_spread"]})
+        queries = _search_queries(body, source, scope, title, want_season, want_episode)
 
         if source == "soulseek":
             from core.video.slskd_search import (

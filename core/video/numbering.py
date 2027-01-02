@@ -665,12 +665,20 @@ def annotate(items: List[Dict[str, Any]], db: Any = None, client: Any = None) ->
             return items
     if client is None:
         client = _default_client(db)
+    ordered: Dict[Any, bool] = {}
     for it in items:
         if it.get("episode_number") is None:
             continue
         kept = kept_season_number(it, db)
         if kept:
             it["alt_season"], it["alt_episode"] = kept
+        if _own_order(it, db, ordered):
+            # a show kept in another season order (#3224): its number here is
+            # some other episode's in a release, so only the kept one counts
+            if kept:
+                it["alt_exclusive"] = True
+            continue
+        if kept:
             continue
         info = scene_info(it, db=db, client=client)
         if info:
@@ -682,6 +690,14 @@ def annotate(items: List[Dict[str, Any]], db: Any = None, client: Any = None) ->
         if alt:
             it["alt_season"], it["alt_episode"] = alt
     return items
+
+
+def _own_order(item: Dict[str, Any], db: Any, seen: Dict[Any, bool]) -> bool:
+    from core.video.season_order import current
+    show = item.get("show_tmdb_id")
+    if show not in seen:
+        seen[show] = current(db, show) is not None
+    return seen[show]
 
 
 def kept_season_number(item: Dict[str, Any], db: Any) -> Optional[Numbering]:

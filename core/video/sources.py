@@ -1057,6 +1057,30 @@ class PlexVideoSource:
         "tagline": "tagline", "studio": "studio",
     }
 
+    def season_order_prefs(self, server_id) -> dict:
+        """how Plex orders a show's episodes and the other ways it can (#3224):
+        {"now": value, "values": {value: its name}}. the values are Plex's own
+        list for this show, {} when the agent it uses has none"""
+        item = self._server.fetchItem(int(server_id))
+        pref = next((p for p in item.preferences() if p.id == "showOrdering"), None)
+        values = getattr(pref, "enumValues", None)
+        return {"now": str(getattr(pref, "value", "") or ""),
+                "values": {str(k or ""): str(v) for k, v in values.items()} if isinstance(values, dict) else {}}
+
+    def set_season_order(self, server_id, value) -> None:
+        """raises when Plex doesn't take it"""
+        from urllib.parse import urlencode
+        item = self._server.fetchItem(int(server_id))
+        self._server.query("%s/prefs?%s" % (item.key, urlencode({"showOrdering": value or ""})),
+                           method=self._server._session.put)
+        now = self.season_order_prefs(server_id)["now"]
+        if now != str(value or ""):
+            raise RuntimeError("Plex kept its own episode order for this show")
+
+    def refresh_show(self, server_id) -> None:
+        """have Plex read a show's metadata again"""
+        self._server.fetchItem(int(server_id)).refresh()
+
     def edit_item_metadata(self, server_id, changes: dict, kind: str = "movie",
                            unlock_fields=None) -> dict:
         """Push user metadata edits to a Plex item (by ratingKey), locking each
@@ -1967,6 +1991,102 @@ class JellyfinVideoSource:
     _JF_LOCK_NAMES = {"title": "Name", "overview": "Overview", "genres": "Genres",
                       "content_rating": "OfficialRating", "studio": "Studios",
                       "network": "Studios"}
+
+    def season_order_prefs(self, server_id) -> dict:
+        """how Jellyfin orders a show's episodes, and who it asks for them
+        (#3224): {"now": DisplayOrder, "asks": "tmdb" | "tvdb" | ""}. "" when
+        neither is switched on for the show's library"""
+        item = self._req(f"/Users/{self.uid}/Items/{server_id}", {"Fields": "Path"})
+        if not item or not item.get("Id"):
+            raise RuntimeError("Jellyfin doesn't answer for this show")
+        path = str(item.get("Path") or "").replace("\\", "/").rstrip("/") + "/"
+        folders = self._req("/Library/VirtualFolders") or []
+        mine = [f for f in folders if any(
+            path.startswith(str(p).replace("\\", "/").rstrip("/") + "/") for p in f.get("Locations") or [])]
+        asks = ""
+        for lib in mine[:1]:
+            for kind in (lib.get("LibraryOptions") or {}).get("TypeOptions") or []:
+                if kind.get("Type") != "Episode":
+                    continue
+                on = set(kind.get("MetadataFetchers") or [])
+                order = [n for n in kind.get("MetadataFetcherOrder") or [] if n in on]
+                names = order + [n for n in kind.get("MetadataFetchers") or [] if n not in order]
+                asks = next((w for n in names for w, has in (("tmdb", "TheMovieDb"), ("tvdb", "TheTVDB"))
+                             if n == has), "")
+        return {"now": str(item.get("DisplayOrder") or ""), "asks": asks}
+
+    def set_season_order(self, server_id, value) -> None:
+        """raises when Jellyfin doesn't take it"""
+        import requests
+        base, headers = self._jf()
+        item = self._req(f"/Users/{self.uid}/Items/{server_id}")
+        if not item or not item.get("Id"):
+            raise RuntimeError("Jellyfin doesn't answer for this show")
+        item["DisplayOrder"] = str(value or "")
+        requests.post(base + f"/Items/{server_id}", json=item, timeout=20,
+                      headers=dict(headers, **{"Content-Type": "application/json"})).raise_for_status()
+        now = (self._req(f"/Users/{self.uid}/Items/{server_id}") or {}).get("DisplayOrder")
+        if str(now or "") != str(value or ""):
+            raise RuntimeError("Jellyfin kept its own episode order for this show")
+
+    def refresh_show(self, server_id) -> None:
+        """have Jellyfin read a show's files and metadata again. what it has
+        already stays, the episodes under new numbers are looked up"""
+        import requests
+        base, headers = self._jf()
+        requests.post(base + f"/Items/{server_id}/Refresh", headers=headers, timeout=20,
+                      params={"Recursive": "true", "MetadataRefreshMode": "FullRefresh",
+                              "ImageRefreshMode": "Default"}).raise_for_status()
+
+    def _episode_marks(self, server_id, user) -> dict:
+        got = self._req(f"/Shows/{server_id}/Episodes", {"UserId": user, "IsMissing": "false"})
+        if got is None:
+            raise RuntimeError("Jellyfin doesn't answer for this show")
+        out = {}
+        for ep in got.get("Items") or []:
+            if ep.get("IndexNumber") is None:
+                continue
+            data = ep.get("UserData") or {}
+            out[(ep.get("ParentIndexNumber") or 0, ep["IndexNumber"])] = {
+                "id": str(ep["Id"]), "played": bool(data.get("Played")),
+                "at": int(data.get("PlaybackPositionTicks") or 0), "last": data.get("LastPlayedDate")}
+        return out
+
+    def watch_marks(self, server_id) -> dict:
+        """every person's watched marks and places in a show: {user id:
+        {(season, episode): {played, at, last}}}. Jellyfin keeps them by the
+        episode's number, so another numbering would hand them to other
+        episodes (#3224)"""
+        users = [str(u["Id"]) for u in self._req("/Users") or [] if u.get("Id")]
+        return {u: {k: {f: m[f] for f in ("played", "at", "last")}
+                    for k, m in self._episode_marks(server_id, u).items() if m["played"] or m["at"]}
+                for u in users or [str(self.uid)]}
+
+    def put_watch_marks(self, server_id, marks: dict) -> int:
+        """make a show's marks these ones, for everybody in them. returns how
+        many had to change"""
+        import requests
+        base, headers = self._jf()
+        changed = 0
+        for user, want in (marks or {}).items():
+            for key, now in self._episode_marks(server_id, user).items():
+                to = want.get(key) or {"played": False, "at": 0, "last": None}
+                if bool(to["played"]) == now["played"] and int(to["at"]) == now["at"]:
+                    continue
+                url = base + f"/Users/{user}/PlayedItems/{now['id']}"
+                if to["played"] != now["played"]:
+                    if to["played"]:
+                        when = re.sub(r"[^0-9]", "", str(to.get("last") or ""))[:14]
+                        requests.post(url, headers=headers, timeout=20,
+                                      params={"datePlayed": when} if len(when) == 14 else None).raise_for_status()
+                    else:
+                        requests.delete(url, headers=headers, timeout=20).raise_for_status()
+                if int(to["at"]) or now["at"]:
+                    requests.post(base + f"/UserItems/{now['id']}/UserData", headers=headers, timeout=20,
+                                  params={"userId": user},
+                                  json={"PlaybackPositionTicks": int(to["at"])}).raise_for_status()
+                changed += 1
+        return changed
 
     def edit_item_metadata(self, server_id, changes: dict, kind: str = "movie",
                            unlock_fields=None) -> dict:

@@ -307,6 +307,74 @@ export function savePackNumbering(
   });
 }
 
+/* ── the order a show is kept in (#3224) ─────────────────────────────────── */
+
+export interface SeasonOrderState {
+  current: { id: string; name: string } | null;
+  /** the order was changed at TMDB or TVDB after it was taken over */
+  newer: boolean;
+  running: boolean;
+  phase: 'server' | 'files' | 'library' | 'done' | null;
+  done: number;
+  total: number;
+  failed: string | null;
+  /** the media server hasn't found the renamed files yet */
+  waiting: boolean;
+  /** stopped in the middle, and the files can't be reached to put them back */
+  cut_off: boolean;
+  server: string | null;
+}
+
+export interface SeasonOrders extends SeasonOrderState {
+  orders: (EpisodeGroup & { usable: boolean; why: string | null })[];
+  note?: string;
+}
+
+export interface SeasonOrderPlan {
+  can: boolean;
+  problems: string[];
+  blocked: { filename: string; from: string; to: string; why: string }[];
+  episodes: number;
+  files: number;
+  moves: { filename: string; new_name: string; from: string; to: string; title: string }[];
+  order?: { id: string | null; name: string } | null;
+  seasons?: { season: number; name: string; episodes: number; owned: number }[];
+  /** episodes you have that the order doesn't list */
+  not_listed?: string[];
+  server?: string | null;
+  digest?: string;
+}
+
+const seasonOrderUrl = (showId: number) => `/api/video/manager/season-order/${showId}`;
+
+export function fetchSeasonOrders(showId: number): Promise<SeasonOrders> {
+  return send<SeasonOrders>(seasonOrderUrl(showId));
+}
+
+export function fetchSeasonOrderState(showId: number): Promise<SeasonOrderState> {
+  return send<SeasonOrderState>(`${seasonOrderUrl(showId)}?state=1`);
+}
+
+/** null is the usual order. nothing changes yet */
+export function planSeasonOrder(showId: number, orderId: string | null): Promise<SeasonOrderPlan> {
+  return send<SeasonOrderPlan>(seasonOrderUrl(showId), {
+    method: 'POST',
+    body: JSON.stringify({ order_id: orderId }),
+  });
+}
+
+/** make the change a plan showed, and only that one */
+export function applySeasonOrder(
+  showId: number,
+  orderId: string | null,
+  digest: string,
+): Promise<{ files: number; episodes: number }> {
+  return send(seasonOrderUrl(showId), {
+    method: 'POST',
+    body: JSON.stringify({ order_id: orderId, apply: true, digest }),
+  });
+}
+
 export function fetchTitleDetail(kind: TitleKind, id: number): Promise<TitleDetail> {
   return send<TitleDetail>(`/api/video/detail/${kind}/${id}`);
 }

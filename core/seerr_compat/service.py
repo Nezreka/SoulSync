@@ -635,6 +635,12 @@ class SeerrCompat:
             if kind == "show":
                 d["seasons"] = [dict(s, episode_total=s.get("episode_count") or 0)
                                 for s in d.pop("_seasons", []) or []]
+                # the library's seasons are what its status, its wishes and
+                # the search count by (#3224)
+                from core.video.season_order import current
+                order = current(self._db(), tmdb_id)
+                if order:
+                    d["seasons"] = order.as_seasons()
         return d if isinstance(d, dict) and d.get("title") else None
 
     def details(self, kind: str, tmdb_id: int, pid=None) -> dict:

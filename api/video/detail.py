@@ -197,7 +197,7 @@ def register_routes(bp):
         show, and the one its packs follow. note says which of the two didn't
         answer."""
         from core.video.enrichment.clients import build_clients
-        from core.video.pack_numbering import describe_groups, describe_tvdb, read_order
+        from core.video.pack_numbering import orders_of, read_order
 
         from . import get_video_db
         db = get_video_db()
@@ -207,20 +207,9 @@ def register_routes(bp):
         if not tmdb_id:
             return jsonify({"success": True, "current": cur, "groups": [],
                             "note": "This show has no TMDB match yet."})
-        clients, groups, quiet = build_clients(db), [], []
-        try:
-            groups = describe_groups(clients["tmdb"].episode_groups(tmdb_id))
-        except Exception as exc:  # noqa: BLE001 - said on the sheet
-            logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
-            quiet.append("TMDB")
-        # TVDB has orders TMDB lacks: Hunter x Hunter's 7 season DVD cut (#3036)
-        tvdb = clients.get("tvdb")
-        if tvdb_id and tvdb is not None and tvdb.enabled:
-            try:
-                groups += describe_tvdb(tvdb.season_orders(tvdb_id))
-            except Exception as exc:  # noqa: BLE001 - said on the sheet
-                logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
-                quiet.append("TVDB")
+        clients = build_clients(db)
+        found = orders_of(clients, tmdb_id, tvdb_id)
+        groups, quiet = found["groups"], found["quiet"]
         if current and not quiet and "aired" not in current:
             # picked before an order kept its episodes' days, which is what
             # finds them in a library that is cut another way (#3224)

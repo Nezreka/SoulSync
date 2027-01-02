@@ -179,6 +179,7 @@ def _video_rows(kind: str, where: str, args: Iterable[Any], limit: Optional[int]
     from api.video import get_video_db
     from core.player import libraries as libs
     from core.profile_visibility import visible_ids
+    from core.video.season_order import tmdb_number
     from database.player_database import get_player_database
     db = get_video_db()
     sql = _VIDEO_SQL[kind].format(file=_FILE, where=where)
@@ -201,8 +202,11 @@ def _video_rows(kind: str, where: str, args: Iterable[Any], limit: Optional[int]
         if where_is is not None and where_is.library_of(shelf, file["path"]) in hidden:
             continue
         seconds = float(file["seconds"] or 0) or float(r[8] or 0) * 60.0
+        # two servers talk about an episode in TMDB's numbers, whatever order
+        # either keeps the show in (#3224)
+        season, episode = (r[5], r[6]) if kind == "movie" else tmdb_number(db, r[3], r[5], r[6])
         out[r[0]] = {"id": r[0], "title": r[1] or "", "year": r[2], "tmdb_id": r[3], "imdb_id": r[4],
-                     "season": r[5], "episode": r[6], "name": r[7], "seconds": seconds or None, "file": file}
+                     "season": season, "episode": episode, "name": r[7], "seconds": seconds or None, "file": file}
     return list(out.values())
 
 

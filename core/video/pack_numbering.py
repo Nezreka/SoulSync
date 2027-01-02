@@ -30,6 +30,10 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+from utils.logging_config import get_logger
+
+logger = get_logger("video.pack_numbering")
+
 _SPECIALS = re.compile(r"^\s*(specials?|extras?|bonus|ova|season\s*0+)\b", re.IGNORECASE)
 
 # TMDB's group types, for the picker
@@ -57,23 +61,35 @@ def describe_groups(raw: List[dict]) -> List[dict]:
     return out
 
 
+def _seasons_of(group: Any) -> List[Tuple[int, dict]]:
+    """[(season number, TMDB's group)] of an episode group"""
+    seasons = [g for g in ((group or {}).get("groups") or []) if isinstance(g, dict)]
+    orders = [int(g.get("order") or 0) for g in seasons if not _SPECIALS.match(str(g.get("name") or ""))]
+    shift = 1 if orders and min(orders) == 0 else 0
+    return [(0 if _SPECIALS.match(str(g.get("name") or "")) else int(g.get("order") or 0) + shift, g)
+            for g in seasons]
+
+
+def season_names(group: Any) -> Dict[int, str]:
+    """{season number: its name} where it says more than 'Season 3': a story
+    arc's, a volume's"""
+    out = {}
+    for number, g in _seasons_of(group if isinstance(group, dict) else None):
+        name = str(g.get("name") or "").strip()
+        if number and name and not re.match(r"^(season|series)?\s*0*\d+$", name, re.IGNORECASE):
+            out.setdefault(number, name)
+    return out
+
+
 def build(group: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The stored translation for one TMDB episode group, or None when it
     maps no episodes."""
     if not isinstance(group, dict):
         return None
-    seasons = [g for g in (group.get("groups") or []) if isinstance(g, dict)]
-    regular = [g for g in seasons if not _SPECIALS.match(str(g.get("name") or ""))]
-    orders = [int(g.get("order") or 0) for g in regular]
-    shift = 1 if orders and min(orders) == 0 else 0
     rows: List[List[int]] = []
     aired: List[str] = []
     seen = set()
-    for g in seasons:
-        if _SPECIALS.match(str(g.get("name") or "")):
-            pack_season = 0
-        else:
-            pack_season = int(g.get("order") or 0) + shift
+    for pack_season, g in _seasons_of(group):
         eps = sorted((e for e in (g.get("episodes") or []) if isinstance(e, dict)),
                      key=lambda e: int(e.get("order") or 0))
         for i, e in enumerate(eps, start=1):
@@ -90,6 +106,27 @@ def build(group: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 TVDB_PREFIX = "tvdb:"
+
+
+def orders_of(clients: Dict[str, Any], tmdb_id: Any, tvdb_id: Any) -> Dict[str, Any]:
+    """every order TMDB and TVDB keep for a show: {groups: what the picker
+    lists, tmdb: TMDB's own list, quiet: who didn't answer}"""
+    groups, raw, quiet = [], [], []
+    try:
+        raw = clients["tmdb"].episode_groups(tmdb_id)
+        groups = describe_groups(raw)
+    except Exception as exc:  # noqa: BLE001 - said on the sheet
+        logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
+        quiet.append("TMDB")
+    # TVDB has orders TMDB lacks: Hunter x Hunter's 7 season DVD cut (#3036)
+    tvdb = clients.get("tvdb")
+    if tvdb_id and tvdb is not None and tvdb.enabled:
+        try:
+            groups = groups + describe_tvdb(tvdb.season_orders(tvdb_id))
+        except Exception as exc:  # noqa: BLE001 - said on the sheet
+            logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
+            quiet.append("TVDB")
+    return {"groups": groups, "tmdb": raw, "quiet": quiet}
 
 
 def describe_tvdb(orders: List[dict]) -> List[dict]:
@@ -133,7 +170,15 @@ def read_order(db, clients: Dict[str, Any], show_id: int, tmdb_id: Any, tvdb_id:
     """the translation for an order from the picker, read from whoever keeps
     it. None when it lists nothing; raises when they don't answer."""
     if not order_id.startswith(TVDB_PREFIX):
-        return build(clients["tmdb"].episode_group(order_id))
+        got = build(clients["tmdb"].episode_group(order_id))
+        from core.video.season_order import of_show
+        kept = of_show(db, show_id)
+        if got and kept:
+            # the library isn't numbered as TMDB has it (#3224)
+            pairs = [(row, day, kept.here(row[2:])) for row, day in zip(got["map"], got["aired"], strict=True)]
+            got["map"] = [[*row[:2], *there] for row, _day, there in pairs if there]
+            got["aired"] = [day for _row, day, there in pairs if there]
+        return got
     tvdb, kind = clients["tvdb"], order_id[len(TVDB_PREFIX):]
     order = next((o for o in tvdb.season_orders(tvdb_id) if o["type"] == kind), None)
     return build_tvdb(order, tvdb.order_episodes(tvdb_id, kind), tvdb.order_episodes(tvdb_id, "official"),
