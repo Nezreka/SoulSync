@@ -37,7 +37,14 @@ def lib(mdb):
     dirty = _x(mdb, "INSERT INTO lib2_albums (primary_artist_id, title, explicit) VALUES (?, 'Utopia (Deluxe)', 1)", (ar,))
     out = {"clean": [], "dirty": [], "nofile": []}
     for n in range(12):
-        for key, album, explicit in (("clean", clean, 0), ("dirty", dirty, 0), ("dirty", clean, 1)):
+        # Clean tracks on a clean album AND clean tracks (explicit=0) on an explicit album are playable.
+        # Explicit tracks (explicit=1) and untagged tracks (explicit=None) on an explicit album are blocked.
+        for key, album, explicit in (
+            ("clean", clean, 0),
+            ("clean", dirty, 0),
+            ("dirty", dirty, None),
+            ("dirty", clean, 1),
+        ):
             tid = _x(mdb, "INSERT INTO lib2_tracks (album_id, title, track_number, duration, explicit) "
                           "VALUES (?, ?, ?, 1000, ?)", (album, f"{key}{n}{explicit}", n, explicit))
             _x(mdb, "INSERT INTO lib2_track_files (track_id, path, format, is_primary, file_state) "

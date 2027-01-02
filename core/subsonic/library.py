@@ -153,12 +153,15 @@ def _override(entity: str, alias_id: str) -> str:
 
 
 def track_explicit_sql(t: str = "t", al: str = "al", overrides: bool = True) -> str:
-    """the track (or its release) is explicit, after the user's overrides."""
+    """The track is explicit when its own flag says so; only when the track
+    has no flag of its own (NULL/blank) does it fall back to its release's
+    flag, after the user's overrides. Clean tracks (0/false) on an explicit
+    album stay visible and playable."""
     if not overrides:
-        return f"({explicit_sql(f'{t}.explicit')} OR {explicit_sql(f'{al}.explicit')})"
+        return explicit_sql(f"COALESCE(NULLIF({t}.explicit, ''), {al}.explicit)")
     tv = f"COALESCE({_override('track', f'{t}.id')}, {t}.explicit)"
     av = f"COALESCE({_override('release_group', f'{al}.id')}, {al}.explicit)"
-    return f"({explicit_sql(tv)} OR {explicit_sql(av)})"
+    return explicit_sql(f"COALESCE(NULLIF({tv}, ''), {av})")
 
 
 def album_explicit_sql(al: str = "al", overrides: bool = True) -> str:
@@ -168,13 +171,14 @@ def album_explicit_sql(al: str = "al", overrides: bool = True) -> str:
 
 
 def clean_artist_sql(ar: str = "ar", overrides: bool = True) -> str:
-    """``ar`` has something that isn't explicit: no releases yet, or one with no
-    tracks yet or a clean track. an artist who is explicit through and through
-    isn't listed."""
+    """``ar`` has something that isn't explicit: no releases yet, a clean
+    release with no tracks yet, or any release with a clean track (including
+    clean tracks on an explicit album). An artist who is explicit through and
+    through isn't listed."""
     return (f"(NOT EXISTS (SELECT 1 FROM lib2_albums al0 WHERE al0.primary_artist_id = {ar}.id)"
             f" OR EXISTS (SELECT 1 FROM lib2_albums al WHERE al.primary_artist_id = {ar}.id"
-            f" AND NOT {album_explicit_sql('al', overrides)}"
-            " AND (NOT EXISTS (SELECT 1 FROM lib2_tracks t0 WHERE t0.album_id = al.id)"
+            f" AND ((NOT {album_explicit_sql('al', overrides)}"
+            " AND NOT EXISTS (SELECT 1 FROM lib2_tracks t0 WHERE t0.album_id = al.id))"
             " OR EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id"
             f" AND NOT {track_explicit_sql('t', 'al', overrides)}))))")
 

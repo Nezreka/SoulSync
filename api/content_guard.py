@@ -136,14 +136,19 @@ def _track_ref(item, *, ids_are_tracks=False):
     return fp, lib2, tid
 
 
+def _has_explicit_flag(value) -> bool:
+    return value is not None and str(value).strip() != ""
+
+
 def _explicit_card(conn, item, *, ids_are_tracks=False):
     """a card flagged explicit, or a library track the catalogue says is."""
     if not isinstance(item, dict):
         return False
-    if is_explicit(item.get("explicit")):
+    own_flag = item.get("explicit")
+    if is_explicit(own_flag):
         return True
     album = item.get("album")
-    if isinstance(album, dict) and is_explicit(album.get("explicit")):
+    if not _has_explicit_flag(own_flag) and isinstance(album, dict) and is_explicit(album.get("explicit")):
         return True
     ref = _track_ref(item, ids_are_tracks=ids_are_tracks)
     if ref is None or conn is None:
@@ -278,6 +283,26 @@ def _clean(items):
     return [x for x in (items or []) if not (isinstance(x, dict) and is_explicit(x.get("explicit")))]
 
 
+def _clean_album_tracks(tracks, album_explicit):
+    """Tracks visible on an album under hide_explicit.
+
+    On a clean/unknown album, drop tracks flagged explicit. On an explicit
+    album, keep tracks explicitly marked clean (0/False) and drop tracks
+    flagged explicit or with no flag of their own (NULL/missing).
+    """
+    if not is_explicit(album_explicit):
+        return _clean(tracks)
+    out = []
+    for x in tracks or []:
+        if not isinstance(x, dict):
+            out.append(x)
+            continue
+        flag = x.get("explicit")
+        if _has_explicit_flag(flag) and not is_explicit(flag):
+            out.append(x)
+    return out
+
+
 def _filter_ndjson(chunks):
     """ndjson search stream: drop explicit rows out of tracks / albums lines."""
     buf = ""
@@ -325,7 +350,7 @@ def _filter_lib2(path, response):
                 artist[key] = _clean(artist[key])
     elif _LIB2_ALBUM.match(path) and isinstance(data.get("album"), dict):
         album = data["album"]
-        album["tracks"] = [] if is_explicit(album.get("explicit")) else _clean(album.get("tracks"))
+        album["tracks"] = _clean_album_tracks(album.get("tracks"), album.get("explicit"))
     elif _LIB2_PLAY_QUEUE.match(path) and isinstance(data.get("files"), list):
         from core.library2.explicit import explicit_track_ids
         try:
@@ -408,7 +433,7 @@ def _filter_response(response):
                 data[key] = _clean(data[key])
     elif _ALBUM_TRACKS.match(path):
         album = data.get("album") if isinstance(data.get("album"), dict) else {}
-        data["tracks"] = [] if is_explicit(album.get("explicit")) else _clean(data.get("tracks"))
+        data["tracks"] = _clean_album_tracks(data.get("tracks"), album.get("explicit"))
     else:
         albums = []
         for al in data.get("albums") or []:
