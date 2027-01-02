@@ -124,12 +124,17 @@ def test_a_song_is_looked_at_in_pieces_and_it_makes_no_difference(monkeypatch):
 
 
 @pytest.fixture
-def maps(tmp_path):
+def maps(tmp_path, monkeypatch):
     BM.set_root(tmp_path / "beatmaps")
     BM._failed.clear()
+    BM._demucs_failed.clear()
+    BM._demucs_pending.clear()
+    monkeypatch.setattr(BM, "DEMUCS_UPGRADE", False)
     yield tmp_path / "beatmaps"
     BM.set_root(None)
     BM._failed.clear()
+    BM._demucs_failed.clear()
+    BM._demucs_pending.clear()
 
 
 def test_a_beatmap_is_worked_out_once(maps, tmp_path, monkeypatch):
@@ -281,3 +286,96 @@ def test_hpss_chunked_matches_unchunked_exactly(monkeypatch):
     chunked = BM._stft_hpss_features(y)
     for k in whole:
         np.testing.assert_allclose(whole[k], chunked[k], rtol=1e-4, atol=1e-5, err_msg=f"mismatch in {k}")
+
+
+def test_build_from_stems_isolates_parts_and_gates_silence():
+    sr = BM.SR
+    dur = 12.0
+    n = int(sr * dur)
+    rng = np.random.default_rng(11)
+    drums = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    bass = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    vocals = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    other = (0.001 * rng.standard_normal(n)).astype(np.float32)
+
+    offset = 0.25
+    beat = 0.5
+    # Drums: 120 BPM kick on 0/2, snare on 1/3 throughout the whole song.
+    for k in range(22):
+        pos = int((offset + k * beat) * sr)
+        span = int(0.045 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        env = np.exp(-seg * 65.0)
+        if k % 2 == 0:
+            drums[pos:pos + span] += 0.85 * env * np.sin(2.0 * math.pi * 65.0 * seg)
+        else:
+            crack = rng.standard_normal(span).astype(np.float32)
+            drums[pos:pos + span] += 0.55 * env * np.sin(2.0 * math.pi * 240.0 * seg) + 0.45 * env * np.sin(2.0 * math.pi * 3200.0 * seg) + 0.15 * env * crack
+
+    # Vocals: ONLY sings in the first half (t < 5.5s), completely silent in second half (t >= 6.0s)!
+    v_freqs = [330.0, 440.0, 660.0, 880.0]
+    for m in range(5):
+        pos = int((offset + m * 1.0) * sr)
+        span = int(0.65 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        fade = np.minimum(seg / 0.015, 1.0) * np.minimum((0.65 - seg) / 0.04, 1.0)
+        vocals[pos:pos + span] += 0.45 * fade * np.sin(2.0 * math.pi * v_freqs[m % len(v_freqs)] * seg)
+
+    # Bass: sustained 82 Hz / 110 Hz notes every 1s.
+    for m in range(10):
+        pos = int((offset + m * 1.0) * sr)
+        span = int(0.55 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        bass[pos:pos + span] += 0.5 * np.sin(2.0 * math.pi * (82.4 if m % 2 == 0 else 110.0) * seg)
+
+    # Other (Lead): bright guitar arpeggio ONLY in second half (t >= 6.0s)!
+    for m in range(8):
+        pos = int((6.25 + m * 0.5) * sr)
+        span = int(0.30 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        other[pos:pos + span] += 0.45 * np.exp(-seg * 6.0) * np.sin(2.0 * math.pi * (660.0 + m * 110.0) * seg)
+
+    mix = drums + bass + vocals + other
+    bm = BM.build_from_stems(88, mix, {"drums": drums, "bass": bass, "vocals": vocals, "other": other}, sr=sr, bpm_hint=120.0, duration=dur)
+    assert bm["version"] == 2
+    assert bm["separation"] == "demucs"
+    assert bm["source"] == "analysis"
+    assert len(bm["parts"]["drums"]["kick"]) >= 6
+    assert len(bm["parts"]["drums"]["snare"]) >= 6
+    assert len(bm["parts"]["bass"]) >= 6
+    assert len(bm["parts"]["vocals"]) >= 4
+    # Silence gate: vocals must NOT fire during the silent instrumental second half (t > 6.5s)!
+    assert all(row[0] < 6.5 for row in bm["parts"]["vocals"]), f"phantom vocal notes in silence: {bm['parts']['vocals']}"
+    # Lead must NOT fire during the silent first half (t < 5.5s)!
+    assert all(row[0] > 5.5 for row in bm["parts"]["lead"]), f"phantom lead notes in silence: {bm['parts']['lead']}"
+
+
+def test_background_demucs_upgrade_replaces_hpss_cache(maps, tmp_path, monkeypatch):
+    from core.analysis import features
+
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"mix")
+    clicks = _clicks(120.0, 0.25, 16.0)
+    monkeypatch.setattr(features, "_decode", lambda path, **k: clicks)
+
+    # First call serves instant HPSS v2.
+    first = BM.for_file(12, str(song), bpm_hint=120.0, duration=16.0)
+    assert first["separation"] == "hpss"
+
+    # Background upgrade runs separator in temp dir and atomically replaces cache with separation="demucs".
+    class FakeSep:
+        def separate(self, track_path, out_dir):
+            out = {}
+            for s in ("drums", "bass", "vocals", "other"):
+                p = tmp_path / out_dir / f"{s}.wav"
+                p.write_bytes(b"wav")
+                out[s] = str(p)
+            return out
+
+    key = BM._cache_key(str(song), song.stat().st_size, song.stat().st_mtime_ns, 120.0)
+    cache_file = maps / f"{key}.json"
+    upgraded = BM._upgrade_with_demucs(key, cache_file, 12, str(song), 120.0, 16.0, separator=FakeSep())
+    assert upgraded is not None and upgraded["separation"] == "demucs"
+    # Subsequent for_file() returns the upgraded 4-stem demucs beatmap directly from cache!
+    second = BM.for_file(12, str(song), bpm_hint=120.0, duration=16.0)
+    assert second["separation"] == "demucs"
