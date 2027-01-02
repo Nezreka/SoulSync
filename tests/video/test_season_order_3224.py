@@ -126,6 +126,8 @@ def test_the_numbers_inside_an_nfo():
     got = sof.renumber_nfo(one + two, [(1, 14), (1, 15)], [(2, 1), (2, 2)])
     assert got.count("<season>2</season>") == 2 and "<episode> 1 </episode>" in got and "<episode> 2 </episode>" in got
     assert sof.renumber_nfo(one, [(3, 3)], [(2, 1)]) is None
+    # put back though it never got there: both blocks still have their old numbers
+    assert sof.renumber_nfo(one + two, [(1, 15), (1, 16)], [(1, 14), (1, 15)]) is None
     assert sof.renumber_nfo("<movie><season>1</season><episode>14</episode></movie>", [(1, 14)], [(2, 1)]) is None
 
 

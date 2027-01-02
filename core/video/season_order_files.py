@@ -158,19 +158,21 @@ _NFO_ROOT = re.compile(r"<\s*episodedetails\b", re.IGNORECASE)
 
 
 def renumber_nfo(text: str, old: Sequence[Number], new: Sequence[Number]) -> Optional[str]:
-    """an episode's nfo with the new numbers, None when it has none of the
-    old ones in it. a double episode's file holds one block per episode"""
+    """an episode's nfo with the new numbers, None when it has other ones
+    than the old in it (it's done already, or it was never right). a double
+    episode's file holds one block per episode"""
     if not _NFO_ROOT.search(text):
         return None
     parts = re.split(r"(?=<\s*episodedetails\b)", text, flags=re.IGNORECASE)
-    changed = False
+    changed = other = False
 
     def block(part: str) -> str:
-        nonlocal changed
+        nonlocal changed, other
         s = re.search(r"<season>\s*(\d+)\s*</season>", part, re.IGNORECASE)
         e = re.search(r"<episode>\s*(\d+)\s*</episode>", part, re.IGNORECASE)
         at = (int(s.group(1)), int(e.group(1))) if s and e else None
         if at not in list(old):
+            other = other or at is not None
             return part
         to = new[list(old).index(at)]
         changed = True
@@ -178,7 +180,7 @@ def renumber_nfo(text: str, old: Sequence[Number], new: Sequence[Number]) -> Opt
         return re.sub(r"(<episode>\s*)\d+(\s*</episode>)", r"\g<1>%d\g<2>" % to[1], part, count=1, flags=re.IGNORECASE)
 
     out = "".join(block(p) if _NFO_ROOT.match(p) else p for p in parts)
-    return out if changed else None
+    return out if changed and not other else None
 
 
 # ── the moves, in an order that works ────────────────────────────────────────

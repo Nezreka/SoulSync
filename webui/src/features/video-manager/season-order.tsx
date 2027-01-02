@@ -28,6 +28,7 @@ function whatHappens(state: SeasonOrderState): string | null {
   if (state.running) {
     if (state.phase === 'files') return `Renaming files: ${state.done} of ${state.total}`;
     if (state.phase === 'library') return 'Renumbering the library…';
+    if (state.phase === 'back') return 'Putting everything back…';
     return `Telling ${server}…`;
   }
   if (state.cut_off)

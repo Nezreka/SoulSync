@@ -402,6 +402,50 @@ def test_a_crash_in_the_middle_is_put_back_at_the_next_start(db, root, tmdb, ser
     assert server.order["jf1"] == "" and not run.state(db, show_id)["cut_off"]
 
 
+def test_two_clicks_are_one_change(db, root, tmdb, server, monkeypatch):  # noqa: F811
+    show_id = _show(db, root)
+    p = run.plan(db, show_id, "dvd")
+    real, second = run.Plan, []
+
+    def and_again(*a):
+        if not second:
+            second.append({})
+            second[0] = run.start(db, show_id, "dvd", p["digest"], background=False)
+        return real(*a)
+    monkeypatch.setattr(run, "Plan", and_again)
+    assert run.start(db, show_id, "dvd", p["digest"], background=False)["success"]
+    assert "already" in second[0]["error"]
+    assert run.state(db, show_id)["current"]["id"] == "dvd" and len(server.log) == 3
+
+
+def test_a_refused_one_keeps_nobody_out(db, root, tmdb, server):  # noqa: F811
+    show_id = _show(db, root)
+    p = run.plan(db, show_id, "dvd")
+    assert run.start(db, show_id, "dvd", "old", background=False)["changed"]
+    assert not run.state(db, show_id)["running"]
+    assert run.start(db, show_id, "dvd", p["digest"], background=False)["success"]
+
+
+def test_one_that_runs_or_just_ended_is_not_put_back(db, root, tmdb, server, monkeypatch):  # noqa: F811
+    show_id = _show(db, root)
+    real, asked = sof.Mover._do, []
+
+    def ask(self, step):
+        real(self, step)
+        asked.append(run.recover(db))
+    with monkeypatch.context() as m:
+        m.setattr(sof.Mover, "_do", ask)
+        _go(db, show_id)
+    disk = _disk(root)
+    assert asked and not any(asked)
+    # looked up while it ran, and by the time it's its turn the change is through
+    with monkeypatch.context() as m:
+        first, look = [(SHOW, {"state": "moving"}, 0)], run._moving
+        m.setattr(run, "_moving", lambda *a: first.pop() and [(SHOW, {"state": "moving"}, 0)] if first else look(*a))
+        assert run.recover(db) == 0
+    assert _disk(root) == disk and run.state(db, show_id)["waiting"]
+
+
 # ── the two servers' own settings ────────────────────────────────────────────
 
 GROUPS = [{"id": "5acf93", "type": 3}, {"id": "77e1b0", "type": 3}, {"id": "91c0d2", "type": 2}]

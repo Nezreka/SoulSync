@@ -479,23 +479,56 @@ def plan(db: Any, show_id: int, order_id: Optional[str]) -> Dict[str, Any]:
 
 # ── doing it ─────────────────────────────────────────────────────────────────
 
+def _claim(tmdb_id: int, job: Dict[str, Any]) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """(mine, what was there). only who has it may move a show's files: a
+    change, or putting a cut off one back"""
+    with _LOCK:
+        had = _JOBS.get(tmdb_id)
+        if (had or {}).get("running"):
+            return False, had
+        _JOBS[tmdb_id] = job
+        return True, had
+
+
+def _let_go(tmdb_id: int, had: Optional[Dict[str, Any]]) -> None:
+    with _LOCK:
+        if had is None:
+            _JOBS.pop(tmdb_id, None)
+        else:
+            _JOBS[tmdb_id] = had
+
+
 def start(db: Any, show_id: int, order_id: Optional[str], digest: str, *, background: bool = True) -> Dict[str, Any]:
     """make the change a preview showed. {success} or {success: False, error}"""
     recover(db, show_id)
+    conn = db._get_connection()
+    try:
+        row = conn.execute("SELECT tmdb_id FROM shows WHERE id=?", (int(show_id),)).fetchone()
+    finally:
+        conn.close()
+    tmdb_id = int(row[0] or 0) if row else 0
+    job = {"running": True, "phase": "server", "done": 0, "total": 0, "error": None}
+    # before looking: a second click must not plan with what the first changes
+    if not _claim(tmdb_id, job)[0]:
+        return {"success": False, "error": "This show's order is being changed already."}
+    refused: Optional[Dict[str, Any]] = {"success": False, "error": "It didn't start. Look in the log."}
     try:
         p = Plan(db, show_id, order_id)
+        if not p.ok:
+            refused = {"success": False, "error": (p.problems or [b["why"] for b in p.blocked] or [SAME])[0]}
+        elif p.digest != digest:
+            refused = {"success": False, "changed": True,
+                       "error": "Something changed since you looked. Check the list again."}
+        else:
+            refused = None
     except NotNow as exc:
-        return {"success": False, "error": str(exc)}
-    if not p.ok:
-        return {"success": False, "error": (p.problems or [b["why"] for b in p.blocked] or [SAME])[0]}
-    if p.digest != digest:
-        return {"success": False, "changed": True,
-                "error": "Something changed since you looked. Check the list again."}
-    job = {"running": True, "phase": "server", "done": 0, "total": len(p.todo), "error": None}
-    with _LOCK:
-        if (_JOBS.get(p.tmdb_id) or {}).get("running"):
-            return {"success": False, "error": "This show's order is being changed already."}
-        _JOBS[p.tmdb_id] = job
+        refused = {"success": False, "error": str(exc)}
+    finally:
+        if refused:
+            _let_go(tmdb_id, None)
+    if refused:
+        return refused
+    job["total"] = len(p.todo)
     if background:
         threading.Thread(target=_change, args=(db, p, job, True), daemon=True,
                          name="video-season-order-%s" % p.tmdb_id).start()
@@ -604,43 +637,63 @@ def _servers_back(source: Any, sets: List[dict]) -> None:
             logger.warning("the server's order of show %s couldn't be put back", s["server_id"], exc_info=True)
 
 
-def recover(db: Any, show_id: Any = None) -> int:
-    """put back what a change left half done when SoulSync stopped in it"""
+_MOVING = ("SELECT o.tmdb_id, o.run, s.step FROM show_season_orders o LEFT JOIN show_season_order_steps s "
+           "ON s.tmdb_id=o.tmdb_id WHERE o.run IS NOT NULL")
+
+
+def _moving(db: Any, where: str = "", *args: Any) -> List[Tuple[int, dict, int]]:
     conn = db._get_connection()
     try:
-        where, args = "", ()
-        if show_id is not None:
-            where, args = " AND o.tmdb_id=(SELECT tmdb_id FROM shows WHERE id=?)", (int(show_id),)
-        rows = [(r[0], json.loads(r[1]), int(r[2] or 0)) for r in conn.execute(
-            "SELECT o.tmdb_id, o.run, s.step FROM show_season_orders o LEFT JOIN show_season_order_steps s "
-            "ON s.tmdb_id=o.tmdb_id WHERE o.run IS NOT NULL" + where, args)]
+        rows = [(int(r[0]), json.loads(r[1]), int(r[2] or 0)) for r in conn.execute(_MOVING + where, args)]
     finally:
         conn.close()
+    return [r for r in rows if r[1].get("state") == "moving"]
+
+
+def recover(db: Any, show_id: Any = None, tmdb_id: Any = None) -> int:
+    """put back what a change left half done when SoulSync stopped in it"""
+    if show_id is not None:
+        rows = _moving(db, " AND o.tmdb_id=(SELECT tmdb_id FROM shows WHERE id=?)", int(show_id))
+    elif tmdb_id is not None:
+        rows = _moving(db, " AND o.tmdb_id=?", int(tmdb_id))
+    else:
+        rows = _moving(db)
     put_back = 0
-    for tmdb_id, run, step in rows:
-        with _LOCK:
-            live = bool((_JOBS.get(tmdb_id) or {}).get("running"))
-        if run.get("state") != "moving" or live:
+    for of, _run, _step in rows:
+        mine, had = _claim(of, {"running": True, "phase": "back", "done": 0, "total": 0, "error": None})
+        if not mine:
             continue
-        mover = sof.Mover(run.get("steps") or [])
-        files = [s for s in mover.todo[:step + 1] if len(s) == 2]
-        if files and not any(os.path.lexists(a) or os.path.lexists(b) for a, b in files):
-            # the drive isn't there (yet): nothing is lost as long as the
-            # list is
-            logger.warning("season order of %s was cut off, and its files can't be reached right now", tmdb_id)
-            continue
-        logger.warning("season order of %s was cut off: putting it back", tmdb_id)
-        for s in mover.back(mover.cut_off_at(step)):
-            logger.error("%s has to be renamed by hand", s)
         try:
-            source = _source(run.get("server")) if run.get("sets") else None
-            if source is not None:
-                _servers_back(source, run["sets"])
-        except Exception:   # noqa: BLE001 - not connected right after a start
-            logger.warning("the server's order of %s couldn't be put back", tmdb_id, exc_info=True)
-        _forget_run(db, tmdb_id)
-        put_back += 1
+            put_back += _put_back(db, of)
+        finally:
+            _let_go(of, had)
     return put_back
+
+
+def _put_back(db: Any, tmdb_id: int) -> int:
+    # read again now that nobody else can change it: a change that was just
+    # finishing is no cut off one
+    found = _moving(db, " AND o.tmdb_id=?", tmdb_id)
+    if not found:
+        return 0
+    _of, run, step = found[0]
+    mover = sof.Mover(run.get("steps") or [])
+    files = [s for s in mover.todo[:step + 1] if len(s) == 2]
+    if files and not any(os.path.lexists(a) or os.path.lexists(b) for a, b in files):
+        # the drive isn't there (yet): nothing is lost as long as the list is
+        logger.warning("season order of %s was cut off, and its files can't be reached right now", tmdb_id)
+        return 0
+    logger.warning("season order of %s was cut off: putting it back", tmdb_id)
+    for s in mover.back(mover.cut_off_at(step)):
+        logger.error("%s has to be renamed by hand", s)
+    try:
+        source = _source(run.get("server")) if run.get("sets") else None
+        if source is not None:
+            _servers_back(source, run["sets"])
+    except Exception:   # noqa: BLE001 - not connected right after a start
+        logger.warning("the server's order of %s couldn't be put back", tmdb_id, exc_info=True)
+    _forget_run(db, tmdb_id)
+    return 1
 
 
 # ── the library's numbers ────────────────────────────────────────────────────
@@ -880,11 +933,9 @@ def arriving(db: Any, server_source: str, item: dict) -> Optional[dict]:
         conn.close()
     run = order.run or {}
     if run.get("state") == "moving":
-        with _LOCK:
-            live = bool((_JOBS.get(int(tmdb_id)) or {}).get("running"))
         # cut off by a restart: the old names are back after this, unless the
-        # drive isn't there
-        return item if not live and recover(db) else None
+        # drive isn't there. one that is running now isn't touched
+        return item if recover(db, tmdb_id=tmdb_id) else None
     want = {_path(k): {tuple(n) for n in v} for k, v in (run.get("files") or {}).items()}
     gone = {_path(g) for g in run.get("gone") or []}
     has: Dict[str, set] = {}
