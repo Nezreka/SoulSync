@@ -80,7 +80,8 @@ SECTION_SECONDS = 12.0
 # edge has it first. measured on clicks; without it every note came this early
 HEARD_S = 0.033
 STEMS = ("drums", "bass", "vocals", "other")
-UNHEARD = 0.03  # a stem this much under the loudest one (30 dB) is what the splitting left over
+UNHEARD = 0.03  # a stem this much (30 dB) under what sounds around it is what the splitting left over
+SILENT = 0.002  # and this much under the song's loud parts nobody plays at all
 
 WHOLE = {"low": (20.0, 200.0), "mid": (200.0, 2500.0), "high": (2500.0, 8000.01)}
 
@@ -628,12 +629,7 @@ def parts_from_stems(stems: Dict[str, np.ndarray], sr: int = SR) -> Dict[str, An
     sound: nothing of the others is in there to be told apart"""
     fps = float(sr) / float(HOP)
     sound = {name: np.asarray(stems[name], dtype=np.float32).reshape(-1) for name in STEMS}
-    loud = {name: float(np.percentile(_loudness(y, sr), 99)) for name, y in sound.items()}
-    # a song without a singer still has a voice stem: what was left over, far
-    # down. louder than itself it's full of notes
-    for name, y in sound.items():
-        if loud[name] <= UNHEARD * max(loud.values()):
-            sound[name] = np.zeros_like(y)
+    heard = _heard({name: _loudness(y, sr) for name, y in sound.items()})
 
     drums = _band_features(sound["drums"], {"kick": (30.0, 150.0), "snare_lo": (160.0, 650.0),
                                             "snare_hi": (1600.0, 6000.0), "hat": (5000.0, min(11000.0, sr * 0.5))}, sr)
@@ -641,14 +637,18 @@ def parts_from_stems(stems: Dict[str, np.ndarray], sr: int = SR) -> Dict[str, An
         drums[f"snare_{k}"] = np.sqrt(drums[f"snare_lo_{k}"] * drums[f"snare_hi_{k}"])
     drums["snare_e"] = 0.5 * (drums["snare_lo_e"] + drums["snare_hi_e"])
 
+    def there(stem: str, events: List[List[float]]) -> List[List[float]]:
+        return [e for e in events if heard[stem][int(e[0] * 10):int(e[0] * 10) + 3].any()]
+
     def hits(name: str, gap: float, k: float, quiet: float) -> List[List[float]]:
-        return _pick_part_events(drums[f"{name}_f"], drums[f"{name}_r"], fps, energy=drums[f"{name}_e"],
-                                 min_gap_s=gap, thresh_k=k, energy_floor_ratio=quiet)
+        return there("drums", _pick_part_events(drums[f"{name}_f"], drums[f"{name}_r"], fps, energy=drums[f"{name}_e"],
+                                                min_gap_s=gap, thresh_k=k, energy_floor_ratio=quiet))
 
     def notes(stem: str, lo: float, hi: float, gap: float, quiet: float) -> List[List[float]]:
         one = _band_features(sound[stem], {"x": (lo, hi)}, sr)
-        return _pick_part_events(one["x_f"], one["x_r"], fps, floor=TUNE_FLOOR, energy=one["x_e"], centroid=one["x_c"],
-                                 min_gap_s=gap, thresh_k=1.15, with_pitch=True, energy_floor_ratio=quiet)
+        return there(stem, _pick_part_events(
+            one["x_f"], one["x_r"], fps, floor=TUNE_FLOOR, energy=one["x_e"], centroid=one["x_c"],
+            min_gap_s=gap, thresh_k=1.15, with_pitch=True, energy_floor_ratio=quiet))
 
     parts = {
         "drums": {"kick": hits("kick", 0.13, 1.22, 0.16), "snare": hits("snare", 0.15, 1.22, 0.16),
@@ -659,6 +659,18 @@ def parts_from_stems(stems: Dict[str, np.ndarray], sr: int = SR) -> Dict[str, An
     }
     _one_drum(parts["drums"]["kick"], parts["drums"]["snare"])
     return parts
+
+
+def _heard(loud: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
+    """per tenth of a second, whether a stem is really playing. a song without
+    a singer has a voice stem too: what the splitting left over, far down.
+    next to itself that's full of notes, next to the others it's nothing"""
+    size = max(1, *(x.size for x in loud.values()))
+    rows = {name: np.pad(x, (0, size - x.size)) for name, x in loud.items()}
+    around = np.pad(np.max(list(rows.values()), axis=0), 10)        # a second either way
+    loudest = np.lib.stride_tricks.sliding_window_view(around, 21).max(axis=1)
+    least = np.maximum(UNHEARD * loudest, SILENT * float(np.percentile(loudest, 95)))
+    return {name: x > least for name, x in rows.items()}
 
 
 def _loudness(y: np.ndarray, sr: int) -> np.ndarray:

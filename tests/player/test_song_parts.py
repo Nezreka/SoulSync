@@ -106,7 +106,7 @@ def test_no_memory_is_not_the_songs_fault(server, monkeypatch):
     assert SP.ask(path, 1, "song.flac", 240.0)
     _done()
     assert server.split == [] and BM._kept(path, 1)["separation"] == "hpss"
-    assert asked[0][0] > SP.NEEDS_MB << 20 and asked[0][1] > 0
+    assert asked[0][0] == SP.NEEDS_MB << 20 and asked[0][1] > 0
     monkeypatch.setattr(memory_guard, "short_of", lambda more, keep=0.0: None)
     assert SP.ask(path, 1, "song.flac", 240.0), "the next time somebody plays it"
     _done()
@@ -171,6 +171,27 @@ def test_the_process_hands_back_notes_and_nothing_else(monkeypatch, capsys):
     assert [round(hit[0] * 2) / 2 for hit in parts["drums"]["kick"]] == [0.5 + n * 0.5 for n in range(20)]
     assert max(abs(hit[0] - round(hit[0] * 2) / 2) for hit in parts["drums"]["kick"]) < 0.03, "and they're on time"
     assert parts["bass"] == parts["vocals"] == parts["lead"] == []
+
+
+def test_a_long_song_is_split_by_the_minute_without_a_seam():
+    """like a splitter that hears nothing of what lies outside its piece"""
+    import soxr
+    sr, seconds, asked = stems.MODEL_SR, SP.PIECE_S * 2 + 7, []
+    x = np.arange(sr * seconds) / sr
+    song = np.stack([0.5 * np.sin(2 * np.pi * (200 + x) * x)] * 2, axis=1).astype(np.float32)
+
+    def separate(piece):
+        asked.append(piece.shape[0] / sr)
+        cut = piece.copy()
+        cut[:sr] = 0
+        return {"drums": cut, "bass": piece * 0.5}
+
+    found = SP._by_the_minute(song, sr, BM.SR, separate)
+    assert asked == [SP.PIECE_S + SP.LAP_S, SP.PIECE_S + 2 * SP.LAP_S, SP.LAP_S + 7]
+    whole = soxr.resample(song.mean(axis=1), sr, BM.SR)
+    assert found["bass"].size == whole.size == BM.SR * seconds
+    np.testing.assert_allclose(found["bass"], whole * 0.5, atol=2e-3)
+    np.testing.assert_allclose(found["drums"][BM.SR * 2:], whole[BM.SR * 2:], atol=2e-3)
 
 
 def test_a_song_split_in_sample_studio_has_its_parts_right_away(tmp_path, monkeypatch):

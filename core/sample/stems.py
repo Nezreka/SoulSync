@@ -262,7 +262,8 @@ def separate_array(audio, sr: int, run_chunk: Callable, progress: Optional[Calla
         if progress:
             progress((i + 1) / n_chunks)
     out /= np.maximum(weight, 1e-8)
-    out = out * std + mean
+    out *= std      # in place: the four stems of a long song are big enough once
+    out += mean
     return {name: out[k].T for k, name in enumerate(MODEL_SOURCES)}, MODEL_SR
 
 

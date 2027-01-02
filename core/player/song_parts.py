@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 import numpy as np
 
@@ -38,7 +38,8 @@ MAX_S = 7 * 60.0            # a longer one is a mix or a live set: hours on a sm
 WAITING = 8                 # scrolling through a song list asks for all of them
 FAILED_FOR_S = 24 * 3600.0  # it would only take as long again
 TIMEOUT_S = 3600.0          # of work, the time it's paused doesn't count
-NEEDS_MB, NEEDS_MB_A_MINUTE = 1100, 160
+NEEDS_MB = 1600             # the same for any length, see PIECE_S
+PIECE_S, LAP_S = 60, 4      # a minute at a time: seven in one go took 2.5 GB
 MARK = "parts:"
 _ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -137,8 +138,7 @@ def _one(song: _Song) -> None:
     from core.player import beatmap
 
     get_governor().wait_for_room(JOB, HEAVY)
-    needs = NEEDS_MB + NEEDS_MB_A_MINUTE * song.duration / 60.0
-    short = memory_guard.short_of(int(needs) * 1024 * 1024, MIN_FREE_MEMORY)
+    short = memory_guard.short_of(NEEDS_MB * 1024 * 1024, MIN_FREE_MEMORY)
     if short is not None:
         raise NoRoom("it needs %d MB and %d MB are free" % tuple(n // (1024 * 1024) for n in short))
     began = time.monotonic()
@@ -160,20 +160,32 @@ def split(path: str) -> Dict[str, Any]:
     return json.loads(said[-1][len(MARK):])
 
 
+def _by_the_minute(song: np.ndarray, sr: int, to: int, separate: Callable[[np.ndarray], Dict[str, np.ndarray]]) -> Dict[str, np.ndarray]:
+    """the whole song's stems in mono, split a piece at a time. each piece
+    hears a little of its neighbours, and that part is cut off again"""
+    import soxr
+    done: Dict[str, List[np.ndarray]] = {}
+    for start in range(0, song.shape[0], PIECE_S * sr):
+        before = min(start, LAP_S * sr)
+        found = separate(song[start - before:start + (PIECE_S + LAP_S) * sr])
+        first = before * to // sr
+        for name, y in found.items():
+            # in the smaller size before the cut: a resampler needs to hear past it too
+            small = soxr.resample(y.mean(axis=1), sr, to)
+            done.setdefault(name, []).append(small[first:first + PIECE_S * to])
+    return {name: np.concatenate(some) for name, some in done.items()}
+
+
 def main(argv: List[str]) -> None:
     """the process: a song and the model in, its notes out"""
     song, model = argv
-    import soxr
-
     from core.player import beatmap
     from core.sample import stems
 
     session = stems._open_session(model)
-    found, sr = stems.separate_array(read(song, stems.MODEL_SR, 2, MAX_S), stems.MODEL_SR,
-                                     lambda piece: session.run(["stems"], {"mix": piece})[0])
-    session = None      # a gigabyte, and the notes need some
-    parts = beatmap.parts_from_stems({name: soxr.resample(found.pop(name).mean(axis=1), sr, beatmap.SR)
-                                      for name in beatmap.STEMS})
+    sound = _by_the_minute(read(song, stems.MODEL_SR, 2, MAX_S), stems.MODEL_SR, beatmap.SR, lambda some: (
+        stems.separate_array(some, stems.MODEL_SR, lambda chunk: session.run(["stems"], {"mix": chunk})[0])[0]))
+    parts = beatmap.parts_from_stems(sound)
     sys.stdout.write(MARK + json.dumps(parts, separators=(",", ":")) + "\n")
     sys.stdout.flush()
 

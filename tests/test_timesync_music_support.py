@@ -418,6 +418,27 @@ def test_a_song_without_a_singer_has_no_notes_to_sing():
     assert parts["bass"] and parts["drums"]["kick"]
 
 
+def test_one_line_of_song_in_a_long_instrumental_is_still_sung():
+    y, played, stems = _band()
+    sings = stems["vocals"].copy()
+    sings[4 * BM.SR:] = 0
+    stems["vocals"] = sings + 0.01 * stems["bass"] + 0.005 * stems["drums"]
+    at = [row[0] for row in BM.parts_from_stems(stems)["vocals"]]
+    assert sum(1 for t in played["vocals"] if t < 3.8 and min(abs(t - a) for a in at) < 0.03) == sum(
+        1 for t in played["vocals"] if t < 3.8)
+    assert max(at) < 5, "and nothing after it"
+
+
+def test_what_plays_alone_is_heard_however_quiet():
+    quiet_then_loud = np.r_[np.full(60, 0.008), np.full(60, 0.4)].astype(np.float32)
+    left_over = np.full(120, 0.004, np.float32)
+    heard = BM._heard({"bass": quiet_then_loud, "vocals": left_over, "drums": np.zeros(0, np.float32)})
+    assert heard["bass"][:50].all() and heard["bass"][60:].all()      # not in the second before it gets loud
+    assert not heard["vocals"][51:].any(), "nothing next to the bass"
+    assert not heard["drums"].any()
+    assert not BM._heard({"bass": np.zeros(20, np.float32)})["bass"].any()
+
+
 def test_the_beats_stay_where_they_were_when_the_parts_get_better(maps):
     y, _played, stems = _band()
     quick = BM.build_from_pcm(5, y, bpm_hint=124.0)
