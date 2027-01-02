@@ -818,7 +818,21 @@ def _artist_sorted_ids(conn, where_sql: str, params: Dict[str, Any], limit: int,
 _song_count_cache: Dict[tuple, int] = {}
 
 
-def _unfiltered_song_count(conn, base: str, params: Dict[str, Any]) -> int:
+def _explicit_override_stamp(conn) -> tuple:
+    """Lightweight fingerprint of explicit metadata overrides so the cached
+    clean song count invalidates immediately when a user flips explicit."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_metadata_overrides'"
+    ).fetchone():
+        return ()
+    return tuple(conn.execute(
+        "SELECT entity_type, entity_id, value_json FROM lib2_metadata_overrides "
+        "WHERE field_name = 'explicit' ORDER BY entity_type, entity_id"
+    ).fetchall())
+
+
+def _unfiltered_song_count(conn, base: str, params: Dict[str, Any], *,
+                           hide_explicit: bool = False) -> int:
     """The whole library's song count: a pass over every track (~2s on 310k),
     so it is kept until a live file changes (the file triggers bump
     ``song_count_version``) or the caller's library scope differs."""
@@ -827,7 +841,8 @@ def _unfiltered_song_count(conn, base: str, params: Dict[str, Any]) -> int:
     key = None
     if version is not None:
         db_file = conn.execute("PRAGMA database_list").fetchone()[2]
-        key = (db_file, owner_clause(), version)
+        ov = _explicit_override_stamp(conn) if hide_explicit else ()
+        key = (db_file, owner_clause(), version, bool(hide_explicit), ov)
         if key in _song_count_cache:
             return _song_count_cache[key]
     total = conn.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
@@ -852,7 +867,7 @@ def _song_catalogue_membership(conn) -> str:
 def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "title",
                dupes: bool = False, quality: str = "", page: int = 1, limit: int = 75,
                profile_id: int = 1, owned_only: bool = False,
-               catalogue: bool = False) -> Dict[str, Any]:
+               catalogue: bool = False, hide_explicit: bool = False) -> Dict[str, Any]:
     """The library's songs (upstream #1906): every catalogue track with a live
     file in the caller's library, searchable by title and artist.
 
@@ -945,13 +960,16 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
                  f" t.album_id, t.disc_number, t.track_number, t.id")
     where[0] = (_song_catalogue_membership(conn) if include_unowned
                 else f"EXISTS (SELECT 1 {_song_files_sql('t')})")
+    if hide_explicit:
+        from core.subsonic.library import _has_overrides, track_explicit_sql
+        where.append(f"NOT {track_explicit_sql('t', 'al', _has_overrides(conn))}")
     base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
     filtered = bool(q) or (letter not in ("", "all")) or dupes or bool(quality)
     if filtered:
         total = conn.execute(
             f"SELECT COUNT(*) FROM (SELECT 1 {base} LIMIT {SONGS_COUNT_CAP + 1})", params).fetchone()[0]
     else:
-        total = _unfiltered_song_count(conn, base, params)
+        total = _unfiltered_song_count(conn, base, params, hide_explicit=hide_explicit)
     owned_col = (f", CASE WHEN EXISTS (SELECT 1 {_song_files_sql('t')}) THEN 1 ELSE 0 END AS owned"
                  if include_unowned else "")
     page_sql = (f"WITH hits AS MATERIALIZED (SELECT t.id, t.album_id, t.disc_number, t.track_number,"

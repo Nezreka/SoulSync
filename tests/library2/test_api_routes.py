@@ -4940,6 +4940,48 @@ def test_hidden_songs_dont_use_up_a_quick_search(api, monkeypatch):
     assert ask() == ["Zed 2", "Zed 3"]
 
 
+def test_hidden_songs_dont_starve_paged_songs_list_or_deep_quick_search(api, monkeypatch):
+    """Filtering explicit tracks AFTER SQL LIMIT starved page 1 whenever an
+    artist's catalog was mostly explicit (e.g. 47 of 50 rows stripped, leaving
+    3 songs while dozens of clean songs sat on later pages) and reported an
+    inflated total_count. Filtering in SQL keeps pages full and counts exact."""
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    # 10 explicit tracks (both track-level and album-level explicit) ahead of 3 clean tracks
+    for n in range(10):
+        lib2_seed.track(conn, "Bunny Artist", f"Loud {n}", f"Bunny {n:02d}",
+                        explicit=1, play_count=50 - n)
+    for n in range(3):
+        lib2_seed.track(conn, "Bunny Artist", "Clean Single", f"Bunny Clean {n}",
+                        explicit=0, play_count=5 - n)
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    p1 = client.get("/api/library/v2/songs?search=bunny&owned_only=1&limit=2&page=1").get_json()
+    assert p1["success"]
+    assert [s["title"] for s in p1["songs"]] == ["Bunny Clean 0", "Bunny Clean 1"]
+    assert p1["pagination"]["total_count"] == 3
+    assert p1["pagination"]["total_pages"] == 2
+    assert p1["pagination"]["has_next"] is True
+
+    p2 = client.get("/api/library/v2/songs?search=bunny&owned_only=1&limit=2&page=2").get_json()
+    assert [s["title"] for s in p2["songs"]] == ["Bunny Clean 2"]
+    assert p2["pagination"]["has_next"] is False
+
+    # Quick search also finds clean tracks even behind >3x explicit tracks.
+    qs = client.get("/api/library/v2/quick-search?q=bunny&songs=2").get_json()
+    assert [s["title"] for s in qs["songs"]] == ["Bunny Clean 0", "Bunny Clean 1"]
+
+    # Unfiltered songs count also reflects clean-only total accurately.
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: False)
+    unfiltered_all = client.get("/api/library/v2/songs?limit=1").get_json()["pagination"]["total_count"]
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    unfiltered_clean = client.get("/api/library/v2/songs?limit=1").get_json()["pagination"]["total_count"]
+    assert unfiltered_all - unfiltered_clean >= 10
+
+
 
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;

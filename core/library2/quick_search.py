@@ -74,12 +74,19 @@ class _Names:
 
 
 def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
-                 songs: int = 20) -> Dict[str, List[Dict[str, Any]]]:
+                 songs: int = 20, hide_explicit: bool = False) -> Dict[str, List[Dict[str, Any]]]:
     fq = fold(str(query or "").strip())
     out: Dict[str, List[Dict[str, Any]]] = {"artists": [], "albums": [], "songs": []}
     if not fq:
         return out
     register_fold(conn)
+    clean_album_sql = ""
+    clean_track_sql = ""
+    if hide_explicit:
+        from core.subsonic.library import _has_overrides, album_explicit_sql, track_explicit_sql
+        ov = _has_overrides(conn)
+        clean_album_sql = f" AND NOT {album_explicit_sql('al', ov)}"
+        clean_track_sql = f" AND NOT {track_explicit_sql('t', 'al', ov)}"
     like = like_pattern(fq)
     prefix = like[1:]               # "fq%" (escaped)
     params: Dict[str, Any] = {"q": fq, "like": like, "prefix": prefix}
@@ -93,7 +100,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                  WHERE {name.holds('like', fq)}
                    AND EXISTS (SELECT 1 FROM lib2_albums al
                                  JOIN lib2_tracks t ON t.album_id = al.id
-                                WHERE al.primary_artist_id = ar.id AND {_owned('t')})
+                                WHERE al.primary_artist_id = ar.id AND {_owned('t')}{clean_album_sql}{clean_track_sql})
                  ORDER BY {name.rank(fq, [])},
                           LENGTH(ar.name), ar.name COLLATE NOCASE
                  LIMIT :n""", {**params, "n": int(artists)}).fetchall()
@@ -104,7 +111,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                 f"""SELECT al.primary_artist_id, COUNT(DISTINCT al.id), COUNT(DISTINCT t.id)
                       FROM lib2_albums al JOIN lib2_tracks t ON t.album_id = al.id
                      WHERE al.primary_artist_id IN (SELECT value FROM json_each(:ids))
-                       AND {_owned('t')}
+                       AND {_owned('t')}{clean_album_sql}{clean_track_sql}
                      GROUP BY al.primary_artist_id""", {"ids": json.dumps(ids)})}
         for r in rows:
             try:
@@ -137,7 +144,8 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                        al.primary_artist_id, ar.name, al.track_count
                   FROM cand JOIN lib2_albums al ON al.id = cand.id
                   LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-                 WHERE EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')})
+                 WHERE 1=1{clean_album_sql}
+                   AND EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')}{clean_track_sql})
                  ORDER BY {title.rank(fq, words)},
                           al.year DESC, al.title COLLATE NOCASE
                  LIMIT :n""", {**params, "n": int(albums)}).fetchall()
@@ -146,7 +154,8 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
         if ids:
             present = {int(r[0]): int(r[1]) for r in conn.execute(
                 f"""SELECT t.album_id, COUNT(*) FROM lib2_tracks t
-                     WHERE t.album_id IN (SELECT value FROM json_each(:ids)) AND {_owned('t')}
+                     JOIN lib2_albums al ON al.id = t.album_id
+                     WHERE t.album_id IN (SELECT value FROM json_each(:ids)) AND {_owned('t')}{clean_track_sql}
                      GROUP BY t.album_id""", {"ids": json.dumps(ids)})}
         for r in rows:
             out["albums"].append({
@@ -170,9 +179,10 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
             where = (f"({_fold_sql('t.title')} LIKE :like ESCAPE '\\' OR {_fold_sql('t.track_artist')}"
                      f" LIKE :like ESCAPE '\\')")
         t_title = _Names("t.title", folded_names(conn, "lib2_tracks", "title", among=hits), params)
+        album_join = " JOIN lib2_albums al ON al.id = t.album_id" if hide_explicit else ""
         ids = [int(r[0]) for r in conn.execute(
-            f"""SELECT t.id FROM lib2_tracks t
-                 WHERE {where} AND {_owned('t')}
+            f"""SELECT t.id FROM lib2_tracks t{album_join}
+                 WHERE {where} AND {_owned('t')}{clean_track_sql}
                  ORDER BY {t_title.rank(fq, words)},
                           t.play_count DESC, t.album_id, t.disc_number, t.track_number
                  LIMIT :n""", {**params, "n": int(songs)})]
@@ -180,7 +190,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
     return out
 
 
-def recent_albums(conn, limit: int = 50) -> List[Dict[str, Any]]:
+def recent_albums(conn, limit: int = 50, *, hide_explicit: bool = False) -> List[Dict[str, Any]]:
     """the newest albums you own, newest first, in the album list's shape.
 
     the player's Recently Added Music row asked the album list for this
@@ -188,12 +198,20 @@ def recent_albums(conn, limit: int = 50) -> List[Dict[str, Any]]:
     cold on a 72k-album library, so the row came late or not at all. this
     walks the added_at index and stops at ``limit``."""
     n = max(1, min(200, int(limit)))
+    clean_album_sql = ""
+    clean_track_sql = ""
+    if hide_explicit:
+        from core.subsonic.library import _has_overrides, album_explicit_sql, track_explicit_sql
+        ov = _has_overrides(conn)
+        clean_album_sql = f" AND NOT {album_explicit_sql('al', ov)}"
+        clean_track_sql = f" AND NOT {track_explicit_sql('t', 'al', ov)}"
     rows = conn.execute(
         f"""SELECT al.id, al.title, al.album_type, al.year, al.image_url,
                    al.primary_artist_id, ar.name, al.track_count
               FROM lib2_albums al
               LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
-             WHERE EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')})
+             WHERE 1=1{clean_album_sql}
+               AND EXISTS (SELECT 1 FROM lib2_tracks t WHERE t.album_id = al.id AND {_owned('t')}{clean_track_sql})
              ORDER BY al.added_at DESC, al.id
              LIMIT ?""", (n,)).fetchall()
     ids = [int(r[0]) for r in rows]
@@ -201,7 +219,8 @@ def recent_albums(conn, limit: int = 50) -> List[Dict[str, Any]]:
     if ids:
         present = {int(r[0]): int(r[1]) for r in conn.execute(
             f"""SELECT t.album_id, COUNT(*) FROM lib2_tracks t
-                 WHERE t.album_id IN (SELECT value FROM json_each(:ids)) AND {_owned('t')}
+                 JOIN lib2_albums al ON al.id = t.album_id
+                 WHERE t.album_id IN (SELECT value FROM json_each(:ids)) AND {_owned('t')}{clean_track_sql}
                  GROUP BY t.album_id""", {"ids": json.dumps(ids)})}
     return [{
         "id": int(r[0]), "title": r[1] or "", "album_type": r[2], "year": r[3],

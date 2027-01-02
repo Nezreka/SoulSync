@@ -1889,10 +1889,17 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             return _fail("page/limit must be integers")
         if page < 1 or not 1 <= limit <= 500:
             return _fail("page must be positive and limit must be between 1 and 500")
+        from core.profile_visibility import current_rules
+        rules = current_rules()
+        if not rules.music_allowed:
+            return jsonify({"success": True, "songs": [], "pagination": {
+                "page": page, "limit": limit, "total_count": 0, "total_capped": False,
+                "total_pages": 0, "has_prev": page > 1, "has_next": False}})
         if request.args.get("friends"):
             def songs(conn, search, sort, at):
                 got = Q.list_songs(conn, search=search, sort=sort, page=at, limit=limit,
-                                   profile_id=_intent_profile(), owned_only=True)
+                                   profile_id=_intent_profile(), owned_only=True,
+                                   hide_explicit=rules.hide_explicit)
                 return got["songs"], got["pagination"]["total_count"]
             return _with_friends("songs", limit, "title", songs)
         quality = request.args.get("quality", "")
@@ -1904,7 +1911,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 quality=quality if quality in ("lossless", "upgradable") else "",
                 page=page, limit=limit, profile_id=_intent_profile(),
                 owned_only=request.args.get("owned_only") == "1",
-                catalogue=request.args.get("catalogue") == "1")
+                catalogue=request.args.get("catalogue") == "1",
+                hide_explicit=rules.hide_explicit)
             result["songs"] = _hidden_out(conn, result["songs"], "song")
         # opening the tab builds (or catches up) the search index in the
         # background, so it is ready by the time someone types
@@ -2066,8 +2074,10 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
             limit = max(1, min(200, int(request.args.get("limit", 50))))
         except (TypeError, ValueError):
             limit = 50
+        from core.profile_visibility import current_rules
+        rules = current_rules()
         with closing(_conn()) as conn:
-            albums = _hidden_out(conn, recent_albums(conn, limit), "album")
+            albums = _hidden_out(conn, recent_albums(conn, limit, hide_explicit=rules.hide_explicit), "album")
         for a in albums:
             _apply_artwork_urls(a, "album")
         return jsonify({"success": True, "albums": albums})
@@ -2092,11 +2102,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
 
         q = (request.args.get("q") or "").strip()[:200]
         want = {"artists": _n("artists", 12), "albums": _n("albums", 12), "songs": _n("songs", 20)}
-        # a profile that hides explicit music has rows taken out below: read
-        # past them, or the clean ones behind them never show
-        spare = 3 if current_rules().is_music_restricted else 1
+        rules = current_rules()
         with closing(_conn()) as conn:
-            result = quick_search(conn, q, **{k: n * spare for k, n in want.items()})
+            result = quick_search(conn, q, hide_explicit=rules.hide_explicit, **want)
             for key, kind in (("artists", "artist"), ("songs", "song"), ("albums", "album")):
                 result[key] = _hidden_out(conn, result[key], kind)[:want[key]]
         for a in result["artists"]:
