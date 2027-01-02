@@ -86,6 +86,15 @@ def test_the_admin_gets_the_switcher_with_every_library(world):
     assert body["current"] == "shared" and body["target"] == "shared"
 
 
+def test_the_counts_are_kept_for_every_thread(world, monkeypatch):
+    # a handle belongs to one thread, the counts belong to the database
+    from api import library_v2
+    monkeypatch.setattr(library_v2, "_scope_file_counts", {})
+    world.as_profile(1)
+    world.client.get("/api/library/v2/scopes")
+    assert list(library_v2._scope_file_counts) == [str(world.db.database_path)]
+
+
 def test_a_profile_never_gets_a_switcher(world):
     world.as_profile(world.kim)
     body = world.client.get("/api/library/v2/scopes").get_json()

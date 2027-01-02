@@ -723,6 +723,27 @@ def test_player_music_channels(db, mode, frozen_today):
     assert "Christmas" in names
 
 
+def test_every_thread_shares_one_list(db, mode, monkeypatch):
+    # each thread has a handle of its own, and the list costs a pass over the whole library
+    conn = db._get_connection()
+    seed.track(conn, "Bing Crosby", "Merry Christmas", "White Christmas")
+    conn.commit()
+    conn.close()
+    other = MusicDatabase(str(db.database_path))
+    assert [r["title"] for r in H.library_tracks(db)] == ["White Christmas"]
+    monkeypatch.setattr(H, "_might_be_holiday", lambda texts: pytest.fail("read again"))
+    assert [r["title"] for r in H.library_tracks(other, cached_only=True)] == ["White Christmas"]
+
+
+def test_two_databases_never_share_it(db, mode, tmp_path):
+    conn = db._get_connection()
+    seed.track(conn, "Bing Crosby", "Merry Christmas", "White Christmas")
+    conn.commit()
+    conn.close()
+    assert H.library_tracks(db)
+    assert H.library_tracks(MusicDatabase(str(tmp_path / "other.db"))) == []
+
+
 def test_the_holiday_mix(db, mode, frozen_today):
     from core.personalized.generators.holiday_mix import generate
     from core.personalized.types import PlaylistConfig

@@ -84,8 +84,8 @@ _RETAG_CONFLICT_WAIT_SECONDS = 10.0
 _RETAG_CONFLICT_POLL_SECONDS = 0.2
 
 _MONITOR_TABLES = {"artists": "lib2_artists", "albums": "lib2_albums", "tracks": "lib2_tracks"}
-# the switcher's per-library file counts: {id(database): (monotonic time, {owner: n})}
-_scope_file_counts: Dict[int, Any] = {}
+# the switcher's per-library file counts: {database path: (monotonic time, {owner: n})}
+_scope_file_counts: Dict[str, Any] = {}
 
 # E-13: the writes a profile with a library of its own may make in it -- wishing
 # (monitoring, Automatic Search, bookmarking from discovery), never changing
@@ -714,7 +714,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         if switchable:
             # decoration, and a full pass over the files table: asked once a
             # minute at most, not on every page the shell draws
-            cache_key = id(get_database())
+            cache_key = str(get_database().database_path)
             cached = _scope_file_counts.get(cache_key)
             if cached and time.monotonic() - cached[0] < 60:
                 files = dict(cached[1])

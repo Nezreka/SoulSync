@@ -378,11 +378,16 @@ def _database(database: Any = None) -> Any:
         return None
 
 
+def _which(database: Any) -> str:
+    """the same database for every thread: each one has a handle of its own"""
+    return str(getattr(database, "database_path", "") or id(database))
+
+
 def load_overrides(database: Any = None) -> Dict[Tuple[str, str], bool]:
     database = _database(database)
     if database is None:
         return {}
-    key = id(database)
+    key = _which(database)
     with _cache_lock:
         if _cache["db"] == key and time.monotonic() - _cache["at"] < _CACHE_SECONDS:
             return dict(_cache["overrides"])
@@ -582,7 +587,7 @@ def _might_be_holiday(texts: List[str]) -> set[int]:
 
 _library_cache: Dict[str, Any] = {"at": 0.0, "db": None, "rows": None, "keep": 0.0}
 _library_build_lock = threading.Lock()
-_library_warming: set[int] = set()
+_library_warming: set[str] = set()
 _LIBRARY_SECONDS = 1800.0
 # finding them reads every title in the library, half a minute on a large one,
 # and the discover warmer asks every 25 minutes. the list is kept 240 times
@@ -605,7 +610,7 @@ def warm_library_tracks_bg(database: Any = None) -> None:
     database = _database(database)
     if database is None:
         return
-    key = id(database)
+    key = _which(database)
     with _cache_lock:
         if _library_rows_kept(key) is not None:
             return
@@ -638,7 +643,7 @@ def library_tracks(
     database = _database(database)
     if database is None:
         return []
-    key = id(database)
+    key = _which(database)
     with _cache_lock:
         kept = _library_rows_kept(key) if use_cache else None
         if kept is not None:
