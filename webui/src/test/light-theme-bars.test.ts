@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { legacySheets, moduleSheets, readCss } from './css-files';
+import { legacySheets, moduleSheets, read, readCss } from './css-files';
 
 /**
  * The raised colours (--elev-aNN) are white in the light themes: right for a
@@ -52,6 +52,39 @@ describe('light themes: small things can be seen', () => {
     expect(whiteOnWhite(".tab[aria-selected='true'] { background: var(--elev-a10); }")).toEqual([
       ".tab[aria-selected='true']",
     ]);
+  });
+
+  it('the big player fades into the page, not into black', () => {
+    const view = readCss('src/routes/player/-ui/playback/music-view.module.css');
+    const shade = /\.bg::after\s*\{([^}]*)\}/.exec(view)![1];
+    expect(shade).toContain('var(--pl-ink-rgb)');
+    expect(shade).not.toContain('--black');
+    // a skin's words are its own, so its shade is too
+    const skins = readCss('src/routes/player/-ui/playback/skins/skins.module.css');
+    expect(/\.skinned\s*\{([^}]*)\}/.exec(skins)![1]).toContain('--pl-ink-rgb: var(--sk-ground)');
+  });
+
+  it('a film keeps the dark colours, every one its controls use', () => {
+    const tokens = read('static/tokens.css').replace(/\/\*[\s\S]*?\*\//g, '');
+    const values = (root: RegExp) =>
+      new Map(
+        [...tokens.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+          .filter(([, sel]) => root.test(sel.trim()))
+          .flatMap(([, , body]) => [...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)])
+          .map(([, name, value]) => [name, value.trim()]),
+      );
+    const dark = values(/^:root(,|$)/);
+    const light = values(/data-theme="light"/);
+    expect(light.size).toBeGreaterThan(300);
+
+    const sheet = readCss('src/routes/player/-ui/playback/playback.module.css');
+    const night = /:is\(\.full, \.mini,[^{]*\{([^}]*)\}/.exec(sheet)![1];
+    const used = new Set([...sheet.matchAll(/var\((--[\w-]+)/g)].map((m) => m[1]));
+    const left = [...used].filter(
+      (name) =>
+        light.has(name) && light.get(name) !== dark.get(name) && !night.includes(`${name}:`),
+    );
+    expect(left).toEqual([]);
   });
 
   it('no title starts in white', () => {

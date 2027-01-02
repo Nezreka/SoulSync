@@ -1,0 +1,75 @@
+{
+  "calendar": {
+    "agenda": {
+      "earlier_few": "Ранее на этой неделе · {{count}} события",
+      "earlier_many": "Ранее на этой неделе · {{count}} событий",
+      "earlier_one": "Ранее на этой неделе · {{count}} событие",
+      "earlier_other": "Ранее на этой неделе · {{count}} события",
+      "hideEarlier": "Скрыть начало недели",
+      "itemCount_few": "{{count}} события",
+      "itemCount_many": "{{count}} событий",
+      "itemCount_one": "{{count}} событие",
+      "itemCount_other": "{{count}} события",
+      "todayBadge": "СЕГОДНЯ"
+    },
+    "controls": {
+      "next": "Следующий период",
+      "previous": "Предыдущий период",
+      "today": "Сегодня",
+      "view": "Вид"
+    },
+    "day": {
+      "weekAria": "{{weekday}}, {{day}} {{month}}"
+    },
+    "daySummary": {
+      "item": "{{state}}: {{count}}"
+    },
+    "month": {
+      "dayAria_few": "{{date}}, {{count}} события",
+      "dayAria_many": "{{date}}, {{count}} событий",
+      "dayAria_one": "{{date}}, {{count}} событие",
+      "dayAria_other": "{{date}}, {{count}} события",
+      "more": "Ещё {{count}}"
+    },
+    "range": {
+      "differentMonth": "{{startDay}} {{startMonth}} – {{endDay}} {{endMonth}} {{year}}",
+      "sameMonth": "{{start}}–{{end}} {{month}} {{year}}"
+    },
+    "time": {
+      "daysAgo_few": "{{count}} дня назад",
+      "daysAgo_many": "{{count}} дней назад",
+      "daysAgo_one": "{{count}} день назад",
+      "daysAgo_other": "{{count}} дня назад",
+      "hoursAgo_few": "{{count}} ч назад",
+      "hoursAgo_many": "{{count}} ч назад",
+      "hoursAgo_one": "{{count}} ч назад",
+      "hoursAgo_other": "{{count}} ч назад",
+      "justNow": "только что",
+      "minutesAgo_few": "{{count}} мин назад",
+      "minutesAgo_many": "{{count}} мин назад",
+      "minutesAgo_one": "{{count}} мин назад",
+      "minutesAgo_other": "{{count}} мин назад"
+    },
+    "view": {
+      "agenda": "Список",
+      "month": "Месяц",
+      "week": "Неделя"
+    },
+    "week": {
+      "nothingAirs": "Ничего не выходит"
+    },
+    "window": {
+      "inWeeks_few": "Через {{count}} недели",
+      "inWeeks_many": "Через {{count}} недель",
+      "inWeeks_one": "Через {{count}} неделю",
+      "inWeeks_other": "Через {{count}} недели",
+      "lastWeek": "Прошлая неделя",
+      "nextWeek": "Следующая неделя",
+      "thisWeek": "Эта неделя",
+      "weeksAgo_few": "{{count}} недели назад",
+      "weeksAgo_many": "{{count}} недель назад",
+      "weeksAgo_one": "{{count}} неделю назад",
+      "weeksAgo_other": "{{count}} недели назад"
+    }
+  }
+}

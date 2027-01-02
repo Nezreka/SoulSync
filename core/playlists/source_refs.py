@@ -11,6 +11,7 @@ and UI repair flow from each inventing a slightly different meaning.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass
 from typing import Mapping, Optional
@@ -21,7 +22,30 @@ _SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{16,32}$")
 
 # sources whose source_playlist_id is a hash of the link, with the link itself
 # kept in description. a refresh needs the link, not the hash (#2147).
-URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link", "setlistfm", "plugin"})
+URL_BACKED_SOURCES = frozenset({"spotify_public", "youtube", "itunes_link", "setlistfm", "plugin", "soundcloud"})
+
+# what a source says to start looking from, before anything was found
+_HINTS = frozenset({"spotify_hint", "upload"})
+
+
+def only_a_hint(extra: object) -> bool:
+    """a song's extra_data that holds no match, only where to start looking.
+    it never replaces a match the song already has"""
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except ValueError:
+            return False
+    return (isinstance(extra, dict) and bool(_HINTS & set(extra)) and not extra.get("discovered")
+            and set(extra) <= _HINTS | {"discovered"})
+
+
+def said_about(playlist: Mapping) -> str:
+    """a playlist's description for other people to read. one made from a link
+    keeps the link there, and a link can hold a secret that opens something"""
+    text = str(playlist.get("description") or "")
+    from_link = str(playlist.get("source") or "").lower() in URL_BACKED_SOURCES
+    return "" if from_link and text.strip().startswith(("http://", "https://")) else text
 
 
 def stable_source_track_id(track: Mapping, existing: Optional[str] = None) -> str:
@@ -170,6 +194,14 @@ def normalize_mirrored_source_ref(
             raise ValueError("Use a link to a show or an artist on setlist.fm")
         which = (f"show:{link['setlist_id']}" if link["kind"] == "single_show" else f"tour:{link['artist_code']}")
         return MirroredSourceRef(which, link["url"])
+
+    if source == "soundcloud":
+        from core.playlists import soundcloud_sets
+
+        link = soundcloud_sets.parse_link(source_ref)
+        if not link:
+            raise ValueError("Use the link to a playlist on soundcloud.com")
+        return MirroredSourceRef(soundcloud_sets.key_of(link), link["url"])
 
     if source == "plugin":
         from core.playlists.sources.plugin import key_of

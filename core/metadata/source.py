@@ -323,18 +323,41 @@ def _collect_source_ids(metadata: dict, cfg) -> dict:
     return source_ids
 
 
-def _cached_mb_artist(mb_service, artist_name: str) -> Optional[Dict[str, Any]]:
-    """L4: ``match_artist`` result cached by normalized artist name. One
-    album's tracks all resolve the same artist — the network is hit once,
-    not once per track. Only successful results are cached."""
+def _says_whose(metadata: dict, artist_name: str) -> str:
+    """the title that tells which of several artists of one name is meant
+    (#3216): the album, or the song itself where the album says nothing about
+    them (somebody else's, a compilation, one of the "Greatest Hits")"""
+    from core.library2.artist_id_names import names_agree
+    from core.library2.whose_artist import of_a_name
+    from core.musicbrainz_service import strip_featuring_credit
+
+    album = str(metadata.get("album") or "").strip()
+    of = str(metadata.get("album_artist") or "").strip()
+    if not of or names_agree(of, artist_name) or names_agree(of, metadata.get("artist")):
+        if of_a_name(artist_name, "musicbrainz", [album]).known:
+            return album
+    return strip_featuring_credit(str(metadata.get("title") or "")).strip() or album
+
+
+def _cached_mb_artist(mb_service, artist_name: str, title: str = "") -> Optional[Dict[str, Any]]:
+    """L4: ``match_artist`` result cached by normalized artist name and the
+    title that says which artist of that name it is. One album's tracks all
+    resolve the same artist — the network is hit once, not once per track.
+    Only successful results are cached.
+
+    by the name alone the best-scored namesake was taken, and its id and
+    genres went into the file and from there onto the library artist (#3216)"""
     key = str(artist_name or "").strip().lower()
     if not key:
         return None
+    if title:
+        key = f"{key}\x00{title.casefold()}"
     with mb_artist_cache_lock:
         cached = _bounded_cache_get(mb_artist_cache, key)
         if cached is not None:
             return cached
-    result = _call_source_lookup("MusicBrainz artist", mb_service.match_artist, artist_name)
+    result = _call_source_lookup("MusicBrainz artist", mb_service.match_artist, artist_name,
+                                 owned_titles=[title] if title else None)
     if result:
         with mb_artist_cache_lock:
             _bounded_cache_set(mb_artist_cache, key, result, _MB_ARTIST_CACHE_MAX_ENTRIES)
@@ -497,7 +520,7 @@ def _resolve_mb_artist_named(mb_service, metadata: dict, artist_name: str) -> tu
     has none of them."""
     names = _mb_artist_lookup_names(metadata, artist_name)
     for name in names:
-        result = _cached_mb_artist(mb_service, name)
+        result = _cached_mb_artist(mb_service, name, _says_whose(metadata, name))
         if result and result.get("mbid"):
             return result, name
     return None, (names[0] if names else artist_name)
@@ -849,13 +872,18 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     # the track level, but releases and artists usually do. If the recording
     # came back empty, try the release; if that's empty too, fetch the artist
     # with `includes=['genres']` and use that.
+    # the album is asked as a whole first (its release group, where people vote),
+    # then this edition of it. it comes along with the release
     _release_detail_for_genres = locals().get("release_detail")
-    if not pp["mb_genres"] and _release_detail_for_genres:
-        pp["mb_genres"] = [
-            g["name"] for g in sorted(
-                _release_detail_for_genres.get("genres", []), key=lambda x: x.get("count", 0), reverse=True,
-            )
-        ]
+    if isinstance(_release_detail_for_genres, dict):
+        for _of in (_release_detail_for_genres.get("release-group"), _release_detail_for_genres):
+            pp["mb_album_genres"] = [
+                g["name"] for g in sorted((_of or {}).get("genres") or [],
+                                          key=lambda x: x.get("count", 0), reverse=True)]
+            if pp["mb_album_genres"]:
+                break
+        if not pp["mb_genres"]:
+            pp["mb_genres"] = list(pp["mb_album_genres"])
     if not pp["mb_genres"] and pp.get("artist_mbid"):
         artist_detail = _cached_mb_artist_details(mb_service, pp["artist_mbid"])
         if artist_detail:
@@ -1953,6 +1981,59 @@ def _with_holiday_genre(genres: list[str], metadata: dict, own: list[str]) -> li
                                      "genres": own}, borrowed=True)
 
 
+def _genres_said(metadata: dict, pp: dict, beatport: dict, cfg) -> list:
+    """every genre source the settings have on and what it said, in the order
+    they count: (provider, how close to this album, its genres)"""
+    from core.metadata.one_genre import ARTIST, OWN
+    # a compilation's song has a genre of its own. any other album is asked
+    # for the album's: one genre for all of it (#3217)
+    mb_own = pp.get("mb_genres") if metadata.get("_genre_by_song") else pp.get("mb_album_genres") or pp.get("mb_genres")
+    sources = [("musicbrainz", "musicbrainz.tags.genres", mb_own),
+               # Depot genres cleared §8's floor one by one in
+               # _process_metasync_depot_source; they count like any other's
+               ("metasync", None, pp.get("depot_genres")),
+               ("audiodb", "audiodb.tags.genre", [pp.get("audiodb_genre")]),
+               ("lastfm", "lastfm.tags.genres", pp.get("lastfm_tags")),
+               ("bandcamp", "bandcamp.tags.genre_merge", pp.get("bandcamp_tags")),
+               ("beatport", "beatport.tags.genre_merge", [beatport.get("genre")])]
+    said = [(metadata.get("source"), ARTIST if metadata.get("_genre_from_artist") else OWN,
+             str(metadata.get("genre") or "").split(","))]
+    for provider, setting, genres in sources:
+        genres = [g for g in genres or [] if g]
+        if genres and (setting is None or _tag_enabled(cfg, setting)):
+            said.append((provider, ARTIST if provider == "musicbrainz" and pp.get("mb_genres_from_artist") else OWN,
+                         genres))
+    return said
+
+
+def _write_decided_genres(audio_file, metadata: dict, pp: dict, beatport: dict, cfg, symbols) -> None:
+    """the one genre decision of this import (#3217, core/metadata/one_genre.py)
+    into the file. the library album gets the same one afterwards"""
+    from core.genre_filter import filter_genres
+    from core.metadata.one_genre import ARTIST, OWN, decide
+    names = [metadata.get("artist"), metadata.get("album_artist")]
+    said, source = _genres_said(metadata, pp, beatport, cfg), "merged"
+    if len(said) == 1:
+        # #1513: no genre source yielded anything: the artist's Last.fm top tags
+        # (opt-in, off by default). what the download brought is kept
+        fallback = _lastfm_artist_genre_fallback(
+            pp.get("_lf_client_for_genre_fallback"),
+            pp.get("_artist_name_for_genre_fallback") or metadata.get("artist", ""),
+            cfg) if cfg.get("lastfm.tags.artist_genre_fallback", False) else None
+        if not fallback:
+            return          # the download's own genre is written with the core tags
+        said.append(("lastfm", ARTIST, fallback))
+        source = "fallback"
+    genres, by = decide(said, cfg, names=names)
+    metadata["_genre_decided"] = {"genres": genres, "by": by}
+    # "Holiday" comes on top of the limit, and the artist's genres don't say
+    # this is holiday music (#2332)
+    own = [g.strip() for _, near, heard in said if near == OWN for g in heard if g.strip()]
+    genres = _with_holiday_genre(genres, metadata, filter_genres(own, cfg, artist_names=names))
+    if genres:
+        _write_genre_frame(audio_file, genres, cfg, symbols, source=source)
+
+
 def _write_genre_frame(audio_file, genres: list[str], cfg, symbols, source: str = "merged") -> None:
     """Write a genre list to the audio file's genre frame (ID3/TCON, Vorbis GENRE, MP4 ©gen)."""
     if not genres:
@@ -2281,80 +2362,7 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
         tagfields.write(audio_file, symbols, "STYLE", pp["audiodb_style"])
 
     if _tag_enabled(cfg, "metadata_enhancement.tags.genre_merge"):
-        enrichment_genres = []
-        if _tag_enabled(cfg, "musicbrainz.tags.genres"):
-            enrichment_genres += pp["mb_genres"]
-        # musicbrainz only knew the artist's: those don't say it's holiday music
-        borrowed = len(enrichment_genres) if pp.get("mb_genres_from_artist") else 0
-        if pp.get("depot_genres"):
-            # Depot genres cleared §8's floor one by one in
-            # _process_metasync_depot_source; they merge like any
-            # other enrichment source's genres.
-            enrichment_genres += pp["depot_genres"]
-        if pp["audiodb_genre"] and _tag_enabled(cfg, "audiodb.tags.genre"):
-            enrichment_genres.append(pp["audiodb_genre"])
-        if _tag_enabled(cfg, "lastfm.tags.genres"):
-            enrichment_genres += pp["lastfm_tags"]
-        if pp["bandcamp_tags"] and _tag_enabled(cfg, "bandcamp.tags.genre_merge"):
-            enrichment_genres += pp["bandcamp_tags"]
-        if beatport.get("genre") and _tag_enabled(cfg, "beatport.tags.genre_merge"):
-            enrichment_genres.append(beatport["genre"])
-        if enrichment_genres:
-            from core.genre_filter import filter_genres as _filter_genres
-            from core.genre_filter import _normalize_for_match
-
-            names = [metadata.get("artist"), metadata.get("album_artist")]
-            own_genres = _filter_genres(enrichment_genres[borrowed:], cfg, artist_names=names)
-            enrichment_genres = _filter_genres(enrichment_genres, cfg, artist_names=names)
-            source_genres = [g.strip() for g in str(metadata.get("genre", "")).split(",") if g.strip()]
-            if not metadata.get("_genre_from_artist"):
-                own_genres = [*source_genres, *own_genres]
-            seen = set()
-            merged = []
-            for genre in source_genres + enrichment_genres:
-                # #1512: dedupe on normalized genre identity so spelling
-                # variants ("Hip-Hop" vs "Hip Hop", "R&B" vs "RnB") collapse
-                # to the first spelling instead of surviving as duplicates.
-                # Note: _normalize_for_match's alias table now doubles as tag
-                # identity — any future alias added for whitelist matching
-                # will also change what counts as a duplicate genre here.
-                key = _normalize_for_match(genre)
-                if key and key not in seen:
-                    seen.add(key)
-                    merged.append(_genre_case(genre))
-                # the one Max genres (#2373), after roll-up and duplicates,
-                # before Holiday so the limit never cuts it
-                if len(merged) >= _max_genres(cfg):
-                    break
-            merged = _with_holiday_genre(merged, metadata, own_genres)
-            if merged:
-                _write_genre_frame(audio_file, merged, cfg, symbols)
-        elif cfg.get("lastfm.tags.artist_genre_fallback", False):
-            # #1513: no genre source yielded anything — fall back to the
-            # artist's Last.fm top tags (opt-in, off by default). Source genres
-            # from the download (metadata["genre"]) are kept, mirroring the
-            # merge path above.
-            fallback_genres = _lastfm_artist_genre_fallback(
-                pp.get("_lf_client_for_genre_fallback"),
-                pp.get("_artist_name_for_genre_fallback") or metadata.get("artist", ""),
-                cfg,
-            )
-            if fallback_genres:
-                source_genres = [g.strip() for g in str(metadata.get("genre", "")).split(",") if g.strip()]
-                # Merge source genres + fallback, deduped, capped at 5.
-                seen = set()
-                merged_fallback = []
-                for genre in source_genres + fallback_genres:
-                    key = genre.strip().lower()
-                    if key and key not in seen:
-                        seen.add(key)
-                        merged_fallback.append(_genre_case(genre))
-                    if len(merged_fallback) >= _max_genres(cfg):
-                        break
-                merged_fallback = _with_holiday_genre(
-                    merged_fallback, metadata, [] if metadata.get("_genre_from_artist") else source_genres)
-                if merged_fallback:
-                    _write_genre_frame(audio_file, merged_fallback, cfg, symbols, source="fallback")
+        _write_decided_genres(audio_file, metadata, pp, beatport, cfg, symbols)
 
     isrc_candidates = []
     if pp["isrc"] and _tag_enabled(cfg, "musicbrainz.tags.isrc"):
@@ -3454,6 +3462,8 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     # only the genres the album context already carries (the download's album
     # lookup put them there): the artist's genres still save a deezer call
     album_first = not batch_album_distrusted and _album_is_not_the_artists(album_ctx, artist_dict)
+    if album_first:
+        metadata["_genre_by_song"] = True
     _ctx_album_genres = [g for g in (album_ctx.get("genres") or []) if isinstance(g, str) and g.strip()] \
         if album_first and isinstance(album_ctx, dict) and isinstance(album_ctx.get("genres"), list) else []
     genres = (_ctx_album_genres

@@ -10,6 +10,8 @@
  * window.SoulSyncStepUp.ensure() first.
  */
 
+import { t as i18nT } from '@/i18n';
+
 const ERROR = 'reauth_required';
 const UNAVAILABLE = 'reauth_unavailable';
 const POLL_MS = 1500;
@@ -45,8 +47,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /** what the modal says for each method */
 export function promptFor(methods: Method[]): { label: string; secret: Method | null } {
-  if (methods.includes('password')) return { label: 'Password', secret: 'password' };
-  if (methods.includes('pin')) return { label: 'PIN', secret: 'pin' };
+  if (methods.includes('password'))
+    return {
+      label: i18nT('shellWindows.auth.stepUp.password', { defaultValue: 'Password' }),
+      secret: 'password',
+    };
+  if (methods.includes('pin'))
+    return { label: i18nT('shellWindows.auth.stepUp.pin', { defaultValue: 'PIN' }), secret: 'pin' };
   return { label: '', secret: null };
 }
 
@@ -69,26 +76,34 @@ export function ask(methods: Method[], rawFetch: typeof fetch = window.fetch): P
     const confirm = el('button', {
       className: 'modal-button modal-button--primary',
       type: 'button',
-      textContent: 'Confirm',
+      textContent: i18nT('shellWindows.auth.stepUp.confirm', { defaultValue: 'Confirm' }),
     });
     const cancel = el('button', {
       className: 'modal-button modal-button--secondary',
       type: 'button',
-      textContent: 'Cancel',
+      textContent: i18nT('shellWindows.auth.stepUp.cancel', { defaultValue: 'Cancel' }),
     });
     const oidc = el('button', {
       className: 'modal-button modal-button--secondary',
       type: 'button',
       id: 'step-up-oidc',
-      textContent: 'Sign in again with OIDC',
+      textContent: i18nT('shellWindows.auth.stepUp.oidcAgain', {
+        defaultValue: 'Sign in again with OIDC',
+      }),
     });
     const content = el(
       'div',
       { className: 'confirm-modal-content' },
       el('p', {
         textContent: secret
-          ? `Enter your ${secret === 'pin' ? label : label.toLowerCase()} to do this. It counts for a few minutes.`
-          : 'Sign in again with your provider to do this. It counts for a few minutes.',
+          ? i18nT('shellWindows.auth.stepUp.enterSecret', {
+              defaultValue: 'Enter your {{method}} to do this. It counts for a few minutes.',
+              method: secret === 'pin' ? label : label.toLowerCase(),
+            })
+          : i18nT('shellWindows.auth.stepUp.enterProvider', {
+              defaultValue:
+                'Sign in again with your provider to do this. It counts for a few minutes.',
+            }),
       }),
     );
     if (secret) content.append(input);
@@ -100,7 +115,11 @@ export function ask(methods: Method[], rawFetch: typeof fetch = window.fetch): P
       el(
         'div',
         { className: 'confirm-modal-header' },
-        el('h2', { textContent: "Confirm it's you" }),
+        el('h2', {
+          textContent: i18nT('shellWindows.auth.stepUp.title', {
+            defaultValue: "Confirm it's you",
+          }),
+        }),
       ),
       content,
       el('div', { className: 'confirm-modal-actions' }, cancel, ...(secret ? [confirm] : [])),
@@ -142,11 +161,18 @@ export function ask(methods: Method[], rawFetch: typeof fetch = window.fetch): P
         input.value = '';
         say(
           resp.status === 429
-            ? 'Too many tries. Wait a moment.'
-            : (body.error ?? "That isn't right."),
+            ? i18nT('shellWindows.auth.stepUp.tooMany', {
+                defaultValue: 'Too many tries. Wait a moment.',
+              })
+            : (body.error ??
+                i18nT('shellWindows.auth.stepUp.wrong', { defaultValue: "That isn't right." })),
         );
       } catch {
-        say("Couldn't reach the server. Try again.");
+        say(
+          i18nT('shellWindows.auth.stepUp.unreachable', {
+            defaultValue: "Couldn't reach the server. Try again.",
+          }),
+        );
       } finally {
         confirm.disabled = false;
       }
@@ -168,7 +194,11 @@ export function ask(methods: Method[], rawFetch: typeof fetch = window.fetch): P
       poll = setInterval(async () => {
         if (Date.now() - started > POLL_CAP_MS) {
           if (poll) clearInterval(poll);
-          say('That took too long. Try again.');
+          say(
+            i18nT('shellWindows.auth.stepUp.tooLong', {
+              defaultValue: 'That took too long. Try again.',
+            }),
+          );
           return;
         }
         try {
@@ -201,7 +231,12 @@ export async function ensure(rawFetch: typeof fetch = window.fetch): Promise<boo
     };
     if (body.fresh) return true;
     if (!body.methods?.length) {
-      shell().showToast?.("You can't confirm it's you right now, so this is blocked.", 'error');
+      shell().showToast?.(
+        i18nT('shellWindows.auth.stepUp.blocked', {
+          defaultValue: "You can't confirm it's you right now, so this is blocked.",
+        }),
+        'error',
+      );
       return false;
     }
     return await ask(body.methods, rawFetch);
@@ -234,7 +269,13 @@ export function installStepUp(): void {
     const body = await reauthBody(resp);
     if (!body) return resp;
     if (body.error === UNAVAILABLE) {
-      shell().showToast?.(body.message ?? "You can't confirm it's you right now.", 'error');
+      shell().showToast?.(
+        body.message ??
+          i18nT('shellWindows.auth.stepUp.blockedShort', {
+            defaultValue: "You can't confirm it's you right now.",
+          }),
+        'error',
+      );
       return resp;
     }
     const ok = await ask(body.reauth?.methods ?? [], inner);

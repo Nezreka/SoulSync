@@ -5,11 +5,13 @@
 
 import type { SessionLink } from '@/shell/server-activity-types';
 
+import { t as i18nT } from '@/i18n';
+
 export function linkLabel(link: SessionLink): string {
   if ((link.kind === 'movie' || link.kind === 'show') && link.source === 'tmdb') {
-    return 'Preview in SoulSync';
+    return i18nT('serverActivity.link.preview', { defaultValue: 'Preview in SoulSync' });
   }
-  return 'Open in SoulSync';
+  return i18nT('serverActivity.link.open', { defaultValue: 'Open in SoulSync' });
 }
 
 export async function openLink(link: SessionLink, name = ''): Promise<void> {

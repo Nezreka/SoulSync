@@ -24,6 +24,9 @@ from core.library2.provider_ids import (
     provider_only,
     source_ids_from_values,
 )
+from utils.logging_config import get_logger
+
+logger = get_logger("library2.track_identity_reconcile")
 
 
 def _album_source_ids(conn: Any, album_id: int) -> Dict[str, str]:
@@ -155,6 +158,8 @@ def reconcile_album_track_provider_ids(
     strangers = [result.provider for result in results
                  if whose_list(conn, int(album_id), result.provider, result.track_payloads()) == OTHER]
     if strangers:
+        logger.info("Took the %s match off album #%s, with its cover and genres: none of our songs is on that "
+                    "release and it names other artists", ", ".join(strangers), album_id)
         hand_back_album(conn, int(album_id), strangers)
         results = tuple(result for result in results if result.provider not in strangers)
     stats["providers"] = len(results)

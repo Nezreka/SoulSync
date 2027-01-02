@@ -1,3 +1,7 @@
+.cardBody {
+  padding: 16px 20px 18px;
+}
+
 .headerRow {
   display: flex;
   align-items: center;

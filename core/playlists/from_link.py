@@ -1,5 +1,5 @@
-"""a playlist made from a pasted link that isn't a playlist anywhere else: a
-show or a tour on setlist.fm, a drive on google maps, whatever a plugin reads.
+"""a playlist made from a pasted link: a show or a tour on setlist.fm, a drive
+on google maps, a playlist on soundcloud, whatever a plugin reads.
 
 both take a while (a tour is ten pages, a drive asks about every town on it),
 so looking is a job of its own: ``start`` it, ask ``state`` how it's going, and
@@ -16,7 +16,7 @@ import uuid
 from typing import Any, Dict, Optional
 
 from core.concerts_client import parse_setlistfm_url, setlistfm_configured
-from core.playlists import road_trip
+from core.playlists import road_trip, soundcloud_sets
 from core.playlists.source_refs import stable_source_track_id
 from core.playlists.sources.base import (
     SOURCE_ROAD_TRIP,
@@ -33,7 +33,7 @@ logger = get_logger("playlists.from_link")
 KEEP_S = 30 * 60
 SHOWN = 30               # songs a look lists
 
-NOT_THIS = "That isn't a setlist.fm show or artist, or directions on Google Maps."
+NOT_THIS = "That isn't a SoundCloud playlist, a setlist.fm show or artist, or directions on Google Maps."
 NEEDS_KEY = "Setlists need a free setlist.fm key. An admin can add one in Settings > Connections > Concerts."
 NO_SETLIST = "Nobody has written down the songs of that one yet."
 
@@ -49,6 +49,8 @@ class LinkError(ValueError):
 def kind_of(url: Any) -> Optional[str]:
     if parse_setlistfm_url(url):
         return "setlist"
+    if soundcloud_sets.parse_link(url) or soundcloud_sets.is_short_link(url):
+        return "soundcloud"
     return "trip" if road_trip.is_directions_link(url) else None
 
 
@@ -89,6 +91,20 @@ def _setlist(url: str, step) -> PlaylistDetail:
     return got
 
 
+def _soundcloud(url: str, step) -> PlaylistDetail:
+    from core.playlists.sources.soundcloud import SoundCloudPlaylistSource
+    step("Reading SoundCloud")
+    try:
+        got = SoundCloudPlaylistSource().get_playlist(url)
+    except soundcloud_sets.SetError as exc:
+        raise LinkError(str(exc)) from None
+    if got is None:
+        raise LinkError(soundcloud_sets.GONE)
+    if not got.tracks:
+        raise LinkError("There are no songs in that playlist.")
+    return got
+
+
 def _trip(url: str, step) -> PlaylistDetail:
     found = road_trip.build(url, step)
     tracks = [
@@ -108,7 +124,7 @@ def _trip(url: str, step) -> PlaylistDetail:
         description=about, extra={"seconds": found["seconds"]}))
 
 
-_READERS = {"setlist": _setlist, "trip": _trip}
+_READERS = {"setlist": _setlist, "trip": _trip, "soundcloud": _soundcloud}
 
 
 def _forget_old() -> None:
@@ -194,7 +210,8 @@ def make(db, profile_id: int, look_id: str) -> Optional[Dict[str, Any]]:
     meta = found.meta
     playlist_id = db.mirror_playlist(
         source=meta.source, source_playlist_id=meta.source_playlist_id, name=meta.name, profile_id=int(profile_id),
-        tracks=[to_mirror_track_dict(t) for t in found.tracks], description=meta.description, owner=meta.owner or "")
+        tracks=[to_mirror_track_dict(t) for t in found.tracks], description=meta.description, owner=meta.owner or "",
+        **({"source_image_url": meta.image_url} if meta.image_url else {}))
     if playlist_id is None:
         return None
     request_if_unmatched(playlist_id, db.get_mirrored_playlist_tracks(playlist_id, profile_id=int(profile_id)))

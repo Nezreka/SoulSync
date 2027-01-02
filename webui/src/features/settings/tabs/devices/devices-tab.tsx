@@ -1,7 +1,7 @@
 /**
  * Settings > Devices (PAIRING_SPEC.md 7): listen anywhere. Four pills, one
- * job each: Paired devices ("Add a device" with its code and QR, what is
- * still waiting, and the list), Reach from outside (whether devices get in,
+ * job each: Paired devices ("Add a device" with its code and QR, the code a
+ * TV shows, what is still waiting, and the list), Reach from outside (whether devices get in,
  * the router, addresses, this server's technical details), Music apps, and
  * Friend servers. Inviting a person is People > Invites; a line under the
  * list goes there.
@@ -64,6 +64,7 @@ import {
 import { DeviceList, WaitingDevice } from './device-list';
 import css from './devices.module.css';
 import { FriendServersSection } from './friend-servers';
+import { LinkByCode } from './link-by-code';
 import { MusicAppsCard } from './music-apps';
 import { type NextStep, reachSummary, ReachSummary } from './reach-summary';
 import { RemoteAccessCard } from './remote-access';
@@ -283,6 +284,7 @@ export function DevicesPage({ opened, active }: SettingsTabProps) {
                 onDone={() => setShown(null)}
               />
             ) : null}
+            {data ? <LinkByCode opened={opened} onLinked={() => void reload()} /> : null}
             <div className={css.pad}>
               {!data && !error ? (
                 <StatusWords tone="busy">

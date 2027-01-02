@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.library2.importer import dedup_title_key
-from core.library2.ours import Ours, read
+from core.library2.ours import Ours, read, song_of
 from core.library2.whose import (
     NAMED, OTHER, SAME, UNKNOWN, HeldAlbum, HeldSong, Song, held_album, held_song, whose_album, whose_song,
 )
@@ -84,6 +84,64 @@ EP = (("Prologue", 61), ("Ember", 214), ("Afterglow", 187), ("Drift", 243))
 ])
 def test_whose_album(held, artists, tracks, said):
     assert whose_album(held, "tidal", artists, tracks) == said
+
+
+# #3209: a japanese compilation in the us store. the titles are translated, one composer's name isn't,
+# and of the 81 songs one is on disk
+def winning_live(ruler=298.347, by="Azusa Chiba", line="Azusa Chiba & Haruna Kubo", title="Ruler of Japan"):
+    songs = theirs(("Make Debut!", 251), ("Dream Gate", 240), artist="康 貞蘭") + theirs(
+        ("Flower", 230), ("Wind", 222), ("Snow", 260), artist="Haruna Kubo")
+    for place, one in enumerate(songs, 1):
+        one["track_number"] = place
+    return songs + [{"title": title, "duration_ms": int(ruler * 1000), "disc_number": 2, "track_number": 14,
+                     "artists": [by], "credited_as": line}]
+
+
+def one_of_81(seconds=298.346, guests=("千葉 梓", "久保早瑠菜"), title="日本総大将", place=(2, 14)):
+    return HeldAlbum((), tuple(guests), {}, dedup_title_key("WINNING LIVE 17"),
+                     (Song(dedup_title_key(title), int(seconds * 1000), place),))
+
+
+@pytest.mark.parametrize("held, tracks, said", [
+    (one_of_81(), winning_live(), SAME),
+    # as an answer kept from before has it: one name per song
+    (one_of_81(), winning_live(line=None), SAME),
+    # the japanese store
+    (one_of_81(), winning_live(title="日本総大将", by="千葉 梓", line="千葉 梓 & 久保早瑠菜"), SAME),
+    # as long by three seconds' measure only: it may be, so nothing is taken off and nothing is matched
+    (one_of_81(seconds=296.5), winning_live(), NAMED),
+    # another length, another place, or a title that can be read: that is another song
+    (one_of_81(seconds=250), winning_live(), OTHER),
+    (one_of_81(place=(1, 3)), winning_live(), OTHER),
+    (one_of_81(title="Somebody's Anthem", guests=("Nobody Here",)), winning_live(), OTHER),
+    # somebody we can read is credited with the song at that place
+    (one_of_81(), winning_live(by="山田 太郎", line=None), NAMED),
+    # no length to go by: nothing says no
+    (one_of_81(seconds=0), winning_live(), NAMED),
+    # the other way round: romanized here, written out there
+    (HeldAlbum((), ("Azusa Chiba",), {}, "x", (Song(dedup_title_key("Nihon Sou Taishou"), 298346, (2, 14)),)),
+     winning_live(title="日本総大将", by="千葉 梓", line=None), SAME),
+    # both songs of a single have to be there, and a release of one song has no place to speak of
+    (HeldAlbum(("宇多田",), (), {}, "x", (Song(dedup_title_key("光"), 300000, (1, 1)),
+                                          Song(dedup_title_key("初恋"), 280000, (1, 2)))),
+     theirs(("Simple", 300), ("First Love", 250), artist="Somebody Else"), UNKNOWN),
+    (HeldAlbum(("宇多田",), (), {}, "x", (Song(dedup_title_key("光"), 300000, (1, 1)),)),
+     theirs(("Simple", 300), artist="Somebody Else"), UNKNOWN),
+    (HeldAlbum(("宇多田",), (), {}, "x", (Song(dedup_title_key("光"), 300000, (1, 1)),
+                                          Song(dedup_title_key("初恋"), 280000, (1, 2)))),
+     theirs(("Simple", 300), ("First Love", 280.4), artist="Somebody Else"), SAME),
+])
+def test_a_translated_title_is_read_by_its_place_and_length(held, tracks, said):
+    assert whose_album(held, "itunes", ["Various Artists"] if not held.names else [], tracks) == said
+
+
+def test_the_songs_own_line_names_the_second_artist():
+    held = HeldAlbum(("Haruna Kubo",), (), {}, "x", (song("Kept", 200),))
+    tracks = theirs(("Ruler of Japan", 298), ("Flower", 230), artist="Azusa Chiba")
+    assert whose_album(held, "itunes", [], tracks) == OTHER
+    tracks[0]["credited_as"] = "Azusa Chiba & Haruna Kubo"
+    assert whose_album(held, "itunes", [], tracks) == SAME
+    assert song_of(tracks[0])["credited_as"] == "Azusa Chiba & Haruna Kubo"
 
 
 def held(artist="iamalex", code=ISRC, seconds=260, ids=None):

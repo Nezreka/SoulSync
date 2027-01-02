@@ -1,0 +1,82 @@
+{
+  "activity": {
+    "action": {
+      "cancel": "Cancel",
+      "pause": "Pause",
+      "resume": "Resume"
+    },
+    "api": {
+      "somethingWentWrong": "Something went wrong.",
+      "unreachable": "Couldn't reach SoulSync."
+    },
+    "cancel": {
+      "confirm": "Cancel job",
+      "keep": "Keep it",
+      "message": "{{job}} stops after the step it is on. What it finished so far stays done.",
+      "title": "Cancel this job?"
+    },
+    "close": "Close",
+    "duration": {
+      "hoursMinutes": "{{hours}}h {{minutes}}m",
+      "minutesSeconds": "{{minutes}}m {{seconds}}s",
+      "seconds": "{{seconds}}s"
+    },
+    "empty": {
+      "recentBody": "Jobs that finished, failed or were cancelled in the last {{days}} days show here.",
+      "recentTitle": "Nothing finished lately",
+      "runningBody": "Long jobs (indexing a games collection, syncing catalogs, automations, library maintenance, downloads) show here while they run, from any page.",
+      "runningTitle": "Nothing running"
+    },
+    "filters": {
+      "all": "Everything",
+      "label": "Show jobs from",
+      "system": "Show system",
+      "systemTitle": "The server's own scheduled automations, like Clean Completed Downloads"
+    },
+    "lists": {
+      "needsYou": "Needs you",
+      "recent": "Recent jobs",
+      "running": "Running jobs",
+      "waiting": "Jobs waiting for you"
+    },
+    "progress": {
+      "done": "{{what}} done",
+      "of": "{{done}} of {{total}}"
+    },
+    "refresh": {
+      "label": "Refresh",
+      "title": "Check again"
+    },
+    "row": {
+      "finished": "finished {{when}}",
+      "live": "running {{duration}}",
+      "progressLabel": "{{title}} progress",
+      "ran": "ran {{duration}}",
+      "retryNow": "Retry now",
+      "retrying": "Retrying…",
+      "started": "Started {{when}}",
+      "took": "took {{duration}}"
+    },
+    "state": {
+      "cancelled": "Cancelled",
+      "cancelling": "Stopping",
+      "done": "Finished",
+      "failed": "Failed",
+      "interrupted": "Stopped by a restart",
+      "paused": "Paused",
+      "queued": "Queued",
+      "running": "Running"
+    },
+    "tabs": {
+      "label": "Activity views",
+      "recent": "Recent",
+      "running": "Running"
+    },
+    "title": "Activity",
+    "when": {
+      "hoursAgo": "{{count}} h ago",
+      "justNow": "just now",
+      "minutesAgo": "{{count}} min ago"
+    }
+  }
+}

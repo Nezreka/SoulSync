@@ -6,6 +6,8 @@
  * "not now" waits for the next session.
  */
 
+import { t as i18nT } from '@/i18n';
+
 const SEEN_KEY = 'ss_proxy_link_asked';
 
 interface ProxyStatus {
@@ -50,15 +52,15 @@ function modal(user: string, needs: 'password' | 'pin'): void {
   overlay.id = 'proxy-link-overlay';
   overlay.innerHTML = `
     <div class="confirm-modal" role="dialog" aria-modal="true">
-      <div class="confirm-modal-header"><h2>Link your sign-in</h2></div>
+      <div class="confirm-modal-header"><h2>${i18nT('shellWindows.proxyLink.title', { defaultValue: 'Link your sign-in' })}</h2></div>
       <div class="confirm-modal-content">
         <p id="proxy-link-words"></p>
         <input class="launch-pin-input" id="proxy-link-secret" type="password" autocomplete="off">
         <p class="launch-pin-error" id="proxy-link-error" style="display:none"></p>
       </div>
       <div class="confirm-modal-actions">
-        <button type="button" class="modal-button modal-button--secondary" id="proxy-link-later">Not now</button>
-        <button type="button" class="modal-button modal-button--primary" id="proxy-link-go">Link</button>
+        <button type="button" class="modal-button modal-button--secondary" id="proxy-link-later">${i18nT('shellWindows.proxyLink.notNow', { defaultValue: 'Not now' })}</button>
+        <button type="button" class="modal-button modal-button--primary" id="proxy-link-go">${i18nT('shellWindows.proxyLink.link', { defaultValue: 'Link' })}</button>
       </div>
     </div>`;
   document.body.append(overlay);
@@ -68,10 +70,20 @@ function modal(user: string, needs: 'password' | 'pin'): void {
   const go = overlay.querySelector<HTMLButtonElement>('#proxy-link-go');
   if (!words || !input || !error || !go) return;
   // textContent, never innerHTML: the name comes from a header
-  words.textContent =
-    `Your sign-in proxy says you're ${user}. Enter this profile's ${needs === 'pin' ? 'PIN' : 'password'} ` +
-    'to link them, and next time you go straight in.';
-  input.placeholder = needs === 'pin' ? 'PIN' : 'Password';
+  const pin = i18nT('shellWindows.proxyLink.pin', { defaultValue: 'PIN' });
+  words.textContent = i18nT('shellWindows.proxyLink.words', {
+    defaultValue:
+      "Your sign-in proxy says you're {{user}}. Enter this profile's {{proof}} to link them, and next time you go straight in.",
+    user,
+    proof:
+      needs === 'pin'
+        ? pin
+        : i18nT('shellWindows.proxyLink.passwordWord', { defaultValue: 'password' }),
+  });
+  input.placeholder =
+    needs === 'pin'
+      ? pin
+      : i18nT('shellWindows.proxyLink.passwordPlaceholder', { defaultValue: 'Password' });
   if (needs === 'pin') input.inputMode = 'numeric';
   const close = () => {
     markAsked();
@@ -90,14 +102,22 @@ function modal(user: string, needs: 'password' | 'pin'): void {
       const body = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: string };
       if (resp.ok && body.success) {
         close();
-        shell().showToast?.('Linked. Your proxy signs you in from now on.', 'success');
+        shell().showToast?.(
+          i18nT('shellWindows.proxyLink.linked', {
+            defaultValue: 'Linked. Your proxy signs you in from now on.',
+          }),
+          'success',
+        );
         return;
       }
       input.value = '';
-      error.textContent = body.error ?? "That isn't right.";
+      error.textContent =
+        body.error ?? i18nT('shellWindows.proxyLink.wrong', { defaultValue: "That isn't right." });
       error.style.display = 'block';
     } catch {
-      error.textContent = "Couldn't reach the server. Try again.";
+      error.textContent = i18nT('shellWindows.proxyLink.unreachable', {
+        defaultValue: "Couldn't reach the server. Try again.",
+      });
       error.style.display = 'block';
     } finally {
       go.disabled = false;

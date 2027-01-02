@@ -1,0 +1,557 @@
+{
+  "serverActivity": {
+    "ago": {
+      "days": "{{count}} days ago",
+      "hours": "{{count}}h ago",
+      "justNow": "just now",
+      "minutes": "{{count}} min ago",
+      "yesterday": "yesterday"
+    },
+    "away": {
+      "allHome": "All at home",
+      "always": "Always away",
+      "pct": "Away from home {{pct}}%"
+    },
+    "badge": {
+      "to": "to"
+    },
+    "buffered": {
+      "long": "{{minutes}}m {{seconds}}s buffered",
+      "short": "{{seconds}}s buffered"
+    },
+    "chapter": {
+      "one": "Chapter {{number}}",
+      "range": "Chapters {{from}} to {{to}}"
+    },
+    "close": "Close",
+    "connection": {
+      "notEncrypted": "not encrypted",
+      "notRelayed": "not relayed",
+      "relayed": "relayed through plex.tv",
+      "secure": "secure"
+    },
+    "count": {
+      "episodes_one": "{{formatted}} episode",
+      "episodes_other": "{{formatted}} episodes",
+      "gaming": "{{count}} gaming",
+      "listening": "{{count}} listening",
+      "parts_one": "{{formatted}} part",
+      "parts_other": "{{formatted}} parts",
+      "people_one": "{{formatted}} person",
+      "people_other": "{{formatted}} people",
+      "plays_one": "{{formatted}} play",
+      "plays_other": "{{formatted}} plays",
+      "stretches_one": "{{formatted}} stretch",
+      "stretches_other": "{{formatted}} stretches",
+      "tracks_one": "{{formatted}} track",
+      "tracks_other": "{{formatted}} tracks",
+      "watching": "{{count}} watching"
+    },
+    "day": {
+      "today": "Today",
+      "yesterday": "Yesterday"
+    },
+    "daypart": {
+      "afternoon": "afternoons are busiest",
+      "evening": "evenings are busiest",
+      "morning": "mornings are busiest",
+      "night": "late nights are busiest",
+      "other": "{{daypart}}s are busiest"
+    },
+    "detail": {
+      "bookThrough": "book {{percent}}% through",
+      "chapters": "Chapters",
+      "eachToEnd": "each played to the end",
+      "episodes": "Episodes",
+      "finishedOf": "{{finished}} of {{count}} played to the end",
+      "finishedToEnd": "{{finished}} played to the end",
+      "methodChanged": "{{from}}, then {{to}} at {{time}}",
+      "methodWhole": "{{method}} the whole time",
+      "played": "Played",
+      "playedOf": "{{played}} of {{total}}",
+      "plays": "Plays",
+      "stillPlaying": "still playing",
+      "stoppedPartWay": "stopped part way",
+      "toTheEnd": "to the end",
+      "tracks": "Tracks"
+    },
+    "device": {
+      "on": "{{app}} on {{device}}"
+    },
+    "drawer": {
+      "narrow": "Narrow",
+      "narrowHint": "Make the drawer narrow",
+      "widen": "Widen",
+      "widenHint": "Make the drawer wide again"
+    },
+    "errors": {
+      "adminOnly": "Server Activity is for admins.",
+      "didNotLoad": "That didn't load",
+      "playGone": "This play is no longer in the log.",
+      "playLog": "The play log could not be read.",
+      "somethingWrong": "Something went wrong.",
+      "unreachable": "Couldn't reach SoulSync."
+    },
+    "filter": {
+      "bothServers": "Both servers",
+      "dates": "Dates",
+      "everyServer": "Every server",
+      "everyone": "Everyone",
+      "kind": "Kind",
+      "person": "Person",
+      "playback": "Playback",
+      "searchLabel": "Search history",
+      "searchPlaceholder": "Search titles, people, players",
+      "server": "Server"
+    },
+    "game": {
+      "frame": "frame {{frame}} of {{budget}} ms",
+      "rate": "{{fps}} fps",
+      "rateOf": "{{emu}} of {{target}} fps",
+      "runningSlow": "Running slow",
+      "sending": "Sending {{fps}} fps",
+      "skipped": "{{count}} skipped"
+    },
+    "hardware": "Hardware",
+    "heatmap": {
+      "busiest": "Busiest: {{day}}, {{span}}",
+      "quietest": "quietest: {{day}}, {{time}}",
+      "span": "{{from}} to {{to}}"
+    },
+    "hero": {
+      "acrossBothServers": " across both servers",
+      "acrossEveryServer": " across every server",
+      "allAsIs": "every play went out as is",
+      "awayFromHome": " away from home",
+      "converted": "1 in {{total}} plays had to be converted",
+      "joinAnd": ", and ",
+      "lead": "In the last {{range}} ",
+      "mostOfIt": "Most of it was {{kind}}",
+      "mostlyFor": ", mostly for {{user}}",
+      "onServer": " on {{server}}",
+      "played": " played "
+    },
+    "history": {
+      "bandBetween": "Between plays",
+      "bandBuffering": "Buffering",
+      "bandPaused": "Paused",
+      "bandPlaying": "Playing",
+      "bandTitle": "{{band}} {{from}} to {{to}}",
+      "bandWaiting": "Waiting",
+      "bufferedFor": "buffered for {{duration}}",
+      "clearFilters": "Clear filters",
+      "colPlayback": "Playback",
+      "colPlayed": "Played",
+      "colTitle": "Title",
+      "colWhen": "When",
+      "colWhere": "Player · where",
+      "colWho": "Who",
+      "eachPlay": "Each play",
+      "emptyBody": "SoulSync writes down every play it sees on Plex and Jellyfin: who, what, how long, how well and from where. Plays show up here as soon as someone presses play.",
+      "factPaused": "Paused",
+      "factQuality": "Quality",
+      "factServer": "Server",
+      "legendFor": " ({{duration}})",
+      "legendNever": " (never)",
+      "legendNone": " (none)",
+      "loadingHistory": "Loading history",
+      "loadingMore": "Loading…",
+      "logNote": "SoulSync's own log started {{date}}. Anything older came from Plex's history.",
+      "missedStretches": "SoulSync missed {{stretches}} (a restart or the server away), not counted as played",
+      "neverPaused": "Never paused",
+      "neverPausedLower": "never paused",
+      "noBuffering": "no buffering",
+      "noPlaysInRange": "No plays in this range",
+      "noPlaysYet": "No plays yet",
+      "nothingMatches": "Nothing matches",
+      "nothingMatchesBody": "No plays in this range fit those filters. Try a wider date range or fewer filters.",
+      "now": "now",
+      "peak": "peak {{speed}}",
+      "playbackTimeline": "Playback timeline",
+      "plexNote": "This play came from Plex's own history, from before SoulSync kept its log. Plex records when and who, not how long or how well.",
+      "reasonsInferred": "worked out by SoulSync from the stream details",
+      "sent": "Sent {{size}}",
+      "showAllTime": "Show all time",
+      "showMore": "Show more",
+      "timelineWords": "Played in {{stretches}}, {{paused}}",
+      "whyConverted": "Why it converted"
+    },
+    "historyRange": {
+      "allTime": "All time",
+      "days30": "Last 30 days",
+      "days7": "Last 7 days",
+      "days90": "Last 90 days",
+      "today": "Today",
+      "year": "Last year"
+    },
+    "hour": {
+      "dayWord": "day",
+      "eveningWord": "evening",
+      "midnight": "midnight",
+      "morningWord": "morning",
+      "nightWord": "night",
+      "noon": "noon"
+    },
+    "kind": {
+      "audiobook": "Audiobook",
+      "clip": "Clip",
+      "episode": "Episode",
+      "game": "Game",
+      "live": "Live TV",
+      "movie": "Movie",
+      "other": "Item",
+      "podcast": "Podcast",
+      "track": "Track"
+    },
+    "kindFilter": {
+      "all": "All",
+      "audiobooks": "Audiobooks",
+      "movies": "Movies",
+      "music": "Music",
+      "tv": "TV"
+    },
+    "kindWord": {
+      "anime": "anime",
+      "books": "books and podcasts",
+      "films": "films",
+      "music": "music",
+      "other": "other things",
+      "tv": "TV"
+    },
+    "link": {
+      "open": "Open in SoulSync",
+      "preview": "Preview in SoulSync"
+    },
+    "method": {
+      "anyPlayback": "Any playback",
+      "directPlay": "Direct Play",
+      "directStream": "Direct Stream",
+      "transcode": "Transcode"
+    },
+    "na": "n/a",
+    "notKnown": "Not known",
+    "notReported": "Not reported",
+    "nothingPlaying": "Nothing playing",
+    "nowPlaying": {
+      "action": {
+        "sendMessage": "Send message…",
+        "stopGame": "Stop game…",
+        "stopStream": "Stop stream…"
+      },
+      "book": {
+        "chapterProgress": "Chapter {{chapter}} progress",
+        "chapterTime": "Chapter {{time}}",
+        "left": "{{duration}} left in the book",
+        "percent": "Book {{percent}}%",
+        "progress": "Book progress"
+      },
+      "card": {
+        "aria": "{{title}}, {{state}} for {{user}}"
+      },
+      "compare": {
+        "asIs": "The file, played as is",
+        "audio": "Audio",
+        "becomes": "becomes",
+        "bitrate": "Bitrate",
+        "container": "Container",
+        "source": "Source",
+        "streaming": "Streaming",
+        "subtitles": "Subtitles",
+        "video": "Video"
+      },
+      "connection": {
+        "home": "Home",
+        "placeUnknown": "Place not known yet",
+        "remote": "Remote"
+      },
+      "detail": {
+        "inferredReason": "Reason worked out by SoulSync from the stream details.",
+        "methodUnknown": "The player didn't say how it plays",
+        "plexNoReason": "Plex doesn't state one.",
+        "repackaged": "Repackaged, the picture and sound untouched",
+        "sentAsStored": "Sent as stored, nothing converted"
+      },
+      "empty": {
+        "genericTitle": "Something went wrong",
+        "noAnswerBody": "SoulSync asked the media server what is playing and got no answer.",
+        "noServerBody": "Server Activity shows who is playing what on your media server, how it plays and why. Add Plex or Jellyfin under Settings, Connections, and streams appear here.",
+        "noServerTitle": "Connect Plex or Jellyfin",
+        "nothingPlayingBody": "Streams show up here the moment someone presses play, on Plex or Jellyfin. What was played before is in History.",
+        "nothingPlayingTitle": "Nothing playing right now",
+        "openSettings": "Open Settings",
+        "seeHistory": "See history",
+        "tryAgain": "Try again",
+        "unreachableTitle": "Can't reach your server"
+      },
+      "errors": {
+        "load": "Couldn't load what's playing."
+      },
+      "fact": {
+        "connection": "Connection",
+        "emulating": "Emulating",
+        "player": "Player",
+        "session": "Session",
+        "stream": "Stream",
+        "transcoder": "Transcoder"
+      },
+      "game": {
+        "noHostNumbers": "No game host numbers for this session",
+        "onFor": "On for {{duration}}",
+        "players": "{{count}} players",
+        "players_one": "{{count}} player",
+        "players_other": "{{count}} players",
+        "watchers": "{{count}} watching"
+      },
+      "loading": "Loading what's playing",
+      "notKnown": "Not known",
+      "notReported": "Not reported",
+      "progress": {
+        "label": "Progress"
+      },
+      "pulse": {
+        "bandwidth": "Bandwidth",
+        "cpu": "CPU {{pct}}%",
+        "cpuMeter": "Server CPU",
+        "noneRunning": "None running",
+        "region": "Server right now",
+        "remoteAndHome": "{{remote}} remote, {{home}} home",
+        "remoteOfUpload": "{{remote}} remote of {{upload}} upload",
+        "running": "running",
+        "streams": "Streams",
+        "transcoder": "Transcoder",
+        "uploadMeter": "Remote bandwidth against your upload"
+      },
+      "session": {
+        "justStarted": "Just started",
+        "noPauses": "No pauses",
+        "started": "Started {{time}}"
+      },
+      "sheet": {
+        "cancel": "Cancel",
+        "custom": "Custom…",
+        "didNotSend": "The message didn't send.",
+        "didNotStop": "The stream didn't stop.",
+        "gameStopSub": "SoulSync saves the game first, then ends it, the same as Exit in the game.",
+        "message": "Message",
+        "messagePlaceholder": "Write a message",
+        "messageSub": "It shows on {{user}}'s {{device}}. The stream keeps playing.",
+        "messageTitle": "Send {{user}} a message",
+        "playerFallback": "player",
+        "presets": "Ready-made messages",
+        "saveAndStop": "Save and stop",
+        "saving": "Saving…",
+        "sendMessage": "Send message",
+        "sending": "Sending…",
+        "sent": "Sent. It shows on {{user}}'s {{device}} for a few seconds.",
+        "stopPlaceholder": "The server administrator ended this stream.",
+        "stopStream": "Stop stream",
+        "stopSub": "{{user}}'s {{device}} shows this message when the stream ends.",
+        "stopTitle": "Stop {{title}} for {{user}}?",
+        "stoppedNoMessages": "Stopped. {{user}}'s {{device}} can't show messages, so the stream just ended.",
+        "stoppedSaved": "Stopped. {{title}} saved first, so {{user}} picks up where they were.",
+        "stoppedSawMessage": "Stopped. {{user}} saw your message.",
+        "stopping": "Stopping…",
+        "writeFirst": "Write a message first."
+      },
+      "spark": {
+        "aria": "Bandwidth over the last {{minutes}} minutes, peak {{peak}}",
+        "drawing": "Drawing as the minutes pass",
+        "peak": "peak {{peak}}",
+        "title": "Bandwidth, last {{minutes}} minutes"
+      },
+      "state": {
+        "buffering": "Buffering",
+        "paused": "Paused",
+        "playing": "Playing",
+        "waiting": "Waiting for viewer"
+      }
+    },
+    "paused": {
+      "minutes": "{{count}} min",
+      "once": "once",
+      "phrase": "Paused {{times}}, {{long}}",
+      "times": "{{count}} times",
+      "twice": "twice",
+      "underMinute": "under a minute",
+      "value": "{{times}}, {{long}}"
+    },
+    "played": {
+      "book": "{{duration}} · book {{percent}}%",
+      "fromPlexHistory": "from Plex history"
+    },
+    "playingNow": "Playing now",
+    "range": {
+      "days30": "30 days",
+      "days7": "7 days",
+      "days90": "90 days",
+      "daysCount": "{{count}} days",
+      "year": "year"
+    },
+    "server": {
+      "word": "Server"
+    },
+    "serverNotAnswering": "{{name}}, not answering",
+    "servers": "Servers",
+    "software": "Software",
+    "stats": {
+      "chart": {
+        "aria": "Hours played per {{unit}}. Use the arrow keys to read each {{unit}}.",
+        "busiest": "Busiest {{unit}}: {{label}}, {{hours}}",
+        "hoverDay": "weekends brighter · hover a day",
+        "hoverWeek": "hover a week",
+        "none": "No plays in this range yet",
+        "panelTitle": "Hours played per {{unit}}",
+        "unitDay": "day",
+        "unitWeek": "week",
+        "weekOf": "Week of {{day}}"
+      },
+      "empty": {
+        "body": "Stats come from SoulSync's own play log: every play on Plex and Jellyfin, how long, how well and from where. They fill in as people watch and listen.",
+        "checkAgain": "Check again",
+        "title": "Nothing played in the last {{range}}"
+      },
+      "errors": {
+        "load": "Couldn't load the stats.",
+        "playLog": "The play log could not be read."
+      },
+      "heatmap": {
+        "aria": "No plays to map yet",
+        "cellTitle": "{{day}} {{hour}}: {{hours}}",
+        "hint": "brighter means more hours",
+        "less": "less",
+        "more": "more",
+        "nothing": "Nothing played in this range yet.",
+        "title": "When people play"
+      },
+      "hoursShort": {
+        "hours": "{{hours}}h",
+        "minutes": "{{count}}m",
+        "zero": "0h"
+      },
+      "howItPlayed": {
+        "ariaItem": "{{method}} {{pct}}%",
+        "hardware": "Converted in hardware",
+        "hardwareOf": "{{hw}} of {{total}}",
+        "nothingConverted": "Nothing had to be converted.",
+        "reasonsTitle": "Why plays were converted",
+        "title": "How it played",
+        "unknownMethod": "{{plays}} from Plex history have no method."
+      },
+      "kind": {
+        "anime": "anime",
+        "books": "books",
+        "films": "films",
+        "music": "music",
+        "other": "other",
+        "tv": "TV"
+      },
+      "loading": "Loading stats",
+      "na": "n/a",
+      "nothingYet": "Nothing yet.",
+      "people": {
+        "hint": "by hours played",
+        "lossless": "{{pct}}% lossless",
+        "mostly": "Mostly",
+        "nobody": "Nobody has played anything yet.",
+        "playingNow": "Playing now",
+        "seenNow": "seen now",
+        "title": "People"
+      },
+      "players": {
+        "title": "Players"
+      },
+      "range": {
+        "year": "Year"
+      },
+      "rank": {
+        "hintPlayed": "{{hours}} played",
+        "hintPlays": "plays"
+      },
+      "shelf": {
+        "anime": "Anime",
+        "artists": "Artists",
+        "books": "Books & podcasts",
+        "films": "Films",
+        "finished": "finished",
+        "hoursColumn": "hours",
+        "percentThrough": "{{percent}}% through",
+        "podcast": "podcast · {{episodes}}",
+        "shows": "Shows"
+      },
+      "tiles": {
+        "asIs": {
+          "label": "Played as is",
+          "methods": "Direct Play or Direct Stream",
+          "ofKnown": "of the {{count}} plays with a known method"
+        },
+        "hours": {
+          "estimated": "{{hours}} estimated",
+          "label": "Hours played",
+          "nothingYet": "nothing yet",
+          "underAnHour": "under an hour of each kind"
+        },
+        "mostAtOnce": {
+          "label": "Most at once",
+          "nothingTogether": "nothing played together"
+        },
+        "plays": {
+          "label": "Plays",
+          "nothingBefore": "nothing the {{range}} before",
+          "onTheBefore": "on the {{range}} before"
+        },
+        "remote": {
+          "label": "Sent remotely",
+          "nothingLeft": "nothing left home",
+          "peak": "peak {{rate}} upload"
+        }
+      },
+      "whereFrom": {
+        "title": "Where from"
+      }
+    },
+    "summary": {
+      "converted": "converted",
+      "people_one": "person",
+      "people_other": "people",
+      "placeAway_one": "place away from home",
+      "placeAway_other": "places away from home",
+      "played": "played",
+      "plays_one": "play",
+      "plays_other": "plays"
+    },
+    "tab": {
+      "history": "History",
+      "nowPlaying": "Now playing",
+      "stats": "Stats"
+    },
+    "time": {
+      "hoursLong_one": "{{formatted}} hour",
+      "hoursLong_other": "{{formatted}} hours",
+      "hoursMinutesShort": "{{hours}}h {{minutes}}m",
+      "minutesLong": "{{formatted}} minutes",
+      "minutesLong_one": "{{formatted}} minute",
+      "minutesLong_other": "{{formatted}} minutes",
+      "minutesShort": "{{count}}m",
+      "secondsShort": "{{count}}s"
+    },
+    "title": "Server Activity",
+    "transcoder": {
+      "decodeEncode": "{{engine}}, decode + encode",
+      "decodeSoftwareEncode": "{{engine}} decode, software encode",
+      "decodeThenEncode": "{{decode}} decode, {{encode}} encode",
+      "encodeSoftwareDecode": "{{engine}} encode, software decode",
+      "mix": "{{hw}} hardware, {{sw}} software",
+      "noneRunning": "None running",
+      "resting": "resting",
+      "runningAt": "Running at {{speed}}×"
+    },
+    "tryAgain": "Try again",
+    "unknownPlayer": "Unknown player",
+    "views": "Server Activity views",
+    "where": {
+      "home": "Home",
+      "remote": "Remote"
+    },
+    "rangeTitle": "Range"
+  }
+}

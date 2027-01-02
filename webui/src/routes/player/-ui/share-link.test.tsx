@@ -90,6 +90,20 @@ describe('Share a one-time link', () => {
     expect(screen.queryByRole('status')).toBeNull();
   });
 
+  it('leaves no timer behind when it closes right after the copy', async () => {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async () => {} } });
+    const timers = vi.spyOn(window, 'setTimeout');
+    const view = wrap(<ShareLinkHost />);
+    act(() => openShareLink({ kind: 'movie', id: '1', title: 'Up' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Make the link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy the link' }));
+    await screen.findByText('Copied');
+    const hides = timers.mock.results[timers.mock.calls.findIndex(([, ms]) => ms === 2500)].value;
+    const cleared = vi.spyOn(window, 'clearTimeout');
+    view.unmount();
+    expect(cleared).toHaveBeenCalledWith(hides);
+  });
+
   it('says when it only opens at home, was never tried, or has no sign-in behind it', async () => {
     made = { ...made, reach: 'home', no_login: true };
     wrap(<ShareLinkHost />);

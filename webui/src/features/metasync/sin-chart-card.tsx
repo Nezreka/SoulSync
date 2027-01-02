@@ -7,6 +7,8 @@
 
 import { useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { type SinChart, sinChartStatus } from './charts';
 
 export function SinChartCard({
@@ -20,13 +22,17 @@ export function SinChartCard({
   busy?: boolean;
   onOpen: (chart: SinChart) => void;
 }) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   const cover = chart.image_url || chart.cover_tiles[0] || '';
   return (
     <button
       type="button"
       className={`ya-card ${className}`}
-      title={`Open ${chart.name} — nothing downloads until you choose to`}
+      title={t('metasync.chart.openTitle', {
+        defaultValue: 'Open {{name}} — nothing downloads until you choose to',
+        name: chart.name,
+      })}
       aria-label={`${chart.name}, ${sinChartStatus(chart)}`}
       aria-busy={busy || undefined}
       onClick={() => onOpen(chart)}
@@ -40,7 +46,9 @@ export function SinChartCard({
       <div className="ya-card-gradient" />
       <div className="ya-card-info">
         <div className="ya-card-name">{chart.name}</div>
-        <div className="ya-card-sub">{busy ? 'Opening…' : sinChartStatus(chart)}</div>
+        <div className="ya-card-sub">
+          {busy ? t('metasync.chart.opening', { defaultValue: 'Opening…' }) : sinChartStatus(chart)}
+        </div>
       </div>
     </button>
   );

@@ -12406,6 +12406,10 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
     background-image: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%2301FF95"><path d="M2 6h20v2H2zm0 5h20v2H2zm0 5h20v2H2z"/></svg>');
 }
 
+.soundcloud-icon {
+    background-image: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ff5500"><path d="M12.8 6.6a5.6 5.6 0 0 1 6.1 4.6 3.5 3.5 0 1 1 .6 6.9h-6.7zM10.1 8h1.4v10.1h-1.4zM7.4 10.2h1.4v7.9H7.4zM4.7 11.4h1.4v6.7H4.7zM2 13h1.4v4.5H2z"/></svg>');
+}
+
 .listenbrainz-icon {
     background-image: url('data:image/svg+xml;charset=utf-8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23eb743b"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9-4.03-9-9-9zm-1 13.5v-9l6 4.5-6 4.5z"/></svg>');
 }

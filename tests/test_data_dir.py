@@ -26,7 +26,10 @@ from core import data_dir as D
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean(monkeypatch, tmp_path):
+    # the app's own folder is an old place too: with the real one the plain
+    # checkout's test moved the files of whoever ran it into a temp folder
+    monkeypatch.setattr(D, "APP_ROOT", tmp_path)
     for var in ("VIDEO_DATABASE_PATH", "AUDIOBOOK_DATABASE_PATH", "GAMES_DATABASE_PATH",
                 "PLAYER_DATABASE_PATH", "CANDIDATE_STORE_PATH"):
         monkeypatch.delenv(var, raising=False)
@@ -244,10 +247,17 @@ def test_the_move_is_idempotent(tmp_path, monkeypatch):
     app_db, data = _native(tmp_path, monkeypatch)
     _db(app_db / "video_library.db", rows=("x",))
     D.migrate_legacy_data()
-    snapshot = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*"))
+
+    def there():
+        # without the music library: a worker some earlier test left running
+        # opens the one DATABASE_PATH names, and that's in here just now
+        return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")
+                      if not p.name.startswith("music_library."))
+
+    snapshot = there()
     second = D.migrate_legacy_data()
     assert second == {"moved": [], "conflicts": [], "left": [], "errors": []}
-    assert sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*")) == snapshot
+    assert there() == snapshot
     assert _rows(data / "video_library.db") == ["x"]
 
 

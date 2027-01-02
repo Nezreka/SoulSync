@@ -91,6 +91,18 @@ def methods_for(db, profile: Optional[Dict[str, Any]], config_manager) -> List[s
     return out
 
 
+def prove(db, profile: Dict[str, Any], methods: List[str], *, password: Any = None, pin: Any = None) -> Optional[bool]:
+    """is this the profile's own password or pin. None: nothing was sent that
+    it may prove itself with (``methods``, from methods_for)"""
+    if password and PASSWORD in methods:
+        return bool(db.verify_profile_password(int(profile["id"]), str(password)))
+    if pin and PIN in methods:
+        # verify_profile_pin says yes to a profile with no pin, so the method
+        # list (has_pin) has to be what let this through
+        return bool(profile.get("has_pin")) and bool(db.verify_profile_pin(int(profile["id"]), str(pin)))
+    return None
+
+
 def needs_proof(db, profile: Optional[Dict[str, Any]]) -> bool:
     """has the profile anything to prove with. none = nothing to ask"""
     return any(credentials_of(db, profile).values())
@@ -247,5 +259,5 @@ def requires_step_up(view_fn) -> bool:
 
 
 __all__ = ["SETTING", "DEFAULT_MINUTES", "window_minutes", "methods_for", "needs_proof", "is_fresh",
-           "expires_in", "mark", "forget", "refusal", "recent_auth", "requires_step_up",
+           "expires_in", "mark", "forget", "prove", "refusal", "recent_auth", "requires_step_up",
            "PASSWORD", "PIN", "OIDC", "ERROR", "UNAVAILABLE"]

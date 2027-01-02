@@ -14,6 +14,7 @@ POST /api/video/manager/history/undo-batch    put a whole bulk run back
 GET|PUT /api/video/manager/views       the saved views
 GET /api/video/manager/episodes/<show> a show's episodes with their files
 POST /api/video/manager/renumber/<show>  file a run of files under other episodes
+GET, POST /api/video/manager/season-order/<show>  keep a show in another season order
 
 The bulk operations go through /api/video/bulk. Admin for every method: the
 rows carry file paths.
@@ -409,6 +410,33 @@ def register_routes(bp):
 
         from . import get_video_db
         return jsonify({"success": True, **library_actions.show_episodes(get_video_db(), show_id)})
+
+    @bp.route("/manager/season-order/<int:show_id>", methods=["GET"])
+    def video_manager_season_order(show_id):
+        """the season order the show is kept in and the ones it could have
+        (#3224). ?state=1 leaves the list out: what to ask while it changes."""
+        from core.video import season_order_run as run
+
+        from . import get_video_db
+        look = run.state if request.args.get("state") else run.options
+        return jsonify({"success": True, **look(get_video_db(), show_id)})
+
+    @bp.route("/manager/season-order/<int:show_id>", methods=["POST"])
+    def video_manager_season_order_set(show_id):
+        """body {order_id | null}: what would happen, nothing is changed. with
+        {apply: true, digest} it happens, digest being the preview's. null is
+        the usual order."""
+        from core.video import season_order_run as run
+
+        from . import get_video_db
+        body = request.get_json(silent=True) or {}
+        order_id = body.get("order_id")
+        if order_id is not None and not (isinstance(order_id, str) and order_id):
+            return jsonify({"success": False, "error": "Pick an order."}), 400
+        if not body.get("apply"):
+            return jsonify({"success": True, **run.plan(get_video_db(), show_id, order_id)})
+        res = run.start(get_video_db(), show_id, order_id, str(body.get("digest") or ""))
+        return jsonify(res), (200 if res.get("success") else 409)
 
     @bp.route("/manager/renumber/<int:show_id>", methods=["POST"])
     def video_manager_renumber(show_id):

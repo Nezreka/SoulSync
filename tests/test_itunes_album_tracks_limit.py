@@ -47,6 +47,21 @@ def test_get_album_tracks_requests_limit_200(monkeypatch):
     assert result.get('_complete') is True       # fresh fetch is marked complete
 
 
+def test_a_song_keeps_its_own_credit_line(monkeypatch):
+    """the artist is looked up by id, one name, often in another script. the song's own
+    line has everybody on it and tells whose release it is (#3209)"""
+    client = ic.iTunesClient(country='US')
+    song = {'wrapperType': 'track', 'kind': 'song', 'trackId': 9, 'trackName': 'Ruler of Japan', 'trackNumber': 14,
+            'discNumber': 2, 'artistId': 77, 'artistName': 'Zhenlan Kang & Haruna Kubo', 'trackTimeMillis': 298347}
+    monkeypatch.setattr(client, '_lookup', lambda **_params: [_RESULTS[0], song])
+    monkeypatch.setattr(client, '_get_clean_artist_names', lambda _ids: {'77': '康 貞蘭'})
+    monkeypatch.setattr(ic, 'get_metadata_cache', lambda: _Cache())
+
+    item = client.get_album_tracks('123')['items'][0]
+    assert item['artists'] == [{'name': '康 貞蘭'}]          # who it is filed under stays
+    assert item['credited_as'] == 'Zhenlan Kang & Haruna Kubo'
+
+
 # ── #918 follow-up: self-heal a stale truncated cache ─────────────────────────
 # The metadata cache is persistent (30-day TTL), so a tracks entry written before
 # the limit=200 fix stays truncated at 50 and is served to EVERY window (e.g. the

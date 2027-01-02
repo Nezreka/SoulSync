@@ -75,6 +75,17 @@ def create_blueprint() -> Blueprint:
             if not isinstance(ids, list) or not ids:
                 return jsonify({"success": False, "error": "ids required"}), 400
             result = deleted_quarantine.restore_entries(_transfer_folder(), ids)
+            targets = result.pop("targets", {})
+            if targets:
+                try:
+                    from contextlib import closing
+                    from database.music_database import get_database
+                    with closing(get_database()._get_connection()) as conn:
+                        result["library_rows_back"] = deleted_quarantine.bring_back_library_rows(
+                            conn, targets)
+                        conn.commit()
+                except Exception as e:  # noqa: BLE001 - the files are back either way
+                    logger.warning(f"[DeletedFiles] library rows not brought back: {e}")
             result["success"] = True
             return jsonify(result)
         except Exception as e:

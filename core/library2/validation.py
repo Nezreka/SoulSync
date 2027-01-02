@@ -645,7 +645,7 @@ def persist_validation(conn, file_id, validation, config=None):
             f.get('finding_type') == 'library_retag' and f.get('status') == 'pending')]
     current = [f for f in findings if f['details'].get('validation')]
     for finding in current:
-        if not issues and finding_verified(conn, finding, [file]):
+        if not issues and finding_verified(conn, finding, [file], every_row=True):
             conn.execute("UPDATE repair_findings SET status='resolved', user_action='validated', "
                          "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", (finding['id'],))
         elif issues:
@@ -659,7 +659,7 @@ def persist_validation(conn, file_id, validation, config=None):
     for finding in findings:
         if finding in current or finding.get('file_path') != file['path']:
             continue
-        if finding_verified(conn, finding, [file]):
+        if finding_verified(conn, finding, [file], every_row=True):
             conn.execute("UPDATE repair_findings SET status='resolved', user_action='validated', "
                          "resolved_at=CURRENT_TIMESTAMP, updated_at=CURRENT_TIMESTAMP WHERE id=?", (finding['id'],))
     from core.library.read_only import skips_finding
@@ -848,8 +848,13 @@ def _no_cover_to_give(conn, file) -> bool:
         return False
 
 
-def finding_verified(conn, finding, files):
-    """Only close a supported issue on positive evidence, never on a skipped read."""
+def finding_verified(conn, finding, files, *, every_row=False):
+    """Only close a supported issue on positive evidence, never on a skipped read.
+
+    ``every_row``: nobody applied anything, the file was only read again. then a
+    re-tag finding's other rows (a BPM, an original date, a source id: the check
+    has no entry for those) have to hold too. a fixed genre used to close it
+    with the wrong BPM still in the file (#3229)."""
     kind = finding['finding_type']
     if kind not in ('library_retag', 'missing_cover_art', 'track_number_mismatch'):
         return None
@@ -865,6 +870,9 @@ def finding_verified(conn, finding, files):
             if not required:
                 required = [('albumartist' if d.get('file_key') == 'album_artist' else 'cover' if d.get('file_key') == 'cover_art' else d.get('file_key'))
                             for d in details.get('diff', []) if d.get('changed')]
+            elif every_row:
+                required = [*required, *(k for k in _diff_rows(details)
+                                         if k not in required and checks.get(k) is None)]
             if not required:
                 return None
             # 'differs': a difference the settings say to leave alone

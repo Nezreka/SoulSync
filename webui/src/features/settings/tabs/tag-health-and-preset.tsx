@@ -5,6 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
+
 import { Btn, Card, SectionLabel } from '../ui';
 import css from './tag-health-and-preset.module.css';
 
@@ -83,6 +85,7 @@ export function TagHealthCard({
   enabled?: boolean;
   pollIntervalMs?: number;
 }) {
+  const { t } = useTranslation();
   const [health, setHealth] = useState<TagHealthPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [preview, setPreview] = useState<MakePerfectPreviewPayload | null>(null);
@@ -150,16 +153,31 @@ export function TagHealthCard({
             setActiveRun(data.run);
             if (data.run.status === 'completed') {
               setStatusMsg(
-                `Make it perfect finished: ${data.run.processed_tracks} of ${data.run.total_tracks} tracks checked, ${data.run.updated_files} files updated. Undo anytime from Retag.`,
+                t('tagHealth.health.finished', {
+                  defaultValue:
+                    'Make it perfect finished: {{processed}} of {{total}} tracks checked, {{updated}} files updated. Undo anytime from Retag.',
+                  processed: data.run.processed_tracks,
+                  total: data.run.total_tracks,
+                  updated: data.run.updated_files,
+                }),
               );
               void loadHealth();
             } else if (data.run.status === 'stopped') {
               setStatusMsg(
-                `Make it perfect stopped after ${data.run.processed_tracks} of ${data.run.total_tracks} tracks (${data.run.updated_files} files updated).`,
+                t('tagHealth.health.stopped', {
+                  defaultValue:
+                    'Make it perfect stopped after {{processed}} of {{total}} tracks ({{updated}} files updated).',
+                  processed: data.run.processed_tracks,
+                  total: data.run.total_tracks,
+                  updated: data.run.updated_files,
+                }),
               );
               void loadHealth();
             } else if (data.run.status === 'failed') {
-              setErrorMsg(data.run.error || 'Make it perfect failed.');
+              setErrorMsg(
+                data.run.error ||
+                  t('tagHealth.health.failed', { defaultValue: 'Make it perfect failed.' }),
+              );
             }
           } catch {
             // Transient poll failure; retry next tick.
@@ -173,7 +191,7 @@ export function TagHealthCard({
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [activeRun, pollIntervalMs, loadHealth]);
+  }, [activeRun, pollIntervalMs, loadHealth, t]);
 
   async function runPreview(afterTrackId = 0) {
     setBusy(true);
@@ -192,12 +210,23 @@ export function TagHealthCard({
       });
       const data = (await resp.json()) as MakePerfectPreviewPayload;
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not preview Make it perfect.');
+        setErrorMsg(
+          data.error ||
+            t('tagHealth.health.previewFailed', {
+              defaultValue: 'Could not preview Make it perfect.',
+            }),
+        );
         return;
       }
       setPreview(data);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Preview request failed.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : t('tagHealth.health.previewRequestFailed', {
+              defaultValue: 'Preview request failed.',
+            }),
+      );
     } finally {
       setBusy(false);
     }
@@ -220,7 +249,12 @@ export function TagHealthCard({
         error?: string;
       };
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not start Make it perfect.');
+        setErrorMsg(
+          data.error ||
+            t('tagHealth.health.startFailed', {
+              defaultValue: 'Could not start Make it perfect.',
+            }),
+        );
         return;
       }
       const rid = data.run_id ?? '';
@@ -239,10 +273,20 @@ export function TagHealthCard({
         });
       }
       setStatusMsg(
-        `Make it perfect started in the background (run ${rid}). It pauses automatically during playback and can be undone in one click from Retag.`,
+        t('tagHealth.health.started', {
+          defaultValue:
+            'Make it perfect started in the background (run {{run}}). It pauses automatically during playback and can be undone in one click from Retag.',
+          run: rid,
+        }),
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not start Make it perfect.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : t('tagHealth.health.startFailed', {
+              defaultValue: 'Could not start Make it perfect.',
+            }),
+      );
     } finally {
       setBusy(false);
     }
@@ -264,7 +308,12 @@ export function TagHealthCard({
       };
       if (!resp.ok || !data.success) {
         if (aliveRef.current) {
-          setErrorMsg(data.error || 'Could not stop Make it perfect.');
+          setErrorMsg(
+            data.error ||
+              t('tagHealth.health.stopFailed', {
+                defaultValue: 'Could not stop Make it perfect.',
+              }),
+          );
         }
         return;
       }
@@ -275,13 +324,25 @@ export function TagHealthCard({
       if (aliveRef.current) {
         setActiveRun(stoppedRun);
         setStatusMsg(
-          `Make it perfect stopped after ${stoppedRun.processed_tracks} of ${stoppedRun.total_tracks} tracks (${stoppedRun.updated_files} files updated).`,
+          t('tagHealth.health.stopped', {
+            defaultValue:
+              'Make it perfect stopped after {{processed}} of {{total}} tracks ({{updated}} files updated).',
+            processed: stoppedRun.processed_tracks,
+            total: stoppedRun.total_tracks,
+            updated: stoppedRun.updated_files,
+          }),
         );
         void loadHealth();
       }
     } catch (err) {
       if (aliveRef.current) {
-        setErrorMsg(err instanceof Error ? err.message : 'Could not stop Make it perfect.');
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : t('tagHealth.health.stopFailed', {
+                defaultValue: 'Could not stop Make it perfect.',
+              }),
+        );
       }
     } finally {
       if (aliveRef.current) setStopping(false);
@@ -298,22 +359,36 @@ export function TagHealthCard({
     (activeRun.status === 'queued' ||
       activeRun.status === 'running' ||
       activeRun.status === 'paused');
+  const badgeWord = t(`tagHealth.badge.${health.badge}`, {
+    defaultValue: health.badge.replace('_', ' '),
+  });
 
   return (
-    <Card>
+    <Card className={css.cardBody}>
       <SectionLabel
-        title="Tag health"
-        hint="Starts at 100; each issue category deducts up to 40 points by share affected × weight"
+        title={t('tagHealth.health.title', { defaultValue: 'Tag health' })}
+        hint={t('tagHealth.health.hint', {
+          defaultValue:
+            'Starts at 100; each issue category deducts up to 40 points by share affected × weight',
+        })}
       />
       <div className={css.headerRow}>
         <div className={css.scoreGroup}>
           <span className={css.scoreValue}>{health.score}</span>
           <span className={css.gradeBadge}>
-            Grade {health.grade} ({health.badge.replace('_', ' ')})
+            {t('tagHealth.health.grade', {
+              defaultValue: 'Grade {{grade}} ({{badge}})',
+              grade: health.grade,
+              badge: badgeWord,
+            })}
           </span>
         </div>
         <span>
-          {health.total_albums} albums, {health.total_tracks} tracks
+          {t('tagHealth.health.counts', {
+            defaultValue: '{{albums}} albums, {{tracks}} tracks',
+            albums: health.total_albums,
+            tracks: health.total_tracks,
+          })}
         </span>
       </div>
       <p className={css.summaryText}>{health.summary}</p>
@@ -329,7 +404,9 @@ export function TagHealthCard({
       ) : null}
       <div className={css.actionsRow}>
         <Btn disabled={busy || runInProgress} onClick={() => void runPreview(0)}>
-          {busy ? 'Working...' : 'Preview Make it perfect'}
+          {busy
+            ? t('tagHealth.health.working', { defaultValue: 'Working...' })
+            : t('tagHealth.health.preview', { defaultValue: 'Preview Make it perfect' })}
         </Btn>
         {preview ? (
           <Btn
@@ -337,7 +414,9 @@ export function TagHealthCard({
             disabled={busy || runInProgress}
             onClick={() => void startMakeItPerfect()}
           >
-            {runInProgress ? 'Running...' : 'Run Make it perfect'}
+            {runInProgress
+              ? t('tagHealth.health.running', { defaultValue: 'Running...' })
+              : t('tagHealth.health.run', { defaultValue: 'Run Make it perfect' })}
           </Btn>
         ) : null}
         {preview?.has_more && preview.next_after_track_id != null ? (
@@ -345,28 +424,46 @@ export function TagHealthCard({
             disabled={busy || runInProgress}
             onClick={() => void runPreview(preview.next_after_track_id ?? 0)}
           >
-            Next 50 tracks
+            {t('tagHealth.health.next50', { defaultValue: 'Next 50 tracks' })}
           </Btn>
         ) : null}
         <Btn kind="ghost" small disabled={busy} onClick={() => void loadHealth()}>
-          Refresh
+          {t('tagHealth.health.refresh', { defaultValue: 'Refresh' })}
         </Btn>
       </div>
       {preview ? (
         <p className={css.notice}>
-          Previewed {preview.returned_tracks} of {preview.total_tracks} tracks ({changedInPage} with
-          tag changes in this page).
+          {t('tagHealth.health.previewed', {
+            defaultValue:
+              'Previewed {{done}} of {{total}} tracks ({{changed}} with tag changes in this page).',
+            done: preview.returned_tracks,
+            total: preview.total_tracks,
+            changed: changedInPage,
+          })}
         </p>
       ) : null}
       {activeRun && runInProgress ? (
         <div className={css.progressRow}>
           <p className={css.progressNotice}>
             {activeRun.status === 'paused'
-              ? `Paused for playback or server load (${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks). Resumes automatically when clear.`
-              : `Running Make it perfect: ${activeRun.processed_tracks} / ${activeRun.total_tracks} tracks (${activeRun.updated_files} files updated).`}
+              ? t('tagHealth.health.paused', {
+                  defaultValue:
+                    'Paused for playback or server load ({{processed}} / {{total}} tracks). Resumes automatically when clear.',
+                  processed: activeRun.processed_tracks,
+                  total: activeRun.total_tracks,
+                })
+              : t('tagHealth.health.progress', {
+                  defaultValue:
+                    'Running Make it perfect: {{processed}} / {{total}} tracks ({{updated}} files updated).',
+                  processed: activeRun.processed_tracks,
+                  total: activeRun.total_tracks,
+                  updated: activeRun.updated_files,
+                })}
           </p>
           <Btn kind="danger" small disabled={stopping} onClick={() => void stopMakeItPerfect()}>
-            {stopping ? 'Stopping...' : 'Stop'}
+            {stopping
+              ? t('tagHealth.health.stopping', { defaultValue: 'Stopping...' })
+              : t('tagHealth.health.stop', { defaultValue: 'Stop' })}
           </Btn>
         </div>
       ) : null}
@@ -383,6 +480,7 @@ export function ManagedLibraryPresetCard({
   enabled?: boolean;
   onApplied?: () => void | Promise<void>;
 }) {
+  const { t } = useTranslation();
   const [preset, setPreset] = useState<ManagedPresetPayload | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -441,28 +539,48 @@ export function ManagedLibraryPresetCard({
         error?: string;
       };
       if (!resp.ok || !data.success) {
-        setErrorMsg(data.error || 'Could not apply Managed library preset.');
+        setErrorMsg(
+          data.error ||
+            t('tagHealth.preset.failed', {
+              defaultValue: 'Could not apply Managed library preset.',
+            }),
+        );
         return;
       }
       setNotice(
-        `Applied ${data.applied?.length ?? 0} settings` +
-          (data.skipped?.length ? ` (${data.skipped.length} skipped)` : '') +
-          '. Every option stays individually switchable.',
+        data.skipped?.length
+          ? t('tagHealth.preset.appliedSkipped', {
+              defaultValue:
+                'Applied {{applied}} settings ({{skipped}} skipped). Every option stays individually switchable.',
+              applied: data.applied?.length ?? 0,
+              skipped: data.skipped.length,
+            })
+          : t('tagHealth.preset.applied', {
+              defaultValue:
+                'Applied {{applied}} settings. Every option stays individually switchable.',
+              applied: data.applied?.length ?? 0,
+            }),
       );
       await loadPreset();
       await onApplied?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not apply preset.');
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : t('tagHealth.preset.applyFailed', { defaultValue: 'Could not apply preset.' }),
+      );
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Card>
+    <Card className={css.cardBody}>
       <SectionLabel
-        title="Managed library preset"
-        hint="One choice to turn on the recommended tagging and repair defaults"
+        title={t('tagHealth.preset.title', { defaultValue: 'Managed library preset' })}
+        hint={t('tagHealth.preset.hint', {
+          defaultValue: 'One choice to turn on the recommended tagging and repair defaults',
+        })}
       />
       <p className={css.summaryText}>{preset.description}</p>
       <div className={css.presetList}>
@@ -479,7 +597,11 @@ export function ManagedLibraryPresetCard({
               <span>
                 <span className={css.presetLabel}>
                   {item.label}
-                  {item.already_set ? <span className={css.presetTag}>On</span> : null}
+                  {item.already_set ? (
+                    <span className={css.presetTag}>
+                      {t('tagHealth.preset.on', { defaultValue: 'On' })}
+                    </span>
+                  ) : null}
                 </span>
                 <span className={css.presetDesc}>{item.description}</span>
               </span>
@@ -490,10 +612,14 @@ export function ManagedLibraryPresetCard({
       <div className={css.actionsRow}>
         <Btn kind="primary" disabled={busy} onClick={() => void applyPreset()}>
           {busy
-            ? 'Applying...'
+            ? t('tagHealth.preset.applying', { defaultValue: 'Applying...' })
             : preset.fully_applied
-              ? 'Re-apply Managed library preset'
-              : 'Apply Managed library preset'}
+              ? t('tagHealth.preset.reapply', {
+                  defaultValue: 'Re-apply Managed library preset',
+                })
+              : t('tagHealth.preset.apply', {
+                  defaultValue: 'Apply Managed library preset',
+                })}
         </Btn>
       </div>
       {notice ? <p className={css.notice}>{notice}</p> : null}

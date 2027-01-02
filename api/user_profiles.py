@@ -1755,6 +1755,7 @@ def _sides_changed():
 def _my_features(db, profile_id):
     """what this profile sees: its own choice, and what's off for everyone"""
     from core import sides, ui_features
+    from core import ui_features_i18n
     body = {'success': True, **ui_features.profile_payload(db, profile_id)}
     # the sides off for the whole server (#2783): their sections leave the
     # player's nav for everyone, and the menu here (#2973)
@@ -1775,7 +1776,7 @@ def _my_features(db, profile_id):
         # their own switch for it would do nothing
         gone = {*off, *(f['id'] for f in ui_features.FEATURES if f['group'] in off)}
         body['offered'] = [f for f in body['offered'] if f not in gone]
-    return body
+    return ui_features_i18n.localize_payload(body)
 
 
 @bp.route('/api/profiles/me/features', methods=['GET'])
@@ -1840,11 +1841,12 @@ def _features_target(profile_id):
 def get_other_profile_features(profile_id):
     """what an admin sees when setting someone's features (#2157)"""
     from core import ui_features
+    from core import ui_features_i18n
     db, _target, refused = _features_target(profile_id)
     if refused:
         return refused
     try:
-        return jsonify({'success': True, **ui_features.admin_payload(db, profile_id)})
+        return jsonify(ui_features_i18n.localize_payload({'success': True, **ui_features.admin_payload(db, profile_id)}))
     except Exception as e:
         logger.error("features read for %s failed: %s", profile_id, e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1859,6 +1861,7 @@ def set_other_profile_features(profile_id):
     and the lock both drop the member's old pick (#2164), so what the admin
     set is what they see."""
     from core import ui_features
+    from core import ui_features_i18n
     db, target, refused = _features_target(profile_id)
     if refused:
         return refused
@@ -1880,7 +1883,7 @@ def set_other_profile_features(profile_id):
             ui_features.admin_lock(db, profile_id, bool(data.get('locked')))
         _sides_changed()
         _audit('features_changed', profile_id, target.get('name'))
-        return jsonify({'success': True, **ui_features.admin_payload(db, profile_id)})
+        return jsonify(ui_features_i18n.localize_payload({'success': True, **ui_features.admin_payload(db, profile_id)}))
     except Exception as e:
         logger.error("features save for %s failed: %s", profile_id, e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1891,10 +1894,11 @@ def set_other_profile_features(profile_id):
 def get_feature_defaults():
     """what a new profile starts with (#2157). admin only."""
     from core import ui_features
+    from core import ui_features_i18n
     if not is_admin_request():
         return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
     try:
-        return jsonify({'success': True, **ui_features.default_payload(get_database())})
+        return jsonify(ui_features_i18n.localize_payload({'success': True, **ui_features.default_payload(get_database())}))
     except Exception as e:
         logger.error("feature defaults read failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -1906,6 +1910,7 @@ def set_feature_defaults():
     """{off} or {preset}, plus {locked}. every profile that never chose its
     own follows this, new ones included."""
     from core import ui_features
+    from core import ui_features_i18n
     if not is_admin_request():
         return jsonify({'success': False, 'error': _t('errors.adminOnly', 'Admin only')}), 403
     try:
@@ -1919,7 +1924,7 @@ def set_feature_defaults():
                                  bool(data['locked']) if 'locked' in data else now['locked'])
         _sides_changed()
         _audit('feature_defaults_changed')
-        return jsonify({'success': True, **ui_features.default_payload(db)})
+        return jsonify(ui_features_i18n.localize_payload({'success': True, **ui_features.default_payload(db)}))
     except Exception as e:
         logger.error("feature defaults save failed: %s", e)
         return jsonify({'success': False, 'error': str(e)}), 500

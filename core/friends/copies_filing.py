@@ -81,7 +81,17 @@ def video_hits(ctx: Mapping[str, Any], media_type: str) -> Optional[List[Dict[st
     kind = "movie" if media_type == "movie" else "episode"
     if ctx.get("scope") not in (None, kind):
         return []
-    rows = SHELF.videos(db, kind, ctx.get("tmdb_id"), ctx.get("season"), ctx.get("episode"))
+    at = named = (ctx.get("season"), ctx.get("episode"))
+    if kind == "episode":
+        # asked for in TMDB's numbers, and named by the one the search takes
+        # (#3224: a show kept in another season order)
+        from api.video import get_video_db
+        from core.video.season_order import tmdb_number
+        at = tmdb_number(get_video_db(), ctx.get("tmdb_id"), *at)
+        if ctx.get("alt_exclusive"):
+            named = (ctx.get("alt_season"), ctx.get("alt_episode"))
+    rows = [{**r, "season": named[0], "episode": named[1]} if at != (ctx.get("season"), ctx.get("episode")) else r
+            for r in SHELF.videos(db, kind, ctx.get("tmdb_id"), *at)]
     names = {f["id"]: f["name"] for f in S.every(db)}
     return [hit(kind, ctx.get("title"), r, names.get(r["friend_id"], "A friend")) for r in rows]
 
@@ -143,8 +153,22 @@ def item_for(pull: Mapping[str, Any]) -> Dict[str, Any]:
     if pull["kind"] == "movie":
         return {"tmdb_id": t.get("tmdb_id"), "title": t.get("title"), "year": t.get("year"),
                 "imdb_id": t.get("imdb_id")}
-    return {"show_tmdb_id": t.get("tmdb_id"), "show_title": t.get("title"), "season_number": t.get("season"),
-            "episode_number": t.get("episode"), "episode_title": t.get("name")}
+    out = {"show_tmdb_id": t.get("tmdb_id"), "show_title": t.get("title"), "season_number": t.get("season"),
+           "episode_number": t.get("episode"), "episode_title": t.get("name")}
+    here = _filed_as(t)
+    if here != (t.get("season"), t.get("episode")):
+        out.update(season_number=here[0], episode_number=here[1], alt_season=t.get("season"),
+                   alt_episode=t.get("episode"), alt_exclusive=True)
+    return out
+
+
+def _filed_as(t: Mapping[str, Any]) -> tuple:
+    """a friend's episode under the number this library has for it (#3224)"""
+    from api.video import get_video_db
+    from core.video.season_order import current
+    at = (t.get("season"), t.get("episode"))
+    order = current(get_video_db(), t.get("tmdb_id"))
+    return (order.here(at) if order else None) or at
 
 
 def judged(pull: Mapping[str, Any], item: Mapping[str, Any]) -> Dict[str, Any]:
@@ -344,7 +368,7 @@ def already_here(kind: str, rows: Iterable[Mapping[str, Any]]) -> set:
                 found = conn.execute("SELECT 1 FROM shows s JOIN episodes e ON e.show_id = s.id "
                                      "JOIN media_files f ON f.episode_id = e.id WHERE s.tmdb_id = ? "
                                      "AND e.season_number = ? AND e.episode_number = ? LIMIT 1",
-                                     (r["tmdb_id"], r.get("season"), r.get("episode"))).fetchone()
+                                     (r["tmdb_id"], *_filed_as(r))).fetchone()
             if found:
                 out.add(r["id"])
     finally:

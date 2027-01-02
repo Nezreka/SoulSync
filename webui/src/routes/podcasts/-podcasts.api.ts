@@ -1,4 +1,5 @@
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 import type {
   PodcastDownloadItem,
@@ -130,7 +131,12 @@ export async function downloadPodcastEpisode(
     );
   } catch (err) {
     console.error('Failed to download podcast episode:', err);
-    return { success: false, error: 'Network error triggering download' };
+    return {
+      success: false,
+      error: i18nT('shellWindows.podcasts.networkError', {
+        defaultValue: 'Network error triggering download',
+      }),
+    };
   }
 }
 
@@ -271,7 +277,11 @@ export async function parseOpmlFile(file: File): Promise<{
       success: false,
       count: 0,
       feeds: [],
-      error: err?.message || 'Failed to parse OPML file',
+      error:
+        err?.message ||
+        i18nT('shellWindows.podcasts.opmlParseFailed', {
+          defaultValue: 'Failed to parse OPML file',
+        }),
     };
   }
 }
@@ -304,7 +314,11 @@ export async function subscribeOpmlFeeds(
       success: false,
       imported_count: 0,
       total_feeds: shows.length,
-      error: err?.message || 'Failed to subscribe OPML feeds',
+      error:
+        err?.message ||
+        i18nT('shellWindows.podcasts.opmlSubscribeFailed', {
+          defaultValue: 'Failed to subscribe OPML feeds',
+        }),
     };
   }
 }

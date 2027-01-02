@@ -70,7 +70,7 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
         input: Optional[bytes] = None, stdout: Any = subprocess.PIPE,  # noqa: A002 - subprocess's name
         stderr: Any = subprocess.PIPE, capture_output: bool = False, check: bool = False,
         governor: Any = None, stdin_file: Any = None,
-        cancel: Optional[Callable[[], bool]] = None,
+        cancel: Optional[Callable[[], bool]] = None, cwd: Optional[str] = None,
         max_suspended: float = MAX_SUSPENDED) -> subprocess.CompletedProcess:
     if stdin_file is not None and input is not None:
         raise ValueError("supply input or stdin_file, not both")
@@ -86,7 +86,7 @@ def run(cmd: Sequence[str], *, job: str, cost: str = HEAVY, timeout: Optional[fl
     if stdin_file is not None:
         stdin = stdin_file  # caller-owned pipe, e.g. ffmpeg feeding fpcalc
     proc = subprocess.Popen(list(cmd), stdin=stdin,  # noqa: S603 - our own argv
-                            stdout=stdout, stderr=stderr, env=child_processes.env(), **extra)
+                            stdout=stdout, stderr=stderr, cwd=cwd, env=child_processes.env(), **extra)
     child_processes.goes_first(proc.pid)
     gov.register(job, proc.pid, cost)
     out: List[Any] = [None, None]

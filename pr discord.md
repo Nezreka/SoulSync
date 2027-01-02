@@ -1,26 +1,29 @@
-**SoulSync 3.8.0 is out** :musical_note:
-It was to be 3.7.6.
+**SoulSync 3.8.1 is out** :musical_note:
 
-**Skins.** 47 looks for Now Playing on the web, 15 of them a whole player, from a 1995 desktop to a stack of hi-fi. Make one and share it on your server.
+First of all for one bug: in 3.8.0 a click on a person in Settings > People did nothing, so nobody could change what someone is allowed to do. That works again (#3198). Sorry, and thanks to @qfish.
 
-**Together.** A jukebox everybody picks for, guests by link without an account, a catalog of shared playlists to mirror or copy, friends on other servers, and a friend's music in your own library.
+**Pair with a short code.** Type the code your TV shows in Settings > Devices, or on a phone you already paired, under Link a device.
 
-**Music.** Hear names the song around you, also on the lock screen. DJ mode mixes on the beat, the equalizer knows your headphones by name (#3059), and songs you don't own play from your own Qobuz, Tidal or Deezer login (#2994). Albums say who made them, and a setlist becomes a playlist (#3114).
+**A DJ in the web player.** One button picks what plays next by how songs sound: a bridge between two songs, sound-alikes, the same mood, artist or years (#3194). Our apps get it with their next update.
 
-**Films and shows start in your language**, with subtitles when you need them.
+**SoundCloud playlists.** Paste a link under Playlists > Add playlist (#3207).
 
-**Anime** is a library of its own, thanks to @PapaBearDoes.
+**Better picks.** No more slowed or instrumental version on a retry (#3208), no second copy of a bad file (#3210), and a title Soulseek never answers is searched by its artists (#3212). Thanks to @PfannkuchenWolf for 13 reports.
 
-**On your computer.** An app for Windows, Mac and Linux opens your server, or runs one there without Docker (#3141).
+**Better matches.** A MusicBrainz outage no longer writes songs off (#3213), and a blank ISRC and source IDs fill themselves (#3218).
 
-**Your library.** Every change to your metadata is written down and can be taken back, thanks to @nick2000713 (#3056).
+**One genre per album**, the same in SoulSync and in your files (#3217). An optional tool does it for the music you have.
 
-**Your server.** Any side can be turned off, music too (#3051). A spare PC can do its heavy work (#3108). Collections move over from Kometa (#2966), and Spotify signs in again (#3060). Plugins add news, lights and more (#3138).
+**Whole shows as one pack.** Grab whole show looks for a pack for anime and one-season shows too (#3225), and packs in another order land on the right episodes (#3224).
 
-**Faster and lighter.** The first page is a third of its size, genre rows open in 0.1 s, and the manager rests under the player.
+**Anime.** A quality profile can have its own sizes for it (#3205), and a normal show doesn't land in the anime folder anymore (#3204), thanks to @PapaBearDoes.
 
-**Please note:** a settings export "without credentials" from 3.7.5 or older could still hold a Plex token. If you shared one, make new keys.
+**Calmer.** Jellyfin comes back by itself (#3221), and Processync costs far less (#3223).
 
-**Fixes.** #3004 to #3192. Thanks @Randomname653, @fenihx, @savemosca, @rogerr90, @DCFrost, @dchaudhari7177, @edy80, @alex00010, @Aarpit688, @zuromu, @adityaanikam, @lucifer-135, @DaniilPak, @ds1s1s1, @imanhaikal, @rafaelcga, @rdxrahul12, @manojLuffy, @iAmR4j35h and @Naveen-chava for PRs, and all reporters.
+**Any alphabet.** Music apps download songs with Japanese, Cyrillic or other letters in the file name (#3200), and a friend's server opens when your name has them (#3202), thanks to @Claniel.
 
-With app 1.0.33, Roku 0.3.31, MetaSync 0.5.0 and Processync 0.3.2. Full notes on GitHub.
+**Languages.** It starts in your browser's language, and more is in Russian, thanks to @fenihx (#3199, #3203).
+
+Coming from 3.7.5 or older? Please read the 3.8.0 notes first.
+
+Full notes on GitHub.

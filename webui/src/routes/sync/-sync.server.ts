@@ -378,6 +378,7 @@ export const COMPARE_SOURCE_ICONS: Readonly<Record<string, string>> = {
   newpipe: '▶️',
   setlistfm: '🎤',
   road_trip: '🚗',
+  soundcloud: '☁️',
 };
 
 /** The server-column icons (314) — a third, smaller table. */
@@ -413,6 +414,7 @@ export function compareSourceLabel(
   if (source === 'setlistfm') return 'setlist.fm';
   if (source === 'road_trip') return 'Road trip';
   if (source === 'plugin') return 'Plugin';
+  if (source === 'soundcloud') return 'SoundCloud';
   if (!source) return i18nT('sync.server.sourceFallback', { defaultValue: 'Source' });
   return source.charAt(0).toUpperCase() + source.slice(1);
 }

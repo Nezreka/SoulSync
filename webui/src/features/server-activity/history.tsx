@@ -17,21 +17,29 @@ import type {
   TimelineBand,
 } from '@/shell/server-activity-types';
 
+import { t as i18nT, useTranslation } from '@/i18n';
+
 import { type HistoryQuery, getHistory, getHistoryGroup, historyParams } from './api';
 import { load, peek, put } from './cache';
 import {
   METHOD_LABEL,
   browserZone,
-  count,
   dayHeading,
   deviceLabel,
   duration,
+  episodesCount,
   isoDay,
   mbps,
+  numberText,
+  partsCount,
   pausedPhrase,
+  pausedValue,
   playedLine,
+  playsCount,
   shortDate,
+  stretchesCount,
   timeOfDay,
+  tracksCount,
   whereLabel,
   serverWord,
 } from './format';
@@ -74,27 +82,102 @@ export const NO_FILTERS: HistoryFilters = {
 };
 
 const KINDS = [
-  { value: '', label: 'All' },
-  { value: 'movies', label: 'Movies' },
-  { value: 'tv', label: 'TV' },
-  { value: 'music', label: 'Music' },
-  { value: 'audiobooks', label: 'Audiobooks' },
+  {
+    value: '',
+    get label() {
+      return i18nT('serverActivity.kindFilter.all', { defaultValue: 'All' });
+    },
+  },
+  {
+    value: 'movies',
+    get label() {
+      return i18nT('serverActivity.kindFilter.movies', { defaultValue: 'Movies' });
+    },
+  },
+  {
+    value: 'tv',
+    get label() {
+      return i18nT('serverActivity.kindFilter.tv', { defaultValue: 'TV' });
+    },
+  },
+  {
+    value: 'music',
+    get label() {
+      return i18nT('serverActivity.kindFilter.music', { defaultValue: 'Music' });
+    },
+  },
+  {
+    value: 'audiobooks',
+    get label() {
+      return i18nT('serverActivity.kindFilter.audiobooks', { defaultValue: 'Audiobooks' });
+    },
+  },
 ];
 
 const METHODS: MenuOption[] = [
-  { value: '', label: 'Any playback' },
-  { value: 'direct_play', label: 'Direct Play' },
-  { value: 'direct_stream', label: 'Direct Stream' },
-  { value: 'transcode', label: 'Transcode' },
+  {
+    value: '',
+    get label() {
+      return i18nT('serverActivity.method.anyPlayback', { defaultValue: 'Any playback' });
+    },
+  },
+  {
+    value: 'direct_play',
+    get label() {
+      return i18nT('serverActivity.method.directPlay', { defaultValue: 'Direct Play' });
+    },
+  },
+  {
+    value: 'direct_stream',
+    get label() {
+      return i18nT('serverActivity.method.directStream', { defaultValue: 'Direct Stream' });
+    },
+  },
+  {
+    value: 'transcode',
+    get label() {
+      return i18nT('serverActivity.method.transcode', { defaultValue: 'Transcode' });
+    },
+  },
 ];
 
 const RANGES: MenuOption[] = [
-  { value: '1', label: 'Today' },
-  { value: '7', label: 'Last 7 days' },
-  { value: '30', label: 'Last 30 days' },
-  { value: '90', label: 'Last 90 days' },
-  { value: '365', label: 'Last year' },
-  { value: '', label: 'All time' },
+  {
+    value: '1',
+    get label() {
+      return i18nT('serverActivity.historyRange.today', { defaultValue: 'Today' });
+    },
+  },
+  {
+    value: '7',
+    get label() {
+      return i18nT('serverActivity.historyRange.days7', { defaultValue: 'Last 7 days' });
+    },
+  },
+  {
+    value: '30',
+    get label() {
+      return i18nT('serverActivity.historyRange.days30', { defaultValue: 'Last 30 days' });
+    },
+  },
+  {
+    value: '90',
+    get label() {
+      return i18nT('serverActivity.historyRange.days90', { defaultValue: 'Last 90 days' });
+    },
+  },
+  {
+    value: '365',
+    get label() {
+      return i18nT('serverActivity.historyRange.year', { defaultValue: 'Last year' });
+    },
+  },
+  {
+    value: '',
+    get label() {
+      return i18nT('serverActivity.historyRange.allTime', { defaultValue: 'All time' });
+    },
+  },
 ];
 
 export const PER_PAGE = 50;
@@ -199,7 +282,13 @@ function useHistory(filters: HistoryFilters, tz: string | undefined) {
         if (!live) return;
         setLoading(false);
         if (!result.ok || !result.data.ok) {
-          setError(result.ok ? 'The play log could not be read.' : result.error);
+          setError(
+            result.ok
+              ? i18nT('serverActivity.errors.playLog', {
+                  defaultValue: 'The play log could not be read.',
+                })
+              : result.error,
+          );
           return;
         }
         const d = result.data;
@@ -268,6 +357,7 @@ function FilterBar({
   setFilters: (f: HistoryFilters) => void;
   facets: HistoryPayload['facets'];
 }) {
+  const { t } = useTranslation();
   const [text, setText] = useState(filters.q);
   const searchId = useId();
   const latest = useRef(filters);
@@ -280,16 +370,25 @@ function FilterBar({
   }, [text, setFilters]);
 
   const people: MenuOption[] = [
-    { value: '', label: 'Everyone' },
+    {
+      value: '',
+      label: t('serverActivity.filter.everyone', { defaultValue: 'Everyone' }),
+    },
     ...(facets?.users ?? []).map((u) => ({
       value: u.user,
       label: u.user,
-      hint: count(u.plays, 'play'),
+      hint: playsCount(u.plays),
       avatar: { name: u.user, url: u.avatar },
     })),
   ];
   const servers: MenuOption[] = [
-    { value: '', label: (facets?.servers.length ?? 0) > 2 ? 'Every server' : 'Both servers' },
+    {
+      value: '',
+      label:
+        (facets?.servers.length ?? 0) > 2
+          ? t('serverActivity.filter.everyServer', { defaultValue: 'Every server' })
+          : t('serverActivity.filter.bothServers', { defaultValue: 'Both servers' }),
+    },
     ...(facets?.servers ?? []).map((server) => ({ value: server, label: serverWord(server) })),
   ];
 
@@ -301,8 +400,12 @@ function FilterBar({
           id={searchId}
           type="search"
           value={text}
-          placeholder="Search titles, people, players"
-          aria-label="Search history"
+          placeholder={t('serverActivity.filter.searchPlaceholder', {
+            defaultValue: 'Search titles, people, players',
+          })}
+          aria-label={t('serverActivity.filter.searchLabel', {
+            defaultValue: 'Search history',
+          })}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && text) {
@@ -314,27 +417,27 @@ function FilterBar({
       </label>
       <div className={h.kinds}>
         <Segmented
-          label="Kind"
+          label={t('serverActivity.filter.kind', { defaultValue: 'Kind' })}
           options={KINDS}
           value={filters.kind}
           onChange={(kind) => setFilters({ ...filters, kind })}
         />
       </div>
       <MenuSelect
-        label="Person"
+        label={t('serverActivity.filter.person', { defaultValue: 'Person' })}
         value={filters.user}
         options={people}
         onChange={(user) => setFilters({ ...filters, user })}
       />
       <MenuSelect
-        label="Playback"
+        label={t('serverActivity.filter.playback', { defaultValue: 'Playback' })}
         value={filters.method}
         options={METHODS}
         onChange={(method) => setFilters({ ...filters, method })}
       />
       {(facets?.servers.length ?? 0) > 1 ? (
         <MenuSelect
-          label="Server"
+          label={t('serverActivity.filter.server', { defaultValue: 'Server' })}
           value={filters.server}
           options={servers}
           onChange={(server) => setFilters({ ...filters, server })}
@@ -342,7 +445,7 @@ function FilterBar({
       ) : null}
       <span className={h.rangeSlot}>
         <MenuSelect
-          label="Dates"
+          label={t('serverActivity.filter.dates', { defaultValue: 'Dates' })}
           value={filters.days}
           options={RANGES}
           align="end"
@@ -354,14 +457,38 @@ function FilterBar({
 }
 
 function SummaryLine({ summary }: { summary: HistoryPayload['summary'] }) {
+  const { t } = useTranslation();
   const cells: [ReactNode, string][] = [
-    [summary.plays.toLocaleString('en-US'), summary.plays === 1 ? 'play' : 'plays'],
-    [duration(summary.played_ms), 'played'],
-    [summary.people, summary.people === 1 ? 'person' : 'people'],
-    [summary.converted_pct != null ? `${summary.converted_pct}%` : 'n/a', 'converted'],
+    [
+      numberText(summary.plays),
+      t('serverActivity.summary.plays', {
+        count: summary.plays,
+        defaultValue_one: 'play',
+        defaultValue_other: 'plays',
+      }),
+    ],
+    [duration(summary.played_ms), t('serverActivity.summary.played', { defaultValue: 'played' })],
+    [
+      summary.people,
+      t('serverActivity.summary.people', {
+        count: summary.people,
+        defaultValue_one: 'person',
+        defaultValue_other: 'people',
+      }),
+    ],
+    [
+      summary.converted_pct != null
+        ? `${summary.converted_pct}%`
+        : t('serverActivity.na', { defaultValue: 'n/a' }),
+      t('serverActivity.summary.converted', { defaultValue: 'converted' }),
+    ],
     [
       summary.away_places,
-      summary.away_places === 1 ? 'place away from home' : 'places away from home',
+      t('serverActivity.summary.placeAway', {
+        count: summary.away_places,
+        defaultValue_one: 'place away from home',
+        defaultValue_other: 'places away from home',
+      }),
     ],
   ];
   return (
@@ -383,6 +510,7 @@ function placeOf(g: HistoryGroup): string {
 }
 
 function Played({ g }: { g: HistoryGroup }) {
+  const { t } = useTranslation();
   const pct = g.book_percent ?? g.percent;
   const done = g.count > 0 && g.finished >= g.count;
   if (g.live) {
@@ -390,7 +518,7 @@ function Played({ g }: { g: HistoryGroup }) {
       <div className={h.played} data-live>
         <span className={h.liveTag}>
           <i aria-hidden="true" />
-          Playing now
+          {t('serverActivity.playingNow', { defaultValue: 'Playing now' })}
         </span>
         <span className={h.playedNum}>{playedLine(g)}</span>
       </div>
@@ -409,7 +537,12 @@ function Played({ g }: { g: HistoryGroup }) {
 }
 
 function Playback({ g }: { g: HistoryGroup }) {
-  if (!g.method) return <span className={h.muted}>Not known</span>;
+  const { t } = useTranslation();
+  if (!g.method) {
+    return (
+      <span className={h.muted}>{t('serverActivity.notKnown', { defaultValue: 'Not known' })}</span>
+    );
+  }
   const extra = g.change || g.quality;
   return (
     <div className={h.ql}>
@@ -430,9 +563,13 @@ const HistoryRow = memo(function HistoryRow({
   onToggle: (key: string) => void;
   onNavigate: () => void;
 }) {
+  const { t } = useTranslation();
   const detailId = useId();
   const drawn = useDrawn(open);
-  const device = deviceLabel(g.player) || g.player.product || 'Unknown player';
+  const device =
+    deviceLabel(g.player) ||
+    g.player.product ||
+    t('serverActivity.unknownPlayer', { defaultValue: 'Unknown player' });
   return (
     <div className={h.row} data-open={open || undefined}>
       <button
@@ -517,9 +654,15 @@ function playsFact(d: HistoryGroupDetail): { label: string; value: string; sub: 
       .filter(Boolean)
       .reverse();
     return {
-      label: 'Episodes',
-      value: eps.join(', ') || count(plays.length, 'episode'),
-      sub: allDone ? 'each played to the end' : `${d.finished} of ${d.count} played to the end`,
+      label: i18nT('serverActivity.detail.episodes', { defaultValue: 'Episodes' }),
+      value: eps.join(', ') || episodesCount(plays.length),
+      sub: allDone
+        ? i18nT('serverActivity.detail.eachToEnd', { defaultValue: 'each played to the end' })
+        : i18nT('serverActivity.detail.finishedOf', {
+            defaultValue: '{{finished}} of {{count}} played to the end',
+            finished: d.finished,
+            count: d.count,
+          }),
     };
   }
   if ((d.kind === 'audiobook' || d.kind === 'podcast') && plays.some((p) => p.chapter)) {
@@ -527,28 +670,64 @@ function playsFact(d: HistoryGroupDetail): { label: string; value: string; sub: 
     const lo = Math.min(...chapters);
     const hi = Math.max(...chapters);
     return {
-      label: 'Chapters',
-      value: lo === hi ? `Chapter ${lo}` : `Chapters ${lo} to ${hi}`,
-      sub: d.book_percent != null ? `book ${d.book_percent}% through` : count(plays.length, 'part'),
+      label: i18nT('serverActivity.detail.chapters', { defaultValue: 'Chapters' }),
+      value:
+        lo === hi
+          ? i18nT('serverActivity.chapter.one', {
+              defaultValue: 'Chapter {{number}}',
+              number: lo,
+            })
+          : i18nT('serverActivity.chapter.range', {
+              defaultValue: 'Chapters {{from}} to {{to}}',
+              from: lo,
+              to: hi,
+            }),
+      sub:
+        d.book_percent != null
+          ? i18nT('serverActivity.detail.bookThrough', {
+              defaultValue: 'book {{percent}}% through',
+              percent: d.book_percent,
+            })
+          : partsCount(plays.length),
     };
   }
   if (plays.length > 1) {
     return {
-      label: d.kind === 'track' ? 'Tracks' : 'Plays',
-      value: count(plays.length, d.kind === 'track' ? 'track' : 'play'),
-      sub: allDone ? 'each played to the end' : `${d.finished} played to the end`,
+      label:
+        d.kind === 'track'
+          ? i18nT('serverActivity.detail.tracks', { defaultValue: 'Tracks' })
+          : i18nT('serverActivity.detail.plays', { defaultValue: 'Plays' }),
+      value: d.kind === 'track' ? tracksCount(plays.length) : playsCount(plays.length),
+      sub: allDone
+        ? i18nT('serverActivity.detail.eachToEnd', { defaultValue: 'each played to the end' })
+        : i18nT('serverActivity.detail.finishedToEnd', {
+            defaultValue: '{{finished}} played to the end',
+            finished: d.finished,
+          }),
     };
   }
   const p = plays[0];
   return {
-    label: 'Played',
+    label: i18nT('serverActivity.detail.played', { defaultValue: 'Played' }),
     value:
       p?.duration_ms != null
-        ? `${duration(d.played_ms)} of ${duration(p.duration_ms)}`
+        ? i18nT('serverActivity.detail.playedOf', {
+            defaultValue: '{{played}} of {{total}}',
+            played: duration(d.played_ms),
+            total: duration(p.duration_ms),
+          })
         : duration(d.played_ms),
     sub:
       d.percent != null
-        ? `${d.percent}% · ${d.live ? 'still playing' : allDone ? 'to the end' : 'stopped part way'}`
+        ? `${d.percent}% · ${
+            d.live
+              ? i18nT('serverActivity.detail.stillPlaying', { defaultValue: 'still playing' })
+              : allDone
+                ? i18nT('serverActivity.detail.toTheEnd', { defaultValue: 'to the end' })
+                : i18nT('serverActivity.detail.stoppedPartWay', {
+                    defaultValue: 'stopped part way',
+                  })
+          }`
         : '',
   };
 }
@@ -558,13 +737,23 @@ function qualityFact(d: HistoryGroupDetail): { value: string; sub: string } {
   const video = qd?.video?.[0];
   const audio = qd?.audio?.[0];
   const value =
-    [video, !video ? audio : null].filter(Boolean).join(' · ') || d.quality || 'Not known';
+    [video, !video ? audio : null].filter(Boolean).join(' · ') ||
+    d.quality ||
+    i18nT('serverActivity.notKnown', { defaultValue: 'Not known' });
   let sub = '';
   if (d.method_changes.length) {
     const first = d.method_changes[0];
-    sub = `${METHOD_LABEL[first.from]}, then ${METHOD_LABEL[first.to]} at ${timeOfDay(first.at)}`;
+    sub = i18nT('serverActivity.detail.methodChanged', {
+      defaultValue: '{{from}}, then {{to}} at {{time}}',
+      from: METHOD_LABEL[first.from],
+      to: METHOD_LABEL[first.to],
+      time: timeOfDay(first.at),
+    });
   } else if (d.method) {
-    sub = `${METHOD_LABEL[d.method]} the whole time`;
+    sub = i18nT('serverActivity.detail.methodWhole', {
+      defaultValue: '{{method}} the whole time',
+      method: METHOD_LABEL[d.method],
+    });
   }
   if (d.hw_engine) sub += ` · ${d.hw_engine}`;
   return { value, sub };
@@ -575,12 +764,16 @@ function playTitle(p: PlayRow): string {
     return `${p.season != null ? `S${p.season} ` : ''}E${p.episode} · ${p.title}`;
   }
   if (p.chapter)
-    return `Chapter ${p.chapter.index}${p.chapter.title ? ` · ${p.chapter.title}` : ''}`;
+    return `${i18nT('serverActivity.chapter.one', {
+      defaultValue: 'Chapter {{number}}',
+      number: p.chapter.index,
+    })}${p.chapter.title ? ` · ${p.chapter.title}` : ''}`;
   if (p.kind === 'track' && p.track != null) return `${p.track}. ${p.title}`;
   return p.title;
 }
 
 function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => void }) {
+  const { t } = useTranslation();
   const [detail, setDetail] = useState<HistoryGroupDetail | null>(
     () => (!g.live && detailCache.get(g.group_key)) || null,
   );
@@ -597,7 +790,9 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
         if (!result.ok || !result.data.ok) {
           setError(
             result.ok || result.status === 404
-              ? 'This play is no longer in the log.'
+              ? i18nT('serverActivity.errors.playGone', {
+                  defaultValue: 'This play is no longer in the log.',
+                })
               : result.error,
           );
           return;
@@ -619,7 +814,7 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
         <div className={h.detailError} role="alert">
           {error}{' '}
           <Button tone="quiet" onClick={() => setNonce((x) => x + 1)}>
-            Try again
+            {t('serverActivity.tryAgain', { defaultValue: 'Try again' })}
           </Button>
         </div>
       </div>
@@ -644,7 +839,6 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
   }
 
   const tl = timelineBands(detail.timeline);
-  const paused = pausedPhrase(detail.pause_count, detail.paused_ms);
   const plays = playsFact(detail);
   const quality = qualityFact(detail);
   const server = serverWord(detail.server);
@@ -653,23 +847,34 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
       ? `${server} · ${detail.server_name}`
       : server;
   const bufferingNote = detail.buffering_ms
-    ? `buffered for ${duration(detail.buffering_ms)}`
-    : 'no buffering';
+    ? t('serverActivity.history.bufferedFor', {
+        defaultValue: 'buffered for {{duration}}',
+        duration: duration(detail.buffering_ms),
+      })
+    : t('serverActivity.history.noBuffering', { defaultValue: 'no buffering' });
   const fromPlex = detail.source === 'plex_history';
 
   return (
     <div className={h.detail}>
       {fromPlex ? (
         <p className={h.plexNote}>
-          This play came from Plex's own history, from before SoulSync kept its log. Plex records
-          when and who, not how long or how well.
+          {t('serverActivity.history.plexNote', {
+            defaultValue:
+              "This play came from Plex's own history, from before SoulSync kept its log. Plex records when and who, not how long or how well.",
+          })}
         </p>
       ) : tl.bands.length ? (
         <>
           <div className={h.tlHead}>
             <span>{timeOfDay(tl.start)}</span>
-            <span>Playback timeline</span>
-            <span>{detail.live ? 'now' : timeOfDay(tl.end)}</span>
+            <span>
+              {t('serverActivity.history.playbackTimeline', { defaultValue: 'Playback timeline' })}
+            </span>
+            <span>
+              {detail.live
+                ? t('serverActivity.history.now', { defaultValue: 'now' })
+                : timeOfDay(tl.end)}
+            </span>
           </div>
           <div className={h.timeline} role="img" aria-label={timelineWords(detail, tl.bands)}>
             {tl.bands.map((band, i) => (
@@ -677,27 +882,44 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
                 key={i}
                 data-state={band.state}
                 style={{ left: `${band.left}%`, width: `${band.width}%` }}
-                title={`${bandWord(band.state)} ${timeOfDay(band.start)} to ${timeOfDay(band.end)}`}
+                title={t('serverActivity.history.bandTitle', {
+                  defaultValue: '{{band}} {{from}} to {{to}}',
+                  band: bandWord(band.state),
+                  from: timeOfDay(band.start),
+                  to: timeOfDay(band.end),
+                })}
               />
             ))}
           </div>
           <div className={h.legend}>
             <span>
               <i data-state="playing" />
-              Playing
+              {bandWord('playing')}
             </span>
             <span>
               <i data-state="paused" />
-              Paused{detail.pause_count ? ` (${duration(detail.paused_ms)})` : ' (never)'}
+              {bandWord('paused')}
+              {detail.pause_count
+                ? t('serverActivity.history.legendFor', {
+                    defaultValue: ' ({{duration}})',
+                    duration: duration(detail.paused_ms),
+                  })
+                : t('serverActivity.history.legendNever', { defaultValue: ' (never)' })}
             </span>
             <span>
               <i data-state="buffering" />
-              Buffering{detail.buffering_ms ? ` (${duration(detail.buffering_ms)})` : ' (none)'}
+              {bandWord('buffering')}
+              {detail.buffering_ms
+                ? t('serverActivity.history.legendFor', {
+                    defaultValue: ' ({{duration}})',
+                    duration: duration(detail.buffering_ms),
+                  })
+                : t('serverActivity.history.legendNone', { defaultValue: ' (none)' })}
             </span>
             {tl.bands.some((b) => b.state === 'between') ? (
               <span>
                 <i data-state="between" />
-                Between plays
+                {bandWord('between')}
               </span>
             ) : null}
           </div>
@@ -707,17 +929,20 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
       <div className={h.facts}>
         <Fact label={plays.label} value={plays.value} sub={plays.sub} />
         <Fact
-          label="Paused"
+          label={t('serverActivity.history.factPaused', { defaultValue: 'Paused' })}
           value={
-            paused
-              ? paused.replace(/^Paused (\w)/, (_, c: string) => c.toUpperCase())
-              : 'Never paused'
+            pausedValue(detail.pause_count, detail.paused_ms) ??
+            t('serverActivity.history.neverPaused', { defaultValue: 'Never paused' })
           }
           sub={bufferingNote}
         />
-        <Fact label="Quality" value={quality.value} sub={quality.sub} />
         <Fact
-          label="Server"
+          label={t('serverActivity.history.factQuality', { defaultValue: 'Quality' })}
+          value={quality.value}
+          sub={quality.sub}
+        />
+        <Fact
+          label={t('serverActivity.history.factServer', { defaultValue: 'Server' })}
           value={serverName}
           sub={[detail.connection.ip, placeOf(detail)].filter(Boolean).join(' · ')}
         />
@@ -725,18 +950,27 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
 
       {detail.reasons.length ? (
         <div className={h.reasons}>
-          <span className={h.reasonsKey}>Why it converted</span>
+          <span className={h.reasonsKey}>
+            {t('serverActivity.history.whyConverted', { defaultValue: 'Why it converted' })}
+          </span>
           {detail.reasons.map((r) => (
             <TextBadge key={r.code}>{r.label}</TextBadge>
           ))}
           {detail.reasons_inferred ? (
-            <span className={h.inferred}>worked out by SoulSync from the stream details</span>
+            <span className={h.inferred}>
+              {t('serverActivity.history.reasonsInferred', {
+                defaultValue: 'worked out by SoulSync from the stream details',
+              })}
+            </span>
           ) : null}
         </div>
       ) : null}
 
       {detail.plays.length > 1 ? (
-        <ol className={h.plays} aria-label="Each play">
+        <ol
+          className={h.plays}
+          aria-label={t('serverActivity.history.eachPlay', { defaultValue: 'Each play' })}
+        >
           {detail.plays.map((p) => (
             <li key={p.play_key} className={h.play}>
               <span className={h.playWhen}>{timeOfDay(p.started_at)}</span>
@@ -756,10 +990,24 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
       <div className={h.detailFoot}>
         <span>
           {[
-            detail.sent_kb ? `Sent ${formatKb(detail.sent_kb)}` : null,
-            detail.peak_kbps ? `peak ${mbps(detail.peak_kbps)}` : null,
+            detail.sent_kb
+              ? t('serverActivity.history.sent', {
+                  defaultValue: 'Sent {{size}}',
+                  size: formatKb(detail.sent_kb),
+                })
+              : null,
+            detail.peak_kbps
+              ? t('serverActivity.history.peak', {
+                  defaultValue: 'peak {{speed}}',
+                  speed: mbps(detail.peak_kbps),
+                })
+              : null,
             detail.gaps
-              ? `SoulSync missed ${count(detail.gaps, 'stretch', 'stretches')} (a restart or the server away), not counted as played`
+              ? t('serverActivity.history.missedStretches', {
+                  defaultValue:
+                    'SoulSync missed {{stretches}} (a restart or the server away), not counted as played',
+                  stretches: stretchesCount(detail.gaps),
+                })
               : null,
           ]
             .filter(Boolean)
@@ -782,15 +1030,37 @@ function GroupDetail({ g, onNavigate }: { g: HistoryGroup; onNavigate: () => voi
   );
 }
 
+const BAND_WORDS: Record<TimelineBand['state'], string> = {
+  get playing() {
+    return i18nT('serverActivity.history.bandPlaying', { defaultValue: 'Playing' });
+  },
+  get paused() {
+    return i18nT('serverActivity.history.bandPaused', { defaultValue: 'Paused' });
+  },
+  get buffering() {
+    return i18nT('serverActivity.history.bandBuffering', { defaultValue: 'Buffering' });
+  },
+  get waiting() {
+    return i18nT('serverActivity.history.bandWaiting', { defaultValue: 'Waiting' });
+  },
+  get between() {
+    return i18nT('serverActivity.history.bandBetween', { defaultValue: 'Between plays' });
+  },
+};
+
 function bandWord(state: TimelineBand['state']): string {
-  return state === 'between' ? 'Between plays' : state[0].toUpperCase() + state.slice(1);
+  return BAND_WORDS[state];
 }
 
 function timelineWords(d: HistoryGroupDetail, bands: TimelineBand[]): string {
   const played = bands.filter((b) => b.state === 'playing').length;
-  return `Played in ${count(played, 'stretch', 'stretches')}, ${
-    pausedPhrase(d.pause_count, d.paused_ms)?.toLowerCase() ?? 'never paused'
-  }`;
+  return i18nT('serverActivity.history.timelineWords', {
+    defaultValue: 'Played in {{stretches}}, {{paused}}',
+    stretches: stretchesCount(played),
+    paused:
+      pausedPhrase(d.pause_count, d.paused_ms)?.toLowerCase() ??
+      i18nT('serverActivity.history.neverPausedLower', { defaultValue: 'never paused' }),
+  });
 }
 
 export function formatKb(kb: number): string {
@@ -802,8 +1072,12 @@ export function formatKb(kb: number): string {
 // ── the view ──
 
 function HistorySkeleton() {
+  const { t } = useTranslation();
   return (
-    <div aria-busy="true" aria-label="Loading history">
+    <div
+      aria-busy="true"
+      aria-label={t('serverActivity.history.loadingHistory', { defaultValue: 'Loading history' })}
+    >
       <div className={h.sumline}>
         {[0, 1, 2, 3, 4].map((i) => (
           <div key={i}>
@@ -842,6 +1116,7 @@ function HistorySkeleton() {
 }
 
 export function History({ onNavigate }: { onNavigate: () => void }) {
+  const { t } = useTranslation();
   const tz = useMemo(() => browserZone(), []);
   const [filters, setFiltersState] = useState<HistoryFilters>(remembered);
   const setFilters = useCallback((next: HistoryFilters) => {
@@ -891,29 +1166,38 @@ export function History({ onNavigate }: { onNavigate: () => void }) {
     body = filtered ? (
       <EmptyState
         icon={<SearchIcon size={22} />}
-        title="Nothing matches"
+        title={t('serverActivity.history.nothingMatches', { defaultValue: 'Nothing matches' })}
         action={
           <Button tone="ghost" onClick={() => setFilters({ ...NO_FILTERS, days: filters.days })}>
-            Clear filters
+            {t('serverActivity.history.clearFilters', { defaultValue: 'Clear filters' })}
           </Button>
         }
       >
-        No plays in this range fit those filters. Try a wider date range or fewer filters.
+        {t('serverActivity.history.nothingMatchesBody', {
+          defaultValue:
+            'No plays in this range fit those filters. Try a wider date range or fewer filters.',
+        })}
       </EmptyState>
     ) : (
       <EmptyState
         icon={<ClockIcon size={22} />}
-        title={filters.days ? 'No plays in this range' : 'No plays yet'}
+        title={
+          filters.days
+            ? t('serverActivity.history.noPlaysInRange', { defaultValue: 'No plays in this range' })
+            : t('serverActivity.history.noPlaysYet', { defaultValue: 'No plays yet' })
+        }
         action={
           filters.days ? (
             <Button tone="ghost" onClick={() => setFilters({ ...filters, days: '' })}>
-              Show all time
+              {t('serverActivity.history.showAllTime', { defaultValue: 'Show all time' })}
             </Button>
           ) : undefined
         }
       >
-        SoulSync writes down every play it sees on Plex and Jellyfin: who, what, how long, how well
-        and from where. Plays show up here as soon as someone presses play.
+        {t('serverActivity.history.emptyBody', {
+          defaultValue:
+            'SoulSync writes down every play it sees on Plex and Jellyfin: who, what, how long, how well and from where. Plays show up here as soon as someone presses play.',
+        })}
       </EmptyState>
     );
   } else if (loaded) {
@@ -921,12 +1205,12 @@ export function History({ onNavigate }: { onNavigate: () => void }) {
       <div className={h.results} data-stale={stale || undefined}>
         <SummaryLine summary={loaded.summary} />
         <div className={cx(h.grid, h.colHead)} aria-hidden="true">
-          <span>When</span>
-          <span>Title</span>
-          <span>Who</span>
-          <span>Player · where</span>
-          <span>Played</span>
-          <span>Playback</span>
+          <span>{t('serverActivity.history.colWhen', { defaultValue: 'When' })}</span>
+          <span>{t('serverActivity.history.colTitle', { defaultValue: 'Title' })}</span>
+          <span>{t('serverActivity.history.colWho', { defaultValue: 'Who' })}</span>
+          <span>{t('serverActivity.history.colWhere', { defaultValue: 'Player · where' })}</span>
+          <span>{t('serverActivity.history.colPlayed', { defaultValue: 'Played' })}</span>
+          <span>{t('serverActivity.history.colPlayback', { defaultValue: 'Playback' })}</span>
           <span />
         </div>
         {days.map((day) => {
@@ -937,7 +1221,7 @@ export function History({ onNavigate }: { onNavigate: () => void }) {
                 {dayHeading(day.date)}
                 {totals ? (
                   <span>
-                    {count(totals.plays, 'play')} · {duration(totals.played_ms)}
+                    {playsCount(totals.plays)} · {duration(totals.played_ms)}
                   </span>
                 ) : null}
               </h3>
@@ -961,12 +1245,17 @@ export function History({ onNavigate }: { onNavigate: () => void }) {
               busy={loadingMore}
               disabled={loadingMore}
             >
-              {loadingMore ? 'Loading…' : 'Show more'}
+              {loadingMore
+                ? t('serverActivity.history.loadingMore', { defaultValue: 'Loading…' })
+                : t('serverActivity.history.showMore', { defaultValue: 'Show more' })}
             </Button>
           ) : loaded.logStartedAt ? (
             <span className={h.logNote}>
-              SoulSync's own log started {shortDate(loaded.logStartedAt)}. Anything older came from
-              Plex's history.
+              {t('serverActivity.history.logNote', {
+                defaultValue:
+                  "SoulSync's own log started {{date}}. Anything older came from Plex's history.",
+                date: shortDate(loaded.logStartedAt),
+              })}
             </span>
           ) : null}
         </div>

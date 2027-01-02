@@ -17,6 +17,7 @@ import uuid
 logger = logging.getLogger(__name__)
 from core.worker_utils import interruptible_sleep
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 
 
 class HydrabaseWorker:
@@ -125,6 +126,7 @@ class HydrabaseWorker:
                 interruptible_sleep(self._stop_event, 2)
 
     @with_job("hydrabase", item_ident)
+    @watched
     def _process_item(self, item):
         ws, lock = self.get_ws_and_lock()
 

@@ -35,6 +35,8 @@
   --pl-bar: calc(var(--u) * 5.25);
   /* the bar's height while it shows, else nothing */
   --pl-bar-now: 0px;
+  /* a phone's row of pages under the bar */
+  --pl-foot: 0px;
   /* the viewer's card size (the header slider), 1 = as designed */
   --pl-card-scale: 1;
   --pl-card-poster: calc(var(--u) * 10 * var(--pl-card-scale));
@@ -67,7 +69,7 @@
 
 @media (max-width: 768px) {
   .app[data-bar='true'] {
-    grid-template-rows: 1fr var(--pl-bar) calc(var(--u) * 4);
+    grid-template-rows: 1fr var(--pl-bar) var(--pl-foot);
   }
 }
 
@@ -92,11 +94,12 @@
     --u: 0.875rem;
     --pl-gutter: calc(var(--u) * 1.15);
     --pl-bar: calc(var(--u) * 4.25);
+    --pl-foot: calc(var(--u) * 4);
     --pl-card-poster: calc(var(--u) * 8.4 * var(--pl-card-scale));
     --pl-card-square: calc(var(--u) * 9 * var(--pl-card-scale));
     --pl-card-wide: calc(var(--u) * 14 * var(--pl-card-scale));
     grid-template-columns: 1fr;
-    grid-template-rows: 1fr 0 calc(var(--u) * 4);
+    grid-template-rows: 1fr 0 var(--pl-foot);
     grid-template-areas:
       'main'
       'bar'

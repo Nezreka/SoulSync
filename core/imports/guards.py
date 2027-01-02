@@ -113,11 +113,13 @@ def move_to_quarantine(file_path: str, context: dict, reason: str, automation_en
     # one that only waits for AcoustID isn't bad: deleted, it may be fetched again
     if _blocked_user and _blocked_file and not context.get("_acoustid_not_asked"):
         try:
+            from core.downloads.same_file import evidence
             from database.music_database import MusicDatabase
             MusicDatabase().add_quarantine_source_block(
                 _blocked_user, _blocked_file, trigger=trigger,
                 expected_artist=metadata.get("expected_artist", ""),
                 expected_track=metadata.get("expected_track", ""),
+                **evidence(quarantine_path, original_search, context, trigger),
             )
         except Exception as exc:
             # never let this stop the quarantine move. the sidecar still gates

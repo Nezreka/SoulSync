@@ -864,6 +864,17 @@ class TMDBClient:
                 "poster_url": (self.IMG + data["poster_path"]) if data.get("poster_path") else None,
                 "episodes": out}
 
+    def season_numbers(self, tv_id):
+        """the seasons a show has episodes in, specials (0) included. raises
+        on a TMDB error"""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/" + str(tv_id), params={"api_key": self.api_key}, timeout=15)
+        r.raise_for_status()
+        return sorted(int(s["season_number"]) for s in (r.json() or {}).get("seasons") or []
+                      if s.get("season_number") is not None and s.get("episode_count") != 0)
+
     def episode_groups(self, tv_id):
         """The other orderings TMDB knows for a show (DVD, story arc, a
         country's split...): [{id, name, type, group_count, episode_count,
@@ -887,6 +898,21 @@ class TMDBClient:
                          params={"api_key": self.api_key}, timeout=15)
         r.raise_for_status()
         return r.json() or None
+
+    def episode_names(self, tv_id, season_number, episode_number):
+        """One episode's title and its title in every other language TMDB has,
+        in one call. a file's title tag can hold any of them (#3206)."""
+        if not self.api_key or tv_id is None:
+            return []
+        import requests
+        r = requests.get(self.BASE + "/tv/%s/season/%s/episode/%s" % (tv_id, season_number, episode_number),
+                         params={"api_key": self.api_key, "append_to_response": "translations"}, timeout=12)
+        r.raise_for_status()
+        d = r.json() or {}
+        tr = d.get("translations") if isinstance(d.get("translations"), dict) else {}
+        names = [d.get("name")] + [((row or {}).get("data") or {}).get("name")
+                                   for row in (tr.get("translations") or [])]
+        return list(dict.fromkeys(str(n).strip() for n in names if str(n or "").strip()))[:80]
 
     def episode_detail(self, tv_id, season_number, episode_number):
         """One episode's deeper detail (guest stars + a bigger still) for the

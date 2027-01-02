@@ -8,7 +8,7 @@ the search UI both rely on this to validate that a hit actually matches what was
 searched (a season search must return the *whole* season, etc.).
 
 Pure + regex-only (no DB, no network) so it's unit-tested in isolation. Isolated —
-imports only re/typing; the music side never imports it.
+imports only the shared name comparison; the music side never imports it.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ import os
 import re
 import unicodedata
 from typing import Any
+
+from core.acceleration import ratio as sequence_ratio
 
 # Resolution — first match wins (most specific first).
 _RES = [
@@ -506,6 +508,9 @@ def extract_title(release_name: Any) -> str:
     m = _META_BOUNDARY.search(t)         # first quality/scope token wins if it comes earlier
     if m and _spaces(t[:m.start()]) and (cut is None or m.start() < cut):
         cut = m.start()
+    run = _episode_run(t)                # '[Group] Frieren - 01-28 [1080p]' is Frieren (#3225)
+    if run and _spaces(t[:run.start()]) and (cut is None or run.start() < cut):
+        cut = run.start()
     if cut is None:
         cut = len(t)
     return _spaces(t[:cut])
@@ -514,6 +519,28 @@ def extract_title(release_name: Any) -> str:
 _VIDEO_EXT = re.compile(r"(?i)\.(?:mkv|mp4|avi|m4v|mov|ts|wmv|mpe?g|webm)$")
 _DASH_NUMBER_END = re.compile(
     r"(?<!\d)\s+[-\u2013]\s+(?!(?:19|20)\d\d(?!\d))(\d{1,4})(?:v\d+)?(?:\s*\[[^\]]*\])*\s*$")
+
+
+# 'Hunter x Hunter (2011) (001-148)', 'Show - 01 ~ 64 [1080p]': an anime batch
+# names its first and last episode, and no season
+_EPISODE_RUN = re.compile(r"(?<!\w)(?<!\d\.)e?0{0,3}1\s?[-–~]\s?e?(\d{2,4})(?:v\d)?(?!\w)", re.I)
+
+
+def _episode_run(text: str):
+    """the match, None without one. 'Apollo 1 - 1967' is a year"""
+    m = _EPISODE_RUN.search(text)
+    return m if m and int(m.group(1)) > 1 and not 1900 <= int(m.group(1)) <= 2099 else None
+
+
+def episode_run_end(parsed: dict) -> int | None:
+    """the last episode of a batch that runs from episode 1 and names no
+    season, or None (#3225)"""
+    if parsed.get("season") is not None:
+        return None
+    if parsed.get("episode") is not None:
+        return parsed.get("episode_end") if parsed["episode"] == 1 else None
+    m = _episode_run(str(parsed.get("title") or ""))
+    return int(m.group(1)) if m else None
 
 
 def has_absolute_episode(release_name: Any, absolute: Any) -> bool:
@@ -793,6 +820,54 @@ def titles_match(release_name: Any, want_title: Any, want_year: Any = None) -> b
         if matches(cand, got):
             return True
     return not saw_any
+
+
+_LEADING_NUMBER = re.compile(r"(?i)^[\s._\-(]*(?:s\d{1,3}[\s.]?e\d{1,3}|\d{1,2}x\d{2,3})(?!\d)")
+
+
+def starts_with_number(name: Any) -> bool:
+    """true for 'S05E01.mkv' or 'S05E01 - Step Mother.mkv': it says which
+    episode it is and names no show at all (#3206)"""
+    return bool(_LEADING_NUMBER.match(strip_group_tag(strip_site_tag(str(name or "")))))
+
+
+# where one name ends and the next begins in 'Bell mère… (義母と義姉と遺産と…)'
+_NAME_PARTS = re.compile(r"[()\[\]{}|/+~（）「」『』【】]|\s[-–—]\s")
+
+
+def _telling(name: str) -> bool:
+    """a name long enough that no other show has it by accident: 'Pilot' isn't"""
+    letters = name.replace(" ", "")
+    if letters.isascii():
+        return len(letters) >= 12 and len(name.split()) >= 3
+    return len(letters) >= 6
+
+
+def names_episode(text: Any, episode_titles: Any) -> bool:
+    """true when what stands before the number (or the year) in ``text`` is the
+    episode's own title and not a show's: 'Step Mother, Step Sister, And...
+    S05E01' (#3206). ``episode_titles`` are the names the episode goes by. a
+    small spelling difference passes on a long one. with several names in a row
+    each has to be the episode's, or one of them has to be telling."""
+    wants = {w for w in (normalize_title(t) for t in episode_titles or []) if w}
+    if not wants:
+        return False
+    t = strip_group_tag(strip_site_tag(str(text or "")))
+    years = list(_YEAR_TOKEN.finditer(t))
+    m = _SXXEXX.search(t) or _NXNN.search(t) or (years[-1] if years else None)
+    said = t[:m.start()] if m else t
+
+    def same(name: str) -> bool:
+        if name in wants or name.replace(" ", "") in {w.replace(" ", "") for w in wants}:
+            return True
+        return len(name) >= 12 and any(sequence_ratio(name, w) >= 0.9 for w in wants)
+
+    whole = normalize_title(said)
+    if whole and same(whole):
+        return True
+    parts = [p for p in (normalize_title(x) for x in _NAME_PARTS.split(said)) if p]
+    return bool(parts) and (all(same(p) for p in parts)
+                            or any(p in wants and _telling(p) for p in parts))
 
 
 # a fansub name: '[SubsPlease] One Piece - 1071 (1080p) [ABCD].mkv'

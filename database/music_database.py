@@ -16,6 +16,7 @@ from typing import List, Optional, Dict, Any, Tuple, Union, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from utils.logging_config import get_logger
+from core.db_columns import add_columns
 from core.quality.schema import normalize_release_import_mode
 from database import connection_pool
 from database.packed_rows import packed_by_id, packed_dicts, packed_rows
@@ -1572,6 +1573,12 @@ class MusicDatabase:
                 )
             """)
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_qsb_source ON quarantine_source_blocks (username, filename)")
+            # the same file from somebody else (#3210): its size, and what it was
+            # refused for. only on a block that says something about the copies
+            add_columns(cursor, "quarantine_source_blocks", (
+                ("size_bytes", "INTEGER"), ("duration_ms", "INTEGER"), ("reason", "TEXT")))
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_qsb_size ON quarantine_source_blocks (size_bytes) "
+                           "WHERE size_bytes IS NOT NULL")
 
             # Notification history (Kazimir): every toast the UI raises is
             # journaled here so a reflexive "Clear All" in the bell panel
@@ -27353,11 +27360,15 @@ class MusicDatabase:
     def add_quarantine_source_block(self, username: str, filename: str,
                                     trigger: str = 'unknown',
                                     expected_artist: str = '',
-                                    expected_track: str = '') -> bool:
+                                    expected_track: str = '',
+                                    size_bytes: Optional[int] = None,
+                                    duration_ms: Optional[int] = None,
+                                    reason: Optional[str] = None) -> bool:
         """remember that this exact (uploader, file) failed verification.
 
         called from move_to_quarantine. survives the quarantine folder being
-        cleared, which is the whole point, see the table comment.
+        cleared, which is the whole point, see the table comment. the last three
+        are about other people's copies of it (``core.downloads.same_file``).
         """
         if not username or not filename:
             return False
@@ -27370,10 +27381,12 @@ class MusicDatabase:
                 total = cursor.fetchone()[0]
                 cursor.execute("""
                     INSERT OR IGNORE INTO quarantine_source_blocks
-                        (username, filename, trigger, expected_artist, expected_track)
-                    VALUES (?, ?, ?, ?, ?)
+                        (username, filename, trigger, expected_artist, expected_track,
+                         size_bytes, duration_ms, reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """, (str(username), str(filename), str(trigger or 'unknown'),
-                      str(expected_artist or ''), str(expected_track or '')))
+                      str(expected_artist or ''), str(expected_track or ''),
+                      size_bytes or None, duration_ms or None, reason or None))
                 inserted = cursor.rowcount > 0
                 if inserted and total + 1 > self.QUARANTINE_BLOCK_CAP:
                     cursor.execute("""
@@ -27402,6 +27415,20 @@ class MusicDatabase:
             logger.error("Error loading quarantine source blocks: %s", e)
             return set()
 
+    def refused_uploads_of_size(self, sizes, days: int) -> List[Dict[str, Any]]:
+        """refused uploads of these sizes whose copies would be refused too
+        (``core.downloads.same_file``), of the last ``days`` days"""
+        wanted, rows = sorted({int(size) for size in sizes if size}), []
+        with self._get_connection() as conn:
+            for at in range(0, len(wanted), 500):
+                some = wanted[at:at + 500]
+                rows += conn.execute(
+                    "SELECT filename, size_bytes, duration_ms, reason, expected_artist, expected_track "
+                    f"FROM quarantine_source_blocks WHERE size_bytes IN ({','.join('?' * len(some))}) "
+                    "AND reason IS NOT NULL AND created_at >= datetime('now', ?)",
+                    (*some, f"-{int(days)} days")).fetchall()
+        return [dict(row) for row in rows]
+
     def remove_quarantine_source_block(self, username: str, filename: str) -> bool:
         """unblock one upload.
 
@@ -27427,27 +27454,36 @@ class MusicDatabase:
     # ('acoustid'), silence and quality stay blocked
     SOFT_BLOCK_TRIGGERS = ('integrity', 'acoustid_unverified')
 
-    def lift_soft_quarantine_blocks(self, expected_artist: str, expected_track: str) -> int:
+    def lift_soft_quarantine_blocks(self, expected_artist: str, expected_track: str,
+                                    size_bytes: Optional[int] = None) -> int:
         """a copy of this song was approved as the right one: the copies of it
         blocked only for a doubt (``SOFT_BLOCK_TRIGGERS``) are let back in.
         approving proves the doubt wrong for that song: the other copies were
         often the same recording (a length taken from a wrong file failed
         every right one, #2865; a small artist AcoustID doesn't know blocked
-        every source, #2848). returns how many were lifted."""
-        artist = str(expected_artist or '').strip().lower()
-        track = str(expected_track or '').strip().lower()
-        if not artist or not track:
+        every source, #2848). returns how many were lifted.
+
+        ``size_bytes``: the approved file's. whatever it was refused for, the
+        same file from somebody else is fine as well (#3210)."""
+        from core.downloads.same_file import song_key
+        song = song_key(expected_artist, expected_track)
+        if not all(song):
             return 0
         try:
             with self._get_connection() as conn:
-                cursor = conn.cursor()
                 marks = ','.join('?' * len(self.SOFT_BLOCK_TRIGGERS))
-                cursor.execute(
-                    f"DELETE FROM quarantine_source_blocks WHERE trigger IN ({marks}) "
-                    "AND LOWER(TRIM(expected_artist)) = ? AND LOWER(TRIM(expected_track)) = ?",
-                    (*self.SOFT_BLOCK_TRIGGERS, artist, track))
+                # the names are compared here: sql's LOWER leaves "ДДТ" and "É" as they are
+                rows = [row for row in conn.execute(
+                    "SELECT id, trigger, expected_artist, expected_track FROM quarantine_source_blocks "
+                    f"WHERE trigger IN ({marks}) OR size_bytes = ?",
+                    (*self.SOFT_BLOCK_TRIGGERS, size_bytes or None)).fetchall()
+                    if song_key(row[2], row[3]) == song]
+                doubted = [(row[0],) for row in rows if row[1] in self.SOFT_BLOCK_TRIGGERS]
+                conn.executemany("DELETE FROM quarantine_source_blocks WHERE id = ?", doubted)
+                conn.executemany("UPDATE quarantine_source_blocks SET size_bytes = NULL, reason = NULL WHERE id = ?",
+                                 [(row[0],) for row in rows if row[1] not in self.SOFT_BLOCK_TRIGGERS])
                 conn.commit()
-                return cursor.rowcount or 0
+                return len(doubted)
         except Exception as e:
             logger.error("Error lifting quarantine source blocks: %s", e)
             return 0
@@ -28829,7 +28865,7 @@ class MusicDatabase:
                     tracks = self._curated_refresh(cursor, playlist_id, tracks)
 
                 # Replace all tracks
-                from core.playlists.source_refs import stable_source_track_id
+                from core.playlists.source_refs import only_a_hint, stable_source_track_id
                 cursor.execute("DELETE FROM mirrored_playlist_tracks WHERE playlist_id=?", (playlist_id,))
                 for i, t in enumerate(tracks):
                     # File-import / iTunes-only tracks arrive with no native id; give
@@ -28841,7 +28877,7 @@ class MusicDatabase:
                     if extra and not isinstance(extra, str):
                         extra = json.dumps(extra)
                     # Restore preserved discovery data if the incoming track doesn't have its own
-                    if not extra and sid and sid in old_extra_map:
+                    if sid and sid in old_extra_map and (not extra or only_a_hint(extra)):
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at')
                     # an edit hands back every row it had, its missing date too
@@ -30066,8 +30102,12 @@ class MusicDatabase:
                         " AND (extra_data IS NULL OR "
                         "IFNULL(json_extract(extra_data, '$.manual_match'), 0) != 1)"
                     )
+                # which soundcloud upload a song is stays: that's not a match, and
+                # only the source can say it again
                 cursor.execute(
-                    "UPDATE mirrored_playlist_tracks SET extra_data = NULL "
+                    "UPDATE mirrored_playlist_tracks SET extra_data = CASE "
+                    "WHEN json_valid(extra_data) AND json_type(extra_data, '$.upload') = 'object' "
+                    "THEN json_object('discovered', json('false'), 'upload', json_extract(extra_data, '$.upload')) END "
                     "WHERE playlist_id = ?" + owner_sql + manual_sql,
                     [playlist_id, *owner_params],
                 )

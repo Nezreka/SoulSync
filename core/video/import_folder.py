@@ -384,6 +384,21 @@ def _identity(g: Dict[str, Any], m: Dict[str, Any], override: Optional[Dict[str,
     return ident
 
 
+def _as_filed(db, ident: Dict[str, Any], named: Dict[str, Any]) -> Dict[str, Any]:
+    """a file's own number as the library has it, for a show kept in another
+    season order (#3224). a number you typed is the library's already"""
+    from core.video.season_order import current
+    at = (ident.get("season"), ident.get("episode"))
+    if ident.get("scope") != "episode" or at != (named.get("season"), named.get("episode")):
+        return {}
+    order = current(db, ident.get("tmdb_id"))
+    there = order.from_release(at) if order else None
+    if not there or there == at:
+        return {}
+    return {"season": there[0], "episode": there[1], "alt_season": at[0], "alt_episode": at[1],
+            "alt_exclusive": True}
+
+
 def check_identity(entry: Dict[str, Any], ident: Dict[str, Any]) -> Optional[str]:
     """Why this identity can't be imported, or None."""
     if not ident.get("tmdb_id"):
@@ -428,6 +443,7 @@ def import_entry(db, entry: Dict[str, Any], ident: Dict[str, Any], *,
             ctx["picked_by_user"] = True
         if scope == "episode":
             ctx.update({"season": ident["season"], "episode": ident["episode"]})
+            ctx.update(_as_filed(db, ident, guess(entry)))
         if ident.get("transfer") in ("keep", "move"):
             # a manual import from a title's page said how the file goes in (#2793)
             ctx["transfer"] = ident["transfer"]

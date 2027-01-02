@@ -3,7 +3,7 @@
  * a button that opens a list above it; a click outside or escape closes it.
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import s from './playback.module.css';
 
@@ -15,6 +15,8 @@ export interface MenuOption {
   /** a line under the label, when the choice needs a word of explanation */
   detail?: string;
   selected?: boolean;
+  /** it does something, it isn't one of the choices */
+  plain?: boolean;
   /** stays open after it's picked (a step you press several times) */
   keepOpen?: boolean;
   /** a heading over this option and the ones after it, until the next group */
@@ -22,12 +24,17 @@ export interface MenuOption {
   onSelect: () => void;
 }
 
+const EDGE = 10;
+
 export function PopMenu({
   label,
   icon,
   badge,
   options,
   title,
+  note,
+  active,
+  onOpen,
   below,
 }: {
   label: string;
@@ -36,11 +43,27 @@ export function PopMenu({
   badge?: string;
   options: MenuOption[];
   title?: string;
+  /** a sentence under the title that can change while it's open */
+  note?: string;
+  /** lit without a badge */
+  active?: boolean;
+  onOpen?: () => void;
   /** opens downward (a button at the top of the screen) */
   below?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+
+  // it hangs from the right edge of its button: one near the left of the screen
+  // would begin outside. what's in it can change, so its width can too
+  useLayoutEffect(() => {
+    const el = menu.current;
+    if (!el) return;
+    el.style.right = '';
+    const { left, width } = el.getBoundingClientRect();
+    if (width && left < EDGE) el.style.right = `${left - EDGE}px`;
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -70,8 +93,11 @@ export function PopMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         title={label}
-        data-active={badge ? 'true' : undefined}
-        onClick={() => setOpen((v) => !v)}
+        data-active={badge || active ? 'true' : undefined}
+        onClick={() => {
+          if (!open) onOpen?.();
+          setOpen(!open);
+        }}
         data-nav
       >
         {icon}
@@ -79,12 +105,18 @@ export function PopMenu({
       </button>
       {open ? (
         <div
+          ref={menu}
           className={s.menu}
           data-below={below ? 'true' : undefined}
           role="menu"
           aria-label={label}
         >
           {title ? <div className={s.menuTitle}>{title}</div> : null}
+          {note ? (
+            <p className={s.menuNote} aria-live="polite">
+              {note}
+            </p>
+          ) : null}
           {options.map((o, i) => [
             o.group && o.group !== options[i - 1]?.group ? (
               <div key={`g-${o.group}`} className={s.menuGroup} role="presentation">
@@ -94,8 +126,8 @@ export function PopMenu({
             <button
               key={o.key}
               type="button"
-              role="menuitemradio"
-              aria-checked={!!o.selected}
+              role={o.plain ? 'menuitem' : 'menuitemradio'}
+              aria-checked={o.plain ? undefined : !!o.selected}
               className={s.menuItem}
               onClick={() => {
                 o.onSelect();

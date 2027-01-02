@@ -47,6 +47,8 @@ OPTED_IN = {
     "social.blend": A.PLAYBACK,
     "social.profile_save": A.PLAYBACK,
     "social.profile_rotate_code": A.PLAYBACK,
+    # whoever can make a page in the app can take it back there. google wants that too
+    "social.profile_delete": A.PLAYBACK,
     # messages with friends: the picked profile's own, whoever's phone it is
     "social_messages.conversations": A.PLAYBACK,
     "social_messages.unread": A.PLAYBACK,
@@ -105,6 +107,7 @@ OPTED_IN = {
     "player_video_playlists_api.player_hero_preview": A.PLAYBACK,
     "player_video_playlists_api.player_hero_preview_youtube": A.PLAYBACK,
     "player_stream.stream": A.PLAYBACK,
+    "player_stream.track_beatmap": A.PLAYBACK,
     "player_stream.transcode": A.PLAYBACK,
     "player_stream.transcode_start": A.PLAYBACK,
     "player_stream.speedtest": A.PLAYBACK,
@@ -230,6 +233,9 @@ OPTED_IN = {
     "player.player_explore_seen": A.PLAYBACK,
     "player.artist_top_tracks": A.PLAYBACK,
     "player.artist_on_playlists": A.PLAYBACK,
+    # the DJ button (core/player/dj.py): songs worked into what's playing
+    "player.music_dj_modes": A.PLAYBACK,
+    "player.music_dj_picks": A.PLAYBACK,
     # radio from a song (core/player/radio.py): the app's Start radio
     "player.music_track_radio": A.PLAYBACK,
     # and from an album, an artist or a playlist
@@ -482,6 +488,13 @@ OPTED_IN = {
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
     "devices.device_sign_out": A.PLAYBACK,
+    # linking a tv by the code on its screen, from the phone in your hand. what
+    # it links can do no more than the phone itself, and approving asks for the
+    # profile's pin or password. the setting for everybody stays with admins
+    "devices.link_view": A.PLAYBACK,
+    "devices.link_claim": A.PLAYBACK,
+    "devices.link_approve": A.PLAYBACK,
+    "devices.link_deny": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
     "player.list_watch_parties": A.PLAYBACK,
     "player.invite_to_watch_party": A.PLAYBACK,

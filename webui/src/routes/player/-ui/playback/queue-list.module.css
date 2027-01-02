@@ -168,6 +168,18 @@
   font-weight: 600;
 }
 
+.dj {
+  color: var(--accent-light-ink);
+  font-weight: 600;
+}
+
+.dj svg {
+  width: 1.1em;
+  height: 1.1em;
+  margin-right: 0.3em;
+  vertical-align: -0.2em;
+}
+
 .sub,
 .time {
   color: var(--pl-text-3);

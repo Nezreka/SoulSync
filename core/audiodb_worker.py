@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 from database.music_database import MusicDatabase
 from core.audiodb_client import AudioDBClient, as_record
 from core.library2.ours import Ours, said
@@ -242,6 +243,7 @@ class AudioDBWorker:
         return similarity >= self.name_similarity_threshold
 
     @with_job("audiodb", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track).
         If the entity already has an audiodb_id (e.g. from manual match),

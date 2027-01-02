@@ -1,19 +1,22 @@
 """Packs numbered another way than TMDB (#2861).
 
 Dragon Ball Z Kai is 6 seasons in one country and 3 in another, a DVD release
-cuts a show differently from its broadcast. The library stays on TMDB's
+cuts a show differently from its broadcast. The library keeps its own
 numbering; a show can say its PACKS are numbered by one of the other orderings
 TMDB keeps for it (an "episode group") or one of TVDB's (aired, DVD, absolute,
-alternate: id ``tvdb:dvd``), and a pack's own SxxEyy is translated onto TMDB's
-before anything is placed. Files that went in by the pack's own numbers before
-the order was picked are filed again with refile (#3036).
+alternate: id ``tvdb:dvd``), and a pack's own SxxEyy is translated onto the
+library's before anything is placed. Files that went in by the pack's own
+numbers before the order was picked are filed again with refile (#3036).
 
 The translation is built once, when the choice is saved, and kept on the show
 (``shows.pack_numbering``) as JSON::
 
-    {"id": "<group id>", "name": "DVD order", "map": [[ps, pe, s, e], ...]}
+    {"id": "<group id>", "name": "DVD order", "map": [[ps, pe, s, e], ...],
+     "aired": ["2011-10-02", ...]}
 
-so an import never waits on, or depends on, TMDB being reachable.
+so an import never waits on, or depends on, TMDB being reachable. ``aired`` is
+the day each row's episode was first shown: a library that follows TVDB has
+TMDB's S01E59 of Hunter x Hunter as S02E01, and the day is what says so (#3224).
 
 How a group's seasons are numbered: TMDB gives each one an ``order``. A group
 named like specials is season 0. The rest keep their order, shifted up by one
@@ -26,6 +29,10 @@ from __future__ import annotations
 import json
 import re
 from typing import Any, Dict, List, Optional, Tuple
+
+from utils.logging_config import get_logger
+
+logger = get_logger("video.pack_numbering")
 
 _SPECIALS = re.compile(r"^\s*(specials?|extras?|bonus|ova|season\s*0+)\b", re.IGNORECASE)
 
@@ -54,22 +61,35 @@ def describe_groups(raw: List[dict]) -> List[dict]:
     return out
 
 
+def _seasons_of(group: Any) -> List[Tuple[int, dict]]:
+    """[(season number, TMDB's group)] of an episode group"""
+    seasons = [g for g in ((group or {}).get("groups") or []) if isinstance(g, dict)]
+    orders = [int(g.get("order") or 0) for g in seasons if not _SPECIALS.match(str(g.get("name") or ""))]
+    shift = 1 if orders and min(orders) == 0 else 0
+    return [(0 if _SPECIALS.match(str(g.get("name") or "")) else int(g.get("order") or 0) + shift, g)
+            for g in seasons]
+
+
+def season_names(group: Any) -> Dict[int, str]:
+    """{season number: its name} where it says more than 'Season 3': a story
+    arc's, a volume's"""
+    out = {}
+    for number, g in _seasons_of(group if isinstance(group, dict) else None):
+        name = str(g.get("name") or "").strip()
+        if number and name and not re.match(r"^(season|series)?\s*0*\d+$", name, re.IGNORECASE):
+            out.setdefault(number, name)
+    return out
+
+
 def build(group: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The stored translation for one TMDB episode group, or None when it
     maps no episodes."""
     if not isinstance(group, dict):
         return None
-    seasons = [g for g in (group.get("groups") or []) if isinstance(g, dict)]
-    regular = [g for g in seasons if not _SPECIALS.match(str(g.get("name") or ""))]
-    orders = [int(g.get("order") or 0) for g in regular]
-    shift = 1 if orders and min(orders) == 0 else 0
     rows: List[List[int]] = []
+    aired: List[str] = []
     seen = set()
-    for g in seasons:
-        if _SPECIALS.match(str(g.get("name") or "")):
-            pack_season = 0
-        else:
-            pack_season = int(g.get("order") or 0) + shift
+    for pack_season, g in _seasons_of(group):
         eps = sorted((e for e in (g.get("episodes") or []) if isinstance(e, dict)),
                      key=lambda e: int(e.get("order") or 0))
         for i, e in enumerate(eps, start=1):
@@ -78,13 +98,35 @@ def build(group: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 continue
             seen.add((pack_season, i))
             rows.append([pack_season, i, int(s), int(n)])
+            aired.append(str(e.get("air_date") or "")[:10])
     if not rows:
         return None
     return {"id": str(group.get("id") or ""), "name": str(group.get("name") or "").strip(),
-            "map": rows}
+            "map": rows, "aired": aired}
 
 
 TVDB_PREFIX = "tvdb:"
+
+
+def orders_of(clients: Dict[str, Any], tmdb_id: Any, tvdb_id: Any) -> Dict[str, Any]:
+    """every order TMDB and TVDB keep for a show: {groups: what the picker
+    lists, tmdb: TMDB's own list, quiet: who didn't answer}"""
+    groups, raw, quiet = [], [], []
+    try:
+        raw = clients["tmdb"].episode_groups(tmdb_id)
+        groups = describe_groups(raw)
+    except Exception as exc:  # noqa: BLE001 - said on the sheet
+        logger.info("TMDB episode groups for %s failed: %s", tmdb_id, exc)
+        quiet.append("TMDB")
+    # TVDB has orders TMDB lacks: Hunter x Hunter's 7 season DVD cut (#3036)
+    tvdb = clients.get("tvdb")
+    if tvdb_id and tvdb is not None and tvdb.enabled:
+        try:
+            groups = groups + describe_tvdb(tvdb.season_orders(tvdb_id))
+        except Exception as exc:  # noqa: BLE001 - said on the sheet
+            logger.info("TVDB season orders for %s failed: %s", tvdb_id, exc)
+            quiet.append("TVDB")
+    return {"groups": groups, "tmdb": raw, "quiet": quiet}
 
 
 def describe_tvdb(orders: List[dict]) -> List[dict]:
@@ -110,16 +152,37 @@ def build_tvdb(order: Dict[str, Any], numbered: List[dict], aired: List[dict],
              if (e["season_number"] == 0) == special],
             [(k, air) for k, (air, _t) in (library or {}).items() if air and (k[0] == 0) == special]))
     by_id = {e["id"]: onto.get((e["season_number"], e["episode_number"])) for e in aired or []}
-    rows, seen = [], set()
+    rows, days, seen = [], [], set()
     for e in sorted(numbered or [], key=lambda e: (e["season_number"], e["episode_number"])):
         key, there = (e["season_number"], e["episode_number"]), by_id.get(e["id"])
         if there and key not in seen:
             seen.add(key)
             rows.append([*key, *there])
+            days.append(str(library[there][0] or "")[:10])
     if not any(r[0] > 0 for r in rows):
         return None
     return {"id": TVDB_PREFIX + str(order.get("type") or ""),
-            "name": "TVDB: " + str(order.get("name") or order.get("type") or ""), "map": rows}
+            "name": "TVDB: " + str(order.get("name") or order.get("type") or ""), "map": rows, "aired": days}
+
+
+def read_order(db, clients: Dict[str, Any], show_id: int, tmdb_id: Any, tvdb_id: Any,
+               order_id: str) -> Optional[Dict[str, Any]]:
+    """the translation for an order from the picker, read from whoever keeps
+    it. None when it lists nothing; raises when they don't answer."""
+    if not order_id.startswith(TVDB_PREFIX):
+        got = build(clients["tmdb"].episode_group(order_id))
+        from core.video.season_order import of_show
+        kept = of_show(db, show_id)
+        if got and kept:
+            # the library isn't numbered as TMDB has it (#3224)
+            pairs = [(row, day, kept.here(row[2:])) for row, day in zip(got["map"], got["aired"], strict=True)]
+            got["map"] = [[*row[:2], *there] for row, _day, there in pairs if there]
+            got["aired"] = [day for _row, day, there in pairs if there]
+        return got
+    tvdb, kind = clients["tvdb"], order_id[len(TVDB_PREFIX):]
+    order = next((o for o in tvdb.season_orders(tvdb_id) if o["type"] == kind), None)
+    return build_tvdb(order, tvdb.order_episodes(tvdb_id, kind), tvdb.order_episodes(tvdb_id, "official"),
+                      db.episode_days(show_id)) if order else None
 
 
 def dumps(numbering: Optional[Dict[str, Any]]) -> Optional[str]:
@@ -139,18 +202,55 @@ def loads(raw: Any) -> Optional[Dict[str, Any]]:
     return data
 
 
-def translation(numbering: Optional[Dict[str, Any]]) -> Optional[Dict[Tuple[int, int], Tuple[int, int]]]:
-    """{(pack season, pack episode): (tmdb season, tmdb episode)} or None."""
+def _as_the_library_has_it(aired: Dict[Tuple[int, int], str],
+                           library: Dict[Tuple[int, int], Tuple[Any, Any]]
+                           ) -> Dict[Tuple[int, int], Optional[Tuple[int, int]]]:
+    """{an order's episode: the library's number for it} for the ones that
+    have another there, None for one that can't be found (#3224).
+
+    only asked when each side has numbers the other doesn't: then the two cut
+    the show at other places. with the same numbers on both sides they are the
+    same episodes, whatever a day that moved since the order was picked says."""
+    from core.video.numbering import _day, align
+    out: Dict[Tuple[int, int], Optional[Tuple[int, int]]] = {}
+    for special in (False, True):
+        ours = {k: _day(air) for k, (air, _t) in library.items() if (k[0] == 0) == special and _day(air)}
+        theirs = {k: _day(d) for k, d in aired.items() if (k[0] == 0) == special}
+        if not (ours.keys() - theirs.keys()) or not (theirs.keys() - ours.keys()):
+            continue
+        same = {k for k, day in theirs.items() if day and ours.get(k) == day}
+        moved = {k: to for k, to in align(list(theirs.items()), list(ours.items())).items()
+                 if k not in same and to != k and to not in same}
+        if moved:
+            # past this a number can be another episode's: what has no place
+            # by its day has none
+            out.update({k: moved.get(k) for k in theirs if k not in same})
+    return out
+
+
+def translation(numbering: Optional[Dict[str, Any]],
+                library: Optional[Dict[Tuple[int, int], Tuple[Any, Any]]] = None
+                ) -> Optional[Dict[Tuple[int, int], Tuple[int, int]]]:
+    """{(pack season, pack episode): (season, episode)} or None. ``library`` is
+    the show's own {(season, episode): (air date, title)}: with it the answer
+    is in the library's numbers, without it in the ones the order was saved
+    with."""
     data = loads(numbering) if not isinstance(numbering, dict) else numbering
     if not data:
         return None
     out: Dict[Tuple[int, int], Tuple[int, int]] = {}
-    for row in data.get("map") or []:
+    days, aired = data.get("aired") or [], {}
+    for i, row in enumerate(data.get("map") or []):
         try:
             ps, pe, s, e = (int(x) for x in row)
         except (TypeError, ValueError):
             continue
         out[(ps, pe)] = (s, e)
+        aired[(s, e)] = days[i] if i < len(days) else ""
+    if library and any(aired.values()):
+        there = _as_the_library_has_it(aired, library)
+        out = {k: there.get(v, v) for k, v in out.items()}
+        out = {k: v for k, v in out.items() if v}
     return out or None
 
 
@@ -215,15 +315,14 @@ def refile_plan(db, show_id: int, file_ids: Optional[List[Any]] = None) -> Dict[
     a file is only listed while it still sits where the pack numbered it: one
     read through the order on its way in, or filed by hand since, is where it
     belongs. ``sure`` says it is known to be the pack's number: soulsync took
-    it out of a pack, or TMDB has no such episode. for the rest only you know
+    it out of a pack, or there is no such episode. for the rest only you know
     whose numbers they carry.
 
     ``file_ids``: the ones to move, all the sure ones when not given.
     {order, moves: [{file_id, filename, from, to, title, sure, episode ids}],
     blocked: [{file_id, filename, from, to, why}]} or {error}."""
     numbering = db.show_pack_numbering(show_id)
-    order = translation(numbering)
-    if not order:
+    if not numbering:
         return {"error": "Pick the order this show's packs are numbered by first."}
     from core.video.library_actions import _label, _name
     rows = db.library_title_files("show", show_id)
@@ -235,7 +334,8 @@ def refile_plan(db, show_id: int, file_ids: Optional[List[Any]] = None) -> Dict[
             (int(show_id),))}
     finally:
         conn.close()
-    tmdbs = set(order.values())
+    order = translation(numbering, {k: (e["air_date"], e["title"]) for k, e in episodes.items()}) or {}
+    listed = set(order.values())
     found = []
     for r in rows:
         at = (int(r.get("season") or 0), int(r.get("episode") or 0))
@@ -250,7 +350,7 @@ def refile_plan(db, show_id: int, file_ids: Optional[List[Any]] = None) -> Dict[
             "file_id": r["file_id"], "filename": _name(r), "from": _label(r), "to": "S%02dE%02d" % to,
             "title": (there or {}).get("title") or "", "from_episode_id": r["item_id"],
             "to_episode_id": (there or {}).get("id"),
-            "sure": bool(in_pack or (at not in tmdbs and not (episodes.get(at) or {}).get("air_date")))})
+            "sure": bool(in_pack or (at not in listed and not (episodes.get(at) or {}).get("air_date")))})
     wanted = {m["file_id"] for m in found if m["sure"]} if file_ids is None else {int(f) for f in file_ids}
     # an episode is free when nothing is filed there, or what is moves out too.
     # one that can't move blocks what wanted its place, so go round until it holds

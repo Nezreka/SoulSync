@@ -13,6 +13,8 @@
  * the subject.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type SkyKind = 'clear' | 'partly' | 'cloudy' | 'overcast' | 'fog';
 export type PrecipKind = 'none' | 'rain' | 'snow';
 export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
@@ -1412,40 +1414,95 @@ const PRESET_BASE: SceneConditions = {
 };
 
 export const SCENE_PRESETS: Record<string, ScenePreset> = {
-  'clear-noon': { label: 'Clear noon', condition: 'Clear sky', code: 0, cond: {} },
+  'clear-noon': {
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.clearNoon.label', {
+        defaultValue: 'Clear noon',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.clearNoon.condition', {
+        defaultValue: 'Clear sky',
+      });
+    },
+    code: 0,
+    cond: {},
+  },
   'golden-hour': {
-    label: 'Golden hour',
-    condition: 'Clear sky',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.goldenHour.label', {
+        defaultValue: 'Golden hour',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.goldenHour.condition', {
+        defaultValue: 'Clear sky',
+      });
+    },
     code: 0,
     cond: { cloudCover: 0.1, windMph: 6, gustMph: 9, dayPhase: 0.97, twilight: 0.9 },
   },
   'clear-night': {
-    label: 'Clear night',
-    condition: 'Clear sky',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.clearNight.label', {
+        defaultValue: 'Clear night',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.clearNight.condition', {
+        defaultValue: 'Clear sky',
+      });
+    },
     code: 0,
     cond: { isDay: false, windMph: 3, gustMph: 5 },
   },
   'partly-cloudy': {
-    label: 'Partly cloudy',
-    condition: 'Partly cloudy',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.partlyCloudy.label', {
+        defaultValue: 'Partly cloudy',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.partlyCloudy.condition', {
+        defaultValue: 'Partly cloudy',
+      });
+    },
     code: 2,
     cond: { sky: 'partly', cloudCover: 0.5, windMph: 8, gustMph: 12, dayPhase: 0.4 },
   },
   overcast: {
-    label: 'Overcast',
-    condition: 'Overcast',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.overcast.label', {
+        defaultValue: 'Overcast',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.overcast.condition', {
+        defaultValue: 'Overcast',
+      });
+    },
     code: 3,
     cond: { sky: 'overcast', cloudCover: 0.95, windMph: 7, gustMph: 11 },
   },
   fog: {
-    label: 'Fog',
-    condition: 'Fog',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.fog.label', { defaultValue: 'Fog' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.fog.condition', { defaultValue: 'Fog' });
+    },
     code: 45,
     cond: { sky: 'fog', cloudCover: 0.7, windMph: 2, gustMph: 4, dayPhase: 0.15 },
   },
   drizzle: {
-    label: 'Drizzle',
-    condition: 'Light drizzle',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.drizzle.label', { defaultValue: 'Drizzle' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.drizzle.condition', {
+        defaultValue: 'Light drizzle',
+      });
+    },
     code: 51,
     cond: {
       sky: 'overcast',
@@ -1457,8 +1514,14 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     },
   },
   downpour: {
-    label: 'Downpour',
-    condition: 'Heavy rain',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.downpour.label', { defaultValue: 'Downpour' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.downpour.condition', {
+        defaultValue: 'Heavy rain',
+      });
+    },
     code: 65,
     cond: {
       sky: 'overcast',
@@ -1470,8 +1533,16 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     },
   },
   thunderstorm: {
-    label: 'Thunderstorm',
-    condition: 'Thunderstorm',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.thunderstorm.label', {
+        defaultValue: 'Thunderstorm',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.thunderstorm.condition', {
+        defaultValue: 'Thunderstorm',
+      });
+    },
     code: 95,
     cond: {
       sky: 'overcast',
@@ -1485,8 +1556,14 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     },
   },
   snowfall: {
-    label: 'Snowfall',
-    condition: 'Moderate snow',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.snowfall.label', { defaultValue: 'Snowfall' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.snowfall.condition', {
+        defaultValue: 'Moderate snow',
+      });
+    },
     code: 73,
     cond: {
       sky: 'overcast',
@@ -1498,8 +1575,14 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     },
   },
   blizzard: {
-    label: 'Blizzard',
-    condition: 'Heavy snow',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.blizzard.label', { defaultValue: 'Blizzard' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.blizzard.condition', {
+        defaultValue: 'Heavy snow',
+      });
+    },
     code: 75,
     cond: {
       sky: 'overcast',
@@ -1511,22 +1594,38 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     },
   },
   breezy: {
-    label: 'Breezy',
-    condition: 'Breezy',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.breezy.label', { defaultValue: 'Breezy' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.breezy.condition', { defaultValue: 'Breezy' });
+    },
     code: 1,
     windy: true,
     cond: { cloudCover: 0.12, windMph: 17, gustMph: 26, dayPhase: 0.6 },
   },
   gale: {
-    label: 'Gale',
-    condition: 'Gale',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.gale.label', { defaultValue: 'Gale' });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.gale.condition', { defaultValue: 'Gale' });
+    },
     code: 2,
     windy: true,
     cond: { sky: 'partly', cloudCover: 0.35, windMph: 34, gustMph: 52, dayPhase: 0.45 },
   },
   'windy-night': {
-    label: 'Windy night',
-    condition: 'Windy',
+    get label() {
+      return i18nT('shellWindows.weatherScene.preset.windyNight.label', {
+        defaultValue: 'Windy night',
+      });
+    },
+    get condition() {
+      return i18nT('shellWindows.weatherScene.preset.windyNight.condition', {
+        defaultValue: 'Windy',
+      });
+    },
     code: 0,
     windy: true,
     cond: { cloudCover: 0.08, windMph: 28, gustMph: 40, isDay: false, windFromDeg: 80 },

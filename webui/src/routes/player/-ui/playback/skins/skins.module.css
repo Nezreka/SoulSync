@@ -10,6 +10,7 @@
   --sk-on-ink: 7, 8, 14;
   --sk-raise: 24, 25, 32;
   --sk-font: inherit;
+  --pl-ink-rgb: var(--sk-ground);
   --pl-bg: rgb(var(--sk-ground));
   --pl-panel: rgba(var(--sk-raise), 0.9);
   --pl-panel-solid: rgb(var(--sk-raise));

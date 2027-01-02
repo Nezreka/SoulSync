@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { availablePacks, setLanguage, type LanguagePack } from '@/i18n';
+import { availablePacks, languageLabel, setLanguage, type LanguagePack } from '@/i18n';
 
 import { Btn, Card, FieldLine, Note, Row, Select } from '../../ui';
 
@@ -20,33 +20,6 @@ type Shell = Window & {
     destructive?: boolean;
   }) => Promise<boolean>;
 };
-
-/** Language names are written in their own language — a person looking for
- *  Russian should not have to read "Russian" in English. */
-const LANGUAGE_NAMES: Record<string, string> = {
-  en: 'English',
-  ru: 'Русский',
-  de: 'Deutsch',
-  fr: 'Français',
-  es: 'Español',
-  it: 'Italiano',
-  pt: 'Português',
-  pl: 'Polski',
-  uk: 'Українська',
-  zh: '中文',
-  ja: '日本語',
-  ko: '한국어',
-};
-
-function nameFor(code: string): string {
-  if (LANGUAGE_NAMES[code]) return LANGUAGE_NAMES[code];
-  try {
-    // the browser knows every tag; the map above only covers the common ones
-    return new Intl.DisplayNames([code], { type: 'language' }).of(code) || code.toUpperCase();
-  } catch {
-    return code.toUpperCase();
-  }
-}
 
 /** The app's confirm sheet, not `window.confirm` — the native dialog ignores the
  *  app's styling, blocks the tab and cannot be translated by the page. */
@@ -75,8 +48,8 @@ export function LanguageCard() {
     value: pack.code,
     label:
       pack.coverage > 0 && pack.coverage < 1
-        ? `${nameFor(pack.code)} — ${Math.round(pack.coverage * 100)}%`
-        : nameFor(pack.code),
+        ? `${languageLabel(pack.code)} — ${Math.round(pack.coverage * 100)}%`
+        : languageLabel(pack.code),
   }));
   const current = i18n.language || 'en';
 
@@ -95,7 +68,7 @@ export function LanguageCard() {
   const remove = async (pack: LanguagePack) => {
     const confirmed = await ask({
       title: t('common.action.delete'),
-      message: t('common.language.removeAsk', { name: nameFor(pack.code) }),
+      message: t('common.language.removeAsk', { name: languageLabel(pack.code) }),
       confirmText: t('common.action.confirm'),
       cancelText: t('common.action.cancel'),
     });
@@ -111,7 +84,10 @@ export function LanguageCard() {
         return;
       }
       setPacks((list) => list.filter((p) => p.code !== pack.code));
-      window.showToast?.(t('common.language.removed', { name: nameFor(pack.code) }), 'success');
+      window.showToast?.(
+        t('common.language.removed', { name: languageLabel(pack.code) }),
+        'success',
+      );
     } catch {
       window.showToast?.(t('common.language.removeFailed'), 'error');
     }
@@ -156,7 +132,7 @@ export function LanguageCard() {
   const restore = async () => {
     const confirmed = await ask({
       title: t('common.language.restore'),
-      message: t('common.language.restoreAsk', { name: nameFor(current) }),
+      message: t('common.language.restoreAsk', { name: languageLabel(current) }),
       confirmText: t('common.action.confirm'),
       cancelText: t('common.action.cancel'),
     });
@@ -233,7 +209,7 @@ export function LanguageCard() {
               .filter((pack) => pack.removable)
               .map((pack) => (
                 <Btn key={pack.code} small kind="ghost" onClick={() => void remove(pack)}>
-                  {nameFor(pack.code)} ✕
+                  {languageLabel(pack.code)} ✕
                 </Btn>
               ))}
           </FieldLine>

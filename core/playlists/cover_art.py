@@ -550,6 +550,7 @@ SOURCE_LABELS = {
     "shared": "Shared playlist",
     "setlistfm": "Setlist",
     "road_trip": "Road trip",
+    "soundcloud": "SoundCloud playlist",
     "plugin": "From a link",
 }
 

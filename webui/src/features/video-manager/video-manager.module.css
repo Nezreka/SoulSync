@@ -1912,6 +1912,30 @@
   background: rgb(var(--accent-rgb) / 0.08);
 }
 
+.orderSeasons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  color: var(--fg-a75);
+  font-size: 13px;
+  list-style: none;
+}
+
+.orderSeasons li {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a03);
+}
+
+.orderSeasons span {
+  display: block;
+  margin-top: 2px;
+  color: var(--fg-a55);
+  font-size: 12px;
+}
+
 .renumberHead {
   margin: 0;
   color: var(--fg-a75);

@@ -300,6 +300,10 @@ The rules these keep:
    artist's id. It is a vote, the votes are counted, and a tie is no answer.
 6. **Not sure is no match.** An empty id is asked for again, a wrong one spreads.
    An id that is there stays until something speaks against it.
+   A title or a name in another script speaks neither for nor against it. There
+   the place and the length speak: a song at its place and as long is never
+   another one, and as long to the second it is the one, unless somebody we can
+   read is credited with it.
 7. **A wrong match goes with all it brought.** Through `hand_back`, never by
    emptying the id: its cover, date, genres, tracklist and discography are the
    stranger's too. Then the right one is looked for.
@@ -490,6 +494,7 @@ Anybody may fill an empty field. Replacing a value has one owner, the refresh
 | length | only an empty one. The song on disk is as long as it is |
 | year, release date | the owner by the source order, never a later year once the album is out. An album pinned by hand has that release's |
 | cover, genres | the cover order, the genre order |
+| genres of an album an import decided (`genres_decided`, #3217) | only a source the settings name, and the files follow (`one_genre.follow`). Any provider, when all there was were the artist's genres |
 | anything else | the first provider in the metadata order that knows it, once per refresh |
 | a value somebody took back | not written again, by a source or from the file (`field_history.refused`) |
 

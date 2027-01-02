@@ -904,6 +904,8 @@
       "lidarrWorksByArtist": "Lidarr works by artist, so it gets artists and not single songs. How much of each it downloads is up to the list's settings in Lidarr.",
       "lineFormat": "Line format:",
       "linesReadAs": "Lines read as:",
+      "linkNoAnswer": "That link didn’t answer. Try again in a moment.",
+      "linkNotAdded": "Couldn’t add that playlist. Try again.",
       "load": "Load",
       "loadPlaylist": "Load Playlist",
       "loading": "Loading...",
@@ -2333,7 +2335,7 @@
       "tabDeezerLink": "Deezer Link",
       "tabItunesLink": "iTunes Link",
       "tabSpotifyLink": "Spotify Link",
-      "unrecognised": "That link is not one we can read. Paste a playlist or album link from Spotify, Apple Music, Deezer or YouTube.",
+      "unrecognised": "That link is not one we can read. Paste a playlist or album link from Spotify, Apple Music, Deezer, YouTube or SoundCloud.",
       "wrongTab": "That is a {{service}} link. Paste it on the {{tab}} tab to load it.",
       "youtubeNotPlaylist": "That is a YouTube link, but not a playlist one. Open the playlist and copy its URL."
     },

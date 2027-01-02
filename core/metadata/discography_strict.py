@@ -15,6 +15,7 @@ from core.metadata.discography import (
     _build_discography_release_dict,
     _dedup_variant_releases,
     _sort_discography_releases,
+    no_releases_error,
 )
 from core.metadata.discography_providers import get_discography_provider_adapter
 from core.metadata.discography_result import (
@@ -235,7 +236,7 @@ def get_artist_discography(
         "error": (
             None
             if has_releases
-            else f'No releases found for artist "{artist_name or artist_id}"'
+            else no_releases_error(artist_name or artist_id)
         ),
         "status_code": 200 if has_releases else 404,
     }

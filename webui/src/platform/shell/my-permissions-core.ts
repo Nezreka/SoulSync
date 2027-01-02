@@ -12,6 +12,8 @@
  * itself falls back to, so nothing flips when the real map lands.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type PermMode = 'none' | 'ask' | 'download';
 export type PermMedia = 'music' | 'movies' | 'tv' | 'books' | 'podcasts' | 'games';
 /** a side a mode or an access switch can be read for: the media above, and
@@ -41,28 +43,55 @@ export const LIMIT_KINDS: readonly LimitKind[] = ['music', 'movies', 'tv', 'anim
 
 /** "music asks", "movie asks", "TV asks", "anime asks" */
 const LIMIT_NOUN: Record<LimitKind, string> = {
-  music: 'music',
-  movies: 'movie',
-  tv: 'TV',
-  anime: 'anime',
+  get music() {
+    return i18nT('shellWindows.permissions.limitNoun.music', { defaultValue: 'music' });
+  },
+  get movies() {
+    return i18nT('shellWindows.permissions.limitNoun.movies', { defaultValue: 'movie' });
+  },
+  get tv() {
+    return i18nT('shellWindows.permissions.limitNoun.tv', { defaultValue: 'TV' });
+  },
+  get anime() {
+    return i18nT('shellWindows.permissions.limitNoun.anime', { defaultValue: 'anime' });
+  },
 };
 
 export function askNoun(n: number, kind?: LimitKind | null): string {
-  const base = n === 1 ? 'ask' : 'asks';
-  return kind ? `${LIMIT_NOUN[kind]} ${base}` : base;
+  if (kind) {
+    return i18nT('shellWindows.permissions.askNoun.kind', {
+      count: n,
+      kind: LIMIT_NOUN[kind],
+      defaultValue_one: '{{kind}} ask',
+      defaultValue_other: '{{kind}} asks',
+    });
+  }
+  return i18nT('shellWindows.permissions.askNoun.plain', {
+    count: n,
+    defaultValue_one: 'ask',
+    defaultValue_other: 'asks',
+  });
 }
 
 /** "5 asks a week", "1 ask a day", "3 asks every 10 days" */
 export function limitRate(limit: RequestLimit, kind?: LimitKind | null): string {
   const span =
     limit.days === 1
-      ? 'a day'
+      ? i18nT('shellWindows.permissions.span.day', { defaultValue: 'a day' })
       : limit.days === 7
-        ? 'a week'
+        ? i18nT('shellWindows.permissions.span.week', { defaultValue: 'a week' })
         : limit.days === 30
-          ? 'a month'
-          : `every ${limit.days} days`;
-  return `${limit.n} ${askNoun(limit.n, kind)} ${span}`;
+          ? i18nT('shellWindows.permissions.span.month', { defaultValue: 'a month' })
+          : i18nT('shellWindows.permissions.span.everyDays', {
+              defaultValue: 'every {{days}} days',
+              days: limit.days,
+            });
+  return i18nT('shellWindows.permissions.limitRate', {
+    defaultValue: '{{n}} {{asks}} {{span}}',
+    n: limit.n,
+    asks: askNoun(limit.n, kind),
+    span,
+  });
 }
 
 export interface MyPermissions {
@@ -251,10 +280,16 @@ export function seesAllRequests(perms: MyPermissions | null | undefined): boolea
 
 /** "this week", "today", "in 30 days" */
 export function limitSpan(days: number): string {
-  if (days === 1) return 'today';
-  if (days === 7) return 'this week';
-  if (days === 30) return 'this month';
-  return `in the last ${days} days`;
+  if (days === 1)
+    return i18nT('shellWindows.permissions.limitSpan.today', { defaultValue: 'today' });
+  if (days === 7)
+    return i18nT('shellWindows.permissions.limitSpan.week', { defaultValue: 'this week' });
+  if (days === 30)
+    return i18nT('shellWindows.permissions.limitSpan.month', { defaultValue: 'this month' });
+  return i18nT('shellWindows.permissions.limitSpan.lastDays', {
+    defaultValue: 'in the last {{days}} days',
+    days,
+  });
 }
 
 /** "3 of 5 movie asks left this week", "No music asks left this week", or ''.
@@ -270,8 +305,19 @@ export function asksLeftLine(
   const k =
     kind ?? (LIMIT_KINDS.includes(quota.kind as LimitKind) ? (quota.kind as LimitKind) : null);
   const span = limitSpan(quota.days);
-  if (quota.remaining <= 0) return `No ${askNoun(2, k)} left ${span}`;
-  return `${quota.remaining} of ${quota.limit} ${askNoun(quota.limit, k)} left ${span}`;
+  if (quota.remaining <= 0)
+    return i18nT('shellWindows.permissions.asksLeft.none', {
+      defaultValue: 'No {{asks}} left {{span}}',
+      asks: askNoun(2, k),
+      span,
+    });
+  return i18nT('shellWindows.permissions.asksLeft.some', {
+    defaultValue: '{{remaining}} of {{limit}} {{asks}} left {{span}}',
+    remaining: quota.remaining,
+    limit: quota.limit,
+    asks: askNoun(quota.limit, k),
+    span,
+  });
 }
 
 /** the server said no anyway (a race with an admin's change): its own words,
@@ -282,28 +328,78 @@ export function refusalMessage(body: unknown): string | null {
   if (b.error !== 'not_allowed') return null;
   return typeof b.message === 'string' && b.message
     ? b.message
-    : "That isn't part of your profile. Ask an admin if you'd like it.";
+    : i18nT('shellWindows.permissions.refusal', {
+        defaultValue: "That isn't part of your profile. Ask an admin if you'd like it.",
+      });
 }
 
 /** the calm line when a whole kind of thing is off: "Audiobooks aren't part of
  *  your profile" */
 export const OFF_TITLES: Record<PermMedia, string> = {
-  music: 'Getting music isn’t part of your profile',
-  movies: 'Movies aren’t part of your profile',
-  tv: 'TV shows aren’t part of your profile',
-  books: 'Audiobooks aren’t part of your profile',
-  podcasts: 'Podcasts aren’t part of your profile',
-  games: 'Games aren’t part of your profile',
+  get music() {
+    return i18nT('shellWindows.permissions.offTitle.music', {
+      defaultValue: 'Getting music isn’t part of your profile',
+    });
+  },
+  get movies() {
+    return i18nT('shellWindows.permissions.offTitle.movies', {
+      defaultValue: 'Movies aren’t part of your profile',
+    });
+  },
+  get tv() {
+    return i18nT('shellWindows.permissions.offTitle.tv', {
+      defaultValue: 'TV shows aren’t part of your profile',
+    });
+  },
+  get books() {
+    return i18nT('shellWindows.permissions.offTitle.books', {
+      defaultValue: 'Audiobooks aren’t part of your profile',
+    });
+  },
+  get podcasts() {
+    return i18nT('shellWindows.permissions.offTitle.podcasts', {
+      defaultValue: 'Podcasts aren’t part of your profile',
+    });
+  },
+  get games() {
+    return i18nT('shellWindows.permissions.offTitle.games', {
+      defaultValue: 'Games aren’t part of your profile',
+    });
+  },
 };
 
 /** the same when the side is there but getting things from it isn't */
 export const GET_OFF_TITLES: Record<PermMedia, string> = {
-  music: 'Getting music isn’t part of your profile',
-  movies: 'Getting movies isn’t part of your profile',
-  tv: 'Getting shows isn’t part of your profile',
-  books: 'Getting books isn’t part of your profile',
-  podcasts: 'Downloading episodes isn’t part of your profile',
-  games: 'Getting games isn’t part of your profile',
+  get music() {
+    return i18nT('shellWindows.permissions.getOffTitle.music', {
+      defaultValue: 'Getting music isn’t part of your profile',
+    });
+  },
+  get movies() {
+    return i18nT('shellWindows.permissions.getOffTitle.movies', {
+      defaultValue: 'Getting movies isn’t part of your profile',
+    });
+  },
+  get tv() {
+    return i18nT('shellWindows.permissions.getOffTitle.tv', {
+      defaultValue: 'Getting shows isn’t part of your profile',
+    });
+  },
+  get books() {
+    return i18nT('shellWindows.permissions.getOffTitle.books', {
+      defaultValue: 'Getting books isn’t part of your profile',
+    });
+  },
+  get podcasts() {
+    return i18nT('shellWindows.permissions.getOffTitle.podcasts', {
+      defaultValue: 'Downloading episodes isn’t part of your profile',
+    });
+  },
+  get games() {
+    return i18nT('shellWindows.permissions.getOffTitle.games', {
+      defaultValue: 'Getting games isn’t part of your profile',
+    });
+  },
 };
 
 /** the right calm title for what's off: the whole side, or only getting */
@@ -323,30 +419,43 @@ export function fingerprint(perms: MyPermissions | null): string {
   ]);
 }
 
-const SIDE_NAMES: [PermMedia, string][] = [
-  ['music', 'Music'],
-  ['movies', 'movies'],
-  ['tv', 'TV shows'],
-  ['books', 'audiobooks'],
-  ['podcasts', 'podcasts'],
-  ['games', 'games'],
-];
+const SIDE_NAMES_LIST: PermMedia[] = ['music', 'movies', 'tv', 'books', 'podcasts', 'games'];
+
+const SIDE_NAME_KEYS: Record<PermMedia, [string, string]> = {
+  music: ['shellWindows.permissions.sideName.music', 'Music'],
+  movies: ['shellWindows.permissions.sideName.movies', 'movies'],
+  tv: ['shellWindows.permissions.sideName.tv', 'TV shows'],
+  books: ['shellWindows.permissions.sideName.books', 'audiobooks'],
+  podcasts: ['shellWindows.permissions.sideName.podcasts', 'podcasts'],
+  games: ['shellWindows.permissions.sideName.games', 'games'],
+};
+
+function sideName(media: PermMedia): string {
+  const [key, fallback] = SIDE_NAME_KEYS[media];
+  return i18nT(key, { defaultValue: fallback });
+}
 
 /** "Music and movies are all still yours." for the sides still on, leaving
  *  out the one that's off. '' when nothing else is on (or for an admin). */
 export function stillYours(perms: MyPermissions | null | undefined, except: PermMedia): string {
   if (!perms || perms.isAdmin) return '';
-  const on = SIDE_NAMES.filter(([m]) => {
+  const on = SIDE_NAMES_LIST.filter((m) => {
     if (m === except) return false;
     if (m === 'games') return perms.effective['games.access'] === true;
     return hasAccess(perms, m);
-  }).map(([, n]) => n);
+  }).map(sideName);
   if (!on.length) return '';
   const first = on[0].charAt(0).toUpperCase() + on[0].slice(1);
   const names = [first, ...on.slice(1)];
-  if (names.length === 1) return `${names[0]} is still yours.`;
-  const list = `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${list} are all still yours.`;
+  if (names.length === 1)
+    return i18nT('shellWindows.permissions.stillYours.one', {
+      defaultValue: '{{name}} is still yours.',
+      name: names[0],
+    });
+  return i18nT('shellWindows.permissions.stillYours.many', {
+    defaultValue: '{{names}} are all still yours.',
+    names: joinWords(names),
+  });
 }
 
 // ── "What you can do" (Profile & account) ─────────────────────────────────
@@ -380,46 +489,114 @@ const TV_LABELS: Record<string, string> = {
   R: 'TV-MA',
 };
 
-const PART_LABELS: [string, string][] = [
-  ['music.discover', 'Discover'],
-  ['music.playlist_sync', 'Playlist sync'],
-  ['music.explorer', 'Playlist Explorer'],
-  ['music.import', 'Import'],
-  ['music.stats', 'Listening stats'],
-  ['music.watchlist', 'the music watchlist'],
-  ['music.videos', 'Music videos'],
-  ['music.sample_studio', 'Sample Studio'],
-  ['music.apps', 'music apps'],
-  ['music.social', 'friends on other servers'],
-  ['music.plugins', 'plugins'],
-];
+function partLabels(): [string, string][] {
+  return [
+    [
+      'music.discover',
+      i18nT('shellWindows.permissions.part.discover', { defaultValue: 'Discover' }),
+    ],
+    [
+      'music.playlist_sync',
+      i18nT('shellWindows.permissions.part.playlistSync', { defaultValue: 'Playlist sync' }),
+    ],
+    [
+      'music.explorer',
+      i18nT('shellWindows.permissions.part.explorer', { defaultValue: 'Playlist Explorer' }),
+    ],
+    ['music.import', i18nT('shellWindows.permissions.part.import', { defaultValue: 'Import' })],
+    [
+      'music.stats',
+      i18nT('shellWindows.permissions.part.stats', { defaultValue: 'Listening stats' }),
+    ],
+    [
+      'music.watchlist',
+      i18nT('shellWindows.permissions.part.watchlist', { defaultValue: 'the music watchlist' }),
+    ],
+    [
+      'music.videos',
+      i18nT('shellWindows.permissions.part.videos', { defaultValue: 'Music videos' }),
+    ],
+    [
+      'music.sample_studio',
+      i18nT('shellWindows.permissions.part.sampleStudio', { defaultValue: 'Sample Studio' }),
+    ],
+    ['music.apps', i18nT('shellWindows.permissions.part.apps', { defaultValue: 'music apps' })],
+    [
+      'music.social',
+      i18nT('shellWindows.permissions.part.social', {
+        defaultValue: 'friends on other servers',
+      }),
+    ],
+    ['music.plugins', i18nT('shellWindows.permissions.part.plugins', { defaultValue: 'plugins' })],
+  ];
+}
 
-const VIDEO_PART_LABELS: [string, string][] = [
-  ['video.discover', 'movie and TV discover'],
-  ['video.calendar', 'the calendar'],
-  ['video.youtube', 'YouTube channels'],
-];
+function videoPartLabels(): [string, string][] {
+  return [
+    [
+      'video.discover',
+      i18nT('shellWindows.permissions.videoPart.discover', {
+        defaultValue: 'movie and TV discover',
+      }),
+    ],
+    [
+      'video.calendar',
+      i18nT('shellWindows.permissions.videoPart.calendar', { defaultValue: 'the calendar' }),
+    ],
+    [
+      'video.youtube',
+      i18nT('shellWindows.permissions.videoPart.youtube', { defaultValue: 'YouTube channels' }),
+    ],
+  ];
+}
 
-const OTHER_LABELS: [string, string][] = [
-  ['chat.use', 'Chat & Arcade'],
-  ['account.connect', 'connecting your own accounts'],
-  ['automations.personal', 'your own automations'],
-];
+function otherLabels(): [string, string][] {
+  return [
+    ['chat.use', i18nT('shellWindows.permissions.other.chat', { defaultValue: 'Chat & Arcade' })],
+    [
+      'account.connect',
+      i18nT('shellWindows.permissions.other.accountConnect', {
+        defaultValue: 'connecting your own accounts',
+      }),
+    ],
+    [
+      'automations.personal',
+      i18nT('shellWindows.permissions.other.automations', {
+        defaultValue: 'your own automations',
+      }),
+    ],
+  ];
+}
 
 function joinWords(words: string[]): string {
   if (words.length <= 1) return words.join('');
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+  return i18nT('shellWindows.permissions.joinAnd', {
+    defaultValue: '{{list}} and {{last}}',
+    list: words.slice(0, -1).join(', '),
+    last: words[words.length - 1],
+  });
 }
 
 function ratingWords(perms: MyPermissions, media: 'movies' | 'tv' | 'anime'): string {
   const eff = perms.effective;
   const movies = typeof eff['movies.max_rating'] === 'string' ? eff['movies.max_rating'] : 'any';
-  if (media === 'movies') return movies && movies !== 'any' ? `up to ${movies}` : '';
+  if (media === 'movies')
+    return movies && movies !== 'any'
+      ? i18nT('shellWindows.permissions.rating.upTo', {
+          defaultValue: 'up to {{rating}}',
+          rating: movies,
+        })
+      : '';
   // tv and anime each follow the movie rating unless set, in tv words
   const key = `${media}.max_rating`;
   let own = typeof eff[key] === 'string' ? eff[key] : 'follow';
   if (own === 'follow') own = movies;
-  return own && own !== 'any' ? `up to ${TV_LABELS[own as string] ?? own}` : '';
+  return own && own !== 'any'
+    ? i18nT('shellWindows.permissions.rating.upTo', {
+        defaultValue: 'up to {{rating}}',
+        rating: TV_LABELS[own as string] ?? own,
+      })
+    : '';
 }
 
 /**
@@ -442,7 +619,9 @@ export function describePermissions(
   const me = opts.forMember === true;
   if (perms.isAdmin) {
     return {
-      sentence: 'You’re an admin: everything here is yours, including settings and people.',
+      sentence: i18nT('shellWindows.permissions.sentence.admin', {
+        defaultValue: 'You’re an admin: everything here is yours, including settings and people.',
+      }),
       rows: [],
       never: [],
       anyOff: false,
@@ -455,7 +634,9 @@ export function describePermissions(
   const offRow = (id: CanDoId, label: string): CanDoRow => ({
     id,
     label,
-    lead: 'Not part of your profile',
+    lead: i18nT('shellWindows.permissions.lead.notPart', {
+      defaultValue: 'Not part of your profile',
+    }),
     detail: [],
     strong: false,
     off: true,
@@ -463,14 +644,18 @@ export function describePermissions(
   const modeLead = (mode: PermMode, none: string) =>
     me
       ? mode === 'download'
-        ? 'Add anything you like'
+        ? i18nT('shellWindows.permissions.lead.memberAdd', {
+            defaultValue: 'Add anything you like',
+          })
         : mode === 'ask'
-          ? 'Ask for it and an admin approves'
+          ? i18nT('shellWindows.permissions.lead.memberAsk', {
+              defaultValue: 'Ask for it and an admin approves',
+            })
           : none
       : mode === 'download'
-        ? 'Downloads right away'
+        ? i18nT('shellWindows.permissions.lead.download', { defaultValue: 'Downloads right away' })
         : mode === 'ask'
-          ? 'Asks first'
+          ? i18nT('shellWindows.permissions.lead.ask', { defaultValue: 'Asks first' })
           : none;
   // each kind's own limit, on its own row: "5 asks a week, 2 used"
   const limits: { kind: LimitKind; limit: RequestLimit }[] = [];
@@ -479,7 +664,15 @@ export function describePermissions(
     if (!limit) return [];
     limits.push({ kind, limit });
     const used = opts.used?.[kind];
-    return [limitRate(limit) + (used != null ? `, ${Math.max(0, used)} used` : '')];
+    return [
+      limitRate(limit) +
+        (used != null
+          ? i18nT('shellWindows.permissions.usedSuffix', {
+              defaultValue: ', {{used}} used',
+              used: Math.max(0, used),
+            })
+          : ''),
+    ];
   };
 
   // music
@@ -488,28 +681,61 @@ export function describePermissions(
     const clean = eff['music.hide_explicit'] === true;
     const detail = [
       // a member is told a limit, not the absence of one
-      ...(clean ? ['clean versions only'] : me ? [] : ['explicit shown']),
+      ...(clean
+        ? [
+            i18nT('shellWindows.permissions.detail.cleanOnly', {
+              defaultValue: 'clean versions only',
+            }),
+          ]
+        : me
+          ? []
+          : [
+              i18nT('shellWindows.permissions.detail.explicitShown', {
+                defaultValue: 'explicit shown',
+              }),
+            ]),
       ...limitDetail('music', mode),
     ];
     rows.push({
       id: 'music',
-      label: 'Music',
-      lead: modeLead(mode, 'Listen only'),
+      label: i18nT('shellWindows.permissions.label.music', { defaultValue: 'Music' }),
+      lead: modeLead(
+        mode,
+        i18nT('shellWindows.permissions.lead.listenOnly', { defaultValue: 'Listen only' }),
+      ),
       detail,
       strong: mode === 'download',
       off: false,
     });
-    if (mode === 'download') gets.push('music');
-    else if (mode === 'ask') asks.push('music');
-  } else if (!me) rows.push(offRow('music', 'Music'));
+    if (mode === 'download')
+      gets.push(i18nT('shellWindows.permissions.noun.music', { defaultValue: 'music' }));
+    else if (mode === 'ask')
+      asks.push(i18nT('shellWindows.permissions.noun.music', { defaultValue: 'music' }));
+  } else if (!me)
+    rows.push(
+      offRow('music', i18nT('shellWindows.permissions.label.music', { defaultValue: 'Music' })),
+    );
 
   // movies, tv, and anime once the anime rows count (before that they only
   // repeat tv's)
   const video: ['movies' | 'tv' | 'anime', string, string][] = [
-    ['movies', 'Movies', 'movies'],
-    ['tv', 'TV shows', 'shows'],
+    [
+      'movies',
+      i18nT('shellWindows.permissions.label.movies', { defaultValue: 'Movies' }),
+      i18nT('shellWindows.permissions.noun.movies', { defaultValue: 'movies' }),
+    ],
+    [
+      'tv',
+      i18nT('shellWindows.permissions.label.tv', { defaultValue: 'TV shows' }),
+      i18nT('shellWindows.permissions.noun.shows', { defaultValue: 'shows' }),
+    ],
   ];
-  if (perms.anime === true) video.push(['anime', 'Anime', 'anime']);
+  if (perms.anime === true)
+    video.push([
+      'anime',
+      i18nT('shellWindows.permissions.label.anime', { defaultValue: 'Anime' }),
+      i18nT('shellWindows.permissions.noun.anime', { defaultValue: 'anime' }),
+    ]);
   for (const [media, label, noun] of video) {
     if (!hasAccess(perms, media)) {
       if (!me) rows.push(offRow(media, label));
@@ -520,7 +746,10 @@ export function describePermissions(
     rows.push({
       id: media,
       label,
-      lead: modeLead(mode, 'Watch only'),
+      lead: modeLead(
+        mode,
+        i18nT('shellWindows.permissions.lead.watchOnly', { defaultValue: 'Watch only' }),
+      ),
       detail: [...(rating ? [rating] : []), ...limitDetail(media, mode)],
       strong: mode === 'download',
       off: false,
@@ -533,69 +762,121 @@ export function describePermissions(
   const books = hasAccess(perms, 'books');
   const pods = hasAccess(perms, 'podcasts');
   if (!books && !pods) {
-    if (!me) rows.push(offRow('books', 'Books & podcasts'));
+    if (!me)
+      rows.push(
+        offRow(
+          'books',
+          i18nT('shellWindows.permissions.label.booksPods', { defaultValue: 'Books & podcasts' }),
+        ),
+      );
   } else {
     const bits: string[] = [];
+    let strongBooks = false;
+    let strongPods = false;
     if (books) {
       const m = modeFor(perms, 'books');
       bits.push(
         me
           ? m === 'download'
-            ? 'add any audiobook'
+            ? i18nT('shellWindows.permissions.books.memberAdd', {
+                defaultValue: 'add any audiobook',
+              })
             : m === 'ask'
-              ? 'ask for audiobooks'
-              : 'browse audiobooks'
+              ? i18nT('shellWindows.permissions.books.memberAsk', {
+                  defaultValue: 'ask for audiobooks',
+                })
+              : i18nT('shellWindows.permissions.books.memberBrowse', {
+                  defaultValue: 'browse audiobooks',
+                })
           : m === 'download'
-            ? 'audiobooks right away'
+            ? i18nT('shellWindows.permissions.books.download', {
+                defaultValue: 'audiobooks right away',
+              })
             : m === 'ask'
-              ? 'audiobooks on request'
-              : 'audiobooks to browse',
+              ? i18nT('shellWindows.permissions.books.ask', {
+                  defaultValue: 'audiobooks on request',
+                })
+              : i18nT('shellWindows.permissions.books.browse', {
+                  defaultValue: 'audiobooks to browse',
+                }),
       );
-      if (m === 'download') gets.push('audiobooks');
-      else if (m === 'ask') asks.push('audiobooks');
+      strongBooks = m === 'download';
+      if (m === 'download')
+        gets.push(
+          i18nT('shellWindows.permissions.noun.audiobooks', { defaultValue: 'audiobooks' }),
+        );
+      else if (m === 'ask')
+        asks.push(
+          i18nT('shellWindows.permissions.noun.audiobooks', { defaultValue: 'audiobooks' }),
+        );
     }
     if (pods) {
       const m = modeFor(perms, 'podcasts');
       bits.push(
         me
           ? m === 'download'
-            ? 'follow podcasts and keep episodes'
+            ? i18nT('shellWindows.permissions.podcasts.memberDownload', {
+                defaultValue: 'follow podcasts and keep episodes',
+              })
             : m === 'ask'
-              ? 'ask for podcast episodes'
-              : 'follow and play podcasts'
+              ? i18nT('shellWindows.permissions.podcasts.memberAsk', {
+                  defaultValue: 'ask for podcast episodes',
+                })
+              : i18nT('shellWindows.permissions.podcasts.memberPlay', {
+                  defaultValue: 'follow and play podcasts',
+                })
           : m === 'download'
-            ? 'podcasts download'
+            ? i18nT('shellWindows.permissions.podcasts.download', {
+                defaultValue: 'podcasts download',
+              })
             : m === 'ask'
-              ? 'podcast episodes on request'
-              : 'podcasts to follow and play',
+              ? i18nT('shellWindows.permissions.podcasts.ask', {
+                  defaultValue: 'podcast episodes on request',
+                })
+              : i18nT('shellWindows.permissions.podcasts.play', {
+                  defaultValue: 'podcasts to follow and play',
+                }),
       );
-      if (m === 'download') gets.push('podcast episodes');
-      else if (m === 'ask') asks.push('podcast episodes');
+      strongPods = m === 'download';
+      if (m === 'download')
+        gets.push(
+          i18nT('shellWindows.permissions.noun.podcastEpisodes', {
+            defaultValue: 'podcast episodes',
+          }),
+        );
+      else if (m === 'ask')
+        asks.push(
+          i18nT('shellWindows.permissions.noun.podcastEpisodes', {
+            defaultValue: 'podcast episodes',
+          }),
+        );
     }
     const detail: string[] = [];
     if (!me) {
-      if (!books) detail.push('no audiobooks');
-      if (!pods) detail.push('no podcasts');
+      if (!books)
+        detail.push(
+          i18nT('shellWindows.permissions.detail.noAudiobooks', {
+            defaultValue: 'no audiobooks',
+          }),
+        );
+      if (!pods)
+        detail.push(
+          i18nT('shellWindows.permissions.detail.noPodcasts', { defaultValue: 'no podcasts' }),
+        );
     }
     const lead = bits.join(', ');
     rows.push({
       id: 'books',
       label: me
         ? books && pods
-          ? 'Books & podcasts'
+          ? i18nT('shellWindows.permissions.label.booksPods', { defaultValue: 'Books & podcasts' })
           : books
-            ? 'Audiobooks'
-            : 'Podcasts'
-        : 'Books & podcasts',
+            ? i18nT('shellWindows.permissions.label.audiobooks', { defaultValue: 'Audiobooks' })
+            : i18nT('shellWindows.permissions.label.podcasts', { defaultValue: 'Podcasts' })
+        : i18nT('shellWindows.permissions.label.booksPods', { defaultValue: 'Books & podcasts' }),
       lead: lead.charAt(0).toUpperCase() + lead.slice(1),
       detail,
-      strong: bits.some(
-        (b) =>
-          b.endsWith('right away') ||
-          b.endsWith('download') ||
-          b.startsWith('add any') ||
-          b.endsWith('keep episodes'),
-      ),
+      strong: strongBooks || strongPods,
       off: false,
     });
   }
@@ -607,24 +888,55 @@ export function describePermissions(
     limits.length === asks.length &&
     limits.every((l) => l.limit.n === limits[0].limit.n && l.limit.days === limits[0].limit.days);
   const limitWords = same
-    ? `${limitRate(limits[0].limit)} each`
+    ? i18nT('shellWindows.permissions.limitEach', {
+        defaultValue: '{{rate}} each',
+        rate: limitRate(limits[0].limit),
+      })
     : joinWords(limits.map((l) => limitRate(l.limit, l.kind)));
   const moderator = isModerator(perms);
   const seeAll = seesAllRequests(perms);
   const reqDetail: string[] = [];
-  if (moderator) reqDetail.push('you answer everyone’s asks but your own');
-  else if (seeAll) reqDetail.push('you see everyone’s');
-  else if (asks.length && !me) reqDetail.push('you see only your own');
+  if (moderator)
+    reqDetail.push(
+      i18nT('shellWindows.permissions.reqDetail.moderator', {
+        defaultValue: 'you answer everyone’s asks but your own',
+      }),
+    );
+  else if (seeAll)
+    reqDetail.push(
+      i18nT('shellWindows.permissions.reqDetail.seeAll', { defaultValue: 'you see everyone’s' }),
+    );
+  else if (asks.length && !me)
+    reqDetail.push(
+      i18nT('shellWindows.permissions.reqDetail.own', { defaultValue: 'you see only your own' }),
+    );
   rows.push({
     id: 'requests',
-    label: moderator ? 'Requests · moderator' : 'Requests',
+    label: moderator
+      ? i18nT('shellWindows.permissions.label.requestsModerator', {
+          defaultValue: 'Requests · moderator',
+        })
+      : i18nT('shellWindows.permissions.label.requests', { defaultValue: 'Requests' }),
     lead: asks.length
-      ? limitWords || (me ? 'Ask for as much as you like' : 'No limit on asks')
+      ? limitWords ||
+        (me
+          ? i18nT('shellWindows.permissions.lead.requestsAny', {
+              defaultValue: 'Ask for as much as you like',
+            })
+          : i18nT('shellWindows.permissions.lead.noLimitOnAsks', {
+              defaultValue: 'No limit on asks',
+            }))
       : gets.length
         ? me
-          ? 'Nothing to wait for: what you add comes right away'
-          : 'Nothing to ask: it comes right away'
-        : 'Nothing to ask for',
+          ? i18nT('shellWindows.permissions.lead.nothingToWait', {
+              defaultValue: 'Nothing to wait for: what you add comes right away',
+            })
+          : i18nT('shellWindows.permissions.lead.nothingToAsk', {
+              defaultValue: 'Nothing to ask: it comes right away',
+            })
+        : i18nT('shellWindows.permissions.lead.nothingToAskFor', {
+            defaultValue: 'Nothing to ask for',
+          }),
     detail: reqDetail,
     strong: false,
     off: false,
@@ -634,35 +946,76 @@ export function describePermissions(
   const parts: string[] = [];
   if (gets.length) {
     parts.push(
-      me ? `Add ${joinWords(gets)} whenever you like.` : `You get ${joinWords(gets)} right away.`,
+      me
+        ? i18nT('shellWindows.permissions.sentence.memberGets', {
+            defaultValue: 'Add {{list}} whenever you like.',
+            list: joinWords(gets),
+          })
+        : i18nT('shellWindows.permissions.sentence.gets', {
+            defaultValue: 'You get {{list}} right away.',
+            list: joinWords(gets),
+          }),
     );
   }
   if (asks.length) {
-    parts.push(
-      me
-        ? `You can ask for ${joinWords(asks)}${limitWords ? `, ${limitWords}` : ''}, and an admin approves it.`
-        : `You ask first for ${joinWords(asks)}${limitWords ? `, ${limitWords}` : ''}.`,
-    );
+    const list = joinWords(asks);
+    if (me) {
+      parts.push(
+        limitWords
+          ? i18nT('shellWindows.permissions.sentence.memberAsksWithLimit', {
+              defaultValue: 'You can ask for {{list}}, {{limits}}, and an admin approves it.',
+              list,
+              limits: limitWords,
+            })
+          : i18nT('shellWindows.permissions.sentence.memberAsks', {
+              defaultValue: 'You can ask for {{list}}, and an admin approves it.',
+              list,
+            }),
+      );
+    } else {
+      parts.push(
+        limitWords
+          ? i18nT('shellWindows.permissions.sentence.asksWithLimit', {
+              defaultValue: 'You ask first for {{list}}, {{limits}}.',
+              list,
+              limits: limitWords,
+            })
+          : i18nT('shellWindows.permissions.sentence.asks', {
+              defaultValue: 'You ask first for {{list}}.',
+              list,
+            }),
+      );
+    }
   }
-  if (!parts.length) parts.push('You can browse and play what’s here.');
+  if (!parts.length)
+    parts.push(
+      i18nT('shellWindows.permissions.sentence.browse', {
+        defaultValue: 'You can browse and play what’s here.',
+      }),
+    );
 
   // never: what's off that they might look for
   const never: string[] = [];
   if (hasAccess(perms, 'music')) {
-    for (const [id, label] of PART_LABELS) if (eff[id] === false) never.push(label);
+    for (const [id, label] of partLabels()) if (eff[id] === false) never.push(label);
   }
   if (
     hasAccess(perms, 'movies') ||
     hasAccess(perms, 'tv') ||
     (perms.anime === true && hasAccess(perms, 'anime'))
   ) {
-    for (const [id, label] of VIDEO_PART_LABELS) if (eff[id] === false) never.push(label);
+    for (const [id, label] of videoPartLabels()) if (eff[id] === false) never.push(label);
   }
-  for (const [id, label] of OTHER_LABELS) if (eff[id] === false) never.push(label);
+  for (const [id, label] of otherLabels()) if (eff[id] === false) never.push(label);
   const anyOff = never.length > 0 || rows.some((r) => r.off);
   // for the member, ``never`` is what they could ask for: the admin's own
   // places are no part of that
-  if (!me) never.push('settings and people');
+  if (!me)
+    never.push(
+      i18nT('shellWindows.permissions.never.settingsAndPeople', {
+        defaultValue: 'settings and people',
+      }),
+    );
 
   return { sentence: parts.join(' '), rows, never, anyOff };
 }

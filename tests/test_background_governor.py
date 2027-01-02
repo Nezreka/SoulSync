@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from core.background_work import governor
-from core.background_work.governor import HEAVY, MEDIUM, NETWORK, RESUME_AFTER, Governor, Pressure
+from core.background_work.governor import HEAVY, MEDIUM, NETWORK, RESUME_AFTER, STEADY_AFTER, Governor, Pressure
 
 
 class Clock:
@@ -319,6 +319,51 @@ def test_a_cpu_pause_still_waits_for_real_room():
     box["p"] = Pressure(cpu=45)
     gov.refresh()
     clock.t += RESUME_AFTER + 1
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) == "the server is busy"
+
+
+def test_a_server_that_is_always_a_little_busy_goes_on_after_a_while():
+    """#3223: 45% all day is under the line that pauses and over the one that
+    resumes. one spike stopped the intros there until the next start"""
+    gov, box, clock = make(Pressure(cpu=70))
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    gov.refresh()
+    clock.t += STEADY_AFTER - 1
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) == "the server is busy"
+    clock.t += 2
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) is None
+
+
+def test_another_spike_starts_that_wait_over():
+    gov, box, clock = make(Pressure(cpu=70))
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    gov.refresh()
+    clock.t += STEADY_AFTER - 10
+    box["p"] = Pressure(cpu=70)
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    gov.refresh()
+    clock.t += 20
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) == "the server is busy"
+
+
+def test_the_next_pause_has_its_own_wait():
+    gov, box, clock = make(Pressure(cpu=70))
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    gov.refresh()
+    clock.t += STEADY_AFTER + 1
+    gov.refresh()
+    box["p"] = Pressure(cpu=70)
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    clock.t += 2
     gov.refresh()
     assert gov.gate("markers", HEAVY) == "the server is busy"
 

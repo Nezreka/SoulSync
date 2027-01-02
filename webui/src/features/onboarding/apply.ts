@@ -7,6 +7,7 @@
  */
 
 import { apiClient, readJson } from '@/app/api-client';
+import { getLanguage, setLanguage, t as i18nT } from '@/i18n';
 
 import type { Draft, FollowPick, StepId } from './types';
 
@@ -84,6 +85,13 @@ export const realEffects: Effects = {
   },
   async complete(purposes) {
     await postOk('setup/complete', { purposes });
+    // whatever the welcome screen (or the browser) picked now has a profile to
+    // live on: without this the choice would only sit in this browser's cookie
+    try {
+      await setLanguage(getLanguage());
+    } catch {
+      // the cookie still carries the language for this browser
+    }
     // the server hid what wasn't picked (#1909), show it in the sidebar now
     await window.SoulSyncFeatures?.load();
   },
@@ -143,8 +151,27 @@ export const SAVE_FAILED = 'save';
 
 function joinNames(names: string[]): string {
   if (names.length <= 1) return names.join('');
-  if (names.length === 2) return `${names[0]}, then ${names[1]}`;
-  return `${names.slice(0, -1).join(', ')}, then ${names[names.length - 1]}`;
+  if (names.length === 2)
+    return i18nT('onboarding.apply.thenTwo', {
+      defaultValue: '{{first}}, then {{second}}',
+      first: names[0],
+      second: names[1],
+    });
+  return i18nT('onboarding.apply.thenMore', {
+    defaultValue: '{{names}}, then {{last}}',
+    names: names.slice(0, -1).join(', '),
+    last: names[names.length - 1],
+  });
+}
+
+/** "a and b", "a, b and c" — the joiner differs by language, the list does not */
+function andJoin(items: string[]): string {
+  if (items.length <= 1) return items.join('');
+  return i18nT('onboarding.apply.andJoin', {
+    defaultValue: '{{head}} and {{last}}',
+    head: items.slice(0, -1).join(', '),
+    last: items[items.length - 1],
+  });
 }
 
 const PRESET_NAMES: Record<string, string> = {
@@ -183,26 +210,46 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
 
   // everything that shows up as a row starts out checking
   const plan: [string, string][] = [
-    ['account', 'Admin profile'],
-    ['server', 'Media server'],
-    ['folders', 'Folders'],
+    ['account', i18nT('onboarding.apply.rows.account', { defaultValue: 'Admin profile' })],
+    ['server', i18nT('onboarding.apply.rows.server', { defaultValue: 'Media server' })],
+    ['folders', i18nT('onboarding.apply.rows.folders', { defaultValue: 'Folders' })],
   ];
-  if (music) plan.push(['sources', 'Music sources'], ['catalogue', 'Catalogue']);
-  if (video) plan.push(['video', 'Movies and TV']);
-  if (games) plan.push(['games', 'Games']);
-  if (music && d.follows.length) plan.push(['follows', 'Following']);
-  for (const [id, name] of plan) put({ id, name, state: 'checking', detail: 'Checking…' });
+  if (music)
+    plan.push(
+      ['sources', i18nT('onboarding.apply.rows.sources', { defaultValue: 'Music sources' })],
+      ['catalogue', i18nT('onboarding.apply.rows.catalogue', { defaultValue: 'Catalogue' })],
+    );
+  if (video)
+    plan.push(['video', i18nT('onboarding.apply.rows.video', { defaultValue: 'Movies and TV' })]);
+  if (games) plan.push(['games', i18nT('onboarding.apply.rows.games', { defaultValue: 'Games' })]);
+  if (music && d.follows.length)
+    plan.push(['follows', i18nT('onboarding.apply.rows.follows', { defaultValue: 'Following' })]);
+  for (const [id, name] of plan)
+    put({
+      id,
+      name,
+      state: 'checking',
+      detail: i18nT('onboarding.apply.checking', { defaultValue: 'Checking…' }),
+    });
 
   let saveError = '';
   try {
     await fx.saveSettings(buildSettingsPatch(d));
   } catch (error) {
-    saveError = error instanceof Error ? error.message : 'Saving failed';
+    saveError =
+      error instanceof Error
+        ? error.message
+        : i18nT('onboarding.apply.savingFailed', { defaultValue: 'Saving failed' });
     // nothing below means anything without the settings, and finishing now
     // would mark an unconfigured install as set up. the ready screen offers a
     // retry instead
     for (const id of Object.keys(rows)) delete rows[id];
-    put({ id: SAVE_FAILED, name: "Couldn't save", state: 'warn', detail: saveError });
+    put({
+      id: SAVE_FAILED,
+      name: i18nT('onboarding.apply.rows.notSaved', { defaultValue: "Couldn't save" }),
+      state: 'warn',
+      detail: saveError,
+    });
     return Object.values(rows);
   }
 
@@ -211,22 +258,29 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     await fx.updateProfile(d.account.name.trim(), d.account.color);
     const how =
       d.account.lock === 'pin'
-        ? 'locked with a PIN'
+        ? i18nT('onboarding.apply.account.pin', { defaultValue: 'locked with a PIN' })
         : d.account.lock === 'password'
-          ? 'signs in with a password'
-          : 'open on this network';
+          ? i18nT('onboarding.apply.account.password', {
+              defaultValue: 'signs in with a password',
+            })
+          : i18nT('onboarding.apply.account.open', { defaultValue: 'open on this network' });
     put({
       id: 'account',
-      name: 'Admin profile',
+      name: i18nT('onboarding.apply.rows.account', { defaultValue: 'Admin profile' }),
       state: 'ok',
       detail: `${d.account.name.trim()}, ${how}`,
     });
   } catch (error) {
     put({
       id: 'account',
-      name: 'Admin profile',
+      name: i18nT('onboarding.apply.rows.account', { defaultValue: 'Admin profile' }),
       state: 'warn',
-      detail: error instanceof Error ? error.message : "Couldn't save the profile",
+      detail:
+        error instanceof Error
+          ? error.message
+          : i18nT('onboarding.apply.account.saveFailed', {
+              defaultValue: "Couldn't save the profile",
+            }),
       fix: 'account',
     });
   }
@@ -235,9 +289,11 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
   if (s.kind === 'soulsync' || !s.kind) {
     put({
       id: 'server',
-      name: 'Media server',
+      name: i18nT('onboarding.apply.rows.server', { defaultValue: 'Media server' }),
       state: 'ok',
-      detail: 'No server, SoulSync keeps the library',
+      detail: i18nT('onboarding.apply.server.noServer', {
+        defaultValue: 'No server, SoulSync keeps the library',
+      }),
     });
   } else {
     const probe = await probeService(s.kind, serverConfig(s));
@@ -274,11 +330,20 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
   const problems = keys.filter((k) => checks[k]?.state === 'problem');
   put({
     id: 'folders',
-    name: 'Folders',
+    name: i18nT('onboarding.apply.rows.folders', { defaultValue: 'Folders' }),
     state: problems.length ? 'warn' : 'ok',
     detail: problems.length
-      ? `${problems.length} need${problems.length === 1 ? 's' : ''} a look: ${checks[problems[0]]?.message ?? ''}`
-      : `${keys.length} folder${keys.length === 1 ? '' : 's'} ready`,
+      ? i18nT('onboarding.apply.folders.needsLook', {
+          count: problems.length,
+          defaultValue_one: '{{count}} needs a look: {{message}}',
+          defaultValue_other: '{{count}} need a look: {{message}}',
+          message: checks[problems[0]]?.message ?? '',
+        })
+      : i18nT('onboarding.apply.folders.ready', {
+          count: keys.length,
+          defaultValue_one: '{{count}} folder ready',
+          defaultValue_other: '{{count}} folders ready',
+        }),
     fix: problems.length ? 'folders' : undefined,
   });
 
@@ -296,16 +361,25 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     }
     for (const id of ['tidal', 'qobuz'] as const) {
       if (d.chain.includes(id) && !d.signedIn[id])
-        notes.push(`${SOURCE_INFO[id].name} isn't signed in`);
+        notes.push(
+          i18nT('onboarding.apply.sources.notSignedIn', {
+            defaultValue: "{{name}} isn't signed in",
+            name: SOURCE_INFO[id].name,
+          }),
+        );
     }
     put({
       id: 'sources',
-      name: 'Music sources',
+      name: i18nT('onboarding.apply.rows.sources', { defaultValue: 'Music sources' }),
       state: notes.length || saveError ? 'warn' : 'ok',
       detail:
         saveError ||
         notes[0] ||
-        `${joinNames(d.chain.map((c) => SOURCE_INFO[c].name))}. ${PRESET_NAMES[d.preset]} quality`,
+        i18nT('onboarding.apply.sources.summary', {
+          defaultValue: '{{chain}}. {{preset}} quality',
+          chain: joinNames(d.chain.map((c) => SOURCE_INFO[c].name)),
+          preset: PRESET_NAMES[d.preset],
+        }),
       fix: notes.length ? 'sources' : undefined,
     });
 
@@ -321,11 +395,17 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     if (d.spotify.clientId.trim()) linked.push('Spotify');
     put({
       id: 'catalogue',
-      name: 'Catalogue',
+      name: i18nT('onboarding.apply.rows.catalogue', { defaultValue: 'Catalogue' }),
       state: accountNote ? 'warn' : 'ok',
       detail:
         accountNote ||
-        (linked.length ? `${catalogue}, with ${linked.join(' and ')} linked` : catalogue),
+        (linked.length
+          ? i18nT('onboarding.apply.catalogue.linked', {
+              defaultValue: '{{catalogue}}, with {{linked}} linked',
+              catalogue,
+              linked: andJoin(linked),
+            })
+          : catalogue),
       fix: accountNote ? 'metadata' : undefined,
     });
   }
@@ -340,13 +420,18 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
       const dl = buildVideoDownloadConfig(d);
       if (dl) await fx.saveVideoDownloads(dl);
     } catch (error) {
-      problem = error instanceof Error ? error.message : "Couldn't save the video settings";
+      problem =
+        error instanceof Error
+          ? error.message
+          : i18nT('onboarding.apply.video.saveFailed', {
+              defaultValue: "Couldn't save the video settings",
+            });
     }
     if (v.tmdbKey.trim()) {
       const r = await probeService('tmdb', { api_key: v.tmdbKey });
       if (r.ok) parts.push('TMDB');
       else problem ||= r.message;
-    } else problem ||= 'No TMDB key yet';
+    } else problem ||= i18nT('onboarding.apply.video.noTmdb', { defaultValue: 'No TMDB key yet' });
     if (v.prowlarr.url.trim()) {
       const r = await probeService('prowlarr', { url: v.prowlarr.url, api_key: v.prowlarr.apiKey });
       if (r.ok) parts.push('Prowlarr');
@@ -364,9 +449,9 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     }
     put({
       id: 'video',
-      name: 'Movies and TV',
+      name: i18nT('onboarding.apply.rows.video', { defaultValue: 'Movies and TV' }),
       state: problem ? 'warn' : 'ok',
-      detail: problem || joinNames(parts).replace(', then ', ' and '),
+      detail: problem || andJoin(parts),
       fix: problem ? 'video' : undefined,
     });
   }
@@ -378,18 +463,34 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     try {
       if (payload) await fx.saveGamesSetup(payload);
     } catch (error) {
-      problem = error instanceof Error ? error.message : "Couldn't save the Games settings";
+      problem =
+        error instanceof Error
+          ? error.message
+          : i18nT('onboarding.apply.games.saveFailed', {
+              defaultValue: "Couldn't save the Games settings",
+            });
     }
     const missing: string[] = [];
     if (!(d.games.igdbClientId.trim() && d.games.igdbClientSecret.trim())) missing.push('IGDB');
     if (!(d.games.screenscraperUser.trim() && d.games.screenscraperPassword))
       missing.push('ScreenScraper');
-    const warn = problem || (missing.length ? `Still needs ${missing.join(' and ')}` : '');
+    const warn =
+      problem ||
+      (missing.length
+        ? i18nT('onboarding.apply.games.stillNeeds', {
+            defaultValue: 'Still needs {{what}}',
+            what: andJoin(missing),
+          })
+        : '');
     put({
       id: 'games',
-      name: 'Games',
+      name: i18nT('onboarding.apply.rows.games', { defaultValue: 'Games' }),
       state: warn ? 'warn' : 'ok',
-      detail: warn || 'IGDB, ScreenScraper and DAT catalogs ready',
+      detail:
+        warn ||
+        i18nT('onboarding.apply.games.ready', {
+          defaultValue: 'IGDB, ScreenScraper and DAT catalogs ready',
+        }),
       fix: warn ? 'games' : undefined,
     });
   }
@@ -415,11 +516,19 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
     const missed = d.follows.length - added;
     put({
       id: 'follows',
-      name: 'Following',
+      name: i18nT('onboarding.apply.rows.follows', { defaultValue: 'Following' }),
       state: missed ? 'warn' : 'ok',
       detail: missed
-        ? `${added} artists, ${missed} couldn't be found in the catalogue`
-        : `${added} artist${added === 1 ? '' : 's'}`,
+        ? i18nT('onboarding.apply.follows.missed', {
+            defaultValue: "{{added}} artists, {{missed}} couldn't be found in the catalogue",
+            added,
+            missed,
+          })
+        : i18nT('onboarding.apply.follows.added', {
+            count: added,
+            defaultValue_one: '{{count}} artist',
+            defaultValue_other: '{{count}} artists',
+          }),
     });
   }
 

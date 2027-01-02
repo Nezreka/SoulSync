@@ -123,7 +123,8 @@ def write_provider_enrichment(
     promoted column, where there is one).
 
     Two column modes, because the providers genuinely differ. ``backfill`` fills a
-    column only while it is empty — for fallbacks like Last.fm artwork. ``columns``
+    column only while it is empty — for fallbacks like Last.fm artwork (genres also
+    replace a source's the set order puts lower, ``genre_source``). ``columns``
     writes outright, for fields where a fresh fetch is the newer truth (Genius
     lyrics); a ``None`` there still leaves the existing value alone, so a failed
     lyrics fetch cannot blank lyrics already stored.
@@ -220,6 +221,9 @@ def write_provider_enrichment(
                 if column == "image_url" and entity == "artist" and value not in (None, ""):
                     from core.library2.artist_pictures import takes_picture
                     better = takes_picture(row[column], key, fills=True)
+                elif column == "genres" and entity in ("artist", "album") and value not in (None, ""):
+                    from core.library2.genre_source import outranks
+                    better = outranks(conn, table, entity_id, key)
                 if value not in (None, "") and (_is_empty(row[column]) or unknown_year or better) \
                         and not refused(conn, entity, entity_id, column, value):
                     if column == "genres" and entity in ("artist", "album"):

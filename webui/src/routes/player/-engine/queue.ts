@@ -189,9 +189,14 @@ export function move(q: Queue, from: number, to: number): Queue {
   if (from === to || from < 0 || to < 0 || from >= q.items.length || to >= q.items.length) return q;
   const items = q.items.slice();
   const [was] = items.splice(from, 1);
-  // a found song put before a picked one is picked now
+  // a found song put before a picked one is picked now, and so is one of the
+  // DJ's wherever it goes
   const picked = was.similar && from !== q.index && items[to] && !items[to].similar;
-  const moved = picked ? { ...was, similar: false } : was;
+  const own = was.dj && from !== q.index;
+  const moved =
+    picked || own
+      ? { ...was, ...(picked ? { similar: false } : {}), ...(own ? { dj: undefined } : {}) }
+      : was;
   items.splice(to, 0, moved);
   const at = q.index;
   const index =

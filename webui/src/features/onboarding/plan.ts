@@ -4,60 +4,151 @@
  * saves. No fetches, no DOM, so every decision here is unit tested.
  */
 
+import { t } from '@/i18n';
+
 import type { Draft, Environment, FolderKey, Purpose, SourceId, StepId } from './types';
 
 export const PROFILE_COLORS = ['#1db954', '#8b5cf6', '#0ea5e9', '#f59e0b', '#f43f5e', '#e4e4e7'];
 
-export const SOURCE_INFO: Record<
-  SourceId,
-  { name: string; desc: string; need: string; free: boolean }
-> = {
-  soulseek: {
-    name: 'Soulseek',
-    desc: 'Best selection. Whole albums from one person.',
-    need: 'Needs slskd',
-    free: false,
-  },
-  hifi: { name: 'HiFi', desc: 'Free lossless, no account.', need: 'No account', free: true },
-  youtube: { name: 'YouTube', desc: 'Almost everything, lossy.', need: 'No account', free: true },
-  tidal: { name: 'Tidal', desc: 'Up to 24-bit FLAC.', need: 'Sign in with Tidal', free: false },
-  qobuz: { name: 'Qobuz', desc: 'Up to 24-bit 192 kHz.', need: 'Sign in with Qobuz', free: false },
-  deezer_dl: {
-    name: 'Deezer',
-    desc: 'FLAC with a paid account.',
-    need: 'Paste an ARL token',
-    free: false,
-  },
-  soundcloud: { name: 'SoundCloud', desc: 'Mixes and uploads.', need: 'No account', free: true },
+export const SOURCE_INFO: Record<SourceId, { name: string; free: boolean }> = {
+  soulseek: { name: 'Soulseek', free: false },
+  hifi: { name: 'HiFi', free: true },
+  youtube: { name: 'YouTube', free: true },
+  tidal: { name: 'Tidal', free: false },
+  qobuz: { name: 'Qobuz', free: false },
+  deezer_dl: { name: 'Deezer', free: false },
+  soundcloud: { name: 'SoundCloud', free: true },
 };
+
+const SOURCE_DESC: Record<SourceId, () => string> = {
+  soulseek: () =>
+    t('onboarding.plan.sources.soulseek.desc', {
+      defaultValue: 'Best selection. Whole albums from one person.',
+    }),
+  hifi: () =>
+    t('onboarding.plan.sources.hifi.desc', {
+      defaultValue: 'Free lossless, no account.',
+    }),
+  youtube: () =>
+    t('onboarding.plan.sources.youtube.desc', {
+      defaultValue: 'Almost everything, lossy.',
+    }),
+  tidal: () =>
+    t('onboarding.plan.sources.tidal.desc', {
+      defaultValue: 'Up to 24-bit FLAC.',
+    }),
+  qobuz: () =>
+    t('onboarding.plan.sources.qobuz.desc', {
+      defaultValue: 'Up to 24-bit 192 kHz.',
+    }),
+  deezer_dl: () =>
+    t('onboarding.plan.sources.deezer_dl.desc', {
+      defaultValue: 'FLAC with a paid account.',
+    }),
+  soundcloud: () =>
+    t('onboarding.plan.sources.soundcloud.desc', {
+      defaultValue: 'Mixes and uploads.',
+    }),
+};
+
+const SOURCE_NEED: Record<SourceId, () => string> = {
+  soulseek: () =>
+    t('onboarding.plan.sources.soulseek.need', {
+      defaultValue: 'Needs slskd',
+    }),
+  hifi: () =>
+    t('onboarding.plan.sources.hifi.need', {
+      defaultValue: 'No account',
+    }),
+  youtube: () =>
+    t('onboarding.plan.sources.youtube.need', {
+      defaultValue: 'No account',
+    }),
+  tidal: () =>
+    t('onboarding.plan.sources.tidal.need', {
+      defaultValue: 'Sign in with Tidal',
+    }),
+  qobuz: () =>
+    t('onboarding.plan.sources.qobuz.need', {
+      defaultValue: 'Sign in with Qobuz',
+    }),
+  deezer_dl: () =>
+    t('onboarding.plan.sources.deezer_dl.need', {
+      defaultValue: 'Paste an ARL token',
+    }),
+  soundcloud: () =>
+    t('onboarding.plan.sources.soundcloud.need', {
+      defaultValue: 'No account',
+    }),
+};
+
+export function sourceDesc(id: SourceId): string {
+  return SOURCE_DESC[id]();
+}
+
+export function sourceNeed(id: SourceId): string {
+  return SOURCE_NEED[id]();
+}
 
 export const ALL_SOURCES = Object.keys(SOURCE_INFO) as SourceId[];
 
-export const STEP_LABELS: Record<StepId, string> = {
-  welcome: 'Welcome',
-  account: 'Your account',
-  purpose: "What it's for",
-  server: 'Media server',
-  folders: 'Folders',
-  sources: 'Download sources',
-  metadata: 'Metadata and accounts',
-  video: 'Movies and TV',
-  games: 'Games',
-  library: 'Make it yours',
-  ready: 'Ready',
+const STEP_LABEL: Record<StepId, () => string> = {
+  welcome: () => t('onboarding.plan.steps.welcome', { defaultValue: 'Welcome' }),
+  account: () => t('onboarding.plan.steps.account', { defaultValue: 'Your account' }),
+  purpose: () => t('onboarding.plan.steps.purpose', { defaultValue: "What it's for" }),
+  server: () => t('onboarding.plan.steps.server', { defaultValue: 'Media server' }),
+  folders: () => t('onboarding.plan.steps.folders', { defaultValue: 'Folders' }),
+  sources: () => t('onboarding.plan.steps.sources', { defaultValue: 'Download sources' }),
+  metadata: () => t('onboarding.plan.steps.metadata', { defaultValue: 'Metadata and accounts' }),
+  video: () => t('onboarding.plan.steps.video', { defaultValue: 'Movies and TV' }),
+  games: () => t('onboarding.plan.steps.games', { defaultValue: 'Games' }),
+  library: () => t('onboarding.plan.steps.library', { defaultValue: 'Make it yours' }),
+  ready: () => t('onboarding.plan.steps.ready', { defaultValue: 'Ready' }),
 };
 
-export const FOLDER_INFO: Record<FolderKey, { name: string; hint: string }> = {
-  download: { name: 'Downloads', hint: 'Where downloads land first' },
-  library: { name: 'Music library', hint: 'Finished, tagged music' },
-  staging: { name: 'Import inbox', hint: 'Music you already have' },
-  movies: { name: 'Movies', hint: 'Finished films' },
-  tv: { name: 'TV', hint: 'Finished episodes' },
-  youtube: { name: 'YouTube', hint: 'Followed channels' },
-  podcasts: { name: 'Podcasts', hint: 'Downloaded episodes' },
-  audiobooks: { name: 'Audiobooks', hint: 'Downloaded books' },
-  games: { name: 'Games library', hint: 'Verified ROMs organized by system' },
+export function stepLabel(id: StepId): string {
+  return STEP_LABEL[id]();
+}
+
+const FOLDER_NAME: Record<FolderKey, () => string> = {
+  download: () => t('onboarding.plan.folders.download.name', { defaultValue: 'Downloads' }),
+  library: () => t('onboarding.plan.folders.library.name', { defaultValue: 'Music library' }),
+  staging: () => t('onboarding.plan.folders.staging.name', { defaultValue: 'Import inbox' }),
+  movies: () => t('onboarding.plan.folders.movies.name', { defaultValue: 'Movies' }),
+  tv: () => t('onboarding.plan.folders.tv.name', { defaultValue: 'TV' }),
+  youtube: () => t('onboarding.plan.folders.youtube.name', { defaultValue: 'YouTube' }),
+  podcasts: () => t('onboarding.plan.folders.podcasts.name', { defaultValue: 'Podcasts' }),
+  audiobooks: () => t('onboarding.plan.folders.audiobooks.name', { defaultValue: 'Audiobooks' }),
+  games: () => t('onboarding.plan.folders.games.name', { defaultValue: 'Games library' }),
 };
+
+const FOLDER_HINT: Record<FolderKey, () => string> = {
+  download: () =>
+    t('onboarding.plan.folders.download.hint', { defaultValue: 'Where downloads land first' }),
+  library: () =>
+    t('onboarding.plan.folders.library.hint', { defaultValue: 'Finished, tagged music' }),
+  staging: () =>
+    t('onboarding.plan.folders.staging.hint', { defaultValue: 'Music you already have' }),
+  movies: () => t('onboarding.plan.folders.movies.hint', { defaultValue: 'Finished films' }),
+  tv: () => t('onboarding.plan.folders.tv.hint', { defaultValue: 'Finished episodes' }),
+  youtube: () => t('onboarding.plan.folders.youtube.hint', { defaultValue: 'Followed channels' }),
+  podcasts: () =>
+    t('onboarding.plan.folders.podcasts.hint', { defaultValue: 'Downloaded episodes' }),
+  audiobooks: () =>
+    t('onboarding.plan.folders.audiobooks.hint', { defaultValue: 'Downloaded books' }),
+  games: () =>
+    t('onboarding.plan.folders.games.hint', {
+      defaultValue: 'Verified ROMs organized by system',
+    }),
+};
+
+export function folderName(key: FolderKey): string {
+  return FOLDER_NAME[key]();
+}
+
+export function folderHint(key: FolderKey): string {
+  return FOLDER_HINT[key]();
+}
 
 export function hasMusic(purposes: Purpose[]): boolean {
   return purposes.includes('music');
@@ -163,28 +254,75 @@ export interface Gate {
 export function canContinue(step: StepId, d: Draft): Gate {
   switch (step) {
     case 'account': {
-      if (!d.account.name.trim()) return { ok: false, reason: 'Add your name' };
+      if (!d.account.name.trim())
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.addName', { defaultValue: 'Add your name' }),
+        };
       if (d.account.lock === 'pin' && !/^\d{4,8}$/.test(d.account.pin))
-        return { ok: false, reason: 'A PIN is 4 to 8 digits' };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.pinLength', {
+            defaultValue: 'A PIN is 4 to 8 digits',
+          }),
+        };
       if (d.account.lock === 'password' && d.account.password.length < 8)
-        return { ok: false, reason: 'Use at least 8 characters' };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.passwordLength', {
+            defaultValue: 'Use at least 8 characters',
+          }),
+        };
       return { ok: true };
     }
     case 'purpose':
-      return d.purposes.length ? { ok: true } : { ok: false, reason: 'Pick at least one' };
+      return d.purposes.length
+        ? { ok: true }
+        : {
+            ok: false,
+            reason: t('onboarding.plan.gate.pickOne', { defaultValue: 'Pick at least one' }),
+          };
     case 'server': {
       const s = d.server;
-      if (!s.kind) return { ok: false, reason: 'Pick a server, or No server' };
+      if (!s.kind)
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.pickServer', {
+            defaultValue: 'Pick a server, or No server',
+          }),
+        };
       if (s.kind !== 'soulsync' && !s.connected)
-        return { ok: false, reason: `Connect ${serverLabel(s.kind)} first` };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.connectFirst', {
+            defaultValue: 'Connect {{name}} first',
+            name: serverLabel(s.kind),
+          }),
+        };
       return { ok: true };
     }
     case 'sources': {
-      if (!d.chain.length) return { ok: false, reason: 'Add at least one source' };
+      if (!d.chain.length)
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.addSource', {
+            defaultValue: 'Add at least one source',
+          }),
+        };
       if (d.chain.includes('soulseek') && !d.slskd.connected)
-        return { ok: false, reason: 'Connect slskd, or remove Soulseek' };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.connectSlskd', {
+            defaultValue: 'Connect slskd, or remove Soulseek',
+          }),
+        };
       if (d.chain.includes('deezer_dl') && !d.deezerArl.trim())
-        return { ok: false, reason: 'Paste your Deezer ARL, or remove Deezer' };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.deezerArl', {
+            defaultValue: 'Paste your Deezer ARL, or remove Deezer',
+          }),
+        };
       return { ok: true };
     }
     case 'metadata':
@@ -192,7 +330,12 @@ export function canContinue(step: StepId, d: Draft): Gate {
         d.catalogue === 'spotify' &&
         !(d.spotify.clientId.trim() && d.spotify.clientSecret.trim())
       )
-        return { ok: false, reason: 'Spotify as the catalogue needs its app keys' };
+        return {
+          ok: false,
+          reason: t('onboarding.plan.gate.spotifyKeys', {
+            defaultValue: 'Spotify as the catalogue needs its app keys',
+          }),
+        };
       return { ok: true };
     default:
       return { ok: true };

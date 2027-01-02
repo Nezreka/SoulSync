@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 from database.music_database import MusicDatabase
 from core.deezer_client import DeezerClient
 from core import outage
@@ -237,6 +238,7 @@ class DeezerWorker:
         return similarity >= self.name_similarity_threshold
 
     @with_job("deezer", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         """Process a single item (artist, album, or track)"""
         try:

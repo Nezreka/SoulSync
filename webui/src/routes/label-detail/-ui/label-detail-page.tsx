@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { LabelFilter, LabelRelease, LabelSort } from '../-label-detail.types';
@@ -22,6 +23,7 @@ import { LabelToolbar } from './label-toolbar';
 export function LabelDetailPage({ labelId, labelName }: { labelId: string; labelName: string }) {
   useReactPageShell('label-detail');
 
+  const { t } = useTranslation();
   const catalog = useLabelCatalog(labelId, labelName);
   const { resolved, observe } = useLabelCovers(labelId);
 
@@ -51,7 +53,10 @@ export function LabelDetailPage({ labelId, labelName }: { labelId: string; label
     const ok = await setLabelWatched(labelId, catalog.name, next);
     setWatchBusy(false);
     if (!ok) {
-      window.showToast?.('Could not update watchlist', 'error');
+      window.showToast?.(
+        t('label.watch.failed', { defaultValue: 'Could not update watchlist' }),
+        'error',
+      );
       return;
     }
     // Only the watching flag changes here. The backlog value belongs to the
@@ -59,7 +64,7 @@ export function LabelDetailPage({ labelId, labelName }: { labelId: string; label
     // /remove actually did to the stored row.
     catalog.setWatch({ watching: next, backlog: catalog.watch.backlog });
     window.updateWatchlistButtonCount?.();
-  }, [catalog, labelId, watchBusy]);
+  }, [catalog, labelId, t, watchBusy]);
 
   const changeBacklog = useCallback(
     async (backlog: boolean) => {
@@ -126,7 +131,7 @@ export function LabelDetailPage({ labelId, labelName }: { labelId: string; label
             void window.navigateToPage?.(returnTo);
           }}
         >
-          ← Back
+          {t('label.page.back', { defaultValue: '← Back' })}
         </button>
 
         <LabelHero
@@ -152,13 +157,15 @@ export function LabelDetailPage({ labelId, labelName }: { labelId: string; label
 
         {catalog.loading && catalog.releases.length === 0 ? (
           <div className="label-detail-status" id="label-detail-loading">
-            Loading label catalog…
+            {t('label.page.loading', { defaultValue: 'Loading label catalog…' })}
           </div>
         ) : null}
 
         {catalog.error ? (
           <div className="label-detail-status" id="label-detail-loading">
-            Could not load this label’s catalog.
+            {t('label.page.loadFailed', {
+              defaultValue: 'Could not load this label’s catalog.',
+            })}
           </div>
         ) : null}
 
@@ -187,7 +194,7 @@ export function LabelDetailPage({ labelId, labelName }: { labelId: string; label
 
         {catalog.loading && catalog.releases.length > 0 ? (
           <div className="label-detail-status" id="label-detail-more">
-            Loading more…
+            {t('label.page.loadingMore', { defaultValue: 'Loading more…' })}
           </div>
         ) : null}
       </div>

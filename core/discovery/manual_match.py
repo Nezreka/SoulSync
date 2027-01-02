@@ -76,7 +76,7 @@ def is_drifted_for_redo(
     """
     if not isinstance(extra_data, dict):
         return False
-    if extra_data.get('manual_match'):
+    if extra_data.get('manual_match') or extra_data.get('exact_upload'):
         return False
     cached_provider = extra_data.get('provider', 'spotify')
     return cached_provider != active_provider
@@ -98,6 +98,7 @@ def should_rediscover(extra_data: Optional[Dict[str, Any]]) -> bool:
 
     Decision order:
       * manual_match            -> skip   (authoritative; never re-discover)
+      * exact_upload            -> skip   (one soundcloud upload, no catalog has it)
       * wing_it_fallback        -> redo   (stub — keep trying for a real match)
       * discovered + complete   -> skip   (full metadata already stored)
       * discovered + incomplete -> redo   (backfill track_number / album fields)
@@ -112,7 +113,7 @@ def should_rediscover(extra_data: Optional[Dict[str, Any]]) -> bool:
     extra = extra_data if isinstance(extra_data, dict) else {}
 
     if extra.get('discovered'):
-        if extra.get('manual_match'):
+        if extra.get('manual_match') or extra.get('exact_upload'):
             return False
         if extra.get('wing_it_fallback'):
             return True

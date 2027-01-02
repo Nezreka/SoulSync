@@ -600,6 +600,7 @@ class MissingCoverArtJob(RepairJob):
         from core.metadata.artist_image import (
             checked_photo_urls, is_placeholder_artist_image, remember_photo_checks)
 
+        self._has_fanart = bool(artist_artwork.fanart_api_key())
         try:
             conn = context.db._get_connection()
         except Exception:  # noqa: BLE001
@@ -721,11 +722,22 @@ class MissingCoverArtJob(RepairJob):
         # Without provider IDs only Deezer is queried. This path checks
         # namesakes against the artist's albums, unlike the album job's
         # separate photo cache. Neither answer can stand in for the other.
-        memory = self.__dict__.get('_artist_memory') if not (mbid or deezer_id) else None
-        key = f"deezer-name:{artist_id}"
+        # An artist with provider IDs no source had a photo for is remembered
+        # too, under its own key with the IDs in the signature: otherwise
+        # every pass searched all of them again (tens of thousands in a big
+        # library, hours holding the queue at 100 %)
+        memory = self.__dict__.get('_artist_memory')
         name = str(name).strip()
+        if mbid or deezer_id:
+            key = f"artist-ids:{artist_id}"
+            # a fanart.tv key that came since is one more place to look
+            signed = [name, mbid, deezer_id, sorted(expected_albums),
+                      bool(mbid and self.__dict__.get('_has_fanart'))]
+        else:
+            key = f"deezer-name:{artist_id}"
+            signed = [name, sorted(expected_albums)]
         if memory:
-            signature = hashlib.sha256(json.dumps([name, sorted(expected_albums)]).encode()).hexdigest()
+            signature = hashlib.sha256(json.dumps(signed).encode()).hexdigest()
             if memory.recently_empty(key, signature):
                 return
             failures = self._artist_health.count

@@ -1,0 +1,59 @@
+{
+  "calendar": {
+    "agenda": {
+      "earlier_one": "Earlier this week · {{count}} item",
+      "earlier_other": "Earlier this week · {{count}} items",
+      "hideEarlier": "Hide earlier this week",
+      "itemCount_one": "{{count}} item",
+      "itemCount_other": "{{count}} items",
+      "todayBadge": "TODAY"
+    },
+    "controls": {
+      "next": "Next",
+      "previous": "Previous",
+      "today": "Today",
+      "view": "View"
+    },
+    "day": {
+      "weekAria": "{{weekday}} {{month}} {{day}}"
+    },
+    "daySummary": {
+      "item": "{{count}} {{state}}"
+    },
+    "month": {
+      "dayAria_one": "{{date}}, {{count}} item",
+      "dayAria_other": "{{date}}, {{count}} items",
+      "more": "+{{count}} more"
+    },
+    "range": {
+      "differentMonth": "{{startMonth}} {{startDay}} – {{endMonth}} {{endDay}}, {{year}}",
+      "sameMonth": "{{month}} {{start}} – {{end}}, {{year}}"
+    },
+    "time": {
+      "daysAgo_one": "{{count}} day ago",
+      "daysAgo_other": "{{count}} days ago",
+      "hoursAgo_one": "{{count}} h ago",
+      "hoursAgo_other": "{{count}} h ago",
+      "justNow": "just now",
+      "minutesAgo_one": "{{count}} min ago",
+      "minutesAgo_other": "{{count}} min ago"
+    },
+    "view": {
+      "agenda": "Agenda",
+      "month": "Month",
+      "week": "Week"
+    },
+    "week": {
+      "nothingAirs": "Nothing airs"
+    },
+    "window": {
+      "inWeeks_one": "In {{count}} week",
+      "inWeeks_other": "In {{count}} weeks",
+      "lastWeek": "Last Week",
+      "nextWeek": "Next Week",
+      "thisWeek": "This Week",
+      "weeksAgo_one": "{{count}} week ago",
+      "weeksAgo_other": "{{count}} weeks ago"
+    }
+  }
+}

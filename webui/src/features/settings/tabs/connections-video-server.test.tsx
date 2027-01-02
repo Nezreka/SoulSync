@@ -469,6 +469,39 @@ describe('the video media server', () => {
     expect(q('[data-video-left]')).toBeNull();
   });
 
+  it('the main TV library has an Anime switch, so a mark it has shows and comes off', async () => {
+    render(<VideoServerConnection />);
+    await shown();
+    // marked while it was one of the others, then picked as the main one
+    const main = q<HTMLElement>('[data-video-lib-tv-main]');
+    const mark = main.querySelector<HTMLInputElement>('[data-video-lib-tv-anime="TV"]')!;
+    expect(mark.checked).toBe(true);
+    expect(main.querySelector('[data-video-lib-tv-scan]')).toBeNull();
+    fireEvent.click(mark);
+    await waitFor(() => expect(posts('/api/video/libraries')).toHaveLength(1));
+    expect(posts('/api/video/libraries')[0]).toMatchObject({
+      tv: 'TV',
+      tv_more: ['Kids TV'],
+      anime: [],
+    });
+    fireEvent.click(mark);
+    await waitFor(() => expect(posts('/api/video/libraries')).toHaveLength(2));
+    // on again, and Scan isn't asked for: the main pick is always read
+    expect(posts('/api/video/libraries')[1]).toMatchObject({
+      tv: 'TV',
+      tv_more: ['Kids TV'],
+      anime: ['TV'],
+    });
+  });
+
+  it('no main TV library, no switch for it', async () => {
+    render(<VideoServerConnection />);
+    await shown();
+    fireEvent.change(q('[data-video-lib-select="tv"]'), { target: { value: '' } });
+    expect(document.querySelector('[data-video-lib-tv-main]')).toBeNull();
+    expect(q('[data-video-lib-tv-anime="TV"]').checked).toBe(true);
+  });
+
   it('a user picked saves and reads its libraries', async () => {
     render(<VideoServerConnection />);
     await shown();

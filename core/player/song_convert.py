@@ -75,6 +75,9 @@ RETRY_AFTER = 600.0
 LOSSY_KBPS = 256
 # the smaller copies a player can ask for (kbps)
 SMALLER = (320, 256, 128)
+MP3_DEFAULT_KBPS = 192
+MP3_BITRATES = (320, 256, 192, 128)
+FORMATS = ("mp3",)
 # a lossy song is only made smaller when that saves something: made twice, it never sounds better
 WORTH_IT = 1.25
 # dsd is converted to pcm at this rate (dsd64 decodes to 352.8 kHz)
@@ -230,6 +233,32 @@ def wanted_kbps(request: Any) -> int:
     return kbps if kbps in SMALLER else 0
 
 
+def wanted_format(request: Any) -> str:
+    """explicit audio target format requested by a client that only decodes
+    specific codecs (e.g. Godot/TimeSync asking for ``?format=mp3``). ``""``
+    when the client uses standard browser/native planning."""
+    fmt = str(request.args.get("format") or "").strip().lower()
+    return fmt if fmt in FORMATS else ""
+
+
+def mp3_plan(ext: str, facts: Optional[Facts], kbps: int = MP3_DEFAULT_KBPS, *, size: int = 0) -> Plan:
+    """plan for a client that needs MP3 (e.g. Godot AudioStreamMP3). a stereo
+    or mono MP3 is NATIVE; with its ``size`` only when it isn't much bigger
+    than ``kbps`` asks for. everything else is converted once and kept."""
+    ext = (ext or "").lower()
+    target_kbps = kbps if kbps in MP3_BITRATES else MP3_DEFAULT_KBPS
+    codec = (facts.codec if facts else "").lower()
+    if ext == ".mp3" and (not codec or codec == "mp3") and (not facts or facts.channels <= 2):
+        if not (size and smaller(facts, size, target_kbps).needed):
+            return NATIVE
+    rate = 0
+    if facts and facts.rate > 48000:
+        rate = 44100 if facts.rate % 44100 == 0 else 48000
+    name = CODEC_NAMES.get(codec) or (ext.lstrip(".").upper() or "Audio")
+    channels = 2 if (facts and facts.channels > 2) else 0
+    return Plan("mp3", name, rate=rate, optional=False, kbps=target_kbps, channels=channels)
+
+
 def seekable(plan: Plan, ext: str) -> Plan:
     """``plan`` for a browser that can't seek in a plain flac: what would be
     one goes in an mp4 instead"""
@@ -262,6 +291,12 @@ def command(ffmpeg: str, source: str, out: str, plan: Plan) -> list:
             cmd += ["-sample_fmt", "s32", "-bits_per_raw_sample", "24"]
         if plan.rate:
             cmd += ["-ar", str(plan.rate)]
+    elif plan.target == "mp3":
+        cmd += ["-c:a", "libmp3lame", "-b:a", f"{plan.kbps or MP3_DEFAULT_KBPS}k"]
+        if plan.rate:
+            cmd += ["-ar", str(plan.rate)]
+        if plan.channels:
+            cmd += ["-ac", str(plan.channels)]
     else:
         cmd += ["-c:a", "aac", "-b:a", f"{plan.kbps or LOSSY_KBPS}k"]
         if plan.rate:
@@ -455,6 +490,25 @@ class Song:
     @property
     def ready(self) -> bool:
         return bool(self.out) and self.out.is_file()
+
+
+def look_mp3(path: str, kbps: int = 0) -> Song:
+    """the MP3 copy of this file for clients that only decode MP3/Ogg/WAV
+    (such as TimeSync/Godot). ``plan.needed`` False when it's an MP3 already.
+    ``kbps``: asked for outright, so a big MP3 is made smaller too"""
+    ext = os.path.splitext(path)[1].lower()
+    try:
+        st = os.stat(path)
+    except OSError:
+        return Song(path, NATIVE)
+    key = _key(path, st.st_size, st.st_mtime_ns)
+    facts = _facts(path, st.st_size, st.st_mtime_ns, key)
+    plan = mp3_plan(ext, facts if facts and facts.codec else None, kbps or MP3_DEFAULT_KBPS,
+                    size=st.st_size if kbps else 0)
+    if not plan.needed:
+        return Song(path, plan)
+    cache_key = f"{key}-mp3-{plan.kbps}"
+    return Song(path, plan, cache_key, _out_path(cache_key, plan.target))
 
 
 def look_smaller(path: str, kbps: int) -> Song:

@@ -165,6 +165,65 @@ def test_a_pack_on_disk_is_picked_up_without_a_restart(config, client):
     assert i18n.translate("de", "nav.library.title", None, config) == "Bibliothek"
 
 
+def test_a_downloaded_pack_uploads_back_whole(config, client):
+    """The settings sections keep the root the download gave them.
+
+    `settings.appearance.json` carries `settings`, not `settings.appearance`. The
+    upload wrapped a downloaded section in its whole dotted name, so all 13
+    settings files (8 373 keys) missed the catalog and a complete pack came back
+    at 71% coverage.
+    """
+    downloaded = _as(client, 1).get("/api/i18n/en/download")
+    assert downloaded.status_code == 200
+    bundle = json.loads(downloaded.get_data(as_text=True))
+
+    uploaded = _as(client, 1).post(
+        "/api/i18n/upload",
+        json={"language": "en", "namespaces": bundle["namespaces"], "_filename": "de.json"},
+    )
+    assert uploaded.status_code == 200, uploaded.get_data(as_text=True)
+    assert uploaded.get_json()["coverage"] == 1.0
+    assert i18n.translate("de", "settings.page.headings.apiKeys", None, config) == "API keys"
+    written = json.loads(
+        (config / "i18n" / "de" / "settings.appearance.json").read_text(encoding="utf-8")
+    )
+    assert list(written) == ["settings"]
+    assert "appearance" in written["settings"]
+
+
+def test_a_hand_written_settings_section_gets_the_dotted_root(config):
+    """A section written by hand has no root; for `settings.page` that is
+    `{"settings": {"page": {...}}}` — the root is the first segment only."""
+    i18n.write_namespace(
+        "de", "settings.page", {"headings": {"apiKeys": "API-Schlüssel"}}, config_dir=config
+    )
+    written = json.loads(
+        (config / "i18n" / "de" / "settings.page.json").read_text(encoding="utf-8")
+    )
+    assert written == {"settings": {"page": {"headings": {"apiKeys": "API-Schlüssel"}}}}
+    assert (
+        i18n.translate("de", "settings.page.headings.apiKeys", None, config) == "API-Schlüssel"
+    )
+
+
+def test_a_hand_written_server_section_has_a_settings_key_of_its_own(config):
+    """`settings.server` holds a `settings` key, which is no root."""
+    flat = {"settings": {"title": "Server"}, "other": {"title": "Anderes"}}
+    i18n.write_namespace("de", "settings.server", flat, config_dir=config)
+    written = json.loads((config / "i18n" / "de" / "settings.server.json").read_text(encoding="utf-8"))
+    assert written == {"settings": {"server": flat}}
+
+
+def test_a_pack_stored_by_380_reads_right_without_a_new_upload(config):
+    """3.8.0 wrote the dotted name around a downloaded section."""
+    (config / "i18n" / "de").mkdir(parents=True, exist_ok=True)
+    page = {"settings": {"page": {"headings": {"apiKeys": "API-Schlüssel"}}}}
+    (config / "i18n" / "de" / "settings.page.json").write_text(
+        json.dumps({"settings.page": page}), encoding="utf-8")
+    i18n.invalidate()
+    assert i18n.translate("de", "settings.page.headings.apiKeys", None, config) == "API-Schlüssel"
+
+
 def test_upload_refuses_a_non_admin(config, client, monkeypatch):
     monkeypatch.setattr(profile_context, "is_admin_request", lambda: False)
     response = _as(client, 1).post(

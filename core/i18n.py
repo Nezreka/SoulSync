@@ -71,6 +71,24 @@ def personal_root(profile_id: int, config_dir: Optional[Path] = None) -> Path:
     return instance_root(config_dir) / "profiles" / str(int(profile_id))
 
 
+def _rooted(ns: str, tree: Dict[str, Any]) -> Dict[str, Any]:
+    """A section under its namespace's whole path, which is how every file
+    carries it: `settings.page` is `{"settings": {"page": {...}}}`. Left alone
+    when it is that already. The first segment alone doesn't say so:
+    `settings.server` has a key of its own called `settings`."""
+    parts = ns.split(".")
+    if len(parts) > 1 and list(tree) == [ns] and isinstance(tree[ns], dict):
+        tree = tree[ns]     # how 3.8.0 stored an uploaded pack
+    node: Any = tree
+    for part in parts:
+        node = node.get(part) if isinstance(node, dict) else None
+    if node is not None:
+        return tree
+    for part in reversed(parts):
+        tree = {part: tree}
+    return tree
+
+
 def _read_json(path: Path) -> Dict[str, Any]:
     try:
         stat = path.stat()
@@ -93,6 +111,8 @@ def _read_json(path: Path) -> Dict[str, Any]:
         return {}
 
     data = raw if isinstance(raw, dict) else {}
+    if list(data) == [path.stem] and "." in path.stem:
+        data = _rooted(path.stem, data)     # a pack uploaded to 3.8.0
     with _cache_lock:
         _cache[key] = data
     return data
@@ -537,6 +557,48 @@ def resolve_language(requested: Optional[str], config_dir: Optional[Path] = None
     return SOURCE_LANGUAGE
 
 
+def from_accept_language(header: Optional[str], config_dir: Optional[Path] = None) -> str:
+    """The language a browser asks for, when the person has not chosen one yet.
+
+    `Accept-Language: ru-RU,ru;q=0.9,en;q=0.8` — tags are tried in the order
+    the browser ranks them (q=0 drops one), and the first one SoulSync has a
+    catalog for wins. `*` and anything unknown fall through to the next tag;
+    nothing matching at all is English. Only a hint: a language the profile or
+    the `soulsync_lang` cookie carries is looked at before this is ever called.
+    """
+    if not header:
+        return SOURCE_LANGUAGE
+    known = available_languages(config_dir)
+    by_lower = {name.lower(): name for name in known}
+    candidates: list = []
+    for index, part in enumerate(str(header).split(",")):
+        piece = part.strip()
+        if not piece:
+            continue
+        tag, _, params = piece.partition(";")
+        weight = 1.0
+        for param in params.split(";"):
+            key, _, value = param.partition("=")
+            if key.strip().lower() == "q":
+                try:
+                    weight = float(value)
+                except ValueError:
+                    weight = 0.0
+        if weight > 0:
+            candidates.append((-weight, index, tag.strip()))
+    candidates.sort()
+    for _, _, tag in candidates:
+        normalised = normalise_tag(tag)
+        if not normalised:
+            continue
+        if normalised.lower() in by_lower:
+            return by_lower[normalised.lower()]
+        base = normalised.split("-")[0].lower()
+        if base in by_lower:
+            return by_lower[base]
+    return SOURCE_LANGUAGE
+
+
 def for_client(lang: str, profile_id: Optional[int] = None,
                config_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Payload the browser needs: one merged tree plus the resolved language."""
@@ -630,9 +692,14 @@ def write_namespace(lang: str, ns: str, tree: Dict[str, Any], *,
     a hand-written `{"library": {...}}` used to lose a level, so `nav.library.title`
     looked missing and English showed through. The root is added when absent and
     left alone when present, which keeps a downloaded file round-tripping.
+
+    The root is the *first* segment of the namespace, never the whole dotted name:
+    `settings.appearance.json` is `{"settings": {"appearance": {...}}}`. Wrapping a
+    downloaded `settings.appearance` section in that full name once more put all 13
+    settings files (8 373 keys) out of reach — a pack covering every key came back
+    at 71%.
     """
-    if ns not in tree:
-        tree = {ns: tree}
+    tree = _rooted(ns, tree)
     base = personal_root(profile_id, config_dir) if profile_id else instance_root(config_dir)
     target = base / lang / f"{ns}.json"
     target.parent.mkdir(parents=True, exist_ok=True)

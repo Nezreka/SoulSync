@@ -14,6 +14,8 @@
  *   as-is rather than adding a client-side tz database for a sub-hour glitch.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { createHolidaySky } from './holiday-scene';
 import {
   fireworksLevel,
@@ -107,7 +109,10 @@ export function formatLocalTime(utcOffsetSeconds: number, nowMs: number = Date.n
   const d = new Date(nowMs + utcOffsetSeconds * 1000);
   const h = d.getUTCHours();
   const m = d.getUTCMinutes();
-  const ap = h < 12 ? 'AM' : 'PM';
+  const ap =
+    h < 12
+      ? i18nT('shellWindows.sidebarWeather.am', { defaultValue: 'AM' })
+      : i18nT('shellWindows.sidebarWeather.pm', { defaultValue: 'PM' });
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return `${h12}:${String(m).padStart(2, '0')} ${ap}`;
 }
@@ -231,10 +236,19 @@ export function lineGlyph(data: WeatherResponse): WeatherGlyphKind {
 
 /** "Today" for the first daily row, otherwise the location-local weekday. */
 export function dayLabelForDaily(date: string, index: number): string {
-  if (index === 0) return 'Today';
+  if (index === 0) return i18nT('shellWindows.sidebarWeather.today', { defaultValue: 'Today' });
   const d = new Date(`${date.slice(0, 10)}T12:00:00Z`);
   if (Number.isNaN(d.getTime())) return date;
-  return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()] ?? date;
+  const weekdays = [
+    i18nT('shellWindows.sidebarWeather.weekday.sun', { defaultValue: 'Sun' }),
+    i18nT('shellWindows.sidebarWeather.weekday.mon', { defaultValue: 'Mon' }),
+    i18nT('shellWindows.sidebarWeather.weekday.tue', { defaultValue: 'Tue' }),
+    i18nT('shellWindows.sidebarWeather.weekday.wed', { defaultValue: 'Wed' }),
+    i18nT('shellWindows.sidebarWeather.weekday.thu', { defaultValue: 'Thu' }),
+    i18nT('shellWindows.sidebarWeather.weekday.fri', { defaultValue: 'Fri' }),
+    i18nT('shellWindows.sidebarWeather.weekday.sat', { defaultValue: 'Sat' }),
+  ];
+  return weekdays[d.getUTCDay()] ?? date;
 }
 
 /* ------------------------------------------------------------------ */
@@ -367,7 +381,7 @@ function renderLineText(data: WeatherResponse): string {
     // a preview says so on the line, so it never passes for the real sky
     const preset = SCENE_PRESETS[preview.preset];
     const glyph = glyphSvg(preset ? presetGlyph(preview.preset) : lineGlyph(data));
-    return `${glyph}<span>${time} &middot; Preview &middot; ${escapeAttr(previewLabel(preview))}</span>`;
+    return `${glyph}<span>${time} &middot; ${i18nT('shellWindows.sidebarWeather.preview', { defaultValue: 'Preview' })} &middot; ${escapeAttr(previewLabel(preview))}</span>`;
   }
   const glyph = glyphSvg(lineGlyph(data));
   const temp = formatTemp(cur?.temp, data.units);
@@ -387,7 +401,10 @@ function mountLine(data: WeatherResponse): HTMLButtonElement {
   line.type = 'button';
   line.id = LINE_ID;
   line.className = 'sidebar-weather-line';
-  line.setAttribute('aria-label', 'Weather forecast');
+  line.setAttribute(
+    'aria-label',
+    i18nT('shellWindows.sidebarWeather.forecastAria', { defaultValue: 'Weather forecast' }),
+  );
   line.setAttribute('aria-haspopup', 'dialog');
   line.innerHTML = renderLineText(data);
   line.addEventListener('click', (e) => {
@@ -408,7 +425,13 @@ function buildPopover(data: WeatherResponse): HTMLDivElement {
   const pop = document.createElement('div');
   pop.id = POPOVER_ID;
   pop.setAttribute('role', 'dialog');
-  pop.setAttribute('aria-label', `Weather forecast for ${data.location!.name}`);
+  pop.setAttribute(
+    'aria-label',
+    i18nT('shellWindows.sidebarWeather.forecastForAria', {
+      defaultValue: 'Weather forecast for {{name}}',
+      name: data.location!.name,
+    }),
+  );
   for (const [i, row] of data.snapshot!.daily.slice(0, 3).entries()) {
     const el = document.createElement('div');
     el.className = 'sidebar-weather-row';
@@ -915,7 +938,10 @@ function isPreviewing(p: WeatherPreview | null | undefined): p is WeatherPreview
 function previewLabel(p: WeatherPreview): string {
   const sky = SCENE_PRESETS[p.preset]?.label;
   const holiday = p.holiday && p.holiday !== 'none' ? HOLIDAY_LABELS[p.holiday as HolidayId] : null;
-  return [sky, holiday, !sky && !holiday ? p.date : null].filter(Boolean).join(' · ') || 'Live';
+  return (
+    [sky, holiday, !sky && !holiday ? p.date : null].filter(Boolean).join(' · ') ||
+    i18nT('shellWindows.sidebarWeather.previewLive', { defaultValue: 'Live' })
+  );
 }
 
 /**

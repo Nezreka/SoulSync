@@ -72,6 +72,12 @@ def _extra(track: Dict[str, Any]) -> Dict[str, Any]:
     return {}
 
 
+def upload_isrc(extra: Any) -> str:
+    """the isrc soundcloud gave for a song of one of its playlists, or ''"""
+    upload = extra.get('upload') if isinstance(extra, dict) else None
+    return str(upload.get('isrc') or '') if isinstance(upload, dict) else ''
+
+
 _FOLD_TTL_S = 600
 _fold_lock = threading.Lock()
 _fold_cache: Dict[str, Any] = {"at": 0.0, "db": None, "map": {}}
@@ -84,8 +90,10 @@ def _accented_artist_keys(db: Any) -> Dict[str, List[str]]:
     compared unidecoded name_norm). only those names need the fold, a small
     slice of the table, read at most every ten minutes"""
     now = time.monotonic()
+    # the file, not the handle: every thread has a handle of its own (#3223)
+    library = str(getattr(db, "database_path", None) or "") or db
     with _fold_lock:
-        if _fold_cache["db"] is db and now - _fold_cache["at"] < _FOLD_TTL_S:
+        if _fold_cache["db"] == library and now - _fold_cache["at"] < _FOLD_TTL_S:
             return _fold_cache["map"]
     from core.text.normalize import normalize_for_comparison
     fold: Dict[str, List[str]] = {}
@@ -95,7 +103,7 @@ def _accented_artist_keys(db: Any) -> Dict[str, List[str]]:
             if key:
                 fold.setdefault(normalize_for_comparison(key), []).append(key)
     with _fold_lock:
-        _fold_cache.update(at=now, db=db, map=fold)
+        _fold_cache.update(at=now, db=library, map=fold)
     return fold
 
 
@@ -166,6 +174,9 @@ def origin_ids(db: Any, playlist_source: str, track: Dict[str, Any]) -> Dict[str
         if source == 'file':
             found = file_ref(sid)
             return {found[0]: found[1]} if found else {}
+        if source == 'soundcloud':
+            code = upload_isrc(_extra(track))
+            return {'isrc': code} if code else {}
         return {source: sid} if sid else {}
     ids: Dict[str, str] = {}
     origin = _extra(track).get('origin')

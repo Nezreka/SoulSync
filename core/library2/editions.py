@@ -536,6 +536,12 @@ def sync_edition_facts(cursor: Any, album_ids: Optional[Any] = None, *,
             (edition["id"], edition["release_group_id"])).rowcount if fill else 0
         count = _edition_track_count(album) or edition["track_count"]
         if filled:
+            # saved before the edition is counted again: with the write lock
+            # held that read took 6 s on a cold disk after a restart, and
+            # the loudness worker's writes failed with "database is locked"
+            if commit is not None:
+                commit()
+                pending = False
             slot_facts = _slot_facts(cursor, [edition["id"]]).get(edition["id"])
         slots, numbered, discs = slot_facts or (0, 0, None)
         # an unnumbered extra row (an earlier single's copy) is no slot

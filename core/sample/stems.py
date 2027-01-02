@@ -188,14 +188,15 @@ def _threads() -> int:
     return max(1, (os.cpu_count() or 2) // 2)
 
 
-def _open_session():
+def _open_session(path: Optional[str] = None):
     """a fresh onnxruntime session. import first: no point downloading 166 MB
-    for a server that can't run it."""
+    for a server that can't run it. ``path``: the model, when it was looked at
+    already (core/player/song_parts.py)."""
     try:
         import onnxruntime as ort
     except ImportError as exc:
         raise ImportError("stem separation needs onnxruntime (pip install onnxruntime)") from exc
-    path = ensure_model()
+    path = path or ensure_model()
     so = ort.SessionOptions()
     so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     so.enable_cpu_mem_arena = False
@@ -261,7 +262,8 @@ def separate_array(audio, sr: int, run_chunk: Callable, progress: Optional[Calla
         if progress:
             progress((i + 1) / n_chunks)
     out /= np.maximum(weight, 1e-8)
-    out = out * std + mean
+    out *= std      # in place: the four stems of a long song are big enough once
+    out += mean
     return {name: out[k].T for k, name in enumerate(MODEL_SOURCES)}, MODEL_SR
 
 

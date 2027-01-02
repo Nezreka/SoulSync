@@ -6,7 +6,9 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
+import { linkService } from '@/routes/player/-lib/playlist-from-link';
 import {
   DETECTED_SOURCE_SERVICE_LABELS,
   detectPlaylistUrl,
@@ -27,6 +29,7 @@ function sameName(a: string, b: string) {
 }
 
 export function LibraryStep() {
+  const { t } = useTranslation();
   const draft = useOnboarding((st) => st.draft);
   const update = useOnboarding((st) => st.update);
   const session = useOnboarding((st) => st.session);
@@ -76,12 +79,12 @@ export function LibraryStep() {
       return;
     }
     setSearching(true);
-    const t = window.setTimeout(async () => {
+    const timer = window.setTimeout(async () => {
       const found = await searchArtists(q);
       setHits(found.slice(0, 6));
       setSearching(false);
     }, 350);
-    return () => window.clearTimeout(t);
+    return () => window.clearTimeout(timer);
   }, [query]);
 
   const followed = (name: string) => draft.follows.some((f) => sameName(f.name, name));
@@ -98,31 +101,62 @@ export function LibraryStep() {
 
   const link = draft.playlistUrl.trim();
   const detection = detectPlaylistUrl(link);
-  let linkHint = "SoulSync keeps a copy in step with the original and fetches what you're missing.";
-  if (link && isDetected(detection))
-    linkHint = `${DETECTED_SOURCE_SERVICE_LABELS[detection.source]} recognised. It opens on the Sync page when setup finishes, ready to mirror.`;
+  let linkHint = t('onboarding.steps.library.linkHint', {
+    defaultValue:
+      "SoulSync keeps a copy in step with the original and fetches what you're missing.",
+  });
+  const service = isDetected(detection)
+    ? DETECTED_SOURCE_SERVICE_LABELS[detection.source]
+    : linkService(link);
+  if (link && service)
+    linkHint = t('onboarding.steps.library.linkRecognised', {
+      defaultValue:
+        '{{service}} recognised. It opens on the Sync page when setup finishes, ready to mirror.',
+      service,
+    });
   else if (link && !isDetected(detection)) linkHint = detection.error;
 
   return (
     <StepFrame
       step="library"
       wide
-      title="Start with what you love"
+      title={t('onboarding.steps.library.title', { defaultValue: 'Start with what you love' })}
       lead={
         fromServer
-          ? `Followed artists feed your Discover page, and their new releases download on their own. These are the ones you play most in ${serverLabel(server.kind)}.`
-          : 'Followed artists feed your Discover page, and their new releases download on their own.'
+          ? t('onboarding.steps.library.leadFromServer', {
+              defaultValue:
+                'Followed artists feed your Discover page, and their new releases download on their own. These are the ones you play most in {{server}}.',
+              server: serverLabel(server.kind),
+            })
+          : t('onboarding.steps.library.lead', {
+              defaultValue:
+                'Followed artists feed your Discover page, and their new releases download on their own.',
+            })
       }
     >
       <section className={s.section} style={{ gap: 16 }}>
         <div className={s.sectionHead}>
-          <h2 className={s.h2}>Follow artists</h2>
-          <span className={s.sub}>{draft.follows.length} selected</span>
+          <h2 className={s.h2}>
+            {t('onboarding.steps.library.followArtists', { defaultValue: 'Follow artists' })}
+          </h2>
+          <span className={s.sub}>
+            {t('onboarding.steps.library.selected', {
+              defaultValue_one: '{{count}} selected',
+              defaultValue_other: '{{count}} selected',
+              count: draft.follows.length,
+            })}
+          </span>
         </div>
         {suggested === null ? (
           <div style={{ display: 'flex', gap: 10, alignItems: 'center' }} className={s.sub}>
-            <Spinner label="Reading your library" />
-            Reading what you play most
+            <Spinner
+              label={t('onboarding.steps.library.readingLibrary', {
+                defaultValue: 'Reading your library',
+              })}
+            />
+            {t('onboarding.steps.library.readingTop', {
+              defaultValue: 'Reading what you play most',
+            })}
           </div>
         ) : null}
         {grid.length ? (
@@ -155,18 +189,26 @@ export function LibraryStep() {
         ) : null}
         <div className={s.field} style={{ maxWidth: 520 }}>
           <label htmlFor="ob-artist-search" className={s.label}>
-            {grid.length ? 'Add someone else' : 'Search for an artist'}
+            {grid.length
+              ? t('onboarding.steps.library.addSomeone', { defaultValue: 'Add someone else' })
+              : t('onboarding.steps.library.searchArtist', {
+                  defaultValue: 'Search for an artist',
+                })}
           </label>
           <input
             id="ob-artist-search"
             className={s.input}
-            placeholder="Search for an artist"
+            placeholder={t('onboarding.steps.library.searchArtist', {
+              defaultValue: 'Search for an artist',
+            })}
             autoComplete="off"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        {searching ? <Spinner label="Searching" /> : null}
+        {searching ? (
+          <Spinner label={t('onboarding.steps.library.searching', { defaultValue: 'Searching' })} />
+        ) : null}
         {hits.length ? (
           <div className={s.results} style={{ maxWidth: 520 }}>
             {hits.map((h) => {
@@ -185,7 +227,11 @@ export function LibraryStep() {
                     <span className={s.resultBlank} />
                   )}
                   <span style={{ flexGrow: 1 }}>{h.name}</span>
-                  <span className={s.sub}>{on ? 'Following' : 'Follow'}</span>
+                  <span className={s.sub}>
+                    {on
+                      ? t('onboarding.steps.library.following', { defaultValue: 'Following' })
+                      : t('onboarding.steps.library.follow', { defaultValue: 'Follow' })}
+                  </span>
                 </button>
               );
             })}
@@ -194,16 +240,20 @@ export function LibraryStep() {
       </section>
 
       <section className={s.section}>
-        <h2 className={s.h2}>Bring a playlist</h2>
+        <h2 className={s.h2}>
+          {t('onboarding.steps.library.bringPlaylist', { defaultValue: 'Bring a playlist' })}
+        </h2>
         <div className={s.field} style={{ maxWidth: 760 }}>
           <label htmlFor="ob-playlist" className={s.srOnly}>
-            Playlist link
+            {t('onboarding.steps.library.playlistLink', { defaultValue: 'Playlist link' })}
           </label>
           <input
             id="ob-playlist"
             type="url"
             className={s.input}
-            placeholder="Paste a Spotify, Apple Music, Deezer or YouTube link"
+            placeholder={t('onboarding.steps.library.playlistPlaceholder', {
+              defaultValue: 'Paste a Spotify, Apple Music, Deezer or YouTube link',
+            })}
             value={draft.playlistUrl}
             onChange={(e) => update((d) => void (d.playlistUrl = e.target.value))}
           />

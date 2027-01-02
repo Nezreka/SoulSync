@@ -228,6 +228,12 @@ def video_lane() -> Dict[str, Any]:
 
 # ── enrichment ──────────────────────────────────────────────────────────────
 
+def _no_login(st: Dict[str, Any]) -> bool:
+    """nobody connected this service: its worker only looks now and then
+    whether that changed, and stood there as "waiting, 0 of 11,675" (#3223)"""
+    return st.get("authenticated") is False and not st.get("using_free") and not st.get("current_item")
+
+
 def enrichment_lane() -> Dict[str, Any]:
     jobs: List[Dict[str, Any]] = []
     try:
@@ -238,7 +244,7 @@ def enrichment_lane() -> Dict[str, Any]:
                 st = stats_at_hand(svc) or {}
             except Exception:  # noqa: BLE001
                 continue
-            if not st.get("running") or st.get("idle"):
+            if not st.get("running") or st.get("idle") or _no_login(st):
                 continue
             cur = st.get("current_item")
             name = cur.get("name") if isinstance(cur, dict) else cur

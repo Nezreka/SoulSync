@@ -5,6 +5,7 @@
  */
 
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { discoverServices, fetchEnvironment } from './api';
 import { emptyDraft } from './plan';
@@ -23,6 +24,7 @@ import { useOnboarding } from './store';
 import { s } from './ui';
 
 export function Onboarding() {
+  const { t } = useTranslation();
   const open = useOnboarding((st) => st.open);
   const step = useOnboarding((st) => st.step);
   const session = useOnboarding((st) => st.session);
@@ -115,15 +117,19 @@ export function Onboarding() {
       className={s.overlay}
       role="dialog"
       aria-modal="true"
-      aria-label={preview ? 'SoulSync setup preview' : 'SoulSync setup'}
+      aria-label={
+        preview
+          ? t('onboarding.flow.previewTitle', { defaultValue: 'SoulSync setup preview' })
+          : t('onboarding.flow.title', { defaultValue: 'SoulSync setup' })
+      }
       data-onboarding-step={step}
     >
       {body}
       {preview ? (
         <div className={s.previewTag} role="status">
-          Preview, nothing is saved
+          {t('onboarding.flow.previewTag', { defaultValue: 'Preview, nothing is saved' })}
           <button type="button" onClick={finished}>
-            Close
+            {t('onboarding.flow.close', { defaultValue: 'Close' })}
           </button>
         </div>
       ) : null}

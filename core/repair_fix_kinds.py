@@ -137,6 +137,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'mass_metadata_change': DECISION,     # takes a whole run's replaced values back
     'canonical_version': DECISION,        # pins an edition
     'file_tags_differ': DECISION,         # the library takes what the files say
+    'album_genre_differs': DECISION,      # one genre for an album and its files, a person's pick (#3217)
     'compilation_track_origin': DECISION, # refiles compilation songs
     'suspect_album_tag': DECISION,        # only Re-identify can pick the release
     'quality_format_not_targeted': DECISION,  # review the profile first

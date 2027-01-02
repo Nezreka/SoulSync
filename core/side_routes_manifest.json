@@ -10161,6 +10161,48 @@
   },
   {
    "defaults": null,
+   "endpoint": "video_api.video_manager_season_order",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/manager/season-order/<int:show_id>": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/manager/season-order/<int:show_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_manager_season_order_set",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/manager/season-order/<int:show_id>": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/manager/season-order/<int:show_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "video_api.video_manager_titles",
    "marks": {
     "_soulsync_access": [

@@ -337,7 +337,7 @@ def test_every_player_route_declares_its_access():
            or "/player/skins" in r.rule]
     music = [r for r in rules if r.rule.endswith("/music-channels") or r.rule.endswith("/music/listening")]
     discover = [r for r in rules if "/discover-playlists" in r.rule or "/player/explore" in r.rule]
-    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or "/music/apart/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track") or "/music/favorites" in r.rule
+    playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or "/music/dj" in r.rule or "/music/apart/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track") or "/music/favorites" in r.rule
                                                                   or r.rule.endswith("/more"))]
     year = [r for r in rules if "/player/year" in r.rule]
     library = [r for r in rules if r not in own and r not in year and r not in music and r not in playlists and r not in discover]
@@ -349,8 +349,8 @@ def test_every_player_route_declares_its_access():
     # and a listening party's doorbell (#3121)
     # playlists includes folders (3) and the favorites of the music side (3, #3114),
     # bringing in what a playlist keeps out of the library (#3121) and an
-    # artist's page asking which ones have their songs
-    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 18
+    # artist's page asking which ones have their songs, and the DJ's two (#3194)
+    assert len(own) == 90 and len(library) == 17 and len(music) == 2 and len(playlists) == 20
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 5       # and explore's two (#3120)
     for rule in discover:

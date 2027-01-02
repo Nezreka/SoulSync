@@ -968,34 +968,64 @@ def _dedupe_wishlist_by_media(rows: list, key_fn) -> list:
 
 
 
+def _picked_media_server(db):
+    """'plex' / 'jellyfin' when that is the video server, else None: a folder
+    scan (Standalone) has no libraries to mark, so nothing is ruled out there."""
+    try:
+        from core.video.sources import resolve_video_server
+        server = resolve_video_server(db)
+    except Exception:   # noqa: BLE001 - unknown: every row counts
+        return None
+    return server if server in ("plex", "jellyfin") else None
+
+
+def _on_picked_server_sql(alias: str) -> str:
+    """SQL, true when the row ``alias`` belongs to the video server. The other
+    server's rows stay in the table after a switch, out of sight, and a show
+    that has only those is not in the library. The subquery makes sqlite ask a
+    few times per statement, not once per row (picked_media_server() reads settings,
+    registered in _open_connection)."""
+    return (f"{alias}.server_source IS COALESCE((SELECT picked_media_server()), "
+            f"{alias}.server_source)")
+
+
 def _show_type_sql(tmdb_expr: str, *, with_genre: bool) -> str:
     """SQL for a show's series type, looked up by the TMDB id ``tmdb_expr``.
 
     In priority order, first non-NULL wins:
       1. a type set by hand on any of the show's library rows (MAX: a type on
          ANY server's row wins over a NULL sibling);
-      2. 'anime' when the show sits in a library the admin marked as anime
-         (``<server>.anime_libraries``, a JSON list of library titles);
-      3. for a show in NO library yet: its stored hint (``show_type_hints``),
-         suggested from TMDB when it was followed, or chosen by an admin;
+      2. 'anime' when the show sits in a library of the video server the admin
+         marked as anime (``<server>.anime_libraries``, a JSON list of library
+         titles). A row left under the other server doesn't count
+         (:func:`_on_picked_server_sql`): its mark is on a page nobody sees;
+      3. for a show in NO library of the video server yet: its stored hint
+         (``show_type_hints``), suggested from TMDB when it was followed, or
+         chosen by an admin;
       4. ``with_genre`` only: 'anime' when the show carries the Anime genre.
 
     Search passes ``with_genre=True`` (upstream's P8 numbering rule, kept as a
     last fallback). Routing a download to a library folder passes False: where
     a show is FILED is the admin's call, and a show filed under TV that TMDB
     tags Anime stays with TV. NULL means standard."""
+    picked = _on_picked_server_sql("s")
     lib = ("(SELECT 'anime' FROM shows s WHERE s.tmdb_id = {t} AND s.library_name IS NOT NULL "
+           "AND " + picked + " "
            "AND s.library_name IN (SELECT j.value FROM json_each(COALESCE("
            "(SELECT CASE WHEN json_valid(vs.value) THEN vs.value END FROM video_settings vs "
            "WHERE vs.key = s.server_source || '.anime_libraries'), '[]')) j) LIMIT 1)")
     hint = ("(SELECT h.series_type FROM show_type_hints h WHERE h.tmdb_id = {t} "
-            "AND NOT EXISTS (SELECT 1 FROM shows s WHERE s.tmdb_id = {t}))")
+            "AND NOT EXISTS (SELECT 1 FROM shows s WHERE s.tmdb_id = {t} AND " + picked + "))")
     hand = "(SELECT MAX(s.series_type) FROM shows s WHERE s.tmdb_id = {t})"
     genre = ("(SELECT 'anime' FROM shows s JOIN show_genres sg ON sg.show_id = s.id "
              "JOIN genres g ON g.id = sg.genre_id WHERE s.tmdb_id = {t} "
              "AND lower(g.name) = 'anime' LIMIT 1)")
     parts = [hand, lib, hint] + ([genre] if with_genre else [])
     return "COALESCE(" + ", ".join(part.format(t=tmdb_expr) for part in parts) + ")"
+
+
+#: the show row ``s`` has a say in its show's type (VideoDatabase.owns_show)
+_DECIDES_TYPE_SQL = "(s.series_type IS NOT NULL OR " + _on_picked_server_sql("s") + ")"
 
 
 def _show_routing_type_sql(alias: str) -> str:
@@ -1046,11 +1076,12 @@ def anime_side_sql(alias: str, *, gated: bool = True) -> str:
 def anime_tmdb_sql(tmdb_expr: str, *, gated: bool = True) -> str:
     """SQL, true when the show with TMDB id ``tmdb_expr`` is on the anime side,
     for rows that name a show by its id (wishlist episodes): by its library
-    rows when the library has the show (any of them on the anime side), else
-    by its routing type (the stored hint). Gated like :func:`anime_side_sql`."""
-    rows = f"(SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr})"
-    side = (f"(CASE WHEN EXISTS {rows} THEN EXISTS (SELECT 1 FROM shows x WHERE x.tmdb_id = {tmdb_expr} "
-            f"AND {anime_side_sql('x', gated=False)}) "
+    rows on the video server when it has the show (any of them on the anime
+    side), else by its routing type (set by hand, or the stored hint). Gated
+    like :func:`anime_side_sql`."""
+    mine = f"x.tmdb_id = {tmdb_expr} AND {_on_picked_server_sql('x')}"
+    side = (f"(CASE WHEN EXISTS (SELECT 1 FROM shows x WHERE {mine}) THEN EXISTS (SELECT 1 FROM shows x "
+            f"WHERE {mine} AND {anime_side_sql('x', gated=False)}) "
             f"ELSE COALESCE({_show_type_sql(tmdb_expr, with_genre=False)}, '') = 'anime' END)")
     return f"({ANIME_SIDE_ON_SQL} AND {side})" if gated else side
 
@@ -1180,6 +1211,8 @@ class VideoDatabase:
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA busy_timeout = 30000")  # 30s, before anything that may have to wait
             conn.execute("PRAGMA foreign_keys = ON")
+            # which server's show rows count (_on_picked_server_sql)
+            conn.create_function("picked_media_server", 0, lambda: _picked_media_server(self))
             connection_pool.use_wal(conn)
         except Exception:
             # a file sqlite cannot read fails here, on the first pragma. the
@@ -2005,7 +2038,10 @@ class VideoDatabase:
             # Per-season poster backfill (TMDB) — fills only seasons the server
             # left without art.
             seasons_meta = (metadata or {}).get("seasons")
-            if matched and seasons_meta and tbl == "shows":
+            if matched and seasons_meta and tbl == "shows" and not conn.execute(
+                    # TMDB's seasons aren't this show's (#3224)
+                    "SELECT 1 FROM show_season_orders o JOIN shows s ON s.tmdb_id=o.tmdb_id WHERE s.id=?",
+                    (item_id,)).fetchone():
                 for s in seasons_meta:
                     sn, purl = s.get("season_number"), s.get("poster_url")
                     if sn is None or not purl:
@@ -3155,12 +3191,15 @@ class VideoDatabase:
     def episode_sync_next(self) -> dict | None:
         """A matched show (has tmdb_id) whose FULL episode list hasn't been pulled
         yet — for the TMDB worker's background episode-sync pass, so library cards
-        show real owned/total without the user opening each one."""
+        show real owned/total without the user opening each one. one that is
+        changing to another season order has its turn after that (#3224)."""
         conn = self._get_connection()
         try:
             row = conn.execute(
                 "SELECT id, title, year, tmdb_id FROM shows "
-                "WHERE tmdb_id IS NOT NULL AND episodes_synced=0 ORDER BY id LIMIT 1").fetchone()
+                "WHERE tmdb_id IS NOT NULL AND episodes_synced=0 AND NOT EXISTS (SELECT 1 FROM "
+                "show_season_orders o WHERE o.tmdb_id=shows.tmdb_id AND o.run IS NOT NULL) "
+                "ORDER BY id LIMIT 1").fetchone()
             return dict(row) if row else None
         finally:
             conn.close()
@@ -4183,9 +4222,9 @@ class VideoDatabase:
             conn.close()
 
     def show_types_known(self, tmdb_ids) -> set:
-        """The TMDB ids whose type SoulSync already knows: a library row on
-        any server, or a stored type (show_type_hints). For the rest only
-        TMDB's own row can say. Never raises."""
+        """The TMDB ids whose type SoulSync already knows: a library row
+        (:meth:`owns_show`), or a stored type (show_type_hints). For the rest
+        only TMDB's own row can say. Never raises."""
         tmdbs = sorted({int(t) for t in tmdb_ids if str(t).isdigit()})
         if not tmdbs:
             return set()
@@ -4196,7 +4235,8 @@ class VideoDatabase:
                 chunk = json.dumps(tmdbs[i:i + 500])
                 out |= {int(r[0]) for r in conn.execute(
                     "SELECT j.value FROM json_each(?) j WHERE EXISTS (SELECT 1 FROM shows s "
-                    "WHERE s.tmdb_id = j.value) OR EXISTS (SELECT 1 FROM show_type_hints h "
+                    "WHERE s.tmdb_id = j.value AND " + _DECIDES_TYPE_SQL + ") "
+                    "OR EXISTS (SELECT 1 FROM show_type_hints h "
                     "WHERE h.tmdb_id = j.value)", (chunk,))}
             return out
         except sqlite3.Error:
@@ -7297,6 +7337,18 @@ class VideoDatabase:
         show are pruned. Returns the show row id. ``preserve_enrichment`` keeps
         enrichment-owned fields (status etc.) the server left blank (default); a FULL
         scan passes False for a clean reset."""
+        from core.video.season_order_run import arriving
+        known = item.get("server_id")
+        item = arriving(self, server_source, item)
+        if item is None:
+            # its season order just changed and the server still has the old
+            # names (#3224): the library stays as it is until it has the new
+            conn = self._get_connection()
+            try:
+                return conn.execute("SELECT id FROM shows WHERE server_source=? AND server_id=?",
+                                    (server_source, str(known))).fetchone()["id"]
+            finally:
+                conn.close()
         conn = self._get_connection()
         try:
             # musicagine's rename report: some servers (Jellyfin/Emby show
@@ -15668,8 +15720,8 @@ class VideoDatabase:
         Same rule the episode wishlist uses for ``series_type`` (see
         ``_show_type_sql``): set by hand, else an anime-marked library, else the
         hint for a show in no library, else the Anime genre. Looked up by TMDB id
-        or by a library show id (resolved to its TMDB id so sibling rows from
-        other servers count). 'standard' when unknown -- never raises."""
+        or by a library show id (resolved to its TMDB id so a type set by hand
+        on another server's row counts). 'standard' when unknown -- never raises."""
         return self._series_type_lookup(tmdb_id, library_id, with_genre=True)
 
     def routing_series_type(self, tmdb_id=None, library_id=None) -> str:
@@ -15681,10 +15733,14 @@ class VideoDatabase:
         return self._series_type_lookup(tmdb_id, library_id, with_genre=False)
 
     def owns_show(self, tmdb_id) -> bool:
-        """True when any library row carries this TMDB id. Never raises."""
+        """True when the library decides this show's type: a row on the video
+        server, or one on any server with a type set by hand. A row left under
+        the other server is neither, so such a show keeps its hint. Never
+        raises."""
         conn = self._get_connection()
         try:
-            return conn.execute("SELECT 1 FROM shows WHERE tmdb_id=? LIMIT 1",
+            return conn.execute("SELECT 1 FROM shows s WHERE s.tmdb_id=? AND "
+                                + _DECIDES_TYPE_SQL + " LIMIT 1",
                                 (int(tmdb_id),)).fetchone() is not None
         except (sqlite3.Error, ValueError, TypeError):
             return False
@@ -15759,11 +15815,18 @@ class VideoDatabase:
         or its episode list isn't in the library (can't be derived).
 
         ``show_id`` counts on that show row (the one a file is named by, so the
-        importer and mass rename agree); left out, the show's first row."""
+        importer and mass rename agree); left out, the show's first row, and a
+        show kept in another season order is counted as it aired: that is what
+        its releases are numbered by (#3224)."""
         try:
             s, e = int(season_number), int(episode_number)
         except (TypeError, ValueError):
             return None
+        if show_id is None:
+            from core.video.season_order import release_absolute
+            aired = release_absolute(self, show_tmdb_id, s, e)
+            if aired:
+                return aired
         if s < 1 or e < 1:
             return None
         conn = self._get_connection()

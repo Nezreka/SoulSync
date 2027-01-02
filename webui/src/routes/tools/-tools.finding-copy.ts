@@ -142,6 +142,8 @@ export interface TagChange {
 /** what one fix changed in one file, as the server keeps it on the finding */
 export interface AppliedFile {
   path: string;
+  /** not a file: what the library's album said (#3217) */
+  library: boolean;
   fields: TagChange[];
   cover: 'added' | 'replaced' | null;
 }
@@ -180,7 +182,12 @@ export function readApplied(details: unknown): { at: string; files: AppliedFile[
     const fields = readTagChanges(change.fields);
     const cover = change.cover === 'added' || change.cover === 'replaced' ? change.cover : null;
     if (!fields.length && !cover) continue;
-    files.push({ path: typeof change.path === 'string' ? change.path : '', fields, cover });
+    files.push({
+      path: typeof change.path === 'string' ? change.path : '',
+      library: record(change.library) !== null,
+      fields,
+      cover,
+    });
   }
   return files.length ? { at: typeof applied.at === 'string' ? applied.at : '', files } : null;
 }
@@ -913,6 +920,19 @@ const WRITERS: Record<string, Writer> = {
         : '',
     };
   },
+
+  album_genre_differs: (finding, d, s, verb) => ({
+    title: s.album || withoutPrefix(finding.title),
+    sub: s.artist || '',
+    problem: i18nT('tools.copy.albumGenre.problem', {
+      defaultValue: 'The Library and the files of this album do not say the same genre.',
+    }),
+    fix: i18nT('tools.copy.albumGenre.fix', {
+      defaultValue: '{{verb}} writes {{genres}} into both.',
+      verb,
+      genres: listWords(arr(d.new_genres).map(str).filter(Boolean)),
+    }),
+  }),
 
   genre_cleanup: (finding, d, s, verb) => {
     const removed = arr(d.removed_genres).map(str).filter(Boolean);

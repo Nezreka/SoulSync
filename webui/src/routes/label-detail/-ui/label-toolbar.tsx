@@ -1,3 +1,5 @@
+import { useTranslation } from '@/i18n';
+
 import type { LabelFilter, LabelSort } from '../-label-detail.types';
 
 /**
@@ -20,6 +22,7 @@ export function LabelToolbar({
   onFilter: (next: LabelFilter) => void;
   onSort: (next: LabelSort) => void;
 }) {
+  const { t } = useTranslation();
   const pill = (value: LabelFilter, label: string, count: number, id: string) => (
     <button
       type="button"
@@ -34,9 +37,24 @@ export function LabelToolbar({
   return (
     <div className="label-detail-toolbar" id="label-detail-toolbar">
       <div className="label-detail-filters" id="label-detail-filters">
-        {pill('all', 'All', counts.all, 'lf-count-all')}
-        {pill('missing', 'Missing', counts.missing, 'lf-count-missing')}
-        {pill('owned', 'Owned', counts.owned, 'lf-count-owned')}
+        {pill(
+          'all',
+          t('label.catalog.filterAll', { defaultValue: 'All' }),
+          counts.all,
+          'lf-count-all',
+        )}
+        {pill(
+          'missing',
+          t('label.catalog.filterMissing', { defaultValue: 'Missing' }),
+          counts.missing,
+          'lf-count-missing',
+        )}
+        {pill(
+          'owned',
+          t('label.catalog.filterOwned', { defaultValue: 'Owned' }),
+          counts.owned,
+          'lf-count-owned',
+        )}
       </div>
       <select
         className="label-detail-sort"
@@ -44,9 +62,15 @@ export function LabelToolbar({
         value={sort}
         onChange={(event) => onSort(event.currentTarget.value as LabelSort)}
       >
-        <option value="newest">Newest first</option>
-        <option value="oldest">Oldest first</option>
-        <option value="artist">Artist A–Z</option>
+        <option value="newest">
+          {t('label.catalog.sortNewest', { defaultValue: 'Newest first' })}
+        </option>
+        <option value="oldest">
+          {t('label.catalog.sortOldest', { defaultValue: 'Oldest first' })}
+        </option>
+        <option value="artist">
+          {t('label.catalog.sortArtist', { defaultValue: 'Artist A–Z' })}
+        </option>
       </select>
     </div>
   );

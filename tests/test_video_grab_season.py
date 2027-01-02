@@ -351,7 +351,7 @@ def test_season_and_show_pack_searches_name_a_source():
     """they sent none, and the server answered with DEMO DATA placeholders."""
     js = _js()
     assert "{ scope: 'season', title: st.title, season: +sn, source: packSrc }" in js
-    assert "season_end: st.maxSeason || 5, source: showSrc }" in js
+    assert "season_end: st.maxSeason || 5, episodes: showEpisodes(st), source: showSrc }" in js
     fn = js[js.index("function _packSource("):js.index("function _noSourceInto(")]
     assert "'usenet'" in fn and "'torrent'" in fn
 

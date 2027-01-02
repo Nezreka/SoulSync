@@ -18,6 +18,7 @@
  * provider's icon and disconnect when connected, else the connect button.
  */
 
+import { t as i18nT } from '@/i18n';
 import { confirmThenGo } from '@/platform/step-up';
 import { appURL } from '@/platform/url-base';
 
@@ -62,7 +63,10 @@ export function showOnlyOidc(): void {
   ];
   for (const node of gone) if (node) node.style.display = 'none';
   const sub = entry?.querySelector<HTMLElement>('.launch-pin-subtitle');
-  if (sub) sub.textContent = 'Sign in with your account at the provider';
+  if (sub)
+    sub.textContent = i18nT('shellWindows.auth.oidc.subtitle', {
+      defaultValue: 'Sign in with your account at the provider',
+    });
 }
 
 /** show the button when the admin turned oidc sign-in on, and wire it once */
@@ -96,7 +100,9 @@ export async function initOidcSignIn(
   }
   button.addEventListener('click', () => {
     button.disabled = true;
-    button.textContent = 'Redirecting...';
+    button.textContent = i18nT('shellWindows.auth.oidc.redirecting', {
+      defaultValue: 'Redirecting...',
+    });
     go(appURL(OIDC_START_URL));
   });
 }
@@ -160,7 +166,9 @@ export async function renderOidcAdmin(
   go: (url: string) => void = (url) => window.location.assign(url),
 ): Promise<void> {
   const st = await readAdminStatus();
-  const label = st.label || 'Sign in with OIDC';
+  const label =
+    st.label ||
+    i18nT('shellWindows.auth.oidc.signInWithOidc', { defaultValue: 'Sign in with OIDC' });
   box.replaceChildren();
   if (st.connected) {
     box.append(
@@ -168,10 +176,18 @@ export async function renderOidcAdmin(
       el(
         'span',
         'security-oidc-admin-text',
-        `Your admin account is connected. You can use "${label}" on the sign-in screen.`,
+        i18nT('shellWindows.auth.oidc.adminConnected', {
+          defaultValue:
+            'Your admin account is connected. You can use "{{label}}" on the sign-in screen.',
+          label,
+        }),
       ),
     );
-    const off = el('button', 'auth-button', 'Disconnect');
+    const off = el(
+      'button',
+      'auth-button',
+      i18nT('shellWindows.auth.oidc.disconnect', { defaultValue: 'Disconnect' }),
+    );
     off.type = 'button';
     off.addEventListener('click', async () => {
       off.disabled = true;
@@ -179,9 +195,16 @@ export async function renderOidcAdmin(
       try {
         const resp = await fetch('/api/profiles/me/oidc', { method: 'DELETE' });
         const body = (await resp.json().catch(() => ({}))) as { success?: boolean; error?: string };
-        if (!resp.ok || body.success === false) error = body.error || "Couldn't disconnect";
+        if (!resp.ok || body.success === false)
+          error =
+            body.error ||
+            i18nT('shellWindows.auth.oidc.disconnectFailed', {
+              defaultValue: "Couldn't disconnect",
+            });
       } catch {
-        error = "Couldn't disconnect";
+        error = i18nT('shellWindows.auth.oidc.disconnectFailed', {
+          defaultValue: "Couldn't disconnect",
+        });
       }
       if (error) {
         off.disabled = false;
@@ -199,10 +222,16 @@ export async function renderOidcAdmin(
     el(
       'span',
       'security-oidc-admin-text',
-      'Connect your own account at the provider to sign in as the admin with it.',
+      i18nT('shellWindows.auth.oidc.connectAdminHint', {
+        defaultValue: 'Connect your own account at the provider to sign in as the admin with it.',
+      }),
     ),
   );
-  const on = el('button', 'auth-button', 'Connect my admin account');
+  const on = el(
+    'button',
+    'auth-button',
+    i18nT('shellWindows.auth.oidc.connectAdmin', { defaultValue: 'Connect my admin account' }),
+  );
   on.type = 'button';
   on.addEventListener('click', async () => {
     // the settings on the page may not be saved yet: going to the provider
@@ -227,7 +256,9 @@ export async function renderOidcAdmin(
       el(
         'span',
         'security-oidc-admin-note',
-        'Turn on Sign in with OIDC, fill in the provider and save first.',
+        i18nT('shellWindows.auth.oidc.enableFirst', {
+          defaultValue: 'Turn on Sign in with OIDC, fill in the provider and save first.',
+        }),
       ),
     );
   });

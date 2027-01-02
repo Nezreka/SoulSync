@@ -29,7 +29,7 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video.file_history")
 
-ACTIONS = ("rename", "move", "delete", "reassign")
+ACTIONS = ("rename", "move", "delete", "reassign", "order")
 
 _quiet: contextvars.ContextVar = contextvars.ContextVar("video_file_history_quiet", default=False)
 _batch: contextvars.ContextVar = contextvars.ContextVar("video_file_history_batch", default=None)
@@ -365,6 +365,11 @@ def undo(db, change_id) -> Dict[str, Any]:
         return {"success": False, "error": "That change isn't in the history any more."}
     if ch.get("undone_at"):
         return {"success": False, "error": "That change was already undone."}
+    if ch["action"] == "order":
+        # its episodes, wishes and the media server changed with it, so one
+        # file alone can't go back (#3224)
+        return {"success": False, "error": "This file was renamed for another season order. "
+                "Pick the usual order in the show's Manage window to put them all back."}
     handler = {"rename": _undo_move, "move": _undo_move, "delete": _undo_delete,
                "reassign": _undo_reassign}.get(ch["action"])
     if not handler:

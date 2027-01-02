@@ -653,6 +653,7 @@ def profile_rotate_code():
 
 @bp.route("/api/social/profile/delete", methods=["POST"])
 @requires(PERMISSION)
+@device_playback
 def profile_delete():
     pid, err = _actor(_body().get("profile_id"))
     if err is not None:

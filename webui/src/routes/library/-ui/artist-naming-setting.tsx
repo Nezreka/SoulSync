@@ -9,7 +9,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, useId, useLayoutEffect, useState } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
 
@@ -97,7 +97,8 @@ export function ArtistNamingSetting({
   });
   const naming = query.data;
   const [draft, setDraft] = useState('');
-  useEffect(() => {
+  // before it's drawn, or the field flashes empty
+  useLayoutEffect(() => {
     if (naming) setDraft(naming.library_name);
   }, [naming]);
 

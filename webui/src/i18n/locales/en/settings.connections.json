@@ -745,6 +745,7 @@
         "linkServersHelp": "Watched and unwatched follow across both servers, and switching the video server keeps your library.",
         "loading": "Loading",
         "loadingEllipsis": "Loading...",
+        "mainTvLibHelp": "Your main TV library, always scanned. Anime is for a library of anime, numbered the way anime is; leave it off for anything else.",
         "mediaServer": "Media server",
         "movieLibHelp": "Another movie library on this server. Switched on, it is read at once.",
         "moviesLibrary": "Movies library",

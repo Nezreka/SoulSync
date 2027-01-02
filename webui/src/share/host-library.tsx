@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { remoteImage } from '@/routes/player/-lib/images';
 
 import p from './party-room.module.css';
@@ -28,6 +29,7 @@ interface Seen {
 }
 
 export function HostLibrary({ songs }: { songs: (found: FoundSong[]) => React.ReactNode }) {
+  const { t } = useTranslation();
   // where they are, and how they got there
   const [path, setPath] = useState<Place[]>([{ at: 'artists' }]);
   const [page, setPage] = useState(1);
@@ -72,11 +74,13 @@ export function HostLibrary({ songs }: { songs: (found: FoundSong[]) => React.Re
   return (
     <div className={p.shelf}>
       {here.at === 'artists' ? (
-        <h3 className={p.shelfHead}>Or look through the artists</h3>
+        <h3 className={p.shelfHead}>
+          {t('share.host.orBrowseArtists', { defaultValue: 'Or look through the artists' })}
+        </h3>
       ) : (
         <div className={p.crumb}>
           <button type="button" className={p.add} onClick={back}>
-            Back
+            {t('share.host.back', { defaultValue: 'Back' })}
           </button>
           <h3 className={p.shelfHead}>{here.name}</h3>
         </div>
@@ -87,7 +91,10 @@ export function HostLibrary({ songs }: { songs: (found: FoundSong[]) => React.Re
         </p>
       ) : null}
       {seen?.artists ? (
-        <ul className={p.found} aria-label="Artists">
+        <ul
+          className={p.found}
+          aria-label={t('share.host.artistsLabel', { defaultValue: 'Artists' })}
+        >
           {seen.artists.map((a) => (
             <li key={a.id}>
               <Row
@@ -100,14 +107,20 @@ export function HostLibrary({ songs }: { songs: (found: FoundSong[]) => React.Re
           {seen.more ? (
             <li>
               <button type="button" className={p.add} onClick={() => setPage((n) => n + 1)}>
-                More artists
+                {t('share.host.moreArtists', { defaultValue: 'More artists' })}
               </button>
             </li>
           ) : null}
         </ul>
       ) : null}
       {seen?.albums ? (
-        <ul className={p.found} aria-label={`Albums by ${here.at === 'artist' ? here.name : ''}`}>
+        <ul
+          className={p.found}
+          aria-label={t('share.host.albumsBy', {
+            defaultValue: 'Albums by {{name}}',
+            name: here.at === 'artist' ? here.name : '',
+          })}
+        >
           {seen.albums.map((a) => (
             <li key={a.id}>
               <Row
@@ -124,10 +137,16 @@ export function HostLibrary({ songs }: { songs: (found: FoundSong[]) => React.Re
         seen.songs.length ? (
           songs(seen.songs)
         ) : (
-          <p className={s.note}>Nothing on it can play here.</p>
+          <p className={s.note}>
+            {t('share.host.nothingPlays', { defaultValue: 'Nothing on it can play here.' })}
+          </p>
         )
       ) : null}
-      {seen?.artists?.length === 0 ? <p className={s.note}>There's no music here yet.</p> : null}
+      {seen?.artists?.length === 0 ? (
+        <p className={s.note}>
+          {t('share.host.noMusic', { defaultValue: "There's no music here yet." })}
+        </p>
+      ) : null}
     </div>
   );
 }

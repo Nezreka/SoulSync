@@ -481,6 +481,9 @@ _ADDED_COLUMNS = (
     # one vocabulary (core/library2/genre_source.py). NULL: from before
     ("lib2_artists", "genres_source", "ALTER TABLE lib2_artists ADD COLUMN genres_source TEXT"),
     ("lib2_albums", "genres_source", "ALTER TABLE lib2_albums ADD COLUMN genres_source TEXT"),
+    # #3217: the genres decided once for the album and its files, as they were
+    # written into the files. NULL: nobody decided, every album from before
+    ("lib2_albums", "genres_decided", "ALTER TABLE lib2_albums ADD COLUMN genres_decided TEXT"),
     # which provider wrote the release date and year (#2951, album_facts)
     ("lib2_albums", "date_source", "ALTER TABLE lib2_albums ADD COLUMN date_source TEXT"),
     # The media-server link. lib2 had no way to say "this row is the server's
@@ -2148,7 +2151,10 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
             logger.error("edition/recording backfill failed (will retry next start): %s", e)
         try:
             from core.library2.editions import sync_edition_facts
-            stats["edition_facts"] = sync_edition_facts(cursor)
+            # saved as it goes: as one transaction the start-up sweep held
+            # the write lock 16 s on a cold disk after a restart
+            stats["edition_facts"] = sync_edition_facts(
+                cursor, commit=_commit if commit else None, should_stop=_stopped)
             _commit()
         except Exception as e:  # noqa: BLE001
             logger.error("edition facts sync failed (will retry next start): %s", e)

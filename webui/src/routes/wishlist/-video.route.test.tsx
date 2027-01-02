@@ -558,6 +558,8 @@ describe('movies', { timeout: 45_000 }, () => {
 
 describe('tv', { timeout: 45_000 }, () => {
   it('files shows under their worst episode and opens the panel', async () => {
+    // only the date: a day of another year is written with its year
+    vi.setSystemTime(new Date('2026-10-20T12:00:00'));
     renderRoute('/wishlist?media=tv');
     await waitFor(() => expect(document.querySelectorAll('.wl-orb-group')).toHaveLength(2));
     expect(

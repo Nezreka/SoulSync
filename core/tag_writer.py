@@ -108,7 +108,7 @@ def read_tag_values(audio, field: str) -> List[str]:
     if audio is None or audio.tags is None:
         return []
     field = _FIELD_ALIASES.get(field, field)
-    if field in _clearable_release_tags():
+    if field in _clearable_identity_tags():
         from core.metadata import tagfields
         from core.metadata.common import get_mutagen_symbols
         from core.metadata.musicbrainz_tags import tag_field
@@ -254,14 +254,14 @@ def write_tag_fields(file_path: str, fields: Dict[str, Any], *, cover_data=None,
         return {'success': False, 'error': str(exc)}
 
 
-def _clearable_release_tags() -> frozenset:
+def _clearable_identity_tags() -> frozenset:
     """the identity tags ``_clear_tag_field`` may remove: the MusicBrainz
-    release tags, each source's album id, and the recording id (a wrong one
-    the MBID check took out of the library)"""
+    release tags, and every id a source gives a song, its album or its artist.
+    one the automatic fill wrote (#3218) has to come out again on an undo"""
     from core.metadata.musicbrainz_tags import RELEASE_TAGS
     from core.metadata.source import SOURCE_TAG_CONFIG
     return (frozenset(RELEASE_TAGS) | {'MUSICBRAINZ_RECORDING_ID'}
-            | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith('_ALBUM_ID')))
+            | frozenset(t for t in SOURCE_TAG_CONFIG if t.endswith(('_TRACK_ID', '_ARTIST_ID', '_ALBUM_ID'))))
 
 
 def _clear_tag_field(audio, field: str) -> bool:
@@ -293,12 +293,12 @@ def _clear_tag_field(audio, field: str) -> bool:
         else:
             drop('APIC', ['metadata_block_picture', 'coverart'], 'covr')
         return True
-    if field in _clearable_release_tags():
+    if field == 'isrc' or field in _clearable_identity_tags():
         # a tag that names one release (its id, barcode, label): an edition
         # switch takes the old one's out, and its undo takes a new one out
         from core.metadata.common import get_mutagen_symbols
         from core.metadata.musicbrainz_tags import remove_tag
-        remove_tag(audio, field, get_mutagen_symbols())
+        remove_tag(audio, field.upper(), get_mutagen_symbols())
         return True
     for kind, number_key, total_key in (('track', 'track_number', 'total_tracks'), ('disc', 'disc_number', 'total_discs')):
         frame, atom = ('TRCK', 'trkn') if kind == 'track' else ('TPOS', 'disk')
@@ -324,7 +324,7 @@ def restore_tag_fields(file_path: str, before: Dict[str, Any]) -> Dict[str, Any]
 
     A field that had a value gets it back. A field that was empty is removed
     again, where this writer knows the frame; one it cannot remove cleanly
-    (a source id, a mood) is left alone and named in ``kept``.
+    (a mood, a style) is left alone and named in ``kept``.
     """
     try:
         if os.path.splitext(file_path)[1].lower() not in SUPPORTED_EXTENSIONS:
@@ -928,7 +928,12 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
             # parent genre like Pop). write_tags_to_file applies the SAME
             # check before writing, so this preview always matches the
             # actual write outcome.
-            if genre_write_value_is_subset_of_existing(file_str, db_str):
+            if db_data.get('_exact_genres'):
+                # one genre for the album and its files (#3217): only the same
+                # genres in another order are the same
+                changed = {g.casefold() for g in _genre_tokens(file_str)} != {
+                    g.casefold() for g in _genre_tokens(db_str)}
+            elif genre_write_value_is_subset_of_existing(file_str, db_str):
                 changed = False
 
         if db_key == 'bpm':

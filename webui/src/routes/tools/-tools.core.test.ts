@@ -202,11 +202,11 @@ describe('finding labels', () => {
     expect(FINDING_FIXABLE_TYPES.quality_upgrade_review).toBe('Wishlist & Upgrade');
     expect(FINDING_FIXABLE_TYPES.quality_format_not_targeted).toBe('Leave As-is');
     expect(FINDING_FIXABLE_TYPES.quality_unknown).toBe('Leave As-is');
-    expect(Object.keys(FINDING_TYPE_LABELS)).toHaveLength(32);
-    // 30 with library_unreachable (#2005). 3.6.1's duplicate_tracks lost its fixer to the native detector (G16-3)
-    expect(Object.keys(FINDING_FIXABLE_TYPES)).toHaveLength(30);
-    // 19 music (kept_whole #2150, genres_kept #2552) + obsolete + the 10 video fix actions
-    expect(Object.keys(FINDING_ACTION_LABELS)).toHaveLength(31);
+    expect(Object.keys(FINDING_TYPE_LABELS)).toHaveLength(33);
+    // 31 with library_unreachable (#2005) and album_genre_differs (#3217). 3.6.1's duplicate_tracks lost its fixer to the native detector (G16-3)
+    expect(Object.keys(FINDING_FIXABLE_TYPES)).toHaveLength(31);
+    // 20 music (kept_whole #2150, genres_kept #2552, one_genre #3217) + obsolete + the 10 video fix actions
+    expect(Object.keys(FINDING_ACTION_LABELS)).toHaveLength(32);
   });
 
   it('labels known finding types', () => {

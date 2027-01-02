@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 from core.friends import limits
 from core.friends import merged as M
 from core.friends import place as P
+from core.friends import sharing as SH
 from core.friends import wire as W
 from utils.logging_config import get_logger
 
@@ -32,7 +33,8 @@ _KEY = re.compile(r"f(\d{1,12})-(\d{1,15})(c?)(m?)(?:k(\d{2,3}))?")
 
 def _headers(db, config, profile_id: Any) -> Dict[str, str]:
     profile = db.get_profile(profile_id) if profile_id is not None else None
-    return {"X-Friend-Viewer": P.viewer_name(profile, tell=bool(config.get(SHOW_NAMES_KEY, True))),
+    name = P.viewer_name(profile, tell=bool(config.get(SHOW_NAMES_KEY, True)))
+    return {SH.VIEWER_HEADER: SH.write_viewer(name),
             limits.HEADER: limits.of_request(), "Accept": "*/*"}
 
 

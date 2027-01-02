@@ -10,6 +10,8 @@
  * to switch between -- one library, or a profile that is not an admin.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { escapeHtml } from './html';
 import { whenPageReady } from './when-page-ready';
 
@@ -61,8 +63,13 @@ function _trigger(): HTMLButtonElement | null {
 }
 
 function _files(n: number | undefined): string {
-  if (!n) return 'empty';
-  return `${n.toLocaleString()} file${n === 1 ? '' : 's'}`;
+  if (!n) return i18nT('shellWindows.librarySwitch.filesEmpty', { defaultValue: 'empty' });
+  return i18nT('shellWindows.librarySwitch.files', {
+    count: n,
+    formatted: n.toLocaleString(),
+    defaultValue_one: '{{formatted}} file',
+    defaultValue_other: '{{formatted}} files',
+  });
 }
 
 /** A GET the shared fetch dedupe (static/fetch-dedupe.js) answered for the
@@ -82,7 +89,10 @@ function _menu(): HTMLElement {
     menu.id = MENU_ID;
     menu.className = 'library-switch-menu';
     menu.setAttribute('role', 'listbox');
-    menu.setAttribute('aria-label', 'Choose a library');
+    menu.setAttribute(
+      'aria-label',
+      i18nT('shellWindows.librarySwitch.chooseLibrary', { defaultValue: 'Choose a library' }),
+    );
     menu.hidden = true;
     menu.addEventListener('keydown', _onMenuKey);
     document.body.appendChild(menu);
@@ -151,9 +161,13 @@ function _renderMenu(
       </button>`,
     )
     .join('')}
-    <div class="library-switch-foot">Downloads land in <strong>${escapeHtml(
-      targetName || 'Shared library',
-    )}</strong></div>`;
+    <div class="library-switch-foot">${i18nT('shellWindows.librarySwitch.foot', {
+      defaultValue: 'Downloads land in <strong>{{name}}</strong>',
+      name: escapeHtml(
+        targetName ||
+          i18nT('shellWindows.librarySwitch.sharedLibrary', { defaultValue: 'Shared library' }),
+      ),
+    })}</div>`;
   const rect = root.getBoundingClientRect();
   menu.style.top = `${Math.round(rect.bottom + 6)}px`;
   menu.style.left = `${Math.round(rect.left)}px`;
@@ -186,7 +200,10 @@ function _render(): void {
   }
   const current = state.current || 'shared';
   const currentOption = state.options.find((o) => o.id === current);
-  const label = currentOption?.name || state.current_name || 'Shared library';
+  const label =
+    currentOption?.name ||
+    state.current_name ||
+    i18nT('shellWindows.librarySwitch.sharedLibrary', { defaultValue: 'Shared library' });
   document.documentElement.setAttribute(
     'data-library-scope',
     current === 'shared' ? 'shared' : current === 'all' ? 'all' : 'own',
@@ -198,10 +215,12 @@ function _render(): void {
     root.innerHTML = `
     <button type="button" class="library-switch-trigger" aria-haspopup="listbox"
             aria-controls="${MENU_ID}"
-            title="Library you are working in — what pages show and where downloads land">
+            title="${i18nT('shellWindows.librarySwitch.triggerTitle', {
+              defaultValue: 'Library you are working in — what pages show and where downloads land',
+            })}">
       <span class="library-switch-icon">${_ICON}</span>
       <span class="library-switch-text">
-        <span class="library-switch-caption">Library</span>
+        <span class="library-switch-caption">${i18nT('shellWindows.librarySwitch.caption', { defaultValue: 'Library' })}</span>
         <span class="library-switch-name"></span>
       </span>
       <span class="library-switch-chevron">${_CHEVRON}</span>
@@ -261,7 +280,13 @@ export async function pickLibrary(scope: string): Promise<boolean> {
   } finally {
     _picking = false;
   }
-  if (!ok) window.showToast?.('Could not switch library', 'error');
+  if (!ok)
+    window.showToast?.(
+      i18nT('shellWindows.librarySwitch.switchFailed', {
+        defaultValue: 'Could not switch library',
+      }),
+      'error',
+    );
   if (ok) _forgetSharedGets();
   await refreshLibrarySwitch();
   if (ok) {
@@ -272,7 +297,14 @@ export async function pickLibrary(scope: string): Promise<boolean> {
       _selfEvent = false;
     }
     const name = _state?.current_name;
-    if (name) window.showToast?.(`Working in ${name}`, 'success');
+    if (name)
+      window.showToast?.(
+        i18nT('shellWindows.librarySwitch.workingIn', {
+          defaultValue: 'Working in {{name}}',
+          name,
+        }),
+        'success',
+      );
   }
   return ok;
 }

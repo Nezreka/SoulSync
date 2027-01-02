@@ -43,6 +43,7 @@ JOB_DATA_BASIS: dict[str, str] = {
     'lossy_converter': 'lib2',
     'album_tag_consistency': 'lib2',
     'use_file_tags': 'lib2',
+    'one_genre': 'lib2',
     'compilation_origins': 'lib2',
     'artist_merge_review': 'lib2',
     'provider_id_check': 'lib2',
@@ -126,6 +127,8 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'album_tag_consistency': frozenset({'observe', 'metadata', 'tags'}),
     # reads tags, and an approved finding saves them as manual edits. no file is written
     'use_file_tags': frozenset({'observe', 'metadata'}),
+    # an approved finding writes one genre into the album and its files (#3217)
+    'one_genre': frozenset({'observe', 'metadata', 'tags'}),
     # an approved finding moves the tracks in the library; the files follow
     # through Re-tag and Reorganize
     'compilation_origins': frozenset({'observe', 'metadata', 'tags'}),
@@ -253,6 +256,7 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     'unknown_artist_fixer': 'match',
     # an approved finding saves metadata the files name. a reviewed album keeps its own
     'use_file_tags': 'metadata',
+    'one_genre': 'metadata',
     'untagged_downloads': 'tags',
 }
 # findings left by jobs that no longer run still have a fix
@@ -408,6 +412,7 @@ _JOB_MODULES = [
     'core.repair_jobs.lossy_converter',
     'core.repair_jobs.album_tag_consistency',
     'core.repair_jobs.use_file_tags',
+    'core.repair_jobs.one_genre',
     'core.repair_jobs.compilation_origins',
     'core.repair_jobs.artist_merge_review',
     'core.repair_jobs.provider_id_check',

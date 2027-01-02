@@ -87,7 +87,7 @@ if _data_migration and (_data_migration["moved"] or _data_migration["conflicts"]
 
 # App version — single source of truth for backup metadata, system-info, update check, etc.
 # Semver: MAJOR.MINOR.PATCH. Bump at each dev→main release.
-_SOULSYNC_BASE_VERSION = "3.8.0"
+_SOULSYNC_BASE_VERSION = "3.8.1"
 
 def _build_version_string():
     """Append short commit hash to version when available (e.g. 2.35+abc1234)."""
@@ -985,6 +985,21 @@ def _video_turn_on_chores():
 # handlers); this one runs each time the side comes on after that
 _video_chores = _sides.register("video", "video turn-on chores", _video_turn_on_chores, start_now=False)
 _video_chores.running = not _sides.is_off("video")
+
+
+def _put_back_season_orders():
+    """a change of a show's season order that a stop cut in half (#3224)"""
+    def look():
+        try:
+            from api.video import get_video_db
+            from core.video.season_order_run import recover
+            recover(get_video_db())
+        except Exception:  # noqa: BLE001 - asked again when the show is opened or scanned
+            logger.warning("Could not look for a season order cut off by the last stop", exc_info=True)
+    threading.Thread(target=look, daemon=True, name="video-season-order-recover").start()
+
+
+_sides.register("video", "season orders cut off", _put_back_season_orders)
 _sides.register("video", "video live progress", _wire_video_emitters)
 _sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
                 alive=lambda: _video_repair().running, module="core.video.repair.worker")
@@ -1111,7 +1126,7 @@ def _friend_server_gate():
     g.request_start_monotonic = time.perf_counter()
     g.request_start_cpu = time.thread_time()
     sharing.become(g, row, share, hidden, perms, limited=limited is not None,
-                   viewer=str(request.headers.get(sharing.VIEWER_HEADER) or ""))
+                   viewer=sharing.read_viewer(request.headers.get(sharing.VIEWER_HEADER) or ""))
     if request.url_rule.rule in friend_music.ROUTES:
         from werkzeug.datastructures import ImmutableMultiDict
         request.args = ImmutableMultiDict(friend_music.options(request.args))
@@ -18631,6 +18646,7 @@ def _try_source_reuse(task_id, batch_id, track):
     Check batch's last_good_source for the current track before searching.
     Returns True if source reuse succeeded, False to fall through to normal search.
     """
+    from core.downloads import folder_reuse
     _sr = source_reuse_logger
     _sr.info(f"_try_source_reuse called: task={task_id}, batch={batch_id}, track={track.name}")
     if not batch_id:
@@ -18660,8 +18676,7 @@ def _try_source_reuse(task_id, batch_id, track):
         return False
 
     source_username = last_source.get('username')
-    source_folder = last_source.get('folder_path', '')
-    source_key = f"{source_username}:{source_folder}"
+    source_key = folder_reuse.key(last_source)
 
     # Check if this source+folder has already failed for this batch
     with tasks_lock:
@@ -18681,35 +18696,25 @@ def _try_source_reuse(task_id, batch_id, track):
         task = download_tasks.get(task_id, {})
         prev_username = task.get('username')
         prev_download_id = task.get('download_id')
+        had_one = folder_reuse.already_tried(task.get('used_sources'), source_username, source_tracks)
 
-    if prev_username and prev_download_id and prev_username == source_username:
-        _sr.info(f"Task {task_id} already failed from source {source_key} — marking as failed")
+    if had_one or (prev_username and prev_download_id and prev_username == source_username):
         with tasks_lock:
-            if batch_id in download_batches:
-                if 'failed_sources' not in download_batches[batch_id]:
-                    download_batches[batch_id]['failed_sources'] = set()
-                download_batches[batch_id]['failed_sources'].add(source_key)
-                download_batches[batch_id]['last_good_source'] = None
-                download_batches[batch_id]['source_folder_tracks'] = None
+            gone = batch_id in download_batches and folder_reuse.song_failed(
+                download_batches[batch_id], source_key, task_id)
+        _sr.info(f"Task {task_id} already failed from source {source_key}, it searches by itself"
+                 f"{' and the batch stops using that folder' if gone else ''}")
         return False
 
     _sr.info(f"Checking reused source for task {task_id}: {source_key}")
 
     # Score each folder track against current track
-    candidates = []
-    for folder_track in source_tracks:
-        confidence = matching_engine.calculate_slskd_match_confidence(track, folder_track)
-        _sr.info(f"  Match '{track.name}' vs '{folder_track.filename}' → confidence={confidence:.3f}")
-        if confidence >= 0.70:
-            folder_track.confidence = confidence
-            candidates.append(folder_track)
-
+    candidates = folder_reuse.files_for(matching_engine, track, source_tracks, _sr.info)
     if not candidates:
-        _sr.info(f"No folder tracks matched above 0.70 for task {task_id}")
+        _sr.info(f"Nothing in that folder is the song of task {task_id}")
         return False
 
-    # Sort by confidence, filter by quality preference
-    candidates.sort(key=lambda c: c.confidence, reverse=True)
+    # best first already; filter by quality preference
     _sr.info(f"Found {len(candidates)} candidates above 0.70, best={candidates[0].confidence:.3f} ({candidates[0].filename})")
     slsk = download_orchestrator.client("soulseek") if hasattr(download_orchestrator, 'client') else download_orchestrator
     filtered = slsk.filter_results_by_quality_preference(candidates)
@@ -18742,19 +18747,17 @@ def _try_source_reuse(task_id, batch_id, track):
         _sr.info(f"SUCCESS — Downloaded from reused source for task {task_id}")
         return True
 
-    # Source failed — mark as failed so it's never tried again for this batch
+    # nothing started: this song searches, the folder is out at the second one
     with tasks_lock:
-        if batch_id in download_batches:
-            if 'failed_sources' not in download_batches[batch_id]:
-                download_batches[batch_id]['failed_sources'] = set()
-            download_batches[batch_id]['failed_sources'].add(source_key)
-            download_batches[batch_id]['last_good_source'] = None
-            download_batches[batch_id]['source_folder_tracks'] = None
-    _sr.info(f"FAILED — Source {source_key} failed for task {task_id}, added to failed_sources")
+        gone = batch_id in download_batches and folder_reuse.song_failed(
+            download_batches[batch_id], source_key, task_id)
+    _sr.info(f"FAILED: source {source_key} gave task {task_id} nothing"
+             f"{', the batch stops using that folder' if gone else ''}")
     return False
 
 def _store_batch_source(batch_id, username, filename):
     """Browse the successful download's folder and store results on the batch for reuse."""
+    from core.downloads import folder_reuse
     _sr = source_reuse_logger
     _sr.info(f"_store_batch_source called: batch={batch_id}, user={username}, file={filename}")
     if not batch_id or username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon', 'friend', 'plugin', 'torrent', 'usenet'):
@@ -18770,6 +18773,9 @@ def _store_batch_source(batch_id, username, filename):
         is_wishlist = batch.get('playlist_id', '') == 'wishlist'
         if not is_album and not is_wishlist:
             _sr.info(f"Skipped — not album ({is_album}) and not wishlist ({is_wishlist})")
+            return
+        if folder_reuse.stays(batch, download_tasks, username, filename):
+            _sr.info("Skipped: that song only found its file elsewhere, the batch keeps its folder")
             return
         # Don't store a source+folder that already failed for this batch
         failed_sources = batch.get('failed_sources', set())
@@ -29869,6 +29875,18 @@ def _i18n_config_dir():
     return _i18n_core.Path(path).parent if path else None
 
 
+def _language_hint():
+    """The language asked for before any profile said one: the saved pick, else
+    what the browser asks for (`Accept-Language`). Never the last word — a
+    language on the profile still wins above this."""
+    lang = request.cookies.get("soulsync_lang")
+    if lang:
+        return lang
+    return _i18n_core.from_accept_language(
+        request.headers.get("Accept-Language"), _i18n_config_dir()
+    )
+
+
 def _shell_language() -> str:
     """The language the shell is rendered in: the profile's, else the cookie hint."""
     lang = None
@@ -29881,7 +29899,7 @@ def _shell_language() -> str:
     except Exception as exc:            # never let a language lookup break a page
         logger.debug("i18n: shell language lookup failed: %s", exc)
     if not lang:
-        lang = request.cookies.get("soulsync_lang")
+        lang = _language_hint()
     return _i18n_core.resolve_language(lang, _i18n_config_dir())
 
 
@@ -29892,7 +29910,7 @@ def _word_language() -> str:
     from database.music_database import database_is_set_up
     if database_is_set_up():
         return _shell_language()
-    return _i18n_core.resolve_language(request.cookies.get("soulsync_lang"), _i18n_config_dir())
+    return _i18n_core.resolve_language(_language_hint(), _i18n_config_dir())
 
 
 _i18n_core.set_request_language_resolver(_word_language)

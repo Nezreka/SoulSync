@@ -44,6 +44,15 @@ export const HeadphonesIcon = () => (
   </Icon>
 );
 
+/** a turntable: the DJ */
+export const TurntableIcon = () => (
+  <Icon>
+    <rect x="3" y="5" width="18" height="14" rx="2.5" />
+    <circle cx="9.5" cy="12" r="4" />
+    <path d="M9.5 12h.01M17.5 8v5.5l-2 2" />
+  </Icon>
+);
+
 export const QueueIcon = () => (
   <Icon>
     <path d="M4 6h12M4 12h12M4 18h8" />

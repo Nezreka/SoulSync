@@ -22,6 +22,8 @@ The model (rich-curated — Radarr-competitive without a full custom-formats eng
   - ``max_movie_gb`` / ``max_episode_gb`` : size guard per item (0 = no limit).
   - ``preferred_movie_gb`` / ``preferred_episode_gb`` : a tie-break, closer to
                         it ranks higher (0 = off).
+  - ``anime_sizes`` : anime shows get their own four TV sizes (``ANIME_SIZES``)
+                        in place of the TV ones. off = one set for both.
   - ranking order (core/video/release_rank): tier on this ladder + the soft
                         preferences, then custom formats, then tie-breaks.
   - ``library``     : main|4k. 4k files new titles on this profile in the optional
@@ -94,6 +96,14 @@ RESOLUTIONS = ("2160p", "1080p", "720p", "480p")
 
 _TIER_SET = frozenset(TIERS)
 
+# the TV sizes an anime show can have its own of: {TV key: anime's key}
+ANIME_SIZES = {
+    "max_episode_gb": "anime_max_episode_gb",
+    "preferred_episode_gb": "anime_preferred_episode_gb",
+    "max_season_pack_gb": "anime_max_season_pack_gb",
+    "max_season_pack_episode_gb": "anime_max_season_pack_episode_gb",
+}
+
 
 def default_profile() -> dict:
     """A sensible best-in-class default: full 1080p/720p ladder, loose cutoff at
@@ -134,6 +144,14 @@ def default_profile() -> dict:
         # releases that tie on quality and custom formats. 0 = off
         "preferred_movie_gb": 0,
         "preferred_episode_gb": 0,
+        # anime's own sizes (ANIME_SIZES), used in place of the TV ones for an
+        # anime show while the switch is on. None = never set, the TV number
+        # counts. they stay when the switch goes off
+        "anime_sizes": False,
+        "anime_max_episode_gb": None,
+        "anime_preferred_episode_gb": None,
+        "anime_max_season_pack_gb": None,
+        "anime_max_season_pack_episode_gb": None,
         "format_scores": {},    # custom-format score overrides (P3): {format_id: score}
         "min_format_score": 0,  # hard floor on the summed format score (0 = off)
         # Torrent health floor, the *arr apps' "minimum seeders". A swarm with no
@@ -155,6 +173,14 @@ def _coerce_int(value: Any, default: int) -> int:
 
 def _clamp_size(value: Any) -> int:
     return min(MAX_SIZE_CAP_GB, max(0, _coerce_int(value, 0)))
+
+
+def _clamp_pack_episode(value: Any) -> float:
+    try:
+        gb = round(max(0.0, min(50.0, float(value or 0))), 1)
+    except (TypeError, ValueError):
+        gb = 0.0
+    return int(gb) if gb == int(gb) else gb
 
 
 def _clamp_preferred(value: Any, cap: int) -> float:
@@ -247,16 +273,23 @@ def normalize(raw: Any) -> dict:
         d["season_pack_preference"] = sp_pref
     d["season_pack_min_missing"] = max(1, min(50, _coerce_int(raw.get("season_pack_min_missing"), d["season_pack_min_missing"])))
     d["max_season_pack_gb"] = _clamp_size(raw.get("max_season_pack_gb"))
-    try:
-        sp_ep = round(max(0.0, min(50.0, float(raw.get("max_season_pack_episode_gb") or 0))), 1)
-    except (TypeError, ValueError):
-        sp_ep = 0.0
-    d["max_season_pack_episode_gb"] = int(sp_ep) if sp_ep == int(sp_ep) else sp_ep
+    d["max_season_pack_episode_gb"] = _clamp_pack_episode(raw.get("max_season_pack_episode_gb"))
     # preferred size, in tenths of a GB (episodes live under 1 GB). never above
     # the hard cap, a target past it could never be grabbed
     for pref, cap in (("preferred_movie_gb", "max_movie_gb"),
                       ("preferred_episode_gb", "max_episode_gb")):
         d[pref] = _clamp_preferred(raw.get(pref), d[cap])
+
+    # anime's own sizes, held to the same ranges. one never set stays unset: the
+    # switch changes only itself, with_anime_sizes falls back to the TV number
+    d["anime_sizes"] = bool(raw.get("anime_sizes"))
+    for key, clamp in (("anime_max_episode_gb", _clamp_size),
+                       ("anime_max_season_pack_gb", _clamp_size),
+                       ("anime_max_season_pack_episode_gb", _clamp_pack_episode)):
+        d[key] = None if raw.get(key) is None else clamp(raw[key])
+    pref = raw.get("anime_preferred_episode_gb")
+    d["anime_preferred_episode_gb"] = (
+        None if pref is None else _clamp_preferred(pref, d["anime_max_episode_gb"] or 0))
 
     # Custom formats (P3): per-profile score overrides {format_id: score} and
     # an optional hard floor on the summed format score (0 = off).
@@ -400,6 +433,33 @@ def _profile_from_row(row: Any) -> dict:
         return default_profile()
 
 
+def _profile_for_titles(row: Any) -> dict:
+    """a named profile as its titles are judged by it. one used only for anime
+    or only for movies has no anime sizes switch on the settings page, so one
+    left on from before counts for nothing."""
+    prof = _profile_from_row(row)
+    if (row.get("media_type") or None) in ("anime", "movie"):
+        prof["anime_sizes"] = False
+    return prof
+
+
+def with_anime_sizes(db, prof: dict, series_type: Any) -> dict:
+    """``prof`` as a show of this type is judged by it: anime's own sizes in
+    place of the TV ones when the profile keeps them apart (``anime_sizes``)
+    and there is an anime library. ``series_type`` is the show's routing type,
+    what files it under Anime, or a callable for it, asked only when it
+    matters. Every reader of the sizes then needs to know nothing of anime."""
+    if not isinstance(prof, dict) or not prof.get("anime_sizes") or not db.anime_side_on():
+        return prof
+    kind = series_type() if callable(series_type) else series_type
+    if kind != "anime":
+        return prof
+    own = {tv: prof.get(tv) if prof.get(key) is None else prof[key] for tv, key in ANIME_SIZES.items()}
+    # tv's target under anime's own smaller max
+    own["preferred_episode_gb"] = _clamp_preferred(own["preferred_episode_gb"], own["max_episode_gb"] or 0)
+    return {**prof, **own}
+
+
 # The profile a title of each kind gets when nothing else assigns one (instead
 # of the classic Default): "Movie 720p/1080p" for movies, "TV 720p/1080p" for
 # shows. Unset (or a deleted profile) is the Default, exactly as before.
@@ -467,12 +527,12 @@ def profile_by_id(db, profile_id: Any, kind: Any = None) -> dict:
     if pid > DEFAULT_PROFILE_ID:
         row = db.get_named_quality_profile(pid)
         if row:
-            return _profile_from_row(row)
+            return _profile_for_titles(row)
     fallback = kind_default_id(db, kind) if kind is not None else None
     if fallback:
         row = db.get_named_quality_profile(fallback)
         if row:
-            return _profile_from_row(row)
+            return _profile_for_titles(row)
     return load(db)
 
 
@@ -513,7 +573,10 @@ def load_for_item(db, item: Any) -> dict:
     the wishlist rows carry no ``kind``, so it's read from the row's shape the
     way :func:`library_profile_for_item` does (``show_tmdb_id`` -> a show).
     without that the kind's default never reached the drain, rss or search
-    now, though the cutoff check on landing used it."""
+    now, though the cutoff check on landing used it.
+
+    an anime show gets anime's sizes where the profile has its own
+    (:func:`with_anime_sizes`)."""
     pid = kind = None
     if isinstance(item, dict):
         pid = item.get("quality_profile_id")
@@ -521,7 +584,11 @@ def load_for_item(db, item: Any) -> dict:
         if not pid:
             # no profile of its own: its video library's default (#2029)
             pid = library_profile_for_item(db, item)
-    return profile_by_id(db, pid, kind=kind)
+    prof = profile_by_id(db, pid, kind=kind)
+    if title_kind(kind) != "show":
+        return prof
+    return with_anime_sizes(
+        db, prof, lambda: db.routing_series_type(tmdb_id=item.get("show_tmdb_id") or item.get("tmdb_id")))
 
 
 def library_profile_for_item(db, item: Any) -> Optional[int]:
@@ -548,5 +615,6 @@ __all__ = [
     "normalize_tiers", "load", "save", "list_profiles", "profile_by_id",
     "save_named", "delete_named", "load_for_item",
     "title_kind", "kind_default_id", "kind_defaults", "set_kind_default",
+    "ANIME_SIZES", "with_anime_sizes",
     "profile_tags", "quality_options", "options_for_kind", "MEDIA_TYPES_FOR", "media_types_for",
 ]

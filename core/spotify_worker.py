@@ -8,6 +8,7 @@ from datetime import datetime, date, timedelta
 from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
+from core.lookup_failures import watched
 from database.music_database import MusicDatabase
 from core.spotify_client import Artist, SpotifyClient, SpotifyRateLimitError
 from core import outage
@@ -402,6 +403,7 @@ class SpotifyWorker:
     # ── Dispatcher ─────────────────────────────────────────────────────
 
     @with_job("spotify", item_ident)
+    @watched
     def _process_item(self, item: Dict[str, Any]):
         try:
             item_type = item['type']

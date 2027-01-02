@@ -353,6 +353,27 @@ class TestCounting:
         assert spotify._get_next_item()['type'] == 'artist'
 
 
+@pytest.mark.parametrize("through_its_id", [False, True])
+def test_itunes_names_the_albums_genre(itunes, through_its_id):
+    """#3211: apple has one on every release, and the worker left it behind"""
+    from core.itunes_client import Album
+    raw = {"collectionId": 1440, "collectionName": "Tohu Bohu", "artistName": "Rone", "trackCount": 10,
+           "releaseDate": "2012-10-15T07:00:00Z", "primaryGenreName": "Electronic"}
+    if through_its_id:
+        itunes._refresh_album_via_stored_id(1, "1440", {"id": "1440", "name": "Tohu Bohu", "_raw_data": raw})
+    else:
+        itunes._update_album(1, Album.from_itunes_album(raw))
+    row = _row(itunes, "lib2_albums")
+    assert json.loads(row["genres"]) == ["Electronic"] and row["genres_source"] == "itunes"
+
+
+def test_an_itunes_album_without_a_genre_leaves_the_field_empty(itunes):
+    from core.itunes_client import Album
+    itunes._update_album(1, Album.from_itunes_album({"collectionId": 1440, "collectionName": "Tohu Bohu"}))
+    itunes._refresh_album_via_stored_id(1, "1440", {"id": "1440", "name": "Tohu Bohu"})
+    assert not json.loads(_row(itunes, "lib2_albums")["genres"] or "[]")
+
+
 def test_neither_worker_holds_any_legacy_sql():
     import pathlib
 

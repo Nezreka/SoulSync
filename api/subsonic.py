@@ -31,6 +31,7 @@ from core.permissions import device_only
 from core.security.rate_limit import AttemptLimiter
 from core.subsonic import library as L
 from core.subsonic import response as R
+from utils.download_name import attachment
 from utils.logging_config import get_logger
 
 logger = get_logger("api.subsonic")
@@ -3558,7 +3559,7 @@ def download(ctx):
             return _cant_read(ctx, row)
     resp = _hooks["serve_file"](local)
     if isinstance(resp, Response):
-        resp.headers["Content-Disposition"] = 'attachment; filename="%s"' % os.path.basename(local).replace('"', "")
+        resp.headers["Content-Disposition"] = attachment(os.path.basename(local))
     return resp
 
 

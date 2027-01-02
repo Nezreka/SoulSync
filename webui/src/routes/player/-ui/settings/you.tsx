@@ -648,7 +648,7 @@ export function MusicSection() {
         <Row
           stacked
           label="Crossfade"
-          help="An equal-power blend between songs on playlists, shuffles and Artist Mixes. DJ mode sets its own length, by the beat."
+          help="An equal-power blend between songs on playlists, shuffles and Artist Mixes. Beat mix sets its own length, by the beat."
         >
           <Choices
             label="Crossfade"

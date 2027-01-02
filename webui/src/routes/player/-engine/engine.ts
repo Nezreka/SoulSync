@@ -596,11 +596,15 @@ export class PlayerEngine {
 
   // ── queue commands ───────────────────────────────────────────────────
 
+  /** told before another queue starts, a room takes over, or what's next is cleared (dj.ts) */
+  onQueue: (() => void) | null = null;
+
   /** play these, from ``start`` (a whole album, a season, one movie) */
   playItems(items: PlayItem[], start = 0, options: PlayOptions = {}) {
     if (this.taken({ kind: 'play', items, start })) return;
     this.chosen();
     this.saveNow();
+    this.onQueue?.();
     const queue = Q.play(this.state.queue, items, start);
     this.set({ queue: { ...queue, source: options.source ?? null } });
     void this.load(options);
@@ -609,7 +613,8 @@ export class PlayerEngine {
   playNext(items: PlayItem[]) {
     if (this.taken({ kind: 'add', items, next: true })) return;
     const empty = !this.state.item;
-    this.set({ queue: Q.playNext(this.state.queue, items) });
+    const next = items.map((x) => ({ ...x, next: true }));
+    this.set({ queue: Q.playNext(this.state.queue, next) });
     if (empty) void this.load();
   }
 
@@ -669,6 +674,7 @@ export class PlayerEngine {
   clearUpcoming(): (() => void) | null {
     if (this.room) return null;
     const was = this.state.queue;
+    this.onQueue?.();
     this.set({ queue: Q.clearUpcoming(was) });
     return () => this.queueBack(was);
   }
@@ -820,6 +826,7 @@ export class PlayerEngine {
    */
   setRoom(take: ((act: RoomAct) => boolean) | null) {
     this.room = take;
+    this.onQueue?.();
     this.nudge(1);
     const { queue } = this.state;
     if (take) {
@@ -2147,9 +2154,20 @@ export class PlayerEngine {
     );
   }
 
+  /** the DJ's own change to what's next. nobody made it, so there's nothing to undo */
+  djSongs(change: (q: Queue) => Queue) {
+    if (this.room) return;
+    this.set({ queue: change(this.state.queue) });
+    this.onIfItRanOut();
+  }
+
   private addToEnd(cur: Q.Queue, fresh: PlayItem[]) {
     this.set({ queue: Q.append(cur, fresh) });
-    // it ran out while the answer was on its way: on with the first of them
+    this.onIfItRanOut();
+  }
+
+  /** the queue ended while more was on its way: on with the first of it */
+  private onIfItRanOut() {
     if (this.state.status === 'ended' && Q.current(this.state.queue) === this.state.item) {
       const to = Q.nextIndex(this.state.queue, true);
       if (to !== null) {

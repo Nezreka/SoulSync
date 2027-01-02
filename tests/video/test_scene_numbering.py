@@ -200,6 +200,24 @@ def test_the_importer_takes_the_scene_number_and_files_the_wished_one():
     assert importer.plan_import(dl, "/dl/x/60.minutes.s58e48.mkv", list_dir=lambda d: [])["action"] == "reject"
 
 
+@pytest.mark.parametrize("name, alt, files_as", [
+    ("S01E05E06", {"alt_season": 1, "alt_episode": 5}, "S01E03-E04"),
+    ("S01E04E05", {"alt_season": 1, "alt_episode": 5}, "S01E02-E03"),
+    ("S02E01E02", {"alt_season": 2, "alt_episode": 1}, "S01E03-E04"),
+    ("S01E03E04", {}, "S01E03-E04"),
+    # both numbers are in it: the library's own one counts, unless it's another episode
+    ("S01E03E04", {"alt_season": 1, "alt_episode": 4}, "S01E03-E04"),
+    ("S01E03E04", {"alt_season": 1, "alt_episode": 4, "alt_exclusive": True}, "S01E02-E03"),
+])
+def test_a_double_is_named_by_the_librarys_numbers(name, alt, files_as):
+    dl = {"kind": "show", "title": "Paper Planets", "source": "soulseek", "size_bytes": 1_000_000_000,
+          "release_title": "Paper.Planets.%s.1080p.WEB.h264-GRP" % name, "target_dir": "/lib/tv",
+          "search_ctx": json.dumps({"scope": "episode", "title": "Paper Planets", "season": 1, "episode": 3, **alt})}
+    p = importer.plan_import(dl, "/dl/x/%s.mkv" % name.lower(), list_dir=lambda d: [])
+    assert p["action"] != "reject", p.get("reason")
+    assert files_as in p["dest"]["filename"]
+
+
 # -- anime ------------------------------------------------------------------------
 
 def test_a_show_tagged_anime_is_numbered_as_anime(db):

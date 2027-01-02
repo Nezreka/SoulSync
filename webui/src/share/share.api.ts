@@ -4,6 +4,7 @@ import type { ItemType, PlayItem } from '@/routes/player/-engine/types';
 import type { RoomCalls } from '@/routes/player/-lib/listening';
 import type { WatchParty } from '@/routes/player/-player.api';
 
+import { t as i18nT } from '@/i18n';
 import { shareHeaders, startShareVisit, SHARE_HEADER } from '@/platform/share-visit';
 import { appURL } from '@/platform/url-base';
 
@@ -76,14 +77,20 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
       signal: init.signal ?? AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {
-    throw new ShareError("Can't reach the server right now. Try again in a moment.", 'offline');
+    throw new ShareError(
+      i18nT('share.api.offline', {
+        defaultValue: "Can't reach the server right now. Try again in a moment.",
+      }),
+      'offline',
+    );
   }
   const body = (await res.json().catch(() => null)) as
     | (T & { success?: boolean; message?: string; error?: string })
     | null;
   if (!res.ok || !body?.success)
     throw new ShareError(
-      body?.message ?? 'Something went wrong. Try again.',
+      body?.message ??
+        i18nT('share.api.failed', { defaultValue: 'Something went wrong. Try again.' }),
       body?.error ?? 'failed',
       { status: res.status },
     );
@@ -187,8 +194,10 @@ export async function saveFile(url: string): Promise<void> {
   if (!there?.ok)
     throw new ShareError(
       there?.status === 503
-        ? 'Too many downloads at once. Try again in a few minutes.'
-        : "That can't be downloaded any more.",
+        ? i18nT('share.api.tooManyDownloads', {
+            defaultValue: 'Too many downloads at once. Try again in a few minutes.',
+          })
+        : i18nT('share.api.gone', { defaultValue: "That can't be downloaded any more." }),
       'files',
     );
   window.location.assign(appURL(url));
@@ -232,7 +241,12 @@ export const guestCalls: RoomCalls = {
       cache: 'no-store',
       signal,
     }),
-  state: () => Promise.reject(new Error('Only the host can control the music here')),
+  state: () =>
+    Promise.reject(
+      new Error(
+        i18nT('share.api.hostOnly', { defaultValue: 'Only the host can control the music here' }),
+      ),
+    ),
 };
 
 export const findSongs = async (q: string, signal?: AbortSignal) =>

@@ -60,6 +60,7 @@ import {
 // The artist-detail `enhanced` family is gone on this branch (Library v2
 // replaced it); the same helper still lives beside the sync server view.
 import { formatDurationMs } from '../../sync/-sync.server';
+import { AlbumGenreFinding } from './album-genre-finding';
 import { ArtistPhotoFinding, CoverArtFinding } from './cover-art-finding';
 import { NativeDuplicateReview } from './native-duplicate-review';
 import { TagChangeTable } from './tag-changes';
@@ -878,6 +879,13 @@ function FindingDetailBody({
             />
           )}
         />
+      );
+    case 'album_genre_differs':
+      return (
+        <>
+          {media}
+          <AlbumGenreFinding finding={finding} onUndo={onUndo} />
+        </>
       );
     case 'genre_cleanup': {
       // #1057 — show exactly what stays and what goes; the fix applies

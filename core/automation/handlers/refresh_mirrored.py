@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional
 
 from core.automation.deps import AutomationDeps
 from core.profile_context import get_background_profile
-from core.playlists.source_refs import URL_BACKED_SOURCES, require_refresh_url
+from core.playlists.source_refs import URL_BACKED_SOURCES, only_a_hint, require_refresh_url
 from core.playlists.sources import PlaylistDetail, to_mirror_track_dict
 from core.personalized import recipe_playlist
 from core.playlists import auto_identify, smart, source_state
@@ -56,7 +56,7 @@ _URL_BACKED_SOURCES = URL_BACKED_SOURCES
 # tidal limit themselves (429 back-off included) and get no extra wait
 _PACE_SECONDS = {
     "spotify_public": 3.0, "youtube": 3.0, "ytmusic": 3.0,
-    "itunes_link": 2.0, "beatport": 2.0,
+    "itunes_link": 2.0, "beatport": 2.0, "soundcloud": 2.0,
 }
 _sleep = time.sleep          # a seam for the tests
 _clock = time.monotonic
@@ -519,8 +519,8 @@ def _try_spotify_authed_for_public(
 
 def _keeps_its_match(track: Dict[str, Any], old: Any) -> bool:
     """the song's match from before stays, and what the source says now goes:
-    when you picked it by hand, or when the source has only a spotify id to
-    start looking from. both used to be lost on every refresh"""
+    when you picked it by hand, or when the source only says where to start
+    looking. both used to be lost on every refresh"""
     if 'extra_data' not in track:
         return True
 
@@ -530,9 +530,7 @@ def _keeps_its_match(track: Dict[str, Any], old: Any) -> bool:
         except ValueError:
             extra = None
         return extra if isinstance(extra, dict) else {}
-    new = read(track['extra_data'])
-    hint = 'spotify_hint' in new and not new.get('discovered') and set(new) <= {'discovered', 'spotify_hint'}
-    return hint or bool(read(old).get('manual_match'))
+    return only_a_hint(track['extra_data']) or bool(read(old).get('manual_match'))
 
 
 def _commit_refresh(

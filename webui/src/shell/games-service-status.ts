@@ -9,6 +9,8 @@
  * minute costs nothing. Only the bolt really asks IGDB and ScreenScraper.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import { toast } from './html';
 import { managerRests, whenManagerIsBack } from './manager-rest';
 import { _ssDownloadInfo, ssChain } from './service-switch';
@@ -32,9 +34,27 @@ export interface GamesServiceStatus {
 const MINUTE = 60_000;
 
 const TABS: Array<{ id: Tab; name: string; emoji: string }> = [
-  { id: 'metadata', name: 'Metadata', emoji: '🎮' },
-  { id: 'host', name: 'Game host', emoji: '🕹️' },
-  { id: 'download', name: 'Downloads', emoji: '⬇️' },
+  {
+    id: 'metadata',
+    get name() {
+      return i18nT('shellWindows.gamesStatus.tab.metadata', { defaultValue: 'Metadata' });
+    },
+    emoji: '🎮',
+  },
+  {
+    id: 'host',
+    get name() {
+      return i18nT('shellWindows.gamesStatus.tab.host', { defaultValue: 'Game host' });
+    },
+    emoji: '🕹️',
+  },
+  {
+    id: 'download',
+    get name() {
+      return i18nT('shellWindows.gamesStatus.tab.download', { defaultValue: 'Downloads' });
+    },
+    emoji: '⬇️',
+  },
 ];
 
 /** where each tab's button lands in Settings */
@@ -54,24 +74,54 @@ export function gamesServiceRows(
   s: GamesServiceStatus,
 ): Record<Tab, { dot: 'connected' | 'fallback' | 'disconnected'; name: string }> {
   const { igdb, screenscraper } = s.metadata;
-  const missing = igdb ? 'ScreenScraper' : screenscraper ? 'IGDB' : 'Game info';
+  const missing = igdb
+    ? 'ScreenScraper'
+    : screenscraper
+      ? 'IGDB'
+      : i18nT('shellWindows.gamesStatus.gameInfo', { defaultValue: 'Game info' });
   const order = s.download.map((d) => _ssDownloadInfo(d.id).name).join(' → ');
   return {
     metadata:
       igdb && screenscraper
         ? { dot: 'connected', name: 'IGDB / ScreenScraper' }
-        : { dot: 'disconnected', name: `${missing} not set up` },
+        : {
+            dot: 'disconnected',
+            name: i18nT('shellWindows.gamesStatus.notSetUp', {
+              defaultValue: '{{missing}} not set up',
+              missing,
+            }),
+          },
     host: !s.host.installed
-      ? { dot: 'disconnected', name: 'No game host' }
+      ? {
+          dot: 'disconnected',
+          name: i18nT('shellWindows.gamesStatus.noGameHost', { defaultValue: 'No game host' }),
+        }
       : updateReady(s.host)
-        ? { dot: 'fallback', name: 'Game host: update' }
+        ? {
+            dot: 'fallback',
+            name: i18nT('shellWindows.gamesStatus.gameHostUpdate', {
+              defaultValue: 'Game host: update',
+            }),
+          }
         : updateReady(s.bridge)
-          ? { dot: 'fallback', name: 'Remote play: update' }
-          : { dot: 'connected', name: 'Game host' },
+          ? {
+              dot: 'fallback',
+              name: i18nT('shellWindows.gamesStatus.remotePlayUpdate', {
+                defaultValue: 'Remote play: update',
+              }),
+            }
+          : {
+              dot: 'connected',
+              name: i18nT('shellWindows.gamesStatus.gameHost', { defaultValue: 'Game host' }),
+            },
     // a source whose setup can't be told is no reason for a red light
     download: {
       dot: s.download.some((d) => d.ready !== false) ? 'connected' : 'disconnected',
-      name: order || 'No download source',
+      name:
+        order ||
+        i18nT('shellWindows.gamesStatus.noDownloadSource', {
+          defaultValue: 'No download source',
+        }),
     },
   };
 }
@@ -81,11 +131,25 @@ function inShort(s: GamesServiceStatus): Record<Tab, string> {
   const rows = gamesServiceRows(s);
   const first = s.download[0] && _ssDownloadInfo(s.download[0].id).name;
   return {
-    metadata: rows.metadata.dot === 'connected' ? 'Set up' : 'Not set up',
-    host: { connected: 'Ready', fallback: 'Update ready', disconnected: 'Not installed' }[
-      rows.host.dot
-    ],
-    download: !first ? 'None yet' : s.download.length > 1 ? `${first} first` : first,
+    metadata:
+      rows.metadata.dot === 'connected'
+        ? i18nT('shellWindows.gamesStatus.setUp', { defaultValue: 'Set up' })
+        : i18nT('shellWindows.gamesStatus.notSetUpShort', { defaultValue: 'Not set up' }),
+    host: {
+      connected: i18nT('shellWindows.gamesStatus.ready', { defaultValue: 'Ready' }),
+      fallback: i18nT('shellWindows.gamesStatus.updateReady', { defaultValue: 'Update ready' }),
+      disconnected: i18nT('shellWindows.gamesStatus.notInstalled', {
+        defaultValue: 'Not installed',
+      }),
+    }[rows.host.dot],
+    download: !first
+      ? i18nT('shellWindows.gamesStatus.noneYet', { defaultValue: 'None yet' })
+      : s.download.length > 1
+        ? i18nT('shellWindows.gamesStatus.firstSource', {
+            defaultValue: '{{name}} first',
+            name: first,
+          })
+        : first,
   };
 }
 
@@ -127,16 +191,20 @@ async function refresh(): Promise<void> {
 
 /** the bolt: one real request to each of the two */
 async function test(): Promise<void> {
-  window.showLoadingOverlay?.('Testing IGDB and ScreenScraper...');
+  window.showLoadingOverlay?.(
+    i18nT('shellWindows.gamesStatus.testing', {
+      defaultValue: 'Testing IGDB and ScreenScraper...',
+    }),
+  );
+  const failed = i18nT('shellWindows.gamesStatus.testFailed', {
+    defaultValue: 'Connection test failed',
+  });
   try {
     const res = await fetch('/api/games/service-status/test', { method: 'POST' });
     const said = (await res.json()) as { success?: boolean; message?: string; error?: string };
-    toast(
-      said.message || said.error || 'Connection test failed',
-      said.success ? 'success' : 'error',
-    );
+    toast(said.message || said.error || failed, said.success ? 'success' : 'error');
   } catch {
-    toast('Connection test failed', 'error');
+    toast(failed, 'error');
   } finally {
     window.hideLoadingOverlay?.();
   }
@@ -152,29 +220,79 @@ const light = (on: boolean, words: string) =>
 
 function inPlace(name: string, part: InPlace, needed: boolean): string {
   if (updateReady(part))
-    return fact(name, '<span class="ss-chip ss-chip--warn">Update ready</span>');
-  if (part.installed) return fact(name, light(true, 'Ready'));
-  return fact(name, needed ? light(false, 'Not installed') : 'Not installed');
+    return fact(
+      name,
+      `<span class="ss-chip ss-chip--warn">${i18nT('shellWindows.gamesStatus.updateReady', {
+        defaultValue: 'Update ready',
+      })}</span>`,
+    );
+  if (part.installed)
+    return fact(
+      name,
+      light(true, i18nT('shellWindows.gamesStatus.ready', { defaultValue: 'Ready' })),
+    );
+  const notInstalled = i18nT('shellWindows.gamesStatus.notInstalled', {
+    defaultValue: 'Not installed',
+  });
+  return fact(name, needed ? light(false, notInstalled) : notInstalled);
 }
 
 function panel(s: GamesServiceStatus): string {
   if (tab === 'metadata') {
     const account = (name: string, on: boolean) =>
-      fact(name, light(on, on ? 'Set up' : 'Not set up yet'));
-    return `<div class="ss-facts">${account('IGDB', s.metadata.igdb)}${account('ScreenScraper', s.metadata.screenscraper)}</div>${foot('Names and details come from IGDB, box art and screenshots from ScreenScraper. The games side needs both.')}`;
+      fact(
+        name,
+        light(
+          on,
+          on
+            ? i18nT('shellWindows.gamesStatus.setUp', { defaultValue: 'Set up' })
+            : i18nT('shellWindows.gamesStatus.notSetUpYet', { defaultValue: 'Not set up yet' }),
+        ),
+      );
+    return `<div class="ss-facts">${account('IGDB', s.metadata.igdb)}${account('ScreenScraper', s.metadata.screenscraper)}</div>${foot(
+      i18nT('shellWindows.gamesStatus.metadataNote', {
+        defaultValue:
+          'Names and details come from IGDB, box art and screenshots from ScreenScraper. The games side needs both.',
+      }),
+    )}`;
   }
   if (tab === 'host') {
-    return `<div class="ss-facts">${inPlace('Game host', s.host, true)}${inPlace('Remote play bridge', s.bridge, false)}</div>${foot('The game host runs your games on this server. The bridge streams a PlayStation or a PC.')}`;
+    return `<div class="ss-facts">${inPlace(
+      i18nT('shellWindows.gamesStatus.gameHost', { defaultValue: 'Game host' }),
+      s.host,
+      true,
+    )}${inPlace(
+      i18nT('shellWindows.gamesStatus.remotePlayBridge', { defaultValue: 'Remote play bridge' }),
+      s.bridge,
+      false,
+    )}</div>${foot(
+      i18nT('shellWindows.gamesStatus.hostNote', {
+        defaultValue:
+          'The game host runs your games on this server. The bridge streams a PlayStation or a PC.',
+      }),
+    )}`;
   }
   const several = s.download.length > 1;
   return (
     (s.download.length
-      ? `<div class="ss-section-title">${several ? 'Download chain' : 'Download source'}</div>${ssChain(s.download)}`
-      : '<div class="ss-empty">No download source set yet.</div>') +
+      ? `<div class="ss-section-title">${
+          several
+            ? i18nT('shellWindows.gamesStatus.downloadChain', { defaultValue: 'Download chain' })
+            : i18nT('shellWindows.gamesStatus.downloadSource', {
+                defaultValue: 'Download source',
+              })
+        }</div>${ssChain(s.download)}`
+      : `<div class="ss-empty">${i18nT('shellWindows.gamesStatus.noDownloadSourceYet', {
+          defaultValue: 'No download source set yet.',
+        })}</div>`) +
     foot(
       several
-        ? 'Tried top to bottom until one has the game.'
-        : 'Pick where games come from, and in what order.',
+        ? i18nT('shellWindows.gamesStatus.chainNote', {
+            defaultValue: 'Tried top to bottom until one has the game.',
+          })
+        : i18nT('shellWindows.gamesStatus.sourceNote', {
+            defaultValue: 'Pick where games come from, and in what order.',
+          }),
     )
   );
 }
@@ -182,7 +300,9 @@ function panel(s: GamesServiceStatus): string {
 const foot = (note: string) => `
         <div class="ss-foot">
             <p class="ss-foot-note">${note}</p>
-            <button class="ss-cta" data-go>Change in Settings<span class="ss-cta-arrow" aria-hidden="true">&rarr;</span></button>
+            <button class="ss-cta" data-go>${i18nT('shellWindows.gamesStatus.changeInSettings', {
+              defaultValue: 'Change in Settings',
+            })}<span class="ss-cta-arrow" aria-hidden="true">&rarr;</span></button>
         </div>`;
 
 function render(): void {
@@ -198,7 +318,9 @@ function render(): void {
   ).join('');
   overlay.querySelector('.ss-panel')!.innerHTML = status
     ? panel(status)
-    : '<div class="ss-empty">Loading…</div>';
+    : `<div class="ss-empty">${i18nT('shellWindows.gamesStatus.loading', {
+        defaultValue: 'Loading…',
+      })}</div>`;
 }
 
 function close(): void {
@@ -223,15 +345,22 @@ async function open(at: Tab): Promise<void> {
   const overlay = document.createElement('div');
   overlay.id = 'games-sources-overlay';
   overlay.className = 'modal-overlay ss-overlay';
+  const title = i18nT('shellWindows.gamesStatus.title', { defaultValue: 'Games Sources' });
   overlay.innerHTML = `
-            <div class="ss-modal ss-in" role="dialog" aria-modal="true" aria-label="Games Sources" tabindex="-1">
+            <div class="ss-modal ss-in" role="dialog" aria-modal="true" aria-label="${title}" tabindex="-1">
                 <div class="ss-topbar">
                     <div class="ss-topbar-icon"><img src="/static/trans2.png" alt="SoulSync" class="ss-topbar-logo"></div>
                     <div class="ss-topbar-titles">
-                        <h3 class="ss-topbar-title">Games Sources</h3>
-                        <div class="ss-topbar-sub">What the games side uses for game info, playing, and downloads</div>
+                        <h3 class="ss-topbar-title">${title}</h3>
+                        <div class="ss-topbar-sub">${i18nT('shellWindows.gamesStatus.sub', {
+                          defaultValue:
+                            'What the games side uses for game info, playing, and downloads',
+                        })}</div>
                     </div>
-                    <button class="ss-icon-btn ss-icon-btn--close" title="Close" data-close>&times;</button>
+                    <button class="ss-icon-btn ss-icon-btn--close" title="${i18nT(
+                      'shellWindows.gamesStatus.close',
+                      { defaultValue: 'Close' },
+                    )}" data-close>&times;</button>
                 </div>
                 <div class="ss-body"><div class="ss-rail"></div><div class="ss-panel"></div></div>
             </div>`;
@@ -256,7 +385,10 @@ async function open(at: Tab): Promise<void> {
     render();
   } else if (!status) {
     const box = document.querySelector('#games-sources-overlay .ss-panel');
-    if (box) box.innerHTML = '<div class="ss-empty">Couldn\'t load the games status.</div>';
+    if (box)
+      box.innerHTML = `<div class="ss-empty">${i18nT('shellWindows.gamesStatus.loadFailed', {
+        defaultValue: "Couldn't load the games status.",
+      })}</div>`;
   }
 }
 

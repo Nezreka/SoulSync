@@ -39,6 +39,12 @@ vi.mock('../../use-player', () => ({
   usePlayer: vi.fn(),
   playItems: vi.fn(),
 }));
+const dj = vi.hoisted(() => ({
+  state: { mode: null, modes: null, busy: false, ahead: 0, line: null } as Record<string, unknown>,
+  offer: vi.fn(),
+  choose: vi.fn(),
+}));
+vi.mock('../../use-dj', () => ({ getDj: () => dj, useDj: () => dj.state }));
 vi.mock('../../../kit', () => ({
   PlayerLink: ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
     <a href="#album" onClick={onClick}>
@@ -228,6 +234,26 @@ describe('the 1995 desktop', () => {
     fireEvent.click(document.activeElement!);
     expect(engine.setSleep).toHaveBeenCalledWith(15);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('has the DJ among the sounds, with the ways your server knows', () => {
+    show();
+    expect(dj.offer).toHaveBeenCalled();
+    open('Sound');
+    // it hasn't said yet
+    expect(screen.getByRole('menuitem', { name: /^DJ/ })).toBeDisabled();
+    cleanup();
+    dj.state = {
+      ...dj.state,
+      modes: [{ id: 'twin', name: 'Sound-alikes', about: 'The nearest one.', holds: false }],
+    };
+    show();
+    open('Sound');
+    const line = screen.getByRole('menuitem', { name: /^DJ/ });
+    expect(line).toHaveTextContent('Off');
+    fireEvent.click(line);
+    fireEvent.click(screen.getByText('Sound-alikes'));
+    expect(dj.choose).toHaveBeenCalledWith(expect.objectContaining({ id: 'twin' }));
   });
 
   it('shuts one menu at a time, and all of them at a click beside', () => {

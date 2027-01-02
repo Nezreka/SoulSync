@@ -1842,7 +1842,8 @@ class MusicMatchingEngine:
         """'live', 'remix', 'acoustic' or 'instrumental' when the title asks
         for that cut ("Wonderwall (Live)", "Song - Acoustic"); None for a
         title that only contains the word ("Live Forever")."""
-        lowered = str(title or '').lower()
+        # a japanese title writes the brackets wide: 恋（Instrumental）
+        lowered = unicodedata.normalize('NFKC', str(title or '')).lower()
         for version, patterns in self._ASKED_VERSION_PATTERNS.items():
             if any(re.search(p, lowered) for p in patterns):
                 return version
@@ -1855,11 +1856,13 @@ class MusicMatchingEngine:
         name, without any "(...)" of its own), the album and artists out of
         the whole path."""
         text = str(candidate_text or '').lower()
-        title = re.split(r'\s*[\(\[]|\s+[-–—]\s+', str(getattr(spotify_track, 'name', '') or '').strip(),
+        title = re.split(r'\s*[\(\[（［【]|\s+[-–—]\s+', str(getattr(spotify_track, 'name', '') or '').strip(),
                          maxsplit=1)[0].lower().strip()
         names = [str(getattr(spotify_track, 'album', '') or '').lower().strip()]
         names += [str(a or '').lower().strip() for a in (getattr(spotify_track, 'artists', None) or [])]
-        if not title or len(title) < 3:
+        if not title:
+            # "(I Can't Get No) Satisfaction". not for a short one: "Yi (Instrumental)" lost its
+            # own "(Instrumental)" here, and the right file was halved as the original
             title = str(getattr(spotify_track, 'name', '') or '').lower().strip()
         for name in [title] + names:
             if len(name) >= 3:
@@ -2032,7 +2035,7 @@ class MusicMatchingEngine:
                     return 0.0, 'rejected_base_title_mismatch'
 
         # Check if Spotify track title contains version indicators
-        spotify_title_lower = spotify_track.name.lower()
+        spotify_title_lower = unicodedata.normalize('NFKC', spotify_track.name).lower()
 
         # The user can ask for one of these versions on purpose. When they have,
         # don't reject it for going unnamed in the source title — the source is

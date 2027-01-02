@@ -320,7 +320,7 @@
         "preferExplicitHelp": "Files marked Explicit or Uncensored rank higher, and Clean, Censored or Radio Edit files rank lower.",
         "preferExplicitLabel": "Prefer explicit versions when matching",
         "preferExplicitMore": "Nothing is ever skipped: if only a clean version exists, it still downloads. Needs explicit content to be allowed.",
-        "preferredSourceHelp": "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source.",
+        "preferredSourceHelp": "Whose genres an album or artist keeps when several sources have them. Its genres come in where the album or artist is matched on it, when its enrichment or Refresh metadata runs; until then the best ranked source's stay. A media server's genres rank after every source. iTunes names one genre per album.",
         "preferredSourceLabel": "Preferred genre source",
         "preferredSourceMore": "Off, the last source that has genres wins, as before. With a source picked, another source only replaces genres from one it ranks above: the one you pick first, then Discogs, Spotify, Deezer, Last.fm, iTunes and TheAudioDB. Genres from before this was set can be replaced once.",
         "preferredVersionHelp": "Spotify often only carries one cut of a track.",

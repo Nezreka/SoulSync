@@ -4,6 +4,20 @@
  * window.openPersonEditor once mountPersonEditorHost has run (app/main.tsx).
  */
 
+import { mountPersonEditorHost } from './person-editor';
+import { type PersonEditorOptions, hostIsThere, openPersonEditor as ask } from './store';
+
 export { PersonEditorHost, mountPersonEditorHost } from './person-editor';
-export { closePersonEditor, openPersonEditor } from './store';
+export { closePersonEditor } from './store';
 export type { PersonEditorOptions } from './store';
+
+/**
+ * open the sheet, and put it on the page first if it isn't there. the app only
+ * brings it when a page asks through window.openPersonEditor, and the People
+ * tab asks here: a click did nothing at all (#3198)
+ */
+export function openPersonEditor(profileId: number, options: PersonEditorOptions = {}): boolean {
+  if (!ask(profileId, options)) return false;
+  if (!hostIsThere()) mountPersonEditorHost();
+  return true;
+}

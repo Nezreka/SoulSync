@@ -13,6 +13,8 @@
  * asked until the shell knows an admin is signed in.
  */
 
+import { t as i18nT } from '@/i18n';
+
 const STATUS_URL = '/api/security/oidc-only';
 const BUTTON_ID = 'oidc-override-btn';
 const PANEL_ID = 'oidc-override-panel';
@@ -49,9 +51,16 @@ function overrideName(st: OidcOnlyStatus): string {
 
 export function overrideMessage(st: OidcOnlyStatus): string {
   return st.stored
-    ? `OIDC-only sign-in is switched off by ${overrideName(st)}, so password sign-in is open. ` +
-        'Remove it from the container and restart SoulSync to turn OIDC-only back on.'
-    : `${overrideName(st)} is set, but OIDC-only sign-in isn't on. Remove it from the container.`;
+    ? i18nT('shellWindows.auth.oidcOnly.overrideStored', {
+        defaultValue:
+          'OIDC-only sign-in is switched off by {{name}}, so password sign-in is open. Remove it from the container and restart SoulSync to turn OIDC-only back on.',
+        name: overrideName(st),
+      })
+    : i18nT('shellWindows.auth.oidcOnly.overrideNotOn', {
+        defaultValue:
+          "{{name}} is set, but OIDC-only sign-in isn't on. Remove it from the container.",
+        name: overrideName(st),
+      });
 }
 
 function closePanel(): void {
@@ -64,12 +73,19 @@ function openPanel(button: HTMLElement, st: OidcOnlyStatus): void {
   panel.id = PANEL_ID;
   panel.className = 'notif-panel';
   panel.setAttribute('role', 'dialog');
-  panel.setAttribute('aria-label', 'OIDC-only sign-in is overridden');
+  panel.setAttribute(
+    'aria-label',
+    i18nT('shellWindows.auth.oidcOnly.overridden', {
+      defaultValue: 'OIDC-only sign-in is overridden',
+    }),
+  );
   const head = document.createElement('div');
   head.className = 'notif-panel-header';
   const title = document.createElement('span');
   title.className = 'notif-panel-title';
-  title.textContent = 'OIDC-only sign-in is overridden';
+  title.textContent = i18nT('shellWindows.auth.oidcOnly.overridden', {
+    defaultValue: 'OIDC-only sign-in is overridden',
+  });
   head.append(title);
   const text = document.createElement('p');
   text.className = 'oidc-override-text';
@@ -100,8 +116,11 @@ export function showOverrideButton(st: OidcOnlyStatus): HTMLButtonElement {
   button.type = 'button';
   // the activity button's look and stacking, its own slot and colour
   button.className = 'activity-float-btn oidc-override-btn';
-  button.title = 'OIDC-only sign-in is overridden';
-  button.setAttribute('aria-label', 'OIDC-only sign-in is overridden');
+  const overrideLabel = i18nT('shellWindows.auth.oidcOnly.overridden', {
+    defaultValue: 'OIDC-only sign-in is overridden',
+  });
+  button.title = overrideLabel;
+  button.setAttribute('aria-label', overrideLabel);
   button.innerHTML = SHIELD_SVG;
   const b = button;
   b.addEventListener('click', (e) => {
@@ -123,10 +142,18 @@ export function describeForSettings(st: OidcOnlyStatus): string[] {
     const unlinked = st.unlinked ?? [];
     if (unlinked.length)
       lines.push(
-        `Not connected to OIDC yet: ${unlinked.map((m) => m.name).join(', ')}. ` +
-          'Each needs to connect from My Account first.',
+        i18nT('shellWindows.auth.oidcOnly.notConnected', {
+          defaultValue:
+            'Not connected to OIDC yet: {{names}}. Each needs to connect from My Account first.',
+          names: unlinked.map((m) => m.name).join(', '),
+        }),
       );
-    if (st.session_ok === false) lines.push('Sign out and sign back in with OIDC to turn this on.');
+    if (st.session_ok === false)
+      lines.push(
+        i18nT('shellWindows.auth.oidcOnly.signOutAgain', {
+          defaultValue: 'Sign out and sign back in with OIDC to turn this on.',
+        }),
+      );
     if (typeof st.would_sign_out === 'number' && st.would_sign_out > 0) {
       // a device row can outlive its session (a cleared cookie, sign out
       // everywhere), so this says what the rows show, not that each of them
@@ -134,8 +161,14 @@ export function describeForSettings(st: OidcOnlyStatus): string[] {
       const n = st.would_sign_out;
       const days = st.recent_days ?? 7;
       lines.push(
-        `${n} ${n === 1 ? 'device that signed in without OIDC was' : 'devices that signed in without OIDC were'} ` +
-          `used in the last ${days} days. Any still signed in will be signed out.`,
+        i18nT('shellWindows.auth.oidcOnly.devicesUsed', {
+          count: n,
+          days,
+          defaultValue_one:
+            '{{count}} device that signed in without OIDC was used in the last {{days}} days. Any still signed in will be signed out.',
+          defaultValue_other:
+            '{{count}} devices that signed in without OIDC were used in the last {{days}} days. Any still signed in will be signed out.',
+        }),
       );
     }
   }
@@ -155,7 +188,10 @@ export function renderSettingsStatus(box: HTMLElement, st: OidcOnlyStatus | null
   const label = toggle?.parentElement?.querySelector('span');
   if (label && st?.overridden && !label.dataset.base) {
     label.dataset.base = label.textContent || '';
-    label.textContent = `${label.dataset.base} (overridden by environment)`;
+    label.textContent = i18nT('shellWindows.auth.oidcOnly.overriddenByEnv', {
+      defaultValue: '{{base}} (overridden by environment)',
+      base: label.dataset.base,
+    });
   }
 }
 

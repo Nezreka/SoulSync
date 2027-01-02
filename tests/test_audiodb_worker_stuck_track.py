@@ -199,7 +199,7 @@ class TestDirectLookupFailureMarksError:
 
 
 class TestErrorRetryAfterCutoff:
-    def _seed_errored_track(self, db, *, days_ago):
+    def _seed_errored_track(self, db, *, ago):
         """An errored track whose artist and album are already settled, so the
         artist→album→track priority chain does not intercept the check."""
         artist, track = _seed_track(db, title='Errored')
@@ -217,17 +217,17 @@ class TestErrorRetryAfterCutoff:
                 "UPDATE lib2_provider_attempts "
                 "SET last_attempted_at=datetime('now', ?) "
                 "WHERE entity_type='track' AND entity_id=?",
-                (f'-{days_ago} days', track))
+                (f'-{ago}', track))
             conn.commit()
         finally:
             conn.close()
         return track
 
     def test_error_track_picked_up_after_cutoff(self, tmp_path):
-        """'error' gets the same retry window as 'not_found'. Without it a
+        """an 'error' is due again after two hours (#3213). Without a window a
         transient AudioDB outage leaves the row errored forever."""
         db, _path = _make_lib2_db(tmp_path)
-        track = self._seed_errored_track(db, days_ago=31)
+        track = self._seed_errored_track(db, ago='3 hours')
         worker = _make_worker(db, SimpleNamespace())
 
         item = worker._get_next_item()
@@ -241,7 +241,7 @@ class TestErrorRetryAfterCutoff:
         """Sanity: a recently-attempted error row must NOT be picked, or the
         window does not actually rate-limit retries and we are back in the loop."""
         db, _path = _make_lib2_db(tmp_path)
-        self._seed_errored_track(db, days_ago=1)
+        self._seed_errored_track(db, ago='1 hours')
         worker = _make_worker(db, SimpleNamespace())
 
         assert worker._get_next_item() is None, (

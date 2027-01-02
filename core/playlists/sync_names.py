@@ -34,6 +34,7 @@ _SOURCE_LABELS = {
     'beatport': 'Beatport', 'file': 'File', 'itunes': 'Apple Music',
     'soulsync': 'SoulSync', 'newpipe': 'NewPipe', 'shared': 'Shared link',
     'setlistfm': 'setlist.fm', 'road_trip': 'Road trip', 'plugin': 'Plugin',
+    'soundcloud': 'SoundCloud',
 }
 
 

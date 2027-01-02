@@ -912,12 +912,17 @@ export function FindingsSurface({
     async (finding: RepairFinding) => {
       const applied = readApplied(finding.details);
       if (!applied) return;
-      const lines = applied.files.flatMap((file) =>
-        file.fields.map(
-          (field) =>
-            `${tagChangeLabel(field)}: ${field.after || t('tools.findings.emptyValue', { defaultValue: 'empty' })} → ${field.before || t('tools.findings.emptyValue', { defaultValue: 'empty' })}`,
+      // the files of one album mostly take back the same words: said once
+      const lines = [
+        ...new Set(
+          applied.files.flatMap((file) =>
+            file.fields.map(
+              (field) =>
+                `${tagChangeLabel(field)}: ${field.after || t('tools.findings.emptyValue', { defaultValue: 'empty' })} → ${field.before || t('tools.findings.emptyValue', { defaultValue: 'empty' })}`,
+            ),
+          ),
         ),
-      );
+      ];
       const cover = applied.files.some((file) => file.cover);
       const coverNote = cover
         ? t('tools.findings.undoTagsCoverNote', {

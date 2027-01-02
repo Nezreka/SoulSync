@@ -646,7 +646,15 @@ export function OrderRefile({
   }, [showId, ticked, round]);
 
   if (error && !plan) return <p className={s.dialogWarn}>{error}</p>;
-  if (!plan || plan.moves.length === 0) return null;
+  if (!plan) return null;
+  // an order that changes nothing said nothing, which looked broken (#3224)
+  if (plan.moves.length === 0)
+    return (
+      <p className={s.sheetNote}>
+        No file here has to move. {plan.order} says how a pack's own numbers are read, the seasons
+        you see stay the library's.
+      </p>
+    );
 
   const on = (move: OrderPlan['moves'][number]) => (ticked ? ticked.has(move.file_id) : move.sure);
   const why = new Map(plan.blocked.map((b) => [b.file_id, b.why]));

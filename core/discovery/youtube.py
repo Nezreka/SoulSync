@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from core.discovery.canonical import canonical_best_score
+from core.discovery.exact_upload import exact_upload
 
 logger = logging.getLogger(__name__)
 
@@ -161,10 +162,12 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
                 direct_track = None
                 if url_hash.startswith('mirrored_'):
                     from core.discovery.direct_match import direct_source_match
-                    from core.playlists.track_origin import file_ref
+                    from core.playlists.track_origin import file_ref, upload_isrc
                     id_source, id_value = playlist.get('source', ''), track.get('id')
                     if id_source == 'file':
                         id_source, id_value = file_ref(id_value) or (id_source, None)
+                    elif id_source == 'soundcloud':
+                        id_source, id_value = 'isrc', upload_isrc(track.get('extra_data'))
                     direct_track = direct_source_match(
                         id_source, discovery_source, use_spotify, id_value,
                         spotify_client=deps.spotify_client, fallback_client=itunes_client,
@@ -447,6 +450,20 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
                         except Exception as cache_err:
                             logger.error(f"Cache save error: {cache_err}")
 
+                elif upload := (exact_upload(playlist.get('source'), track.get('id'), track.get('extra_data'),
+                                             cleaned_title, cleaned_artist, track.get('duration_ms', 0))
+                                if url_hash.startswith('mirrored_') else None):
+                    result['status'] = 'Exact upload'
+                    result['status_class'] = 'found'
+                    result['spotify_track'] = cleaned_title
+                    result['spotify_artist'] = cleaned_artist
+                    result['spotify_album'] = ''
+                    result['matched_data'] = upload['matched_data']
+                    result['spotify_data'] = upload['matched_data']
+                    result['discovery_source'] = upload['provider']
+                    result['confidence'] = upload['confidence']
+                    result['exact_upload'] = True
+
                 else:
                     # Auto Wing It fallback — build stub from raw source data
                     stub = deps.build_discovery_wing_it_stub(
@@ -509,6 +526,8 @@ def run_youtube_discovery_worker(url_hash, deps: YoutubeDiscoveryDeps):
                             'confidence': result.get('confidence', 0),
                             'matched_data': result['matched_data'],
                         }
+                        if result.get('exact_upload'):
+                            extra_data['exact_upload'] = True
                         if result.get('manual_match'):
                             extra_data['manual_match'] = True
                         elif not result.get('wing_it_fallback'):

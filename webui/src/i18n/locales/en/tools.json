@@ -47,6 +47,10 @@
         "libraryCover": "The library's cover",
         "sidecarSaved": "cover.jpg saved beside the tracks"
       },
+      "albumGenre": {
+        "problem": "The Library and the files of this album do not say the same genre.",
+        "fix": "{{verb}} writes {{genres}} into both."
+      },
       "before": {
         "coverEmbedded": "A cover is embedded",
         "noCoverEmbedded": "No cover embedded",
@@ -243,6 +247,7 @@
         "keptWhole": "Kept As One Artist",
         "markedDeleted": "Marked Deleted",
         "obsolete": "File Gone",
+        "oneGenre": "New Genre Used",
         "queued": "Queued",
         "refreshed": "Refreshed",
         "removed": "Removed",
@@ -296,6 +301,7 @@
       "deleteFile": "Delete File",
       "fixLabels": {
         "acoustidMismatch": "Fix",
+        "albumGenreDiffers": "Use New Genre",
         "commaArtistSplit": "Split Artists",
         "deadFile": "Re-download or remove",
         "emptyFolder": "Delete Folder",
@@ -363,6 +369,7 @@
       "typeLabels": {
         "acoustidMismatch": "Wrong Song",
         "acoustidNoMatch": "No Match",
+        "albumGenreDiffers": "Two Genres",
         "commaArtistSplit": "Comma Artist",
         "deadFile": "Dead File",
         "duplicateTracks": "Duplicate",
@@ -649,6 +656,13 @@
       "acoustid": {
         "audioMatches": "The audio matches",
         "taggedAs": "Tagged as"
+      },
+      "albumGenre": {
+        "library": "Library",
+        "files_one": "{{count}} file",
+        "files_other": "{{count}} files",
+        "new": "New",
+        "applied": "The album and its files got one genre {{when}}."
       },
       "canonical": {
         "bestFit": "BEST FIT",
@@ -1192,6 +1206,7 @@
     "groups": {
       "blurbs": {
         "acoustidMismatch": "The audio fingerprint says this is a different track.",
+        "albumGenreDiffers": "Albums with one genre in the Library and another in their files.",
         "albumMbidMismatch": "Files carrying another MusicBrainz album ID than the library's.",
         "albumNeedsEnrichment": "Albums still waiting on a metadata enrichment pass.",
         "albumReleaseYearMismatch": "Album release years that disagree with the original release.",
@@ -2505,6 +2520,7 @@
       },
       "source": {
         "edition": "Edition switch",
+        "genre": "Genre source",
         "job": "Library Re-tag",
         "queue": "on its own"
       },
@@ -2801,6 +2817,11 @@
           "label": "AcoustID Mismatch",
           "verb": "Re-tag"
         },
+        "albumGenreDiffers": {
+          "label": "Two Genres",
+          "verb": "Use New Genre",
+          "confirm": "The Library and every file of the album get the new genre. Undo on the finding puts both back."
+        },
         "albumMbidMismatch": {
           "label": "Album MBID Mismatch",
           "verb": "Apply Tags"
@@ -3024,7 +3045,7 @@
       "jobs": {
         "acoustidScanner": {
           "description": "Fingerprints library tracks to detect wrong downloads",
-          "help": "Scans your music library by fingerprinting audio files and comparing them against the AcoustID database. Detects cases where the wrong song was downloaded — even if the filename and tags look correct.\n\nWhen a mismatch is found, you can:\n• Retag — update the DB record to match the actual audio content\n• Redownload — add the correct track to your wishlist and remove the wrong file\n• Delete — remove the wrong file entirely\n\nThe job processes tracks in batches with checkpointing so it resumes where it left off across runs. Requires an AcoustID API key (Settings).\n\nWith Enable Download Verification turned off in Settings, the scheduled run is skipped. Run Now still scans, so you can check your library when you choose.\n\nSettings:\n- Fingerprint Threshold: Minimum AcoustID match confidence (0.0–1.0)\n- Title Similarity: How closely the identified title must match\n- Artist Similarity: How closely the identified artist must match\n- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, so a run that gets cut off picks up close to where it stopped\n- Skip Verified: Off by default. When on, tracks already marked verified are not fingerprinted again unless the file changed since the last clean run",
+          "help": "Scans your music library by fingerprinting audio files and comparing them against the AcoustID database. Detects cases where the wrong song was downloaded — even if the filename and tags look correct.\n\nWhen a mismatch is found, you can:\n• Retag — update the DB record to match the actual audio content\n• Redownload — add the correct track to your wishlist and remove the wrong file\n• Delete — remove the wrong file entirely\n\nThe job processes tracks in batches with checkpointing so it resumes where it left off across runs. Requires an AcoustID API key (Settings).\n\nWith Enable Download Verification turned off in Settings, the scheduled run is skipped. Run Now still scans, so you can check your library when you choose.\n\nSettings:\n- Fingerprint Threshold: Minimum AcoustID match confidence (0.0–1.0)\n- Title Similarity: How closely the identified title must match\n- Artist Similarity: How closely the identified artist must match\n- Batch Size: Tracks scanned between 2 s API pauses. Progress is saved every 10 tracks, so a run that gets cut off picks up close to where it stopped\n- Skip Verified: Off by default. When on, tracks already marked verified are not fingerprinted again unless the file changed since the last clean run\n- Re-download Clear Wrong Songs: Off by default. When on, a file that is clearly another song by the same artist is replaced when a scan of the whole library ends: the right song is downloaded again and the wrong file goes to the deleted-files folder, at most 25 a day. Locked and hand-tagged files, files you approved, and everything less sure wait for you\n- Clear: Fingerprint At Least / Clear: Artist At Least / Clear: Title Below: what counts as clearly another song (0.0–1.0)",
           "name": "AcoustID Scanner"
         },
         "albumCatalogueBackfill": {
@@ -3187,6 +3208,11 @@
           "help": "Artists that were created inside the new library — from a featured credit, a wishlist entry, or a discography browse — have no row in the old library tables, so the twelve metadata workers never see them.\n\nThis job walks those artists and resolves them against every provider you have configured, writing provider IDs, artwork, genres and descriptive metadata straight onto the library entry. It is the new library's equivalent of the metadata workers, and it never creates an old-library row to get there.\n\nIt then fills per-provider gaps across the rest of the library: an artist, album or track that one source matched and another did not. An entry that Spotify knows is not \"done\" while MusicBrainz has never been asked about it — and a missing MusicBrainz ID is what leaves the AcoustID check without the alternate spellings it needs to recognise a non-Latin artist name.\n\nRate-limited by the providers themselves, and processed in batches, so a large backlog is worked off across several runs rather than in one long burst.",
           "name": "Native Artist Enrichment"
         },
+        "oneGenre": {
+          "name": "One Genre per Album",
+          "description": "Finds albums whose genre in the Library and in the files is not the same, and proposes one for both",
+          "help": "New downloads get one genre, the same in SoulSync and in the files. Albums from before can still have two: an app that reads your files shows another genre than one that asks SoulSync. This job finds them.\n\nFor each of those albums it decides once more, the way a download does now: what MusicBrainz and the other sources matched to the album say, and your preferred genre source alone when it knows the album. The artist's own genres only count when nobody knows the album's. Your genre list and Max genres apply.\n\nEach album becomes one finding with the genre in the Library, the one in the files and the new one. Nothing changes until you apply it: then the Library and every file of the album get the new genre. Undo on the finding puts both back.\n\nLeft alone: albums whose genre you set yourself, locked and hand-tagged albums, and compilations, whose songs can each have their own. Off by default.\n\nSettings:\n- Ask MusicBrainz: look the genres up there for the albums that differ, one request a second. Off, only what SoulSync already has is used."
+        },
         "orphanFileDetector": {
           "description": "Finds audio files not tracked in the database",
           "help": "Walks your music library folder looking for audio files (FLAC, MP3, M4A, OGG, WAV, etc.) that exist on disk but have no matching entry in the SoulSync database. Each finding also carries the file's real measured quality (format/bitrate/sample rate/bit depth), so you know what you have before deciding.\n\nOptional setting 'scan_library_folder' (off by default) also walks every folder configured under Settings → Music Library Paths (library.music_paths), not just the music library folder — catches a failed or partial import, or a file placed there outside SoulSync entirely. A no-op until at least one library path is configured there.\n\nOrphan files can appear after manual folder edits, interrupted downloads, or database issues. Each orphan is reported as a finding so you can decide whether to import it into your library or remove it.\n\nThis job only scans and reports — it never moves or deletes files on its own.",
@@ -3307,15 +3333,20 @@
         "anomalyThreshold": "Anomaly Threshold",
         "artistSimilarity": "Artist Similarity",
         "artists": "Artists",
+        "askMusicbrainz": "Ask MusicBrainz",
         "autoAddToWishlist": "Auto Add To Wishlist",
         "autoApply": "Auto Apply",
         "autoMergeCatalogue": "Auto Merge Catalogue",
+        "autoRedownloadClear": "Re-download Clear Wrong Songs",
         "backfillBatchSize": "Backfill Batch Size",
         "batchSize": "Batch Size",
         "checkAlbumArtist": "Check Album Artist",
         "checkAlbumName": "Check Album Name",
         "checkMbReleaseId": "Check MB Release ID",
         "checkMissingArt": "Check Missing Art",
+        "clearMaxTitleSimilarity": "Clear: Title Below",
+        "clearMinArtistSimilarity": "Clear: Artist At Least",
+        "clearMinFingerprint": "Clear: Fingerprint At Least",
         "commaSplitter": "Comma Splitter",
         "compilationTrackYears": "Compilation Track Years",
         "coverArt": "Cover Art",

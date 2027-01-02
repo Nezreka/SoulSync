@@ -265,6 +265,11 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
       defaultValue: "Takes your files' tags into SoulSync, album by album.",
     });
   },
+  get album_genre_differs() {
+    return i18nT('tools.groups.blurbs.albumGenreDiffers', {
+      defaultValue: 'Albums with one genre in the Library and another in their files.',
+    });
+  },
   get artist_merge_made() {
     return i18nT('tools.groups.blurbs.artistMergeMade', {
       defaultValue: 'Artist merges SoulSync made by itself. Approve to undo one.',

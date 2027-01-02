@@ -354,17 +354,29 @@ class VideoEnrichmentEngine:
         tw = self.workers.get("tvdb")
         if not tvdb_id or not tw or not tw.enabled:
             return
+        from core.video import season_order
+        order = season_order.of_show(self.db, show_id)
+        if not season_order.still(self.db, show_id, order):
+            return
+        if order:
+            season_nums = sorted({r.release[0] for r in order.rows if r.tmdb[0] in set(season_nums or [])})
         for sn in season_nums or []:
             try:
                 eps = tw.client.season_episodes(tvdb_id, sn) or []
             except Exception:   # noqa: BLE001 - one bad season shouldn't abort the refresh
                 logger.debug("tvdb season fetch failed (%s S%s)", tvdb_id, sn, exc_info=True)
                 continue
+            if not season_order.still(self.db, show_id, order):
+                return
             if eps:
                 try:
                     # TVDB may cut the show at other places: its S2E1 is then
                     # not the S2E1 here (#3036)
                     from core.video.numbering import gap_fill
+                    if order:
+                        for gn, group in season_order.file_under(order, sn, eps, by="release").items():
+                            self.db.backfill_episodes(show_id, gn, group)
+                        continue
                     eps = gap_fill(sn, eps, self.db.episode_days(show_id))
                     if not eps:
                         continue
@@ -1230,6 +1242,10 @@ class VideoEnrichmentEngine:
         season is selected on the search detail page. Nothing is owned. A season
         the preview split (anime, see _fill_preview_anime) is its slice of the
         TMDB season it came from, renumbered."""
+        from core.video import season_order
+        order = season_order.current(self.db, tv_id)
+        if order:
+            return self._ordered_season(order, tv_id, int(season_number))
         split = None
         try:
             split = self._cache_get(("anime_split", tv_id))
@@ -1258,6 +1274,22 @@ class VideoEnrichmentEngine:
             return dict(raw, season_number=int(season_number),
                         episodes=groups.get(int(season_number), []))
         return self._tmdb_season_raw(tv_id, season_number)
+
+    def _ordered_season(self, order, tv_id, number) -> dict | None:
+        """a season of a show kept in another order (#3224): its episodes from
+        whichever TMDB seasons they are in, numbered as the library has them"""
+        from core.video.season_order import file_under
+        rows = order.season(number)
+        eps, raw = [], None
+        for s in sorted({r.tmdb[0] for r in rows}):
+            raw = self._tmdb_season_raw(tv_id, s)
+            if raw is None:
+                return None     # half a season would read as the whole one
+            eps += file_under(order, s, raw.get("episodes") or []).get(number, [])
+        if not eps:
+            return None
+        return {"season_number": number, "overview": None, "poster_url": raw.get("poster_url"),
+                "episodes": sorted(eps, key=lambda e: e["episode_number"])}
 
     def _tmdb_season_raw(self, tv_id, season_number) -> dict | None:
         w = self.workers.get("tmdb")
@@ -1291,6 +1323,8 @@ class VideoEnrichmentEngine:
         w = self.workers.get("tmdb")
         if not w or not w.enabled or not tmdb_id:
             return None
+        from core.video.season_order import tmdb_number
+        season_number, episode_number = tmdb_number(self.db, tmdb_id, season_number, episode_number)
         key = ("episode", tmdb_id, season_number, episode_number)
         cached = self._cache_get(key)
         if cached is None:
@@ -1303,6 +1337,27 @@ class VideoEnrichmentEngine:
                 return None
             self._cache_put(key, cached)
         return cached
+
+    def episode_names(self, tmdb_id, season_number, episode_number) -> list:
+        """Every name TMDB has for one episode, its translations included,
+        cached for a day. [] when TMDB isn't configured or can't say."""
+        w = self.workers.get("tmdb")
+        if not w or not w.enabled or not tmdb_id or not hasattr(w.client, "episode_names"):
+            return []
+        from core.video.season_order import tmdb_number
+        season_number, episode_number = tmdb_number(self.db, tmdb_id, season_number, episode_number)
+        key = ("episode_names", str(tmdb_id), season_number, episode_number)
+        hit = self._cache_get(key)
+        if hit is not None:
+            return hit
+        try:
+            out = w.client.episode_names(tmdb_id, season_number, episode_number) or []
+        except Exception:   # noqa: BLE001 - a matching assist must never break an import
+            logger.debug("episode names failed for %s S%sE%s", tmdb_id, season_number,
+                         episode_number, exc_info=True)
+            out = []
+        self._cache_put(key, out, ttl=86400 if out else 600)
+        return out
 
     def person_detail(self, tmdb_id) -> dict | None:
         """A person (actor/director) page — bio + filmography, each credit

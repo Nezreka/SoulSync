@@ -8,7 +8,7 @@ attempt state in ``lib2_provider_attempts``.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -152,8 +152,11 @@ def test_error_rows_requeue_after_retry_window(db):
     from core.tidal_worker import TidalWorker
 
     artist_id = _artist(db, "retry", "Old Error")
-    stale = (datetime.now() - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
-    fresh = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    # utc, like the database's own clock: an error is due again after two hours,
+    # and local time was already further off than that (#3213)
+    now = datetime.now(timezone.utc)
+    stale = (now - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S")
+    fresh = now.strftime("%Y-%m-%d %H:%M:%S")
     with db._get_connection() as conn:
         record_attempt(
             conn,

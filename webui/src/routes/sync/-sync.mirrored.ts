@@ -150,6 +150,7 @@ export const MIRRORED_SOURCE_ICONS: Readonly<Record<string, string>> = {
   newpipe: '▶',
   setlistfm: '🎤',
   road_trip: '🚗',
+  soundcloud: '☁',
 };
 
 export function mirroredSourceIcon(source: string | null | undefined): string {
@@ -177,6 +178,7 @@ export const MIRRORED_DETAIL_SOURCE_ICONS: Readonly<Record<string, string>> = {
   newpipe: '▶',
   setlistfm: '🎤',
   road_trip: '🚗',
+  soundcloud: '☁',
 };
 
 /** Same keys; an unlisted source falls back to its RAW name (1089). */
@@ -192,6 +194,7 @@ export const MIRRORED_DETAIL_SOURCE_LABELS: Readonly<Record<string, string>> = {
   newpipe: 'NewPipe',
   setlistfm: 'setlist.fm',
   road_trip: 'Road trip',
+  soundcloud: 'SoundCloud',
 };
 
 export function mirroredDetailSourceIcon(source: string): string {

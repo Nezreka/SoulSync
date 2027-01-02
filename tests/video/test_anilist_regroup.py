@@ -330,6 +330,7 @@ class _Cache:
 def test_a_split_preview_season_loads_its_slice_renumbered(monkeypatch):
     from core.video.enrichment.engine import VideoEnrichmentEngine
     engine = VideoEnrichmentEngine.__new__(VideoEnrichmentEngine)
+    engine.db = None
     engine._cache = _Cache()
     engine._cache_put(("anime_split", 209867), {"source": {1: 1, 2: 1}, "rows": FRIEREN})
     fetched = []
@@ -522,6 +523,7 @@ def test_a_split_season_asked_for_after_the_cache_emptied_still_loads(monkeypatc
     # in the cache next to the detail
     from core.video.enrichment.engine import VideoEnrichmentEngine
     engine = VideoEnrichmentEngine.__new__(VideoEnrichmentEngine)
+    engine.db = None
     engine._cache = _Cache()
     built = []
 

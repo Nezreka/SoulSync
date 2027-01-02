@@ -247,7 +247,45 @@ def _reject(reason: str, bad_release: bool = False) -> dict:
     return {"action": "reject", "reason": reason, "manual": True, "bad_release": bad_release}
 
 
-def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any) -> str | None:
+def _names_this_episode(text: Any, ctx: dict, episode_titles: Callable[[], list]) -> bool:
+    """true when a name that isn't the show's is still the wanted episode: it
+    names no show ('S05E01 - Step Mother.mkv'), or it is the episode's own
+    title beside the number (#3206). another number is never this episode."""
+    from core.video.numbering import ctx_alt
+    from core.video.release_parse import names_episode, starts_with_number
+    p = parse_release(text)
+    if p.get("season") is not None:
+        first, last = p.get("episode"), p.get("episode_end") or p.get("episode")
+        if first is None:
+            return False
+        alt = ctx_alt(ctx)
+        wanted = [(ctx.get("season"), ctx.get("episode"))] + ([alt[:2]] if alt else [])
+        if not any(s == p["season"] and e is not None and first <= e <= last for s, e in wanted):
+            return False
+        if starts_with_number(text):
+            return True
+    return names_episode(text, episode_titles())
+
+
+def _span(parsed: dict, ctx: dict) -> tuple:
+    """(first, last) episode a file is named by. a double carries both, the
+    row behind it only one of them. when the release is numbered by the
+    scene's order, both are moved over to the library's numbers."""
+    from core.video.numbering import ctx_alt
+    season, ep = ctx.get("season"), ctx.get("episode")
+    first, last = parsed.get("episode"), parsed.get("episode_end")
+    if first is None or not last or ep is None:
+        return ep, None
+    alt = ctx_alt(ctx)
+    own = parsed.get("season") == season and first <= ep <= last
+    if alt and parsed.get("season") == alt[0] and first <= alt[1] <= last and (len(alt) > 2 or not own):
+        off = ep - alt[1]
+        return (first + off, last + off) if first + off > 0 else (ep, None)
+    return (first, last) if parsed.get("season") == season else (ep, None)
+
+
+def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any,
+                       episode_titles: Any = None) -> str | None:
     """the title a download names when it is not the one wanted, or None.
 
     the search gate checks the release name, but a grab can get past it (a
@@ -255,14 +293,22 @@ def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any
     filed as 100 Days of Deception. so the import checks again: the release
     name, the file's own name and the title tag inside the file. a file name
     or tag only counts when it carries SxxExx or a year beside the title, so
-    'ep01.mkv' or a tag of 'Pilot' never refuse a good file."""
+    'ep01.mkv' or a tag of 'Pilot' never refuse a good file. an episode may
+    also go by its own title (_names_this_episode); ``episode_titles`` are its
+    names, or a callable for them, asked only when nothing else matched."""
     titles = want_titles
     if not titles:
         titles = _search_ctx(dl).get("titles")
     if not titles:
         return None
     from core.video.release_parse import extract_title, title_region_year, titles_match
-    year = _ctx(dl).get("year")
+    ctx = _ctx(dl)
+    year = ctx.get("year")
+
+    def own_names() -> list:
+        more = episode_titles() if callable(episode_titles) else episode_titles
+        return [t for t in [ctx.get("episode_title"), *(more or [])] if t]
+
     names = [dl.get("release_title")]
     for extra in (name, (probe or {}).get("container_title")):
         p = parse_release(extra) if extra else {}
@@ -270,6 +316,8 @@ def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any
             names.append(extra)
     for n in names:
         if n and not titles_match(n, titles, year):
+            if _scope_of(dl) == "episode" and _names_this_episode(n, ctx, own_names):
+                continue
             return extract_title(n) or str(n)
     return None
 
@@ -338,6 +386,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                 absolute_of: Callable[[Any, Any], Any] | None = None,
                 series_type: str | None = None,
                 want_titles: Any = None,
+                episode_titles: Any = None,
                 language_profile: dict | None = None,
                 subtitle_fetch_languages: Any = ()) -> dict:
     """Decide what to do with a finished download. Returns one of:
@@ -364,6 +413,8 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
     template when one is set. ``want_titles`` are every name the title goes
     by (its own, TMDB's aliases, yours); None = the search context's list.
     a release or file that names a different show is refused.
+    ``episode_titles`` are the names the episode itself goes by, or a callable
+    for them: a title tag often holds the episode's title (#3206).
 
     MANUAL placement: ``force=True`` with an ``override`` ({scope, title, year, season,
     episode, episode_title, target_dir, media_id}) trusts the user's chosen identity —
@@ -394,7 +445,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
         if scope not in ("movie", "episode", "youtube"):
             return _reject("Season/complete packs need manual import")
         if scope in ("movie", "episode") and not ctx.get("picked_by_user"):
-            other = _names_other_title(dl, name, probe, want_titles)
+            other = _names_other_title(dl, name, probe, want_titles, episode_titles)
             if other:
                 return _reject("This is %s, not %s" % (other, ctx.get("title") or "this title"),
                                bad_release=True)
@@ -523,10 +574,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
     quality = quality_full(parsed)
     # A multi-episode file is NAMED by its full span (S01E01-E02, the Sonarr/Plex
     # convention) even though the download row's identity is one episode of it.
-    ep, ep_end = ctx.get("episode"), None
-    if scope == "episode" and parsed.get("episode_end") \
-            and parsed.get("season") == ctx.get("season"):
-        ep, ep_end = parsed.get("episode"), parsed.get("episode_end")
+    ep, ep_end = _span(parsed, ctx) if scope == "episode" else (ctx.get("episode"), None)
     if scope == "youtube":
         fields = {
             "channel": ctx.get("channel") or ctx.get("title") or dl.get("title"),

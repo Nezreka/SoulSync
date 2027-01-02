@@ -52,6 +52,10 @@ export interface PlayItem {
   radio?: boolean;
   /** added by itself to keep the music going, not picked by anyone */
   similar?: boolean;
+  /** the DJ picked it: the way it did (-engine/dj.ts) */
+  dj?: string;
+  /** put there with "Play next": the DJ's songs go behind it */
+  next?: boolean;
   /** a song that isn't in the library: found online by name when it plays (-lib/missing-songs.ts) */
   missing?: boolean;
   /** listening together: the room's own id for this song (-lib/listening.ts) */

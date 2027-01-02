@@ -14,6 +14,8 @@
  * `updateTrackAnalysisResults` and one in each add handler in wishlist-tools.js.
  */
 
+import { t as i18nT } from '@/i18n';
+
 export type MonitoredDownloadOutcome = 'started' | 'busy' | 'failed' | 'nothing';
 
 /** the wishlist heart and its sparkle, as the library draws them (list-icons.tsx) */
@@ -38,7 +40,9 @@ function bookmarkIcon(): SVGSVGElement {
 
 /** A missing row the user already wants: "On Wishlist" with the library's heart. */
 export function markWishlistedTrack(cell: HTMLElement): void {
-  cell.textContent = 'On Wishlist';
+  cell.textContent = i18nT('shellWindows.downloadModal.onWishlist', {
+    defaultValue: 'On Wishlist',
+  });
   cell.prepend(bookmarkIcon());
   cell.className = 'track-match-status match-monitored';
 }
@@ -120,8 +124,16 @@ export async function monitorAddedTracks(
 ): Promise<string> {
   const release = wholeRelease && (await monitorRelease(rows));
   return release
-    ? `Added the album to your Wishlist (${added} track${added === 1 ? '' : 's'})`
-    : `Added ${added} track${added === 1 ? '' : 's'} to your Wishlist`;
+    ? i18nT('shellWindows.downloadModal.addedAlbum', {
+        count: added,
+        defaultValue_one: 'Added the album to your Wishlist ({{count}} track)',
+        defaultValue_other: 'Added the album to your Wishlist ({{count}} tracks)',
+      })
+    : i18nT('shellWindows.downloadModal.addedTracks', {
+        count: added,
+        defaultValue_one: 'Added {{count}} track to your Wishlist',
+        defaultValue_other: 'Added {{count}} tracks to your Wishlist',
+      });
 }
 
 declare global {

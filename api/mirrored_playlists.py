@@ -2092,8 +2092,9 @@ def prepare_mirrored_discovery(playlist_id):
                     'matched_data': matched,
                     'spotify_data': matched,
                 }
-                if extra.get('manual_match'):
-                    result['manual_match'] = True
+                for why in ('manual_match', 'exact_upload'):    # neither is looked up again
+                    if extra.get(why):
+                        result[why] = True
                 pre_discovered_results.append(result)
                 pre_discovered_count += 1
             elif extra and extra.get('discovery_attempted'):

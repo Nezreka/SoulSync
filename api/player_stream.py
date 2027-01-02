@@ -825,11 +825,37 @@ def _without_kbps():
     return redirect("?" + urlencode([(k, "0" if k == "kbps" else v) for k, v in request.args.items(multi=True)]))
 
 
+def _mp3_song(source, kbps: int = 0):
+    """MP3 copy of a track for clients that only decode MP3/Ogg/WAV (such as
+    TimeSync/Godot requesting ``?format=mp3``). None if already native MP3 or
+    not a local file."""
+    if source.mode != "file" or not source.path:
+        return None
+    try:
+        from core.player import song_convert as SC
+        song = SC.look_mp3(source.path, kbps) if SC.available() else None
+    except Exception:  # noqa: BLE001 - fall back to native file if check fails
+        logger.debug("couldn't plan mp3 conversion for %s", source.path, exc_info=True)
+        return None
+    return song if song and song.plan.needed else None
+
+
 def _offer_song_conversion(out, source):
     """a song a browser can't play: the url of its converted copy, started
     now in the background so it's ready (or nearly) when the player asks.
     no ffmpeg: the player says so"""
     from core.player import song_convert as SC
+    req_fmt = SC.wanted_format(request)
+    if req_fmt == "mp3":
+        req_kbps = SC.wanted_kbps(request)
+        mp3 = _mp3_song(source, req_kbps)
+        if mp3 is not None:
+            ready = SC.kick(mp3)
+            sep = "&" if "?" in out["url"] else "?"
+            out["url"] += f"{sep}format=mp3" + (f"&kbps={mp3.plan.kbps}" if req_kbps else "")
+            out["mime"] = mp3.plan.mime
+            out["converted"] = mp3.plan.public(ready)
+        return
     mp4 = SC.wants_mp4(request)
     song = _song_for_browser(source, mp4)
     small = _smaller_song(source, SC.wanted_kbps(request))
@@ -1253,6 +1279,42 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
         out["fallback_transcode"] = fb_pub
 
 
+@bp.route("/api/player/beatmap/track/<int:track_id>", methods=["GET"])
+@requires_any("music.access")
+@device_playback
+def track_beatmap(track_id):
+    """Cached rhythm beatmap (BPM, offset, beat grid, energy sections, and
+    3-band onsets) for a music track. Uses the same permission and share-link
+    checks as ``/api/player/stream/track/<id>``."""
+    from core.player import beatmap as BM
+    from core.player.playable import Refused, resolve
+    try:
+        source = resolve("track", str(track_id))
+    except Refused as e:
+        return _refused(e)
+    except Exception:  # noqa: BLE001
+        logger.exception("beatmap resolve failed for track %s", track_id)
+        return jsonify({"success": False, "error": "failed"}), 500
+    bpm_hint = None
+    try:
+        from database.music_database import get_database
+        with get_database()._get_connection() as conn:
+            # its tag, else what the song analysis heard
+            for sql in ("SELECT bpm FROM lib2_tracks WHERE id = ?",
+                        "SELECT bpm FROM lib2_music_analysis WHERE track_id = ? AND error IS NULL"):
+                row = conn.execute(sql, (int(track_id),)).fetchone()
+                if row and row[0]:
+                    bpm_hint = float(row[0])
+                    break
+    except Exception:  # noqa: BLE001 - it's found in the sound then
+        logger.debug("couldn't read the bpm of track %s", track_id, exc_info=True)
+    if source.mode == "file" and source.path:
+        data = BM.for_file(track_id, source.path, bpm_hint=bpm_hint, duration=source.duration)
+    else:
+        data = BM.bpm_fallback(track_id, bpm_hint, float(source.duration or 0.0))
+    return jsonify({"success": True, **data})
+
+
 @bp.route("/api/player/stream/<item_type>/<path:item_id>", methods=["GET"])
 @requires_any(*SECTIONS)
 @device_playback
@@ -1318,8 +1380,20 @@ def _send_source(item_type, source):
     if source.mode == "file":
         path, mime = source.path, source.mime
         small = None
-        if item_type == "track" and request.args.get("kbps"):
-            from core.player import song_convert as SC
+        from core.player import song_convert as SC
+        if item_type == "track" and SC.wanted_format(request) == "mp3":
+            # never the aac copy below, and never the file as it is: whoever
+            # asks for an mp3 can't play those
+            small = _mp3_song(source, SC.wanted_kbps(request))
+            if small is not None:
+                try:
+                    path, mime = str(SC.ready_path(small)), small.plan.mime
+                except SC.Failed as e:
+                    return jsonify({"success": False, "error": "convert_failed", "message": str(e)}), 503
+            elif not SC.available() and not str(path).lower().endswith(".mp3"):
+                return jsonify({"success": False, "error": "convert_failed",
+                                "message": "ffmpeg isn't installed on the server"}), 503
+        elif item_type == "track" and request.args.get("kbps"):
             small = _smaller_song(source, SC.wanted_kbps(request))
             if small is not None:
                 try:
@@ -1328,10 +1402,10 @@ def _send_source(item_type, source):
                     return _without_kbps()
             elif SC.wanted_kbps(request) and not SC.available():
                 return _without_kbps()
-        if item_type == "track" and request.args.get("convert") and small is None:
+        if (item_type == "track" and request.args.get("convert") and small is None
+                and not SC.wanted_format(request)):
             # a browser asked: a song it can't play comes from its converted
             # copy, made now if it isn't yet (the player says it's getting it ready)
-            from core.player import song_convert as SC
             song = _song_for_browser(source, SC.wants_mp4(request))
             if song is not None:
                 try:

@@ -144,8 +144,10 @@ def wanted_files(conn, *, limit: Optional[int] = None, now: Optional[float] = No
     # a playlist's link is the server's id or the catalogue's, by who wrote it
     # (discovery/sync). read the wrong way it names some other song of the
     # library, which only has its turn early.
-    # Keep songs on the outside of the join. Otherwise ORDER BY + LIMIT
-    # can walk every file backwards when the playlist is already analysed.
+    # the playlist songs drive the join (CROSS JOIN keeps that order): for
+    # ORDER BY f.id + LIMIT the planner walked every file of the library newest
+    # first and looked each up among the playlist songs, 130 to 450 s on 1.2M
+    # files, every few minutes
     rows = conn.execute(
         f"""WITH links AS (SELECT DISTINCT CAST(json_extract(extra_data, '$.library_track_id') AS TEXT) AS link
                              FROM mirrored_playlist_tracks WHERE json_valid(extra_data)),

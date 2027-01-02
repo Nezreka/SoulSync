@@ -463,6 +463,11 @@ export const REPAIR_JOB_AUTOMATION_NAMES: Record<string, string> = {
       defaultValue: 'Native Artist Enrichment',
     });
   },
+  get 'One Genre per Album'() {
+    return i18nT('tools.server.jobs.oneGenre.name', {
+      defaultValue: 'One Genre per Album',
+    });
+  },
   get 'Orphan File Detector'() {
     return i18nT('tools.server.jobs.orphanFileDetector.name', {
       defaultValue: 'Orphan File Detector',

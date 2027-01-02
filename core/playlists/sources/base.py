@@ -48,6 +48,7 @@ SOURCE_SHARED = "shared"        # followed on another soulsync server
 SOURCE_SETLISTFM = "setlistfm"
 SOURCE_ROAD_TRIP = "road_trip"
 SOURCE_PLUGIN = "plugin"        # a link a plugin reads
+SOURCE_SOUNDCLOUD = "soundcloud"
 
 ALL_SOURCES = (
     SOURCE_SPOTIFY,
@@ -66,6 +67,7 @@ ALL_SOURCES = (
     SOURCE_SETLISTFM,
     SOURCE_ROAD_TRIP,
     SOURCE_PLUGIN,
+    SOURCE_SOUNDCLOUD,
 )
 
 
@@ -269,5 +271,9 @@ def to_mirror_track_dict(track: NormalizedTrack) -> Dict[str, Any]:
             "discovered": False,
             "spotify_hint": spotify_hint,
         })
+    elif extra.get("upload"):
+        # which soundcloud upload it is: its isrc finds the song, and when no
+        # catalog has it, it's the one to get
+        result["extra_data"] = _json.dumps({"discovered": False, "upload": extra["upload"]})
 
     return result

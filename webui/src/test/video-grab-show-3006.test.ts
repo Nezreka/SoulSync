@@ -49,6 +49,7 @@ type Server = {
 async function openShow(seasons: Season[], server: Server = {}, tvId: number | null = 77) {
   const calls: string[] = [];
   const toasts: string[] = [];
+  const asked: Row[] = [];
   let id = 100;
   const status = vi.fn();
   const fetch = vi.fn(async (url: string, opt?: { body?: string }) => {
@@ -65,6 +66,7 @@ async function openShow(seasons: Season[], server: Server = {}, tvId: number | n
     if (url.includes('/search/start')) {
       const what = body.scope === 'season' ? `season ${body.season}` : body.scope;
       calls.push(`${what}:${body.source}`);
+      asked.push(body);
       if (server.hold?.what === what) await server.hold?.until;
       return Response.json({
         live: true,
@@ -122,7 +124,7 @@ async function openShow(seasons: Season[], server: Server = {}, tvId: number | n
       4000,
     );
   };
-  return { box, calls, toasts, show, season, row, done, status };
+  return { box, calls, asked, toasts, show, season, row, done, status };
 }
 
 afterEach(() => {
@@ -144,6 +146,39 @@ describe('Grab whole show (#3006)', () => {
     expect(w.status.mock.calls.length, 'six rows, one question').toBe(1);
     // everything is on its way: nothing left to grab twice
     expect(w.show.disabled).toBe(true);
+  });
+
+  it('looks for the whole of a show with one season too, and says how long it is (#3225)', async () => {
+    const one = [
+      THREE[0],
+      {
+        season_number: 1,
+        episodes: [...eps(3, 2019), { episode_number: 4, air_date: '2099-01-01' }],
+      },
+    ];
+    const batch = await openShow(one, { has: { series: [seriesPack({ title: 'Show - 01-03' })] } });
+    await batch.done(batch.show);
+    expect(batch.calls).toEqual(['series:usenet', 'grab series - - for 5']);
+    expect(
+      batch.asked.find((b) => b.scope === 'series')?.episodes,
+      'out, without the specials',
+    ).toBe(3);
+
+    const its = pack({ is_season_pack: true, season: 1 });
+    const season = await openShow(one, { has: { series: [its] } });
+    await season.done(season.show);
+    expect(season.calls).toContain('grab series - - for 5');
+
+    const other = await openShow(THREE, { has: { series: [its], episode: [pack()] } });
+    await other.done(other.show);
+    expect(other.calls.join(), 'one of two seasons is not the show').not.toContain('grab series');
+  });
+
+  it('tells the manual search how long the show is as well (#3225)', async () => {
+    const w = await openShow(THREE);
+    w.box.querySelector<HTMLButtonElement>('[data-vdl-search-show]')!.click();
+    await vi.waitFor(() => expect(w.asked).toHaveLength(1));
+    expect(w.asked[0]).toMatchObject({ scope: 'series', season_end: 2, episodes: 6 });
   });
 
   it('goes season by season without one, then episode by episode', async () => {

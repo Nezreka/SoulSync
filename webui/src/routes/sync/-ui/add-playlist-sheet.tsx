@@ -19,11 +19,15 @@
  * and its own already-loaded dedupe. That is deliberate: routing is reversible
  * and testable, whereas moving four bespoke loaders in here would be a rewrite
  * of the part of this page that actually works.
+ *
+ * A link no tab owns (SoundCloud, setlist.fm, a drive) is the exception: the
+ * server makes a playlist of it on its own, so it's looked at right here.
  */
 
 import { useEffect, useRef, useState } from 'react';
 
 import { t as i18nT, useTranslation } from '@/i18n';
+import { linkService } from '@/routes/player/-lib/playlist-from-link';
 
 import {
   DETECTED_SOURCE_SERVICE_LABELS,
@@ -31,6 +35,7 @@ import {
   detectPlaylistUrl,
   isDetected,
 } from '../-sync.url-detect';
+import { AddFromLink } from './add-from-link';
 import styles from './playlists.module.css';
 import { SourceIcon } from './source-icon';
 import { usePopoverDismiss } from './use-popover-dismiss';
@@ -140,6 +145,10 @@ export interface AddPlaylistSheetProps {
   onRoute: (tab: string, url?: string) => void;
   /** Start fresh: a new playlist made here, or a new request list. */
   onNew?: (kind: 'user' | 'smart' | 'requests') => void;
+  /** a link became a playlist right here: show the mirrored ones again */
+  onMade?: () => void;
+  /** a link that came along, looked at right away */
+  start?: string;
   onClose: () => void;
 }
 
@@ -244,9 +253,17 @@ function usePublicPlaylists(
   return { found, state };
 }
 
-export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetProps) {
+export function AddPlaylistSheet({
+  onRoute,
+  onNew,
+  onMade,
+  start = '',
+  onClose,
+}: AddPlaylistSheetProps) {
   const { t } = useTranslation();
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(start);
+  // the link being looked at in here, until the field says something else
+  const [opened, setOpened] = useState<string | null>(linkService(start) ? start.trim() : null);
   const [submitted, setSubmitted] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -254,7 +271,10 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
 
   const trimmed = input.trim();
   const detection = detectPlaylistUrl(trimmed);
-  const recognised = isDetected(detection);
+  const service = isDetected(detection)
+    ? DETECTED_SOURCE_SERVICE_LABELS[detection.source]
+    : linkService(trimmed);
+  const recognised = service !== null;
 
   /*
    * While typing, only ever say something ENCOURAGING — naming the service the
@@ -271,7 +291,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
   const hint = recognised
     ? t('sync.import.recognised', {
         defaultValue: '{{service}} recognised',
-        service: DETECTED_SOURCE_SERVICE_LABELS[detection.source],
+        service,
       })
     : searching
       ? searchState === 'busy'
@@ -279,7 +299,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
         : found.length
           ? t('sync.import.pickOneToAdd', { defaultValue: 'Pick one to add it' })
           : t('sync.import.noPublicPlaylists', { defaultValue: 'No public playlists by that name' })
-      : submitted && trimmed
+      : submitted && trimmed && !isDetected(detection)
         ? detection.error
         : null;
 
@@ -295,6 +315,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
     if (searching) return;
     setSubmitted(true);
     if (!recognised) return;
+    if (!isDetected(detection)) return setOpened(trimmed);
     onRoute(DETECTED_SOURCE_TAB_IDS[detection.source], trimmed);
     onClose();
   };
@@ -384,6 +405,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
             onChange={(e) => {
               setInput(e.target.value);
               setSubmitted(false);
+              setOpened(null);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') submit();
@@ -406,6 +428,17 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
         >
           {hint ?? ''}
         </p>
+
+        {opened ? (
+          <AddFromLink
+            key={opened}
+            link={opened}
+            onMade={() => {
+              onMade?.();
+              onClose();
+            }}
+          />
+        ) : null}
 
         {searching ? (
           <div
@@ -477,7 +510,7 @@ export function AddPlaylistSheet({ onRoute, onNew, onClose }: AddPlaylistSheetPr
                 {preview.songs.map((song, i) => (
                   <li key={`${i}-${song.title}`}>
                     {song.title}
-                    {song.artist ? <span className={styles.tileDesc}> · {song.artist}</span> : null}
+                    {song.artist ? <span className={styles.tileDesc}>{song.artist}</span> : null}
                   </li>
                 ))}
               </ol>

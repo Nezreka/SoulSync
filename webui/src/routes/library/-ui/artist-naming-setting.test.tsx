@@ -57,6 +57,21 @@ describe('#2165 Folder and tag name', () => {
     expect(screen.getByRole('button', { name: 'Save name' })).toBeDisabled();
   });
 
+  it('has the name in the field from the first moment', async () => {
+    // it was drawn empty and filled right after: a flash, and a test that failed now and then
+    serve(automatic);
+    const seen: string[] = [];
+    const watch = new MutationObserver(() => {
+      const field = screen.queryByLabelText<HTMLInputElement>('Name for folders and tags');
+      if (field) seen.push(field.value);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    renderSetting();
+    await screen.findByText('Deezer calls them');
+    watch.disconnect();
+    expect(seen[0]).toBe('mgk');
+  });
+
   it('saves a name as the artist name override', async () => {
     serve(automatic);
     let sent: unknown;

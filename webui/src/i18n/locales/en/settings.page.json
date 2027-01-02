@@ -298,6 +298,8 @@
         "devices": {
           "addADevice": "Add a device",
           "howDevicesReachThisServerFromOutsideHint": "how devices reach this server from outside",
+          "linkByCode": "Link a TV by the code on its screen",
+          "linkByCodeHint": "type the six characters a TV or phone shows",
           "musicAppsConvertToMp3OrOpusAndPlayThroughPlexJelHint": "music apps: convert to mp3 or opus, and play through plex, jellyfin or navidrome",
           "musicAppsHowManySongsConvertTogetherOnePastThatWHint": "music apps: how many songs convert together, one past that waits its turn",
           "pairAPhoneCarOrSpeakerAppWithACodeHint": "pair a phone, car or speaker app with a code",

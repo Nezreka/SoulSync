@@ -6,7 +6,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { HomeLayout, LayoutCatalog } from '../-lib/home-layout';
 import type { CatalogMovie, ProgressRow, VideoCatalog } from '../-player.types';
@@ -214,8 +214,12 @@ const links = (title: string) =>
     .map((a) => a.getAttribute('href'))
     .filter((h) => h?.startsWith('/player/movies/'));
 
+afterEach(() => vi.useRealTimers());
+
 describe('home and libraries', () => {
   it('draws the library rows with the library’s name, and on this day', async () => {
+    // only the date: the row counts the years since the film
+    vi.setSystemTime(new Date('2026-11-26T12:00:00'));
     await mount();
     await waitFor(() => expect(screen.getByText('On this day')).toBeTruthy());
     const titles = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);

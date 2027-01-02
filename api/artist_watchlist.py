@@ -32,6 +32,7 @@ from core.edition_grouping import (
 from core.library2.provider_ids import ARTIST_IDS_SQL as _ARTIST_IDS_SQL
 from core.metadata.registry import get_spotify_client
 from core.watchlist import scan_state as _scan_state
+from utils.download_name import attachment
 from utils.logging_config import get_logger
 from core.permissions import requires
 
@@ -546,7 +547,7 @@ def playlist_export_download(job_id):
     return Response(
         _json.dumps(job['jspf'], indent=2, ensure_ascii=False),
         mimetype='application/jspf+json',
-        headers={'Content-Disposition': f'attachment; filename="{safe}.jspf"'},
+        headers={'Content-Disposition': attachment(f'{safe}.jspf')},
     )
 
 

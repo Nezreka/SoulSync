@@ -57,6 +57,7 @@ describe('mirroredSourceIcon (571-572)', () => {
       'newpipe',
       'setlistfm',
       'road_trip',
+      'soundcloud',
     ]);
   });
 });
@@ -319,6 +320,7 @@ describe('the detail modal tables are NOT the card tables', () => {
       newpipe: '▶',
       setlistfm: '🎤',
       road_trip: '🚗',
+      soundcloud: '☁',
     });
     // The card knows `file`; the detail modal does not (571 vs 1086).
     expect('file' in MIRRORED_DETAIL_SOURCE_ICONS).toBe(false);
@@ -343,6 +345,7 @@ describe('the detail modal tables are NOT the card tables', () => {
       newpipe: 'NewPipe',
       setlistfm: 'setlist.fm',
       road_trip: 'Road trip',
+      soundcloud: 'SoundCloud',
     });
     expect(Object.keys(MIRRORED_DETAIL_SOURCE_LABELS)).toEqual(
       Object.keys(MIRRORED_DETAIL_SOURCE_ICONS),

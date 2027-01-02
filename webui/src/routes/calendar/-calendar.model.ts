@@ -4,9 +4,10 @@
  * No React, no fetch, so every rule here is unit tested on its own.
  */
 
+import { dateLocale, t as i18nT } from '@/i18n';
+
 import type { AcqState, CalendarEpisode, CalendarView } from './-calendar.types';
 
-export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const WD_FULL = [
   'Sunday',
   'Monday',
@@ -44,6 +45,51 @@ export const MO_FULL = [
   'November',
   'December',
 ];
+
+function capitalize(text: string): string {
+  return text ? text[0].toUpperCase() + text.slice(1) : text;
+}
+
+/** The localized short weekday name, e.g. "Mon" or "Пн". */
+export function weekdayShortName(d: Date): string {
+  return capitalize(new Intl.DateTimeFormat(dateLocale(), { weekday: 'short' }).format(d));
+}
+
+/** The localized full weekday name, e.g. "Monday" or "Понедельник". */
+export function weekdayLongName(d: Date): string {
+  return capitalize(new Intl.DateTimeFormat(dateLocale(), { weekday: 'long' }).format(d));
+}
+
+/** The localized short month name, e.g. "Oct" or "окт.". */
+export function monthShortName(d: Date): string {
+  return new Intl.DateTimeFormat(dateLocale(), { month: 'short' }).format(d);
+}
+
+/** The localized month name. */
+export function monthLongName(d: Date): string {
+  return new Intl.DateTimeFormat(dateLocale(), { month: 'long' }).format(d);
+}
+
+/** The localized month and day, e.g. "Oct 27" or "27 окт.". */
+export function formatMonthDay(d: Date): string {
+  return new Intl.DateTimeFormat(dateLocale(), { month: 'short', day: 'numeric' }).format(d);
+}
+
+/** The localized weekday, month and day, e.g. "Tuesday, Oct 27". */
+export function formatWeekdayMonthDay(d: Date): string {
+  return capitalize(
+    new Intl.DateTimeFormat(dateLocale(), {
+      weekday: 'long',
+      month: 'short',
+      day: 'numeric',
+    }).format(d),
+  );
+}
+
+/** The localized short weekday names in Sunday-first order. */
+export function weekdayShortNames(): string[] {
+  return Array.from({ length: 7 }, (_, i) => weekdayShortName(new Date(2024, 0, 7 + i)));
+}
 
 // ── dates ────────────────────────────────────────────────────────────────────
 
@@ -96,24 +142,49 @@ export function daysOf(start: string, days: number): string[] {
 
 /** "This Week", "Next Week", "3 weeks ago", or for a month its name. */
 export function windowTitle(view: CalendarView, anchor: string, today: string): string {
-  if (view === 'month') return MO_FULL[parseISO(anchor).getMonth()];
+  if (view === 'month') return capitalize(monthLongName(parseISO(anchor)));
   const weeks = Math.round(
     (parseISO(weekStart(anchor)).getTime() - parseISO(weekStart(today)).getTime()) / (7 * 86400000),
   );
-  if (weeks === 0) return 'This Week';
-  if (weeks === 1) return 'Next Week';
-  if (weeks === -1) return 'Last Week';
-  return weeks > 0 ? `In ${weeks} weeks` : `${-weeks} weeks ago`;
+  if (weeks === 0) return i18nT('calendar.window.thisWeek', { defaultValue: 'This Week' });
+  if (weeks === 1) return i18nT('calendar.window.nextWeek', { defaultValue: 'Next Week' });
+  if (weeks === -1) return i18nT('calendar.window.lastWeek', { defaultValue: 'Last Week' });
+  if (weeks > 0) {
+    return i18nT('calendar.window.inWeeks', {
+      count: weeks,
+      defaultValue_one: 'In {{count}} week',
+      defaultValue_other: 'In {{count}} weeks',
+    });
+  }
+  return i18nT('calendar.window.weeksAgo', {
+    count: -weeks,
+    defaultValue_one: '{{count}} week ago',
+    defaultValue_other: '{{count}} weeks ago',
+  });
 }
 
 export function windowRange(view: CalendarView, anchor: string): string {
   if (view === 'month') return String(parseISO(anchor).getFullYear());
   const a = parseISO(weekStart(anchor));
   const b = parseISO(addDays(weekStart(anchor), 6));
-  const left = `${MO[a.getMonth()]} ${a.getDate()}`;
-  const right =
-    a.getMonth() === b.getMonth() ? `${b.getDate()}` : `${MO[b.getMonth()]} ${b.getDate()}`;
-  return `${left} – ${right}, ${b.getFullYear()}`;
+  const year = b.getFullYear();
+  if (a.getMonth() === b.getMonth()) {
+    return i18nT('calendar.range.sameMonth', {
+      defaultValue: '{{month}} {{start}} – {{end}}, {{year}}',
+      month: monthShortName(a),
+      start: a.getDate(),
+      end: b.getDate(),
+      year,
+    });
+  }
+  return i18nT('calendar.range.differentMonth', {
+    defaultValue: '{{startMonth}} {{startDay}} – {{endMonth}} {{endDay}}, {{year}}',
+    startMonth: monthShortName(a),
+    startDay: a.getDate(),
+    endMonth: monthShortName(b),
+    endDay: b.getDate(),
+    year,
+  });
 }
 
 // ── air times ────────────────────────────────────────────────────────────────
@@ -202,6 +273,12 @@ export interface StateContext {
   autoOn: boolean;
 }
 
+/**
+ * The English word for a state. Kept English on purpose: the video calendar and
+ * the player's calendar build English sentences around it ("Nothing owned",
+ * "Upcoming 3") and are not translated yet. The Released page passes its own
+ * translated labels to the views (see `stateText` on WeekView/AgendaView).
+ */
 export function stateLabel(state: AcqState): string {
   switch (state) {
     case 'owned':
@@ -426,10 +503,26 @@ export function timeAgo(utc: string | null | undefined, now: number): string | n
   const t = Date.parse(String(utc).replace(' ', 'T') + (String(utc).endsWith('Z') ? '' : 'Z'));
   if (Number.isNaN(t)) return null;
   const s = Math.max(0, (now - t) / 1000);
-  if (s < 90) return 'just now';
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400 * 1.5) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} days ago`;
+  if (s < 90) return i18nT('calendar.time.justNow', { defaultValue: 'just now' });
+  if (s < 3600) {
+    return i18nT('calendar.time.minutesAgo', {
+      count: Math.round(s / 60),
+      defaultValue_one: '{{count}} min ago',
+      defaultValue_other: '{{count}} min ago',
+    });
+  }
+  if (s < 86400 * 1.5) {
+    return i18nT('calendar.time.hoursAgo', {
+      count: Math.round(s / 3600),
+      defaultValue_one: '{{count}} h ago',
+      defaultValue_other: '{{count}} h ago',
+    });
+  }
+  return i18nT('calendar.time.daysAgo', {
+    count: Math.round(s / 86400),
+    defaultValue_one: '{{count}} day ago',
+    defaultValue_other: '{{count}} days ago',
+  });
 }
 
 export function isSpecial(ep: CalendarEpisode): boolean {

@@ -12,6 +12,8 @@
  * set by app/main.tsx, #2751) - both reached through window at call time.
  */
 
+import { t as i18nT } from '@/i18n';
+
 import type { CandidateDecision } from '../features/downloads/decisions';
 import type { ApproveAnswer } from './quarantine-approve';
 
@@ -34,19 +36,71 @@ declare global {
 }
 
 const _TD_STATUS: Record<string, { label: string; cls: string }> = {
-  completed: { label: 'Completed', cls: 'td-badge-ok' },
-  quarantined: { label: 'Quarantined', cls: 'td-badge-warn' },
-  failed: { label: 'Failed', cls: 'td-badge-bad' },
-  not_found: { label: 'Not Found', cls: 'td-badge-muted' },
-  in_progress: { label: 'In Progress', cls: 'td-badge-info' },
+  completed: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.status.completed', { defaultValue: 'Completed' });
+    },
+    cls: 'td-badge-ok',
+  },
+  quarantined: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.status.quarantined', { defaultValue: 'Quarantined' });
+    },
+    cls: 'td-badge-warn',
+  },
+  failed: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.status.failed', { defaultValue: 'Failed' });
+    },
+    cls: 'td-badge-bad',
+  },
+  not_found: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.status.notFound', { defaultValue: 'Not Found' });
+    },
+    cls: 'td-badge-muted',
+  },
+  in_progress: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.status.inProgress', {
+        defaultValue: 'In Progress',
+      });
+    },
+    cls: 'td-badge-info',
+  },
 };
 
 const _TD_ACOUSTID: Record<string, { label: string; cls: string }> = {
-  pass: { label: 'Verified', cls: 'td-aid-ok' },
-  fail: { label: 'Failed', cls: 'td-aid-bad' },
-  error: { label: 'Error', cls: 'td-aid-bad' },
-  skip: { label: 'No match', cls: 'td-aid-muted' },
-  disabled: { label: 'Off', cls: 'td-aid-muted' },
+  pass: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.acoustid.verified', { defaultValue: 'Verified' });
+    },
+    cls: 'td-aid-ok',
+  },
+  fail: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.acoustid.failed', { defaultValue: 'Failed' });
+    },
+    cls: 'td-aid-bad',
+  },
+  error: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.acoustid.error', { defaultValue: 'Error' });
+    },
+    cls: 'td-aid-bad',
+  },
+  skip: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.acoustid.noMatch', { defaultValue: 'No match' });
+    },
+    cls: 'td-aid-muted',
+  },
+  disabled: {
+    get label() {
+      return i18nT('shellWindows.trackDetail.acoustid.off', { defaultValue: 'Off' });
+    },
+    cls: 'td-aid-muted',
+  },
 };
 
 interface TrackDetailPayload {
@@ -159,12 +213,24 @@ export async function openTrackDetail(taskId: string): Promise<void> {
       detail?: TrackDetailPayload;
     };
     if (!data.success) {
-      window.showToast?.(data.error || 'Could not load track detail', 'error');
+      window.showToast?.(
+        data.error ||
+          i18nT('shellWindows.trackDetail.loadFailed', {
+            defaultValue: 'Could not load track detail',
+          }),
+        'error',
+      );
       return;
     }
     detail = data.detail!;
   } catch (err) {
-    window.showToast?.(`Could not load track detail: ${(err as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('shellWindows.trackDetail.loadFailedWith', {
+        defaultValue: 'Could not load track detail: {{error}}',
+        error: (err as Error).message,
+      }),
+      'error',
+    );
     return;
   }
 
@@ -177,7 +243,11 @@ function _tdRender(d: TrackDetailPayload, taskId: string): void {
   const kind = d.status_kind || 'in_progress';
 
   // Header
-  _tdSetText('td-title', d.title, 'Unknown Track');
+  _tdSetText(
+    'td-title',
+    d.title,
+    i18nT('shellWindows.trackDetail.unknownTrack', { defaultValue: 'Unknown Track' }),
+  );
   _tdSetText('td-artist', d.artist, '');
   _tdSetText('td-album', d.album, '');
 
@@ -247,7 +317,13 @@ function _tdRender(d: TrackDetailPayload, taskId: string): void {
   if (reason) {
     if ((kind === 'quarantined' || kind === 'failed') && d.reason) {
       reason.hidden = false;
-      reason.innerHTML = `<strong>${kind === 'quarantined' ? 'Why it was quarantined' : 'Why it failed'}:</strong><br>${_tdEsc(d.reason)}`;
+      reason.innerHTML = `<strong>${
+        kind === 'quarantined'
+          ? i18nT('shellWindows.trackDetail.whyQuarantined', {
+              defaultValue: 'Why it was quarantined',
+            })
+          : i18nT('shellWindows.trackDetail.whyFailed', { defaultValue: 'Why it failed' })
+      }:</strong><br>${_tdEsc(d.reason)}`;
     } else {
       reason.hidden = true;
     }
@@ -286,7 +362,9 @@ const SOURCE_NAMES: Record<string, string> = {
   soundcloud: 'SoundCloud',
   torrent: 'Torrent',
   usenet: 'Usenet',
-  friend: "Friend's server",
+  get friend() {
+    return i18nT('shellWindows.trackDetail.sourceFriend', { defaultValue: "Friend's server" });
+  },
 };
 
 function _el<K extends keyof HTMLElementTagNameMap>(
@@ -305,7 +383,13 @@ function _candidateLine(c: DecisionCandidate): string {
   if (c.source_service === 'soulseek' && c.username) bits.push(c.username);
   if (c.quality_label || c.quality) bits.push(String(c.quality_label || c.quality));
   const score = c.decision?.score ?? c.confidence;
-  if (score != null) bits.push(`match ${Math.round(Number(score) * 100)}%`);
+  if (score != null)
+    bits.push(
+      i18nT('shellWindows.trackDetail.match', {
+        defaultValue: 'match {{percent}}%',
+        percent: Math.round(Number(score) * 100),
+      }),
+    );
   return bits.filter(Boolean).join(' · ');
 }
 
@@ -329,31 +413,57 @@ export function renderDecisionBlock(decision: DecisionBlock | null): void {
   // Search provenance: which search produced this decision (automatic worker
   // vs interactive inspection) and the policy rung the winner reached.
   const modeLabel =
-    decision.search_mode === 'interactive' ? 'Interactive Search' : 'Automatic Search';
+    decision.search_mode === 'interactive'
+      ? i18nT('shellWindows.trackDetail.interactiveSearch', { defaultValue: 'Interactive Search' })
+      : i18nT('shellWindows.trackDetail.automaticSearch', { defaultValue: 'Automatic Search' });
   const searchedDate = String(decision.searched_at || '').split(' ')[0];
   box.append(
     _el(
       'p',
       'td-decision-provenance',
-      searchedDate ? `${modeLabel} · searched ${searchedDate}` : modeLabel,
+      searchedDate
+        ? i18nT('shellWindows.trackDetail.searchedAt', {
+            defaultValue: '{{mode}} · searched {{date}}',
+            mode: modeLabel,
+            date: searchedDate,
+          })
+        : modeLabel,
     ),
   );
   const policy = decision.policy;
   if (policy && policy.target_label) {
     const rung = (policy.target_index ?? 0) + 1;
     const total = policy.target_count ?? 0;
-    const tier = policy.tier_score == null ? '' : ` · tier ${policy.tier_score}`;
+    const tier =
+      policy.tier_score == null
+        ? ''
+        : i18nT('shellWindows.trackDetail.tier', {
+            defaultValue: ' · tier {{score}}',
+            score: policy.tier_score,
+          });
     box.append(
       _el(
         'p',
         'td-decision-policy',
-        `Ladder rung ${rung} of ${total}: ${policy.target_label}${tier}`,
+        i18nT('shellWindows.trackDetail.ladderRung', {
+          defaultValue: 'Ladder rung {{rung}} of {{total}}: {{label}}{{tier}}',
+          rung,
+          total,
+          label: policy.target_label,
+          tier,
+        }),
       ),
     );
   }
 
   if (decision.outcome === 'chosen') {
-    box.append(_el('h3', 'td-decision-title', 'Why this file'));
+    box.append(
+      _el(
+        'h3',
+        'td-decision-title',
+        i18nT('shellWindows.trackDetail.whyThisFile', { defaultValue: 'Why this file' }),
+      ),
+    );
     const chosen = decision.chosen;
     if (chosen) {
       const win = _el('div', 'td-decision-win');
@@ -365,13 +475,30 @@ export function renderDecisionBlock(decision: DecisionBlock | null): void {
     }
     const runnersUp = Math.max(0, accepted - 1);
     const parts = [];
-    if (runnersUp) parts.push(`${runnersUp} other${runnersUp === 1 ? '' : 's'} also passed`);
-    if (rejected) parts.push(`${rejected} passed over: ${rejectionSummary(counts)}`);
+    if (runnersUp)
+      parts.push(
+        i18nT('shellWindows.trackDetail.runnersUp', {
+          count: runnersUp,
+          defaultValue_one: '{{count}} other also passed',
+          defaultValue_other: '{{count}} others also passed',
+        }),
+      );
+    if (rejected)
+      parts.push(
+        i18nT('shellWindows.trackDetail.passedOver', {
+          defaultValue_one: '{{count}} passed over: {{summary}}',
+          defaultValue_other: '{{count}} passed over: {{summary}}',
+          count: rejected,
+          summary: rejectionSummary(counts),
+        }),
+      );
     box.append(
       _el(
         'p',
         'td-decision-summary',
-        parts.length ? `${parts.join('. ')}.` : 'It was the only match.',
+        parts.length
+          ? `${parts.join('. ')}.`
+          : i18nT('shellWindows.trackDetail.onlyMatch', { defaultValue: 'It was the only match.' }),
       ),
     );
   } else {
@@ -379,23 +506,49 @@ export function renderDecisionBlock(decision: DecisionBlock | null): void {
       _el(
         'h3',
         'td-decision-title',
-        decision.outcome === 'nothing_passed' ? 'Why nothing was downloaded' : 'Why it stopped',
+        decision.outcome === 'nothing_passed'
+          ? i18nT('shellWindows.trackDetail.whyNothing', {
+              defaultValue: 'Why nothing was downloaded',
+            })
+          : i18nT('shellWindows.trackDetail.whyStopped', { defaultValue: 'Why it stopped' }),
       ),
     );
     const text =
       decision.outcome === 'nothing_passed'
         ? rejected
-          ? `Nothing passed: ${rejectionSummary(counts)}.`
-          : 'The search came back empty.'
-        : `${accepted} passed the checks, but none of them would start downloading.` +
-          (rejected ? ` Passed over: ${rejectionSummary(counts)}.` : '');
+          ? i18nT('shellWindows.trackDetail.nothingPassed', {
+              defaultValue: 'Nothing passed: {{summary}}.',
+              summary: rejectionSummary(counts),
+            })
+          : i18nT('shellWindows.trackDetail.searchEmpty', {
+              defaultValue: 'The search came back empty.',
+            })
+        : i18nT('shellWindows.trackDetail.noneWouldStart', {
+            defaultValue_one:
+              '{{count}} passed the checks, but none of them would start downloading.',
+            defaultValue_other:
+              '{{count}} passed the checks, but none of them would start downloading.',
+            count: accepted,
+          }) +
+          (rejected
+            ? i18nT('shellWindows.trackDetail.passedOverSuffix', {
+                defaultValue: ' Passed over: {{summary}}.',
+                summary: rejectionSummary(counts),
+              })
+            : '');
     box.append(_el('p', 'td-decision-summary', text));
   }
 
   const alternatives = (decision.alternatives || []).slice(0, 5);
   if (alternatives.length) {
     box.append(
-      _el('div', 'td-decision-subtitle', decision.chosen ? 'Next in line' : 'Closest results'),
+      _el(
+        'div',
+        'td-decision-subtitle',
+        decision.chosen
+          ? i18nT('shellWindows.trackDetail.nextInLine', { defaultValue: 'Next in line' })
+          : i18nT('shellWindows.trackDetail.closestResults', { defaultValue: 'Closest results' }),
+      ),
     );
     const list = _el('ul', 'td-decision-list');
     for (const alt of alternatives) {
@@ -409,7 +562,9 @@ export function renderDecisionBlock(decision: DecisionBlock | null): void {
       const pill = _el(
         'span',
         `td-decision-pill stage-${d && !d.accepted ? d.stage || 'decision' : 'ok'}`,
-        d && !d.accepted ? decisionPill(alt) || decisionLabel(d.code) : 'passed',
+        d && !d.accepted
+          ? decisionPill(alt) || decisionLabel(d.code)
+          : i18nT('shellWindows.trackDetail.passed', { defaultValue: 'passed' }),
       );
       if (d?.detail) pill.title = d.detail;
       item.append(text, pill);
@@ -439,22 +594,30 @@ function _tdRenderActions(d: TrackDetailPayload, taskId: string, kind: string): 
     closeTrackDetail();
     if (!taskId) return;
     if (!window.openDownloadTaskInspector) {
-      window.showToast?.('Interactive Search is still loading. Try again in a moment.', 'error');
+      window.showToast?.(
+        i18nT('shellWindows.trackDetail.searchStillLoading', {
+          defaultValue: 'Interactive Search is still loading. Try again in a moment.',
+        }),
+        'error',
+      );
       return;
     }
     window.openDownloadTaskInspector(taskId, { name: d.title, artist: d.artist, album: d.album });
   };
   // a member can't retry a task (403): no action rather than a refusal
   const maySearch = window.canSearchDownloadTask?.() ?? true;
+  const searchLabel = i18nT('shellWindows.trackDetail.interactiveSearchAction', {
+    defaultValue: '🔍 Interactive Search',
+  });
   if (kind === 'quarantined') {
     add(
-      '✓ Accept & Import',
+      i18nT('shellWindows.trackDetail.acceptImport', { defaultValue: '✓ Accept & Import' }),
       'td-action-primary',
       (e) => void _tdAccept(e.currentTarget as HTMLButtonElement, d.quarantine_entry_id, taskId),
     );
-    if (maySearch) add('🔍 Interactive Search', 'td-action-secondary', search);
+    if (maySearch) add(searchLabel, 'td-action-secondary', search);
   } else if ((kind === 'failed' || kind === 'not_found') && maySearch) {
-    add('🔍 Interactive Search', 'td-action-secondary', search);
+    add(searchLabel, 'td-action-secondary', search);
   }
   // completed / in_progress: no destructive actions - the player + info is it.
 }
@@ -465,19 +628,30 @@ async function _tdAccept(
   taskId: string,
 ): Promise<void> {
   if (!entryId) {
-    window.showToast?.('Cannot accept — missing quarantine id.', 'error');
+    window.showToast?.(
+      i18nT('shellWindows.trackDetail.missingQuarantineId', {
+        defaultValue: 'Cannot accept — missing quarantine id.',
+      }),
+      'error',
+    );
     return;
   }
   const confirmed = await showConfirmDialog?.({
-    title: 'Accept Quarantined File',
-    message: 'Import this file and skip the quarantine checks for this approved pass?',
-    confirmText: 'Accept & Import',
-    cancelText: 'Cancel',
+    title: i18nT('shellWindows.trackDetail.acceptDialogTitle', {
+      defaultValue: 'Accept Quarantined File',
+    }),
+    message: i18nT('shellWindows.trackDetail.acceptDialogMessage', {
+      defaultValue: 'Import this file and skip the quarantine checks for this approved pass?',
+    }),
+    confirmText: i18nT('shellWindows.trackDetail.acceptAndImport', {
+      defaultValue: 'Accept & Import',
+    }),
+    cancelText: i18nT('shellWindows.trackDetail.cancel', { defaultValue: 'Cancel' }),
   });
   if (!confirmed) return;
   const original = button.textContent;
   button.disabled = true;
-  button.textContent = 'Importing…';
+  button.textContent = i18nT('shellWindows.trackDetail.importing', { defaultValue: 'Importing…' });
   await _tdReleaseAudio(); // free the file handle before the move (Windows lock)
   try {
     const data = await approveQuarantined(async (extra) => {
@@ -494,7 +668,12 @@ async function _tdAccept(
       return;
     }
     if (data.success) {
-      window.showToast?.('Accepted. Re-running post-processing.', 'success');
+      window.showToast?.(
+        i18nT('shellWindows.trackDetail.accepted', {
+          defaultValue: 'Accepted. Re-running post-processing.',
+        }),
+        'success',
+      );
       closeTrackDetail();
       return;
     }
@@ -503,25 +682,52 @@ async function _tdAccept(
         data.error || '',
       );
     if (needsRecover) {
-      button.textContent = 'Recovering…';
+      button.textContent = i18nT('shellWindows.trackDetail.recovering', {
+        defaultValue: 'Recovering…',
+      });
       const rec = await fetch(`/api/quarantine/${encodeURIComponent(entryId)}/recover`, {
         method: 'POST',
       });
       const recData = (await rec.json()) as { success?: boolean; error?: string };
       if (recData.success) {
         window.showToast?.(
-          'Older entry — moved to Staging. Finish it from the Import page.',
+          i18nT('shellWindows.trackDetail.movedToStaging', {
+            defaultValue: 'Older entry — moved to Staging. Finish it from the Import page.',
+          }),
           'success',
         );
         closeTrackDetail();
         return;
       }
-      window.showToast?.(`Recover failed: ${recData.error || 'Unknown error'}`, 'error');
+      const unknown = i18nT('shellWindows.trackDetail.unknownError', {
+        defaultValue: 'Unknown error',
+      });
+      window.showToast?.(
+        i18nT('shellWindows.trackDetail.recoverFailed', {
+          defaultValue: 'Recover failed: {{error}}',
+          error: recData.error || unknown,
+        }),
+        'error',
+      );
     } else {
-      window.showToast?.(`Accept failed: ${data.error || 'Unknown error'}`, 'error');
+      window.showToast?.(
+        i18nT('shellWindows.trackDetail.acceptFailed', {
+          defaultValue: 'Accept failed: {{error}}',
+          error:
+            data.error ||
+            i18nT('shellWindows.trackDetail.unknownError', { defaultValue: 'Unknown error' }),
+        }),
+        'error',
+      );
     }
   } catch (err) {
-    window.showToast?.(`Accept failed: ${(err as Error).message}`, 'error');
+    window.showToast?.(
+      i18nT('shellWindows.trackDetail.acceptFailed', {
+        defaultValue: 'Accept failed: {{error}}',
+        error: (err as Error).message,
+      }),
+      'error',
+    );
   }
   button.disabled = false;
   button.textContent = original;

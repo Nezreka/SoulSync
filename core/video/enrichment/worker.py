@@ -367,7 +367,15 @@ class VideoEnrichmentWorker:
         Air dates are OVERWRITTEN (not gap-filled) when this worker is the TMDB
         one: TMDB is the schedule source of truth, and a rescheduled premiere
         must move."""
+        from core.video import season_order
+        order = season_order.of_show(self.db, show_id)
+        if not season_order.still(self.db, show_id, order):
+            return      # its numbers are changing right now, it's synced after that
         seasons = season_numbers
+        if order and (not seasons or self.service != "tmdb"):
+            # the library's season numbers are the order's: ask for the ones
+            # this provider has the show in
+            seasons = sorted({(r.tmdb if self.service == "tmdb" else r.release)[0] for r in order.rows})
         if not seasons:
             try:
                 seasons = self.db.show_season_numbers(show_id)
@@ -384,6 +392,12 @@ class VideoEnrichmentWorker:
         for snum in seasons:
             try:
                 got = self.client.season_episodes(tv_id, snum)
+                if not season_order.still(self.db, show_id, order):
+                    return
+                if isinstance(got, list) and order:
+                    for gnum, eps in season_order.file_under(order, snum, got, by="release").items():
+                        self.db.backfill_episodes(show_id, gnum, eps)
+                    continue
                 if isinstance(got, list):
                     # TVDB answers with the bare list, which stopped here at
                     # every season. it fills TMDB's gaps, and only them: it may
@@ -393,14 +407,23 @@ class VideoEnrichmentWorker:
             except Exception:
                 whole = False
                 logger.exception("episode backfill failed: show %s season %s", show_id, snum)
-        plans = {}
-        if self.service == "tmdb":
+        plans, listed = {}, {}
+        if order and self.service == "tmdb":
+            # a show kept in another season order (#3224)
+            try:
+                listed = season_order.sync_episodes(self.db, show_id, order, fetched, tvdb_id)
+                if listed is None:
+                    return
+            except Exception:
+                whole = False
+                logger.exception("episode backfill failed: show %s in its season order", show_id)
+            fetched = {}
+        elif self.service == "tmdb":
             if tmdb_seasons is None:
                 # a season TMDB only announced has nothing in it to clash with
                 tmdb_seasons = [n for n in seasons if (fetched.get(n) or {}).get("episodes")
                                 or (season_numbers and n not in fetched)]
             plans = self._season_plans(show_id, tvdb_id, fetched, tmdb_seasons)
-        listed = {}
         for snum, data in fetched.items():
             try:
                 if data and data.get("episodes"):

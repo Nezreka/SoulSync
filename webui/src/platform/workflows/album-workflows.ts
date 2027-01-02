@@ -1,4 +1,5 @@
 import { apiClient } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 export interface AlbumWorkflowLaunchInput {
   spotifyAlbumId?: string;
@@ -52,7 +53,11 @@ interface EnhancedSearchResponse {
 function getWorkflowBridge() {
   const bridge = window.SoulSyncWorkflowActions;
   if (!bridge) {
-    throw new Error('Album workflow host is not ready yet');
+    throw new Error(
+      i18nT('shellWindows.albumWorkflows.hostNotReady', {
+        defaultValue: 'Album workflow host is not ready yet',
+      }),
+    );
   }
   return bridge;
 }
@@ -68,7 +73,11 @@ function notify(message: string, type: 'success' | 'error' | 'warning' | 'info' 
 async function searchAlbum(input: AlbumWorkflowLaunchInput): Promise<AlbumSearchResult> {
   const query = `${input.artistName || ''} ${input.albumName || ''}`.trim();
   if (!query) {
-    throw new Error('No album ID or artist/album info available');
+    throw new Error(
+      i18nT('shellWindows.albumWorkflows.noAlbumInfo', {
+        defaultValue: 'No album ID or artist/album info available',
+      }),
+    );
   }
 
   const searchData =
@@ -80,7 +89,17 @@ async function searchAlbum(input: AlbumWorkflowLaunchInput): Promise<AlbumSearch
   const foundAlbum = searchData.spotify_albums?.[0] ?? searchData.itunes_albums?.[0];
   if (!foundAlbum?.id) {
     throw new Error(
-      `Could not find "${input.albumName || 'album'}" by ${input.artistName || 'unknown artist'}`,
+      i18nT('shellWindows.albumWorkflows.notFound', {
+        defaultValue: 'Could not find "{{album}}" by {{artist}}',
+        album:
+          input.albumName ||
+          i18nT('shellWindows.albumWorkflows.albumFallback', { defaultValue: 'album' }),
+        artist:
+          input.artistName ||
+          i18nT('shellWindows.albumWorkflows.unknownArtistLower', {
+            defaultValue: 'unknown artist',
+          }),
+      }),
     );
   }
   return foundAlbum;
@@ -129,7 +148,15 @@ async function fetchAlbum(input: AlbumWorkflowLaunchInput): Promise<AlbumApiResp
 async function resolveAlbumWorkflowData(input: AlbumWorkflowLaunchInput) {
   const albumData = await fetchAlbum(input);
   if (!albumData.tracks?.length) {
-    throw new Error(`No tracks available for "${input.albumName || albumData.name || 'album'}"`);
+    throw new Error(
+      i18nT('shellWindows.albumWorkflows.noTracks', {
+        defaultValue: 'No tracks available for "{{album}}"',
+        album:
+          input.albumName ||
+          albumData.name ||
+          i18nT('shellWindows.albumWorkflows.albumFallback', { defaultValue: 'album' }),
+      }),
+    );
   }
 
   const albumArtists = albumData.artists?.length
@@ -190,5 +217,10 @@ export async function launchAlbumWishlistWorkflow(input: AlbumWorkflowLaunchInpu
     tracks,
     albumType,
   });
-  notify('Wishlist workflow opened', 'success');
+  notify(
+    i18nT('shellWindows.albumWorkflows.wishlistOpened', {
+      defaultValue: 'Wishlist workflow opened',
+    }),
+    'success',
+  );
 }

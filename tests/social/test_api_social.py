@@ -493,3 +493,6 @@ def test_a_phone_is_the_profile_it_picked_an_admins_too(rig, monkeypatch):
     said = client.post("/api/social/profile/save", json={"profile_id": other, "display_name": "Kitchen", "enabled": True}).get_json()
     assert said["profile"]["handle"] == "me" and said["profile"]["display_name"] == "Kitchen"
     assert player_db.get_social_profile(other)["display_name"] == "Mate"
+    # and taken back there, whoever else it names
+    assert client.post("/api/social/profile/delete", json={"profile_id": other}).get_json()["ok"] is True
+    assert player_db.get_social_profile(me) is None and player_db.get_social_profile(other) is not None

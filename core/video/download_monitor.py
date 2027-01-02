@@ -453,6 +453,7 @@ def plan_for(db, dl, src, *, settings, prober, fs):
                        locked=title_locked(db, dl),
                        absolute_of=absolute_lookup(db, ids, named, dl),
                        want_titles=_import_titles(db, dl),
+                       episode_titles=lambda: _episode_names(db, dl),
                        language_profile=_language_profile(db, dl),
                        subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
     return dl, plan, probe_info
@@ -577,6 +578,21 @@ def _import_titles(db, dl) -> list:
     # search's names every episode was refused as another show (#2755)
     seen = {str(t).lower() for t in titles}
     return titles + [t for t in known if str(t).lower() not in seen]
+
+
+def _episode_names(db, dl) -> list:
+    """every name the download's episode goes by on TMDB, its translations
+    included. only asked when a file's name or title tag isn't the show's
+    (#3206). [] when TMDB can't say."""
+    try:
+        kind, tmdb_id, season, episode, _ctx = _wishlist_ids(db, dl)
+        if kind != "episode" or not tmdb_id or season is None or episode is None:
+            return []
+        from core.video.enrichment.engine import get_video_enrichment_engine
+        return get_video_enrichment_engine().episode_names(tmdb_id, season, episode)
+    except Exception:   # noqa: BLE001 - an assist, never the import
+        logger.debug("episode names unavailable for %s", dl.get("id"), exc_info=True)
+        return []
 
 
 def keep_probe(db, dest_path, probe_info) -> None:
@@ -878,15 +894,13 @@ def _pack_show_context(db, dl) -> dict:
             n = 0
             if shows:
                 first = shows[0]
-                # packs numbered by another TMDB order (#2861)
-                from core.video.pack_numbering import translation
-                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
-                out["numbering"] = translation(row[0]) if row and row[0] else None
+                library = {}
                 # counted the way db.episode_absolute_number counts
                 for s, e, air, title, has_file in conn.execute(
                         "SELECT season_number, episode_number, air_date, title, has_file FROM episodes "
                         "WHERE show_id = ? AND episode_number IS NOT NULL "
                         "ORDER BY season_number, episode_number", (first,)):
+                    library[(s, e)] = (air, title)
                     if air:
                         out["air_dates"].setdefault(str(air)[:10], (s, e))
                     if s == 0 and title and not has_file:
@@ -895,6 +909,17 @@ def _pack_show_context(db, dl) -> dict:
                     if s and s > 0:
                         n += 1
                         out["absolute_map"][n] = (s, e)
+                # packs numbered by another order (#2861)
+                from core.video.pack_numbering import translation
+                row = conn.execute("SELECT pack_numbering FROM shows WHERE id = ?", (first,)).fetchone()
+                out["numbering"] = translation(row[0], library) if row and row[0] else None
+                from core.video.season_order import current
+                order = current(db, tmdb_id, conn)
+                if order:
+                    # kept in another season order (#3224): its packs are
+                    # numbered as they are released, not as they are filed
+                    out["numbering"] = out["numbering"] or order.release_map()
+                    out["absolute_map"] = {n: r.here for r in order.rows if (n := order.absolute(r.here))}
                 marks = ",".join("?" * len(shows))
                 out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
                     "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "
@@ -2821,9 +2846,18 @@ def _search_for_retry(query, max_seconds=55):
         stop_search(sid)
 
 
+def _retry_profile(db, dl):
+    """the profile the original grab was judged with (P2), anime's sizes in it
+    for an anime show, so a retry never takes what the search refused"""
+    from core.video.quality_profile import profile_by_id, title_kind, with_anime_sizes
+    profile = profile_by_id(db, dl.get("quality_profile_id"), kind=dl.get("kind"))
+    if title_kind(dl.get("kind")) != "show":
+        return profile
+    return with_anime_sizes(db, profile, lambda: db.routing_series_type(tmdb_id=_wishlist_ids(db, dl)[1]))
+
+
 def _requery_worker(dl_id) -> None:
     from core.video.custom_formats import load_formats
-    from core.video.quality_profile import profile_by_id
     from core.video.release_parse import parse_release
     from core.video.release_rank import judge, sort_ranked
     from core.video.retry import exhausted_reason, merge_candidates, plan_retry
@@ -2833,7 +2867,7 @@ def _requery_worker(dl_id) -> None:
             return
         first = db.get_video_download(dl_id) or {}
         # requery under the profile the ORIGINAL grab was judged with (P2)
-        profile = profile_by_id(db, first.get("quality_profile_id"), kind=first.get("kind"))
+        profile = _retry_profile(db, first)
         # What the retries actually SAW, so giving up can say why instead of the
         # one generic sentence every exhausted download used to record.
         seen = {"searches": 0, "hits": 0, "accepted": 0, "refusals": []}

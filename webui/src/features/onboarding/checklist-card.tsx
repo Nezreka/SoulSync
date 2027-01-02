@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { apiClient, readJson } from '@/app/api-client';
 import { appURL } from '@/platform/url-base';
@@ -91,6 +92,7 @@ function timeToLook(): boolean {
 }
 
 export function FinishSetupCard() {
+  const { t } = useTranslation();
   const [data, setData] = useState<Checklist | null>(null);
 
   // asked again whenever the tab comes back, so sharing a folder in slskd or
@@ -142,20 +144,30 @@ export function FinishSetupCard() {
             background: `conic-gradient(rgb(var(--accent-rgb)) 0 ${pct}%, rgba(255,255,255,0.08) ${pct}% 100%)`,
           }}
           role="img"
-          aria-label={`${done} of ${items.length} done`}
+          aria-label={t('onboarding.checklist.progress', {
+            defaultValue: '{{done}} of {{total}} done',
+            done,
+            total: items.length,
+          })}
         >
           <span>
             {done}/{items.length}
           </span>
         </div>
         <div className={c.titles}>
-          <h2 id="finish-setup-title">Finish setting up</h2>
-          <p>A few things that make SoulSync better. None of them are urgent.</p>
+          <h2 id="finish-setup-title">
+            {t('onboarding.checklist.title', { defaultValue: 'Finish setting up' })}
+          </h2>
+          <p>
+            {t('onboarding.checklist.lead', {
+              defaultValue: 'A few things that make SoulSync better. None of them are urgent.',
+            })}
+          </p>
         </div>
         <button
           type="button"
           className={c.close}
-          aria-label="Hide this checklist"
+          aria-label={t('onboarding.checklist.hide', { defaultValue: 'Hide this checklist' })}
           onClick={() => post({ dismissed: true })}
         >
           <svg
@@ -180,8 +192,22 @@ export function FinishSetupCard() {
               className={c.tick}
               data-own-size=""
               aria-pressed={item.done}
-              aria-label={item.done ? `${item.title}, done` : `Mark ${item.title} done`}
-              title={item.done ? 'Done' : 'Mark as done'}
+              aria-label={
+                item.done
+                  ? t('onboarding.checklist.itemDone', {
+                      defaultValue: '{{title}}, done',
+                      title: item.title,
+                    })
+                  : t('onboarding.checklist.markDone', {
+                      defaultValue: 'Mark {{title}} done',
+                      title: item.title,
+                    })
+              }
+              title={
+                item.done
+                  ? t('onboarding.checklist.done', { defaultValue: 'Done' })
+                  : t('onboarding.checklist.markAsDone', { defaultValue: 'Mark as done' })
+              }
               disabled={item.done}
               onClick={() => post({ done: item.id })}
             >

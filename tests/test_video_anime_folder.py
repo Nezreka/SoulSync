@@ -198,6 +198,106 @@ def test_sibling_rows_from_other_servers_count(db):
     assert db.routing_series_type(tmdb_id=70) == "anime"
 
 
+# ── the other server's rows, left behind by a switch ──────────────────────────
+
+@pytest.fixture(params=["plex", "jellyfin"])
+def two_servers(db, monkeypatch, request):
+    """both servers connected, ``mine`` picked. the other one's TV Shows is
+    marked anime by mistake, on a page only its own pick shows."""
+    mine = request.param
+    other = "jellyfin" if mine == "plex" else "plex"
+    monkeypatch.setattr("core.video.sources.video_plex_config", lambda _db=None: {"base_url": "http://p"})
+    monkeypatch.setattr("core.video.sources.video_jellyfin_config", lambda _db=None: {"base_url": "http://j"})
+    db.set_setting("video_server", mine)
+    db.set_setting("anime_path", "/anime")
+    db.set_library_selection(mine, "Movies", "TV Shows", tv_more=["Anime"], anime=["Anime"])
+    db.set_library_selection(other, "Movies", "TV Shows", tv_more=["Anime"], anime=["Anime", "TV Shows"])
+    return db, mine, other
+
+
+def _filed(db, tmdb):
+    """what every reader says: the lookups, and the sql the wishlist uses"""
+    db.add_episodes_to_wishlist(tmdb, "Show %s" % tmdb, [
+        {"season_number": 1, "episode_number": 9, "title": "E9", "air_date": "2020-01-01"}])
+    row = next(i for i in db.episode_wishlist_to_download() if int(i["show_tmdb_id"]) == tmdb)
+    said = {db.routing_series_type(tmdb_id=tmdb), db.effective_series_type(tmdb_id=tmdb),
+            row["route_series_type"] or "standard", row["series_type"] or "standard",
+            "anime" if tmdb in db.anime_side_refs(tmdb_ids=[tmdb])["tmdb_ids"] else "standard"}
+    assert len(said) == 1, said
+    return said.pop()
+
+
+def test_a_row_under_the_other_server_does_not_make_a_show_anime(two_servers):
+    db, mine, other = two_servers
+    _seed_show(db, 80, server=mine, sid="m80")
+    _seed_show(db, 80, server=other, sid="o80")
+    assert _filed(db, 80) == "standard"
+    _seed_show(db, 81, server=other, sid="o81")          # only there: not in the library
+    assert _filed(db, 81) == "standard"
+
+
+def test_the_video_servers_own_mark_still_counts(two_servers):
+    db, mine, other = two_servers
+    _seed_show(db, 82, server=mine, sid="m82", library="Anime")
+    _seed_show(db, 82, server=other, sid="o82", library="Kids")
+    assert _filed(db, 82) == "anime"
+
+
+def test_a_show_only_the_other_server_has_keeps_its_hint(two_servers):
+    from core.video.anime_hint import ensure_show_type_hint, note_show_wanted
+    db, _mine, other = two_servers
+    _seed_show(db, 83, server=other, sid="o83", library="Kids")
+    assert db.owns_show(83) is False and 83 not in db.show_types_known([83])
+    assert ensure_show_type_hint(db, 83, suggest=lambda _t: True) == "anime"      # tmdb is asked
+    assert _filed(db, 83) == "anime" and 83 in db.show_types_known([83])
+    note_show_wanted(lambda: db, 83, chosen="standard")                           # an admin's pick lands
+    assert _filed(db, 83) == "standard"
+
+
+def test_a_type_set_by_hand_counts_from_either_server(two_servers):
+    db, mine, other = two_servers
+    _seed_show(db, 84, server=mine, sid="m84")
+    db.set_show_series_type(_seed_show(db, 84, server=other, sid="o84", library="Kids"), "anime")
+    assert _filed(db, 84) == "anime"
+    # on its own there too: the hint it would hide is not offered
+    db.set_show_series_type(_seed_show(db, 85, server=other, sid="o85", library="Kids"), "anime")
+    db.set_show_type_hint(85, "standard")
+    assert _filed(db, 85) == "anime" and db.owns_show(85) is True
+
+
+def test_a_switch_moves_the_say_with_it(two_servers):
+    db, _mine, other = two_servers
+    _seed_show(db, 86, server=other, sid="o86")
+    assert _filed(db, 86) == "standard"
+    db.set_setting("video_server", other)                # an open connection follows too
+    assert _filed(db, 86) == "anime"
+
+
+@pytest.mark.parametrize("picked", ["soulsync", ""])
+def test_without_a_media_server_every_row_counts(db, monkeypatch, picked):
+    """a folder scan has no libraries to mark: an anime library read from plex
+    before keeps filing as anime. the same with no server at all."""
+    for name in ("video_plex_config", "video_jellyfin_config"):
+        monkeypatch.setattr("core.video.sources." + name, lambda _db=None: {"base_url": ""})
+    db.set_setting("video_server", picked)
+    db.set_library_selection("plex", "Movies", "TV Shows", tv_more=["Anime"], anime=["Anime"])
+    _seed_show(db, 87, library="Anime")
+    if picked:
+        _seed_show(db, 87, server="soulsync", sid="f87", library=None)
+    assert db.routing_series_type(tmdb_id=87) == "anime" and db.owns_show(87) is True
+
+
+def test_the_server_is_not_worked_out_per_show(two_servers, monkeypatch):
+    db, mine, _other = two_servers
+    for n in range(100, 140):
+        _seed_show(db, n, server=mine, sid="m%d" % n)
+    asked = []
+    monkeypatch.setattr("core.video.sources.resolve_video_server",
+                        lambda _db=None: asked.append(1) or mine)
+    db.anime_side_refs(tmdb_ids=range(100, 140))
+    assert len(asked) <= 6, len(asked)                   # it reads settings: never per row
+
+
 def test_lookups_never_raise(db):
     for fn in (db.effective_series_type, db.routing_series_type):
         assert fn() == "standard"

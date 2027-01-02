@@ -1,4 +1,5 @@
 import { apiClient, readJson } from '@/app/api-client';
+import { t as i18nT } from '@/i18n';
 
 /**
  * Artists whose music downloads are filed in the audiobook library
@@ -31,7 +32,12 @@ export async function fetchRoutedNames(names: string[]): Promise<string[]> {
   const payload = await readJson<Success & { routed: string[] }>(
     apiClient.post('audiobook-routes/check', { json: { names } }),
   );
-  return assertSuccess(payload, 'Could not check audiobook routing.').routed;
+  return assertSuccess(
+    payload,
+    i18nT('shellWindows.audiobookRoutes.checkFailed', {
+      defaultValue: 'Could not check audiobook routing.',
+    }),
+  ).routed;
 }
 
 /** False until the user has set an audiobook folder; the server refuses routes before that. */
@@ -39,15 +45,24 @@ export async function fetchFolderConfigured(): Promise<boolean> {
   const payload = await readJson<Success & { audiobook_folder_configured: boolean }>(
     apiClient.get('audiobook-routes'),
   );
-  return assertSuccess(payload, 'Could not read the audiobook folder setting.')
-    .audiobook_folder_configured;
+  return assertSuccess(
+    payload,
+    i18nT('shellWindows.audiobookRoutes.folderFailed', {
+      defaultValue: 'Could not read the audiobook folder setting.',
+    }),
+  ).audiobook_folder_configured;
 }
 
 export async function setAudiobookRoute(name: string, routed: boolean): Promise<void> {
   const payload = routed
     ? await readJson<Success>(apiClient.post('audiobook-routes', { json: { name } }))
     : await readJson<Success>(apiClient.delete(`audiobook-routes/${encodeURIComponent(name)}`));
-  assertSuccess(payload, 'Could not change audiobook routing.');
+  assertSuccess(
+    payload,
+    i18nT('shellWindows.audiobookRoutes.routeFailed', {
+      defaultValue: 'Could not change audiobook routing.',
+    }),
+  );
 }
 
 /** Preview (default) or perform moving the artist's albums out of the music library. */
@@ -55,7 +70,12 @@ export async function moveExistingAlbums(name: string, apply: boolean): Promise<
   const payload = await readJson<Success & MoveResult>(
     apiClient.post(`audiobook-routes/${encodeURIComponent(name)}/move`, { json: { apply } }),
   );
-  return assertSuccess(payload, 'Could not move the albums.');
+  return assertSuccess(
+    payload,
+    i18nT('shellWindows.audiobookRoutes.moveFailed', {
+      defaultValue: 'Could not move the albums.',
+    }),
+  );
 }
 
 /** (Re)write metadata.opf (series, episode number) for albums already filed as audiobooks. */
@@ -65,7 +85,12 @@ export async function refreshAudiobookMetadata(
   const payload = await readJson<Success & { written: number; unchanged: number }>(
     apiClient.post(`audiobook-routes/${encodeURIComponent(name)}/refresh`),
   );
-  return assertSuccess(payload, 'Could not write the audiobook metadata.');
+  return assertSuccess(
+    payload,
+    i18nT('shellWindows.audiobookRoutes.metadataFailed', {
+      defaultValue: 'Could not write the audiobook metadata.',
+    }),
+  );
 }
 
 /** How many albums a move would actually relocate / leave alone. */

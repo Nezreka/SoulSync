@@ -228,6 +228,9 @@ class TracklistTrack:
     isrc: Optional[str] = None
     musicbrainz_id: Optional[str] = None
     artist_credits: Tuple[ProviderArtistCredit, ...] = ()
+    #: the source's own line on who the song is by, where its artists are
+    #: fewer. only for telling whose it is, nothing is credited from it
+    credited_as: Optional[str] = None
 
     @property
     def artists(self) -> Tuple[str, ...]:
@@ -271,6 +274,7 @@ class TracklistTrack:
             # reconciler then resolved them through the album anchor — i.e. to
             # the album's PRIMARY artist, handing a dozen guests one identity.
             artist_credits=_item_artist_credits(item),
+            credited_as=_optional_text(item.get("credited_as")),
         )
 
     def to_payload(self) -> Dict[str, Any]:
@@ -288,6 +292,8 @@ class TracklistTrack:
             # cannot tell a Deezer artist id from a Spotify one and would file
             # it in the wrong column.
             payload["provider"] = self.provider
+        if self.credited_as and self.credited_as not in self.artists:
+            payload["credited_as"] = self.credited_as
         if self.duration_ms is not None:
             payload["duration_ms"] = self.duration_ms
         if self.provider_id:

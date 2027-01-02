@@ -18,6 +18,7 @@
 
 import { whenSettingsShow } from '@/features/settings/shell';
 import { HYBRID_SOURCES } from '@/features/settings/tabs/sources-model';
+import { t as i18nT } from '@/i18n';
 
 import { escapeHtml, toast } from './html';
 
@@ -34,10 +35,17 @@ interface SsStatusPayload {
 }
 
 const _SS_TABS = [
-  { id: 'metadata', name: 'Metadata', emoji: '🎼' },
-  { id: 'server', name: 'Server', emoji: '🖥️' },
-  { id: 'download', name: 'Download', emoji: '⬇️' },
+  { id: 'metadata', emoji: '🎼' },
+  { id: 'server', emoji: '🖥️' },
+  { id: 'download', emoji: '⬇️' },
 ] as const;
+
+/** the three tabs' names, read at render time so the language can change */
+function _ssTabName(id: string): string {
+  if (id === 'metadata') return i18nT('serviceSwitch.tabs.metadata', { defaultValue: 'Metadata' });
+  if (id === 'server') return i18nT('serviceSwitch.tabs.server', { defaultValue: 'Server' });
+  return i18nT('serviceSwitch.tabs.download', { defaultValue: 'Download' });
+}
 
 // Brand logos. Metadata pulls from SOURCE_LABELS (shared-helpers.js) when
 // available; server + download have their own small maps.
@@ -142,7 +150,12 @@ export function openServiceSwitchModal(tab?: string): void {
   try {
     const ctx = window.getCurrentProfileContext?.();
     if (ctx && !ctx.isAdmin) {
-      toast('Only the admin can change the active sources', 'info');
+      toast(
+        i18nT('serviceSwitch.adminOnly', {
+          defaultValue: 'Only the admin can change the active sources',
+        }),
+        'info',
+      );
       return;
     }
   } catch {
@@ -157,15 +170,23 @@ export function openServiceSwitchModal(tab?: string): void {
     overlay.onclick = (e) => {
       if (e.target === overlay) closeServiceSwitchModal();
     };
+    const title = i18nT('serviceSwitch.title', { defaultValue: 'Active Sources' });
     overlay.innerHTML = `
-            <div class="ss-modal" role="dialog" aria-modal="true" aria-label="Active Sources" tabindex="-1">
+            <div class="ss-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}" tabindex="-1">
                 <div class="ss-topbar">
                     <div class="ss-topbar-icon"><img src="/static/trans2.png" alt="SoulSync" class="ss-topbar-logo"></div>
                     <div class="ss-topbar-titles">
-                        <h3 class="ss-topbar-title">Active Sources</h3>
-                        <div class="ss-topbar-sub" id="ss-topbar-sub">What this profile uses for metadata, library, and downloads</div>
+                        <h3 class="ss-topbar-title">${escapeHtml(title)}</h3>
+                        <div class="ss-topbar-sub" id="ss-topbar-sub">${escapeHtml(
+                          i18nT('serviceSwitch.sub', {
+                            defaultValue:
+                              'What this profile uses for metadata, library, and downloads',
+                          }),
+                        )}</div>
                     </div>
-                    <button class="ss-icon-btn ss-icon-btn--close" title="Close" onclick="closeServiceSwitchModal()">&times;</button>
+                    <button class="ss-icon-btn ss-icon-btn--close" title="${escapeHtml(
+                      i18nT('serviceSwitch.close', { defaultValue: 'Close' }),
+                    )}" onclick="closeServiceSwitchModal()">&times;</button>
                 </div>
                 <div class="ss-body">
                     <div class="ss-rail" id="ss-rail"></div>
@@ -205,7 +226,10 @@ function _ssOnKeydown(e: KeyboardEvent): void {
 async function _ssLoad(): Promise<void> {
   _ssRenderRail();
   const panel = document.getElementById('ss-panel');
-  if (panel) panel.innerHTML = '<div class="ss-empty">Loading…</div>';
+  if (panel)
+    panel.innerHTML = `<div class="ss-empty">${escapeHtml(
+      i18nT('serviceSwitch.loading', { defaultValue: 'Loading…' }),
+    )}</div>`;
   try {
     const res = await fetch('/api/profiles/me/active-sources');
     _ssState.data = (await res.json()) as SsActiveSources;
@@ -239,7 +263,12 @@ function _ssRailCurrent(tabId: string): SsRailChip | null {
     return { logo: info.logo, emoji: '🖥️', label: info.name, brand: _ssBrand(id), dark: info.dark };
   }
   const id = d.download.mode;
-  if (id === 'hybrid') return { emoji: '🔀', label: 'Hybrid', brand: '#7c5cff' };
+  if (id === 'hybrid')
+    return {
+      emoji: '🔀',
+      label: i18nT('serviceSwitch.hybrid', { defaultValue: 'Hybrid' }),
+      brand: '#7c5cff',
+    };
   const info = _ssDownloadInfo(id);
   return { logo: info.logo, emoji: info.emoji, label: info.name, brand: _ssBrand(id) };
 }
@@ -260,7 +289,7 @@ function _ssRenderRail(): void {
                     onclick="switchServiceSwitchTab('${t.id}')">
                 <span class="ss-tab-disc${cur && cur.dark ? ' ss-disc--dark' : ''}">${media}</span>
                 <span class="ss-tab-text">
-                    <span class="ss-tab-cat">${t.name}</span>
+                    <span class="ss-tab-cat">${escapeHtml(_ssTabName(t.id))}</span>
                     <span class="ss-tab-cur">${cur ? escapeHtml(cur.label) : '…'}</span>
                 </span>
             </button>`;
@@ -311,18 +340,29 @@ function _ssCard({
         </button>`;
 }
 
-const _SS_TAB_BLURB: Record<string, string> = {
+const _SS_TAB_BLURB_KEYS: Record<string, string> = {
   metadata: 'Where artist, album & track details come from.',
   server: 'The library backend SoulSync reads and writes.',
   download: "Where SoulSync grabs tracks you don't have yet.",
 };
+
+/** one line saying what a tab is about, in the interface language */
+function _ssTabBlurb(kind: string): string {
+  const fallback = _SS_TAB_BLURB_KEYS[kind] ?? '';
+  if (!fallback) return '';
+  return i18nT(`serviceSwitch.blurb.${kind}`, { defaultValue: fallback });
+}
 
 interface SsPill {
   label: string;
   tone?: 'ok' | 'bad' | 'wait';
 }
 
-function _ssHero(kind: string, pill: SsPill = { label: 'Active' }, sub?: string): string {
+function _ssHero(
+  kind: string,
+  pill: SsPill = { label: i18nT('serviceSwitch.hero.active', { defaultValue: 'Active' }) },
+  sub?: string,
+): string {
   const cur = _ssRailCurrent(kind);
   if (!cur) return '';
   const media = cur.logo
@@ -330,17 +370,17 @@ function _ssHero(kind: string, pill: SsPill = { label: 'Active' }, sub?: string)
     : `<span class="ss-hero-emoji">${cur.emoji}</span>`;
   const eyebrow =
     kind === 'metadata'
-      ? 'Active metadata source'
+      ? i18nT('serviceSwitch.hero.activeMetadata', { defaultValue: 'Active metadata source' })
       : kind === 'server'
-        ? 'Active media server'
-        : 'Active download source';
+        ? i18nT('serviceSwitch.hero.activeServer', { defaultValue: 'Active media server' })
+        : i18nT('serviceSwitch.hero.activeDownload', { defaultValue: 'Active download source' });
   return `
         <div class="ss-hero" style="--ss-brand:${cur.brand}">
             <div class="ss-hero-disc${cur.dark ? ' ss-disc--dark' : ''}">${media}</div>
             <div class="ss-hero-info">
                 <div class="ss-hero-eyebrow">${eyebrow}</div>
                 <div class="ss-hero-name">${escapeHtml(cur.label)}</div>
-                <div class="ss-hero-sub">${escapeHtml(sub ?? _SS_TAB_BLURB[kind] ?? '')}</div>
+                <div class="ss-hero-sub">${escapeHtml(sub ?? _ssTabBlurb(kind))}</div>
             </div>
             <span class="ss-hero-pill${pill.tone ? ` ss-hero-pill--${pill.tone}` : ''}">${pill.tone ? '<span class="ss-pulse"></span>' : ''}${escapeHtml(pill.label)}</span>
         </div>`;
@@ -351,7 +391,9 @@ function _ssRenderPanel(): void {
   const d = _ssState.data;
   if (!panel) return;
   if (!d || !d.success) {
-    panel.innerHTML = '<div class="ss-empty">Could not load active sources.</div>';
+    panel.innerHTML = `<div class="ss-empty">${escapeHtml(
+      i18nT('serviceSwitch.loadFailed', { defaultValue: 'Could not load active sources.' }),
+    )}</div>`;
     return;
   }
   const editable = !!d.editable;
@@ -362,8 +404,12 @@ function _ssRenderPanel(): void {
   const sub = document.getElementById('ss-topbar-sub');
   if (sub)
     sub.textContent = editable
-      ? 'What this profile uses for metadata, library, and downloads'
-      : 'Set by the admin — view only for now';
+      ? i18nT('serviceSwitch.sub', {
+          defaultValue: 'What this profile uses for metadata, library, and downloads',
+        })
+      : i18nT('serviceSwitch.subReadOnly', {
+          defaultValue: 'Set by the admin — view only for now',
+        });
 
   if (_ssState.tab === 'metadata') {
     const cards = d.metadata.options
@@ -385,9 +431,15 @@ function _ssRenderPanel(): void {
     const eff = d.metadata.effective;
     const note =
       eff && eff !== d.metadata.active
-        ? `<div class="ss-effective-note">Configured source isn't connected — actually using <b>${escapeHtml(_ssMetaInfo(eff).text || eff)}</b> right now.</div>`
+        ? `<div class="ss-effective-note">${i18nT('serviceSwitch.effectiveNote', {
+            defaultValue:
+              "Configured source isn't connected — actually using <b>{{name}}</b> right now.",
+            name: escapeHtml(_ssMetaInfo(eff).text || eff),
+          })}</div>`
         : '';
-    panel.innerHTML = `${_ssHero('metadata')}<div class="ss-section-title">Choose source</div>${note}<div class="ss-grid">${cards}</div>`;
+    panel.innerHTML = `${_ssHero('metadata')}<div class="ss-section-title">${escapeHtml(
+      i18nT('serviceSwitch.chooseSource', { defaultValue: 'Choose source' }),
+    )}</div>${note}<div class="ss-grid">${cards}</div>`;
   } else if (_ssState.tab === 'server') {
     panel.innerHTML = _ssServerPanel(d, editable);
   } else {
@@ -396,7 +448,10 @@ function _ssRenderPanel(): void {
 }
 
 function _ssFoot(kind: 'server' | 'download', note: string, editable: boolean): string {
-  const label = kind === 'server' ? 'Change in Settings' : 'Edit in Settings';
+  const label =
+    kind === 'server'
+      ? i18nT('serviceSwitch.foot.changeInSettings', { defaultValue: 'Change in Settings' })
+      : i18nT('serviceSwitch.foot.editInSettings', { defaultValue: 'Edit in Settings' });
   return `
         <div class="ss-foot">
             <p class="ss-foot-note">${note}</p>
@@ -409,15 +464,31 @@ function _ssServerPanel(d: SsActiveSources, editable: boolean): string {
   // only trust a status frame about THIS server; a stale one from before a
   // switch would claim the old server's health
   const known = !!status && (!status.type || status.type === d.server.active);
-  let pill: SsPill = { label: 'Checking', tone: 'wait' };
-  let health = 'Waiting for the next status check';
+  let pill: SsPill = {
+    label: i18nT('serviceSwitch.server.checking', { defaultValue: 'Checking' }),
+    tone: 'wait',
+  };
+  let health = i18nT('serviceSwitch.server.waiting', {
+    defaultValue: 'Waiting for the next status check',
+  });
   if (known && status!.connected) {
     const ms = Math.round(status!.response_time || 0);
-    pill = { label: 'Online', tone: 'ok' };
-    health = ms > 0 ? `Connected, answered in ${ms} ms` : 'Connected';
+    pill = { label: i18nT('serviceSwitch.server.online', { defaultValue: 'Online' }), tone: 'ok' };
+    health =
+      ms > 0
+        ? i18nT('serviceSwitch.server.connectedMs', {
+            defaultValue: 'Connected, answered in {{ms}} ms',
+            ms,
+          })
+        : i18nT('serviceSwitch.server.connected', { defaultValue: 'Connected' });
   } else if (known) {
-    pill = { label: 'Offline', tone: 'bad' };
-    health = "Not answering. Check it's running and reachable";
+    pill = {
+      label: i18nT('serviceSwitch.server.offline', { defaultValue: 'Offline' }),
+      tone: 'bad',
+    };
+    health = i18nT('serviceSwitch.server.notAnswering', {
+      defaultValue: "Not answering. Check it's running and reachable",
+    });
   }
   const others = d.server.options
     .filter((o) => o.id !== d.server.active && o.available)
@@ -425,12 +496,24 @@ function _ssServerPanel(d: SsActiveSources, editable: boolean): string {
   const facts = `
         <div class="ss-facts">
             <div class="ss-fact">
-                <span class="ss-fact-k">Status</span>
+                <span class="ss-fact-k">${escapeHtml(
+                  i18nT('serviceSwitch.server.status', { defaultValue: 'Status' }),
+                )}</span>
                 <span class="ss-fact-v"><span class="ss-dot ss-dot--${pill.tone}"></span>${escapeHtml(health)}</span>
             </div>
             <div class="ss-fact">
-                <span class="ss-fact-k">Also set up</span>
-                <span class="ss-fact-v${others.length ? '' : ' ss-fact-v--quiet'}">${others.length ? escapeHtml(others.join(', ')) : 'No other servers'}</span>
+                <span class="ss-fact-k">${escapeHtml(
+                  i18nT('serviceSwitch.server.alsoSetUp', { defaultValue: 'Also set up' }),
+                )}</span>
+                <span class="ss-fact-v${others.length ? '' : ' ss-fact-v--quiet'}">${
+                  others.length
+                    ? escapeHtml(others.join(', '))
+                    : escapeHtml(
+                        i18nT('serviceSwitch.server.noOtherServers', {
+                          defaultValue: 'No other servers',
+                        }),
+                      )
+                }</span>
             </div>
         </div>`;
   return (
@@ -438,7 +521,10 @@ function _ssServerPanel(d: SsActiveSources, editable: boolean): string {
     facts +
     _ssFoot(
       'server',
-      'Switching servers starts your library over with a fresh scan, so it lives in Settings.',
+      i18nT('serviceSwitch.server.switchNote', {
+        defaultValue:
+          'Switching servers starts your library over with a fresh scan, so it lives in Settings.',
+      }),
       editable,
     )
   );
@@ -454,9 +540,13 @@ export function ssChain(chain: Array<{ id: string; ready?: boolean | null }>): s
         : `<span class="ss-card-emoji">${info.emoji || '⬇️'}</span>`;
       const chip =
         c.ready === true
-          ? '<span class="ss-chip ss-chip--ok">Ready</span>'
+          ? `<span class="ss-chip ss-chip--ok">${escapeHtml(
+              i18nT('serviceSwitch.ready.ready', { defaultValue: 'Ready' }),
+            )}</span>`
           : c.ready === false
-            ? '<span class="ss-chip ss-chip--warn">Needs setup</span>'
+            ? `<span class="ss-chip ss-chip--warn">${escapeHtml(
+                i18nT('serviceSwitch.ready.needsSetup', { defaultValue: 'Needs setup' }),
+              )}</span>`
             : '';
       return `
             <li class="ss-chain-step" style="--ss-brand:${_ssBrand(c.id)}">
@@ -473,18 +563,40 @@ export function ssChain(chain: Array<{ id: string; ready?: boolean | null }>): s
 function _ssDownloadPanel(d: SsActiveSources, editable: boolean): string {
   const chain = d.download.chain || [];
   const hybrid = chain.length > 1;
-  const pill: SsPill = { label: hybrid ? `${chain.length} sources` : 'Single source' };
+  const pill: SsPill = {
+    label: hybrid
+      ? i18nT('serviceSwitch.download.sources', {
+          count: chain.length,
+          defaultValue_one: '{{count}} source',
+          defaultValue_other: '{{count}} sources',
+        })
+      : i18nT('serviceSwitch.download.single', { defaultValue: 'Single source' }),
+  };
   const sub = hybrid
-    ? 'Tried top to bottom until one has the file.'
+    ? i18nT('serviceSwitch.download.triedTopDown', {
+        defaultValue: 'Tried top to bottom until one has the file.',
+      })
     : chain.length
-      ? 'Every download comes from here.'
-      : 'No download source set yet.';
+      ? i18nT('serviceSwitch.download.everyFromHere', {
+          defaultValue: 'Every download comes from here.',
+        })
+      : i18nT('serviceSwitch.download.none', { defaultValue: 'No download source set yet.' });
   const list = chain.length
-    ? `<div class="ss-section-title">${hybrid ? 'Download chain' : 'Download source'}</div>${ssChain(chain)}`
+    ? `<div class="ss-section-title">${escapeHtml(
+        hybrid
+          ? i18nT('serviceSwitch.download.chainTitle', { defaultValue: 'Download chain' })
+          : i18nT('serviceSwitch.download.sourceTitle', { defaultValue: 'Download source' }),
+      )}</div>${ssChain(chain)}`
     : '';
   const note = hybrid
-    ? 'Add, remove or reorder sources in Settings. Down to one and it goes back to single source.'
-    : 'Add a second source in Settings and downloads go hybrid, trying each in turn.';
+    ? i18nT('serviceSwitch.download.chainNote', {
+        defaultValue:
+          'Add, remove or reorder sources in Settings. Down to one and it goes back to single source.',
+      })
+    : i18nT('serviceSwitch.download.singleNote', {
+        defaultValue:
+          'Add a second source in Settings and downloads go hybrid, trying each in turn.',
+      });
   return _ssHero('download', pill, sub) + list + _ssFoot('download', note, editable);
 }
 
@@ -547,13 +659,16 @@ async function _ssSave(patch: Record<string, unknown>): Promise<void> {
     });
     const data = (await res.json()) as { success?: boolean; error?: string };
     if (!data.success) {
-      toast(data.error || 'Change failed', 'error');
+      toast(
+        data.error || i18nT('serviceSwitch.toast.failed', { defaultValue: 'Change failed' }),
+        'error',
+      );
       return;
     }
-    toast('Updated', 'success');
+    toast(i18nT('serviceSwitch.toast.updated', { defaultValue: 'Updated' }), 'success');
     await _ssLoad(); // re-read + re-render with the new active state
     window.fetchAndUpdateServiceStatus?.();
   } catch {
-    toast('Change failed', 'error');
+    toast(i18nT('serviceSwitch.toast.failed', { defaultValue: 'Change failed' }), 'error');
   }
 }

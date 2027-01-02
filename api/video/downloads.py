@@ -354,8 +354,9 @@ def _profile_for_request(db, src):
     profiles). A show page's episode search names its show by library id;
     reading only tmdb ids judged every episode by the Default. A member's
     anime show with no assignment of its own takes what an anime ask would
-    (their anime default, else the Anime library's, else the show default)."""
-    from core.video.quality_profile import kind_default_id, profile_by_id
+    (their anime default, else the Anime library's, else the show default).
+    An anime show is judged by anime's sizes where the profile has its own."""
+    from core.video.quality_profile import kind_default_id, profile_by_id, with_anime_sizes
     scope = str(src.get("scope") or src.get("kind") or "movie").lower()
     kind = "movie" if scope == "movie" else "show"
     held = _held_kind(db, kind, src)
@@ -382,7 +383,17 @@ def _profile_for_request(db, src):
     if not pid:
         pid = kind_default_id(db, kind)
     pid = _member_held(db, held, pid, _title_tmdb_for(db, kind, src) if held == "anime" else None)
-    return profile_by_id(db, pid, kind=kind), pid
+    profile = profile_by_id(db, pid, kind=kind)
+    if kind == "show":
+        profile = with_anime_sizes(db, profile, lambda: _sizes_type_for(db, src))
+    return profile, pid
+
+
+def _sizes_type_for(db, src):
+    """the routing type (_series_type_for) of the show a search names, however
+    it names it: some searches send the tmdb id on its own."""
+    tmdb = _title_tmdb_for(db, "show", src)
+    return _series_type_for(db, "show", {"media_id": tmdb, "media_source": "tmdb"} if tmdb else src)
 
 
 def _anime_default(db, src):
@@ -485,6 +496,7 @@ def _with_title_identity(db, src) -> dict:
         body["tmdb_id"] = tmdb
     body = _with_release_identity(body, scope, ident)
     body = _with_episode_numbering(db, body, scope)
+    body = _with_release_season(db, body, scope)
     return _with_census(db, body, scope)
 
 
@@ -499,7 +511,9 @@ def _episode_numbering_facts(db, tmdb, season, episode, tvdb_id=None) -> dict:
     episode, the same facts the wishlist search carries
     (video_process_wishlist.search_context). best-effort, never raises."""
     import time as _time
-    key = (str(tmdb), int(season), int(episode), str(tvdb_id or ""))
+    from core.video.season_order import current
+    order = current(db, tmdb)
+    key = (str(tmdb), int(season), int(episode), str(tvdb_id or ""), order.id if order else "")
     now = _time.monotonic()
     hit = _NUMBERING_MEMO.get(key)
     if hit and now - hit[0] < _NUMBERING_TTL_SECONDS:
@@ -563,6 +577,24 @@ def _with_episode_numbering(db, body: dict, scope: str) -> dict:
     return body
 
 
+def _with_release_season(db, body: dict, scope: str) -> dict:
+    """a season of a show kept in another order, asked for by the number it's
+    released under (#3224). what the grab keeps is still the library's season:
+    only those episodes are taken out of the pack"""
+    if scope != "season" or not body.get("tmdb_id"):
+        return body
+    from core.video.season_order import release_season
+    seasons = release_season(db, body["tmdb_id"], body.get("season")) if body.get("season") not in (None, "") else None
+    if not seasons:
+        return body
+    if len(seasons) == 1:
+        body["season"] = seasons[0]
+    else:
+        body["_spread"] = ("This season's episodes are released in seasons %s. Search the whole show, or one "
+                           "episode at a time." % " and ".join(", ".join(map(str, seasons)).rsplit(", ", 1)))
+    return body
+
+
 def _flag(v) -> bool:
     """a body or query-string switch: true, 1, yes, on."""
     return str(v or "").strip().lower() in ("1", "true", "yes", "on")
@@ -580,6 +612,11 @@ def _judge_kwargs(body: dict, scope: str) -> dict:
         out["want_alt"] = ctx_alt(body)
     if scope == "season" and _flag(body.get("with_episodes")):
         out["season_episodes"] = True
+    if scope == "series":
+        try:
+            out["show_episodes"] = int(body.get("episodes") or 0) or None
+        except (TypeError, ValueError):
+            pass    # a search without it still finds what calls itself complete
     out["census"] = body.get("_census")
     return out
 
@@ -877,7 +914,8 @@ def _torrent_lane_hits(body, scope, title, want_season, want_episode, source):
 
 def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None, want_year=None,
                    want_title=None, blocked_users=None, want_date=None, want_absolute=None,
-                   want_alt=None, season_episodes=False, census=None, pack_episode_count=None) -> list:
+                   want_alt=None, season_episodes=False, census=None, pack_episode_count=None,
+                   show_episodes=None) -> list:
     """Parse → evaluate → rank a list of raw indexer hits against the quality profile.
     Shared by the mock search and the live slskd start/poll endpoints.
 
@@ -891,9 +929,11 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     the wanted season is judged as that episode instead of rejected as "not a
     full-season pack", so the season's packs and its episodes list together.
     ``census`` = the show's {(season, episode): have}; each row then says what it
-    covers and how much of it you have (``cover``)."""
+    covers and how much of it you have (``cover``). ``show_episodes`` = how many
+    episodes the show has: an anime batch that runs from 1 to there is the whole
+    show, though it names no season and doesn't say complete (#3225)."""
     from core.video.custom_formats import load_formats
-    from core.video.release_parse import parse_release, search_title
+    from core.video.release_parse import episode_run_end, parse_release, search_title
     from core.video.release_rank import apply_formats, indexer_line, rank_values, scope_fit, sort_by_scope
     from core.video.quality_eval import evaluate_release
     # Custom formats (P3): loaded once per evaluation batch; scored per hit
@@ -923,6 +963,8 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     results = []
     for hit in raw:
         parsed = parse_release(_parse_text(hit))
+        if scope == "series" and show_episodes and (episode_run_end(parsed) or 0) >= show_episodes:
+            parsed.update(is_series_pack=True, episode=None, episode_end=None)
         size_gb = round((hit.get("size_bytes") or 0) / (1024 ** 3), 1)
         # Swarm health is a TORRENT concept. Usenet and Soulseek hits have no
         # seeders (Prowlarr leaves the field None for usenet), and a defensive 0
@@ -2136,6 +2178,8 @@ def register_routes(bp):
         title = body.get("title") or ""
         source = str(body.get("source") or "").lower()
         want_season, want_episode, season_end = _search_ints(body)
+        if body.get("_spread") and not custom_query(body):
+            return jsonify({"scope": scope, "results": [], "queries": [], "error": body["_spread"]})
         profile, _pid = _profile_for_request(get_video_db(), body)
         live = False
         partial_note = None
@@ -2217,8 +2261,10 @@ def register_routes(bp):
         title = body.get("title") or ""
         source = str(body.get("source") or "").lower()
         want_season, want_episode, season_end = _search_ints(body)
-        queries = _search_queries(body, source, scope, title, want_season, want_episode)
         typed = custom_query(body)
+        if body.get("_spread") and not typed:
+            return jsonify({"queries": [], "error": body["_spread"]})
+        queries = _search_queries(body, source, scope, title, want_season, want_episode)
 
         if source == "soulseek":
             from core.video.slskd_search import (

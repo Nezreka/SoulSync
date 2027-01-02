@@ -54,6 +54,14 @@ def test_a_song_picked_in_a_list_plays(played):
     assert r.status_code == 200 and r.data == SOUND
 
 
+def test_it_plays_for_a_name_in_another_alphabet(played, monkeypatch):
+    monkeypatch.setattr(P, "viewer_name", lambda profile, *, tell: "Иван")
+    got = _ask(friend={"id": played["id"], "song": played["clean"]}).get_json()
+    assert _client().get(got["url"]).data == SOUND
+    for _path, headers in played["sent"]:
+        headers["X-Friend-Viewer"].encode("latin-1")        # all a header can hold
+
+
 def test_one_known_by_name_is_found_there_first(played, monkeypatch):
     from core.player import missing_songs
     monkeypatch.setattr(missing_songs, "find", lambda *a, **k: pytest.fail("looked online"))

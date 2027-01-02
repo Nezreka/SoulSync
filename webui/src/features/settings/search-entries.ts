@@ -2994,6 +2994,22 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
   },
   {
     get label() {
+      return i18nT('settings.page.searchEntries.devices.linkByCode', {
+        defaultValue: 'Link a TV by the code on its screen',
+      });
+    },
+    tab: 'devices',
+    anchor: id('devices-short-code'),
+    file: 'devices/link-by-code.tsx',
+    get hint() {
+      return i18nT('settings.page.searchEntries.devices.linkByCodeHint', {
+        defaultValue: 'type the six characters a TV or phone shows',
+      });
+    },
+    keywords: 'link device tv roku fire shield code short six sign in with a code pair own devices',
+  },
+  {
+    get label() {
       return i18nT('settings.page.searchEntries.devices.setUpAMusicApp', {
         defaultValue: 'Set up a music app',
       });

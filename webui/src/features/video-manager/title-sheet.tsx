@@ -4,7 +4,7 @@
  * album, for a movie or a show.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { DialogFrame } from '@/components/dialog';
 
@@ -28,6 +28,7 @@ import { channelsLabel, codecName, formatDate, formatSize, languageCodes, plural
 import { ChangeList, EpisodesTab, OrderRefile, PadlockIcon, PosterPicker } from './manager-extras';
 import { openTitle } from './manager-page';
 import { posterUrl, ResBadge } from './manager-views';
+import { SeasonOrderField } from './season-order';
 import { EMPTY_FILTERS } from './types';
 import s from './video-manager.module.css';
 
@@ -298,13 +299,19 @@ export function TitleSheet({
     try {
       await savePackNumbering(id, value || null);
       setSavedOrder(value || null);
-      toast(picked ? `Packs read in ${picked.name}` : "Packs read in TMDB's numbering");
+      toast(picked ? `Packs read in ${picked.name}` : "Packs read in the library's numbering");
     } catch (e) {
       setPacks(before);
       setSavedOrder(before?.current?.id ?? null);
       toast(e instanceof Error ? e.message : "Couldn't save it", 'error');
     }
   };
+
+  const reordered = useCallback(() => {
+    setFiles(null);
+    setChangesMade(null);
+    onChanged();
+  }, [onChanged]);
 
   const togglePadlock = async () => {
     const next = !locked;
@@ -509,6 +516,7 @@ export function TitleSheet({
                 </span>
               </label>
             ) : null}
+            {kind === 'show' ? <SeasonOrderField showId={id} onChanged={reordered} /> : null}
             {kind === 'show' ? (
               <label className={s.field}>
                 <span className={s.fieldLabel}>Packs numbered by</span>
@@ -518,7 +526,7 @@ export function TitleSheet({
                   disabled={!packs}
                   onChange={(e) => void changePackNumbering(e.target.value)}
                 >
-                  <option value="">TMDB's own numbering</option>
+                  <option value="">The library's own numbering</option>
                   {packs?.current && !packs.groups.some((g) => g.id === packs.current?.id) ? (
                     <option value={packs.current.id}>{packs.current.name}</option>
                   ) : null}
@@ -533,7 +541,7 @@ export function TitleSheet({
                   {packs?.note ??
                     (packs && !packs.groups.length
                       ? 'TMDB and TVDB have no other order for this show.'
-                      : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where TMDB has them.")}
+                      : "For a season pack cut another way, like a DVD or another country's seasons. Its episodes go in where your library has them, and the library's own seasons stay as they are.")}
                 </span>
               </label>
             ) : null}

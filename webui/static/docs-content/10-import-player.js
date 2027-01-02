@@ -220,11 +220,21 @@ In the player (\`/player\`), the music keeps going: when your queue is about to 
 - **Start radio** plays the songs that sound like this one, by artists like its own, and never ends. A song the analysis hasn't reached is analysed on the spot. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
 - **Sonic adventure** asks for a song to end on and shows the way there first: the songs between sound like the way from one to the other. Pick how long it is, ask for **Another way**, then play it or keep it as a playlist. If one of the two songs can't be analysed, or isn't yours to play, it says so instead.
 
+**The DJ** (the turntable in the player's bar and in full screen) picks what plays next from your library, by how the songs sound. Your own queue stays as it is, its songs go in between and carry a mark with the way they were picked:
+
+- **Bridge**: a song between every two that leads from one to the next.
+- **Sound-alikes**: after every song, the one that sounds most like it.
+- **Two in a row**: every artist gets a second song.
+- **Same mood**, **Same artist** and **Same years** stay with the song that's playing. Your queue waits until you switch them off.
+- **Surprise me**: something else after every song.
+
+Change it while it plays, and **Pick other songs** when you don't like the ones waiting. A song you move or bring back yourself is yours from then on. **Off** takes out the ones that haven't played. It only picks songs you may play, never an artist you blocked, and it needs the song analysis for most of its ways. In a listening room there's no DJ: the order belongs to everybody.
+
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. In \`/player\` one more press makes it an **endless song**: it jumps between moments of itself that sound alike, on the beat, and never ends. The first time SoulSync has to listen through the song, and it plays on meanwhile. A song that's very short or very long, has no steady beat, or never comes back to anything it played before just repeats, and a note says why. **Shuffle** plays the queue in random order, each song once. The line under the song always says what really comes next, and **Play next** and crossfade work while shuffling.
 
 **Music quality** (Settings, Music) is the size songs are sent in to this browser: **Original** is the file as it is in your library, 320, 256 and 128 kbps are smaller copies your server makes, for a slow connection or one that counts what you use. It starts with the next song. The first time a song is played in a size the server makes the copy, after that it starts at once. A phone browser that can tell has a second choice for mobile data. Now Playing says what you hear and what it was made from, like \`AAC 256k · from FLAC 24/96\`.
 
-**From one song into the next**: the mix button in \`/player\` Now Playing picks how. **Off** is gapless, **Smart Fades** fade where each song really ends and starts, and **DJ** mixes: the next song comes in on the beat, at this one's tempo, the bass changes hands halfway, and then it eases back to its own tempo. Songs without a steady beat fade, and songs from one album always run on as they do on the record.
+**From one song into the next**: the mix button in \`/player\` Now Playing picks how. **Off** is gapless, **Smart Fades** fade where each song really ends and starts, and **Beat mix** mixes: the next song comes in on the beat, at this one's tempo, the bass changes hands halfway, and then it eases back to its own tempo. Songs without a steady beat fade, and songs from one album always run on as they do on the record.
 
 **Shuffling the library** plays everything that matches, not the first few hundred: the whole library, a search, a letter, one artist or only your lossless songs. More songs are added as you go, and none comes back until all of them have played.
 
@@ -296,6 +306,14 @@ The star on an album or an artist keeps it under **Music › Favorites**, also w
 Copy the address of a show on [setlist.fm](https://www.setlist.fm) and paste it into **Playlists › Add by link**, or into the search field. You see the songs first, and **Make the playlist** makes it, in the order they were played. The address of an artist gives you every song of the tour they're on now, and it's read again whenever your playlists refresh.
 
 An admin adds a free setlist.fm key once, in **Settings › Connections › Concerts**.
+
+## A playlist from SoundCloud
+
+Copy the link of a playlist on SoundCloud (they call it a set) and paste it into **Playlists › Add by link**, into the search field, or on the manager's **Playlists** page under **+ Add playlist**. The link of a private playlist works too when you copy it with SoundCloud's **Share** button.
+
+It's read again whenever your playlists refresh. Songs are looked up like those of any other playlist. One that no catalog knows, like a remix or an edit, is fetched as exactly that upload, when SoundCloud is one of your download sources.
+
+SoundCloud doesn't let SoulSync read your likes. Put them in a playlist there and paste that one.
 
 ## A playlist for a drive
 

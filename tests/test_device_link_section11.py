@@ -303,3 +303,106 @@ def test_a_claim_with_a_bad_device_key_fails_like_any_other(service, monkeypatch
         "type": "claim_ok", "request_id": "r", "device_name": "x", "app": "y",
         "device_pubkey": "short", "session_hash": SESSION})
     assert _as(1).post("/api/devices/link/claim", json={"code": "ABC123"}).status_code == 404
+
+
+# ── a paired phone approves one too ──────────────────────────────────────
+
+def _phone(pid, kind=None):
+    """a phone that picked this profile, and how it talks to the server"""
+    db = web_server.get_database()
+    token, device_id = T.create(db, name="Hall phone", platform="Android", app="player", kind=kind or T.KIND_PLAYER)
+    assert T.pick_profile(db, device_id, pid)
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s.clear()
+
+    def ask(method, path, **body):
+        return c.open(path, method=method, json=body, headers={"X-Device-Token": token})
+    return ask
+
+
+@pytest.fixture
+def boss():
+    """an admin with a pin, who isn't profile 1"""
+    from werkzeug.security import generate_password_hash
+    db = web_server.get_database()
+    pid = db.create_profile("link_boss_%s" % uuid4().hex[:6], "#123456", is_admin=True,
+                            pin_hash=generate_password_hash("4821"))
+    devices_api._link_proof_limiter.reset()
+    yield pid
+    db.delete_profile(pid)
+
+
+def test_an_admins_phone_links_a_tv_with_their_pin(service, boss):
+    ask = _phone(boss)
+    view = ask("GET", "/api/devices/link").get_json()
+    assert view["allowed"] and view["proof"] == "pin" and not view["binds_profile"]
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    approve = f"/api/devices/link/{claim['claim_id']}/approve"
+    first = ask("POST", approve)
+    assert first.status_code == 403 and first.get_json()["error"] == "proof_required"
+    wrong = ask("POST", approve, pin="1111")
+    assert wrong.status_code == 403 and wrong.get_json()["error"] == "proof_wrong"
+    assert service.approved == []
+    # a wrong one doesn't use the code up
+    assert ask("POST", approve, pin="4821").status_code == 200
+    body = _redeem(service.approved[0][4]).get_json()
+    assert body["success"] and "profile" not in body
+
+
+def test_ten_wrong_pins_stop_the_phone_wherever_it_is(service, boss):
+    ask = _phone(boss)
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    approve = f"/api/devices/link/{claim['claim_id']}/approve"
+    for _ in range(10):
+        assert ask("POST", approve, pin="0000").status_code == 403
+    late = ask("POST", approve, pin="4821")
+    assert late.status_code == 429 and int(late.headers["Retry-After"]) > 0
+    assert service.approved == []
+
+
+def test_a_phone_can_say_no(service, boss):
+    ask = _phone(boss)
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    assert ask("POST", f"/api/devices/link/{claim['claim_id']}/deny").status_code == 200
+    assert service.denied == ["ABC123"]
+
+
+def test_a_members_phone_waits_for_the_setting_too(service, member):
+    ask = _phone(member)
+    view = ask("GET", "/api/devices/link").get_json()
+    assert not view["allowed"] and view["fingerprint"] is None and view["proof"] is None
+    assert ask("POST", "/api/devices/link/claim", code="ABC-123").status_code == 403
+    assert ask("PUT", "/api/devices/link/settings", own_devices=True).status_code == 403
+    _as(1).put("/api/devices/link/settings", json={"own_devices": True})
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    # no pin, no password: nothing to ask, as on the web
+    assert ask("POST", f"/api/devices/link/{claim['claim_id']}/approve").status_code == 200
+    assert _redeem(service.approved[-1][4]).get_json()["profile"]["id"] == member
+
+
+def test_a_music_app_links_nothing(service, boss):
+    ask = _phone(boss, kind=T.KIND_MUSIC)
+    assert not ask("GET", "/api/devices/link").get_json()["allowed"]
+    assert ask("POST", "/api/devices/link/claim", code="ABC-123").status_code == 403
+    assert service.claims == []
+
+
+def test_single_sign_on_only_goes_to_a_browser(service, boss, monkeypatch):
+    from core.security import step_up
+    monkeypatch.setattr(step_up, "methods_for", lambda *a, **k: [step_up.OIDC])
+    ask = _phone(boss)
+    assert ask("GET", "/api/devices/link").get_json()["proof"] == "browser"
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    r = ask("POST", f"/api/devices/link/{claim['claim_id']}/approve", pin="4821")
+    assert r.status_code == 403 and r.get_json()["error"] == "browser_only"
+    assert service.approved == []
+
+
+def test_the_log_says_which_phone_let_it_in(service, boss):
+    ask = _phone(boss)
+    claim = ask("POST", "/api/devices/link/claim", code="ABC-123").get_json()["claim"]
+    ask("POST", f"/api/devices/link/{claim['claim_id']}/approve", pin="4821")
+    log = _as(1).get("/api/profiles/audit").get_json()["entries"]
+    lines = [e for e in log if e["action"] == "device_linked"]
+    assert lines and "Hall phone" in lines[0]["detail"]

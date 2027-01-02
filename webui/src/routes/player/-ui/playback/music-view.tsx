@@ -52,6 +52,7 @@ import { ListenTogetherButton } from '../social/listen-together';
 import { inPlayer } from '../trailer';
 import { isKeyCombo, useSpacePressesButton } from './clicked-button';
 import { SleepMenu, SpeedMenu, VolumeControl } from './controls';
+import { DjMenu } from './dj-menu';
 import { EqPanel } from './eq-panel';
 import {
   BackSecondsIcon,
@@ -618,6 +619,7 @@ function View({ state, onClose }: { state: PlayerState; onClose: () => void }) {
             </div>
             <div className={s.extras}>
               <ChannelButtons state={state} />
+              <DjMenu state={state} />
               {music && !visiting() && !state.room ? (
                 <button
                   type="button"

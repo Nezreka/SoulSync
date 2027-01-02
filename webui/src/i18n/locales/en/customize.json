@@ -1,0 +1,189 @@
+{
+  "customize": {
+    "catalog": {
+      "features": {
+        "audiobooks": {
+          "desc": "Browse Audible, follow authors and fetch new books.",
+          "label": "Audiobooks"
+        },
+        "automations": {
+          "desc": "Build your own schedules and triggers. The built-in jobs keep running either way.",
+          "label": "Automations"
+        },
+        "charts": {
+          "desc": "The most played songs and albums in your country.",
+          "label": "Charts"
+        },
+        "chat": {
+          "desc": "Talk with other SoulSync users and play games.",
+          "label": "Chat & Arcade"
+        },
+        "discover": {
+          "desc": "Picks, mixes and new music made from what you play.",
+          "label": "Discover"
+        },
+        "explorer": {
+          "desc": "Every playlist from every source in one visual tree.",
+          "label": "Playlist Explorer"
+        },
+        "games": {
+          "desc": "The whole games side: retro library, wishlist, downloads and server-hosted play.",
+          "label": "Games"
+        },
+        "import": {
+          "desc": "Bring in music you already have on disk.",
+          "label": "Import"
+        },
+        "music_videos": {
+          "desc": "The Videos tab in search and music videos on artist pages.",
+          "label": "Music videos"
+        },
+        "news": {
+          "desc": "Music news and the stories about your artists.",
+          "label": "News"
+        },
+        "playlists": {
+          "desc": "Mirror playlists from Spotify, Tidal, YouTube and more onto your server.",
+          "label": "Playlist sync"
+        },
+        "podcasts": {
+          "desc": "Subscribe to shows and get new episodes on their own.",
+          "label": "Podcasts"
+        },
+        "sample_studio": {
+          "desc": "Split songs into stems and chop samples.",
+          "label": "Sample Studio"
+        },
+        "social": {
+          "desc": "Friends on other servers, the public playlist catalog and your shared links.",
+          "label": "Social"
+        },
+        "stats": {
+          "desc": "Charts of what you play, plus the weekly card on the dashboard.",
+          "label": "Listening stats"
+        },
+        "tools": {
+          "desc": "Library maintenance, repair jobs, backups and database tools.",
+          "label": "Tools"
+        },
+        "video": {
+          "desc": "The whole video side: shows, films and YouTube channels.",
+          "label": "Movies & TV"
+        },
+        "video_calendar": {
+          "desc": "Episode air dates and movie releases, plus the iCal feed.",
+          "label": "Calendar"
+        },
+        "video_discover": {
+          "desc": "Trending, upcoming and recommended movies and shows.",
+          "label": "Video Discover"
+        }
+      },
+      "groups": {
+        "advanced": "For tinkerers",
+        "more": "More than music",
+        "music": "Music",
+        "video": "Movies & TV"
+      },
+      "presets": {
+        "full": {
+          "desc": "Every part of SoulSync, the way it ships.",
+          "label": "Everything"
+        },
+        "simple": {
+          "desc": "Music, Discover, playlists and import. Everything else tucked away.",
+          "label": "Simple"
+        }
+      }
+    },
+    "picker": {
+      "close": "Close",
+      "confirm": {
+        "cancel": "Cancel",
+        "musicOnly_one": "{{count}} other profile still uses movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.",
+        "musicOnly_other": "{{count}} other profiles still use movies & TV, audiobooks, podcasts or games. They won't see them any more. Nothing is deleted, and turning this off brings everything back.",
+        "musicOnlyConfirm": "Music only",
+        "musicOnlyTitle": "Music only for everyone?",
+        "turnOffConfirm": "Turn off",
+        "turnOffTitle": "Turn off {{label}} for everyone?",
+        "turnOff_one": "{{count}} other profile still uses it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back.",
+        "turnOff_other": "{{count}} other profiles still use it. They won't see it any more and nothing of it runs. Nothing is deleted, and turning it back on brings everything back."
+      },
+      "done": "Done",
+      "lead": "Show only what you use. Hidden parts come back with one switch.",
+      "leadLocked": "An admin set what this profile shows. Ask them if you want something changed.",
+      "loadFailed": "Couldn't load your choices. Try again in a moment.",
+      "reset": "Reset to default",
+      "saveFailed": "That didn't save. Check your connection and try again.",
+      "server": {
+        "musicOnly": "Music only",
+        "musicOnlyFixed": "Set by SOULSYNC_MUSIC_ONLY on the server. Take it out and restart to change it here.",
+        "musicOnlyNote": "All of the others off with one switch. Off again, they come back as they were.",
+        "note": "What you turn off here is off for everyone, and nothing of it runs. Nothing is deleted, and turning it back on needs no restart.",
+        "offForEveryone": "Off for everyone. Nothing of it runs.",
+        "onlyOneOn": "The only one on. Turn another one on first.",
+        "title": "For the whole server"
+      },
+      "sideDesc": {
+        "audiobooks": "Books, authors you follow and your shelf.",
+        "games": "The retro library and server-hosted play.",
+        "music": "Your music library, playlists and discovery.",
+        "podcasts": "Shows you subscribe to and their episodes.",
+        "video": "Movies, shows and YouTube channels."
+      },
+      "sides": {
+        "audiobooks": "Audiobooks",
+        "games": "Games",
+        "music": "Music",
+        "podcasts": "Podcasts",
+        "video": "Movies & TV"
+      },
+      "always": {
+        "downloads": "Downloads",
+        "library": "Library",
+        "search": "Search",
+        "settings": "Settings",
+        "title": "Always here",
+        "watchlist": "Watchlist",
+        "wishlist": "Wishlist"
+      },
+      "startFrom": "Start from",
+      "status": {
+        "forProfile": " for {{name}}",
+        "loading": "Loading…",
+        "locked": "{{tally}}. Set by an admin.",
+        "own": "{{tally}}. Each profile picks its own.",
+        "saving": "Saving…",
+        "tally": "{{shown}} of {{total}} extras on{{forName}}"
+      },
+      "title": "Make SoulSync yours"
+    },
+    "space": {
+      "backupKept": "Backup kept: {{names}}.",
+      "cancel": "Cancel",
+      "dbBackup": "A backup of the database is made first and kept for good, and nothing is removed if it fails.",
+      "failed": "That didn't work. Check your connection and try again.",
+      "failedMoment": "That didn't work. Try again in a moment.",
+      "filesNote": "Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back.",
+      "filesNoteDb": "Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back, or restore the backup.",
+      "free": "Free up space",
+      "freeConfirm": "Free up space",
+      "freeFrom": "Free up space from {{label}}",
+      "freeTitle": "Free up {{size}} from {{label}}?",
+      "freed": "Freed {{size}}.",
+      "keepIt": "Keep it",
+      "keptBackups": "Kept backups of {{label}}",
+      "keptForGood": "Kept for good, never rotated out.",
+      "listJoiner": "{{head}} and {{last}}",
+      "loadFailed": "Couldn't see what it takes up. Try again in a moment.",
+      "nothingToFree": "Nothing left to free.",
+      "remove": "Remove",
+      "removeIntro": "This removes {{items}}.",
+      "restore": "Restore",
+      "restoreConfirm": "Restore",
+      "restoreMessage": "This puts back the database from {{name}}. What's there now is set aside, not deleted. Turn the side back on afterwards.",
+      "restoreTitle": "Restore {{label}}?",
+      "restored": "Restored. Turn {{label}} back on to use it."
+    }
+  }
+}

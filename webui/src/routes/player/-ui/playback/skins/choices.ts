@@ -2,6 +2,8 @@
  *  usual player has it around the song; a skin that is the whole player puts
  *  it in menus of its own */
 
+import { useEffect } from 'react';
+
 import { visiting } from '@/platform/share-visit';
 
 import type { useLike } from '../../music/song-actions';
@@ -22,9 +24,11 @@ import { startsJourneys, useFetchSong } from '../../music/song-actions';
 import { openAdventure, startRadio } from '../../music/sonic-adventure';
 import { useTogether } from '../../social/listen-together';
 import { sleepLeft, sleepOptions, SPEEDS } from '../controls';
+import { djLine, djOptions, djPlays } from '../dj-menu';
 import { useOutputs } from '../output-menu';
 import { usePlayOn } from '../play-on-menu';
 import { repeatLabel } from '../repeat-button';
+import { getDj, useDj } from '../use-dj';
 import { getEngine } from '../use-player';
 
 /** a line of a menu */
@@ -76,6 +80,13 @@ export function useChoices(
   const eqOn = eqHeard(eq.profiles[eq.device]);
   const { repeat } = state.queue;
   const { chapters, rate } = state;
+  const dj = useDj();
+  const mixes = djPlays(state);
+  // these menus have no moment of their own to ask the server what it knows
+  useEffect(() => {
+    if (mixes) void getDj().offer();
+  }, [mixes]);
+  const ways = djOptions(dj).map(choiceOf);
   const songMenu: (Choice | false)[] = [
     long &&
       chapters.length > 1 && {
@@ -168,6 +179,14 @@ export function useChoices(
           },
         })),
       },
+    mixes && {
+      key: 'dj',
+      label: 'DJ',
+      detail: dj.mode?.name ?? 'Off',
+      title: djLine(dj),
+      disabled: !ways.length,
+      more: ways.length ? ways : undefined,
+    },
     long && {
       key: 'speed',
       label: 'Speed',

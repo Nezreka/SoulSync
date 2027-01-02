@@ -77,7 +77,7 @@ def _runtime(release_answers):
     service = SimpleNamespace(
         mb_client=client, match_release=match_release,
         match_recording=lambda *a, **k: None,
-        match_artist=lambda name: {"mbid": ART},
+        match_artist=lambda name, owned_titles=None: {"mbid": ART},
     )
     return SimpleNamespace(mb_worker=SimpleNamespace(mb_service=service)), calls
 

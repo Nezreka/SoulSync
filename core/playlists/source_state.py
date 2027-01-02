@@ -27,7 +27,7 @@ NAMES = {
     'spotify': 'Spotify', 'spotify_public': 'Spotify', 'tidal': 'Tidal',
     'deezer': 'Deezer', 'qobuz': 'Qobuz', 'youtube': 'YouTube',
     'ytmusic': 'YouTube Music', 'itunes_link': 'Apple Music',
-    'shared': 'SoulSync', 'setlistfm': 'setlist.fm', 'plugin': 'Plugin',
+    'shared': 'SoulSync', 'setlistfm': 'setlist.fm', 'plugin': 'Plugin', 'soundcloud': 'SoundCloud',
 }
 
 # days until a run reads a missing one again: soon at first, a service can be

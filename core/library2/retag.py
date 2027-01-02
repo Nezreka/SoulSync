@@ -73,6 +73,10 @@ def retag_options(options=None) -> Dict[str, Any]:
         # ``stored_differences`` calls a change, never a placeholder over a
         # real file value, so the write may not do more than that
         result['approved'] = True
+    if raw.get('exact_genres') is True:
+        # the album's one genre decision (#3217): a file with more genres than
+        # the library gets the library's too
+        result['exact_genres'] = True
     if raw.get('clear'):
         # identity tags the catalogue holds no value for any more: an approved
         # finding takes them out of the file (MBID Mismatch)
@@ -125,6 +129,14 @@ def quiet_fields(details: Dict[str, Any]) -> set:
     ('differs': Flag Year / Genre Differences off), as tag field names."""
     checks = (details.get('validation') or {}).get('checks') or {}
     return {_CHECK_FIELDS[k] for k, v in checks.items() if v == 'differs' and k in _CHECK_FIELDS}
+
+
+def without_quiet(details: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """the changed rows of a finding's ``diff`` a fix would write: a genre or
+    year the settings leave alone is not among them (#2476, #3215)"""
+    quiet = quiet_fields(details)
+    return [d for d in details.get('diff') or () if d.get('changed')
+            and ('artist' if d.get('file_key') == 'artists' else d.get('file_key')) not in quiet]
 
 
 def stored_diff_options(details: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1139,6 +1151,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     data = _db_data_for_row(conn, fresh[0])
             _release_manual_fields(data, row['id'], overwrite_manual)
             data = _gate_extra_tags(data, policy, legacy)
+            if policy.get('exact_genres'):
+                data['_exact_genres'] = True
             if file_is_the_track:
                 data['_title_hand_set'] = True
             if policy['lyrics'] == 'fetch' and ('fields' not in policy or 'lyrics' in policy['fields']):

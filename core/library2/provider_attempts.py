@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from core.lookup_failures import was_refused
+from core.lookup_failures import was_down, was_refused
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.provider_attempts")
@@ -59,9 +59,26 @@ _LEGACY = {
     "track": ("tracks", "legacy_track_id"),
 }
 
+# who is asked about everything again once there is a new key (worker_support.look_again)
+_ASKED_AGAIN_WITH_A_KEY = frozenset({"discogs", "genius"})
+
 # A miss is worth retrying eventually — providers add catalogue — but not on the
 # next cycle. Matches the legacy workers' own refresh thinking.
 DEFAULT_RETRY_AFTER_DAYS = 30
+
+
+def error_wait_sql(alias: str, days: str) -> str:
+    """How long an 'error' waits, as a datetime() modifier: 2 hours, then twice
+    that each time, never longer than a miss does (#3213). An error says the
+    source couldn't be asked, mostly because it was down, not that it knows
+    nothing. ``days``: the miss's window, a number or a bound parameter."""
+    return (f"'-' || MIN(24 * {days}, 1 << MIN(MAX({alias}.attempts, 1), 20)) || ' hours'")
+
+
+def due_sql(alias: str, days: str) -> str:
+    """Whether a failed attempt may be made again."""
+    return (f"{alias}.last_attempted_at <= datetime('now', CASE WHEN {alias}.status = 'error' "
+            f"THEN {error_wait_sql(alias, days)} ELSE '-' || {days} || ' days' END)")
 
 # "manual": the user tagged it by hand ("tag it yourself", upstream sets every
 # *_match_status to it) -- no worker may rematch it to a studio release.
@@ -164,9 +181,9 @@ def ensure_provider_attempt_schema(cursor: Any) -> None:
 
 # called after every recorded attempt, on the caller's connection:
 # (conn, entity_type, entity_id, service, previous status or None, previous
-# last_attempted_at or None, status, attempted_at or None). the enrichment
-# progress snapshot advances itself by one item here instead of recounting the
-# whole catalogue (core.library2.worker_queue)
+# last_attempted_at or None, previous attempts, status, attempted_at or None).
+# the enrichment progress snapshot advances itself by one item here instead of
+# recounting the whole catalogue (core.library2.worker_queue)
 _attempt_listeners: List[Any] = []
 
 
@@ -189,9 +206,12 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
     state = str(status or "").strip().lower()
     if state not in STATUSES:
         raise ValueError(f"Unknown attempt status: {status!r}")
-    if state == "not_found" and was_refused():
+    if state == "not_found" and was_refused() and key in _ASKED_AGAIN_WITH_A_KEY:
         # nobody looked: the key is missing or wasn't accepted (#3185)
         state = "skipped"
+    elif state == "not_found" and (was_down() or was_refused()):
+        # nobody was there to ask. a miss would hide it for a month (#3213)
+        state = "error"
     when = attempted_at or None
     # The MetaSync export projects a row's ledger statuses into its payload as
     # <service>_match_status, so a status CHANGE here changes what the export
@@ -201,7 +221,7 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
     # runs on every provider cycle, and touching unconditionally would put the
     # whole library into every incremental slice.
     previous = conn.execute(
-        "SELECT status, last_attempted_at FROM lib2_provider_attempts "
+        "SELECT status, last_attempted_at, attempts FROM lib2_provider_attempts "
         "WHERE entity_type=? AND entity_id=? AND service=?",
         (entity, int(entity_id), key)).fetchone()
     conn.execute(
@@ -212,7 +232,11 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
         VALUES (?, ?, ?, ?, 1, COALESCE(?, CURRENT_TIMESTAMP), ?)
         ON CONFLICT(entity_type, entity_id, service) DO UPDATE SET
             status = excluded.status,
+            -- an error starts at one: counting the misses of other months in, one
+            -- outage kept the item waiting for weeks (#3213)
             attempts = CASE WHEN excluded.status IN (""" + _SETTLED_SQL + """) THEN 1
+                            WHEN excluded.status = 'error'
+                                 AND lib2_provider_attempts.status <> 'error' THEN 1
                             ELSE lib2_provider_attempts.attempts + 1 END,
             last_attempted_at = excluded.last_attempted_at,
             detail = excluded.detail
@@ -227,7 +251,8 @@ def record_attempt(conn, *, entity_type: str, entity_id: int, service: str,
         try:
             listener(conn, entity, int(entity_id), key,
                      str(previous[0]).strip().lower() if previous is not None else None,
-                     previous[1] if previous is not None else None, state, when)
+                     previous[1] if previous is not None else None,
+                     int(previous[2] or 1) if previous is not None else 0, state, when)
         except Exception as exc:  # noqa: BLE001 - a count never fails the write
             logger.debug("attempt listener failed: %s", exc)
 
@@ -299,12 +324,12 @@ def due_entities(conn, *, entity_type: str, service: str, limit: int = 200,
                 AND a.service = :service
          WHERE a.entity_id IS NULL
             OR (a.status NOT IN ({_SETTLED_SQL})
-                AND a.last_attempted_at <= datetime('now', :window))
+                AND {due_sql('a', ':days')})
          ORDER BY a.last_attempted_at IS NOT NULL, a.last_attempted_at, e.id
          LIMIT :limit
         """,
         {"entity": entity, "service": key, "limit": max(1, int(limit)),
-         "window": f"-{max(0, int(retry_after_days))} days"},
+         "days": max(0, int(retry_after_days))},
     )
     return [int(row["id"]) for row in rows]
 

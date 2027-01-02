@@ -1,0 +1,626 @@
+{
+  "serverActivity": {
+    "ago": {
+      "days": "{{count}} дней назад",
+      "days_one": "{{count}} день назад",
+      "days_few": "{{count}} дня назад",
+      "days_many": "{{count}} дней назад",
+      "days_other": "{{count}} дня назад",
+      "hours": "{{count}} ч назад",
+      "justNow": "только что",
+      "minutes": "{{count}} минут назад",
+      "minutes_one": "{{count}} минуту назад",
+      "minutes_few": "{{count}} минуты назад",
+      "minutes_many": "{{count}} минут назад",
+      "minutes_other": "{{count}} минуты назад",
+      "yesterday": "вчера"
+    },
+    "away": {
+      "allHome": "Все дома",
+      "always": "Всегда вне дома",
+      "pct": "Вне дома {{pct}}%"
+    },
+    "badge": {
+      "to": "до"
+    },
+    "buffered": {
+      "long": "в буфере {{minutes}} мин {{seconds}} с",
+      "short": "в буфере {{seconds}} с"
+    },
+    "chapter": {
+      "one": "Глава {{number}}",
+      "range": "Главы с {{from}} по {{to}}"
+    },
+    "close": "Закрыть",
+    "connection": {
+      "notEncrypted": "без шифрования",
+      "notRelayed": "без ретрансляции",
+      "relayed": "ретрансляция через plex.tv",
+      "secure": "защищено"
+    },
+    "count": {
+      "episodes_one": "{{formatted}} эпизод",
+      "episodes_few": "{{formatted}} эпизода",
+      "episodes_many": "{{formatted}} эпизодов",
+      "episodes_other": "{{formatted}} эпизода",
+      "gaming": "{{count}} играют",
+      "gaming_one": "{{count}} играет",
+      "gaming_few": "{{count}} играют",
+      "gaming_many": "{{count}} играют",
+      "gaming_other": "{{count}} играют",
+      "listening": "{{count}} слушают",
+      "listening_one": "{{count}} слушает",
+      "listening_few": "{{count}} слушают",
+      "listening_many": "{{count}} слушают",
+      "listening_other": "{{count}} слушают",
+      "parts_one": "{{formatted}} часть",
+      "parts_few": "{{formatted}} части",
+      "parts_many": "{{formatted}} частей",
+      "parts_other": "{{formatted}} части",
+      "people_one": "{{formatted}} человек",
+      "people_few": "{{formatted}} человека",
+      "people_many": "{{formatted}} человек",
+      "people_other": "{{formatted}} человека",
+      "plays_one": "{{formatted}} прослушивание",
+      "plays_few": "{{formatted}} прослушивания",
+      "plays_many": "{{formatted}} прослушиваний",
+      "plays_other": "{{formatted}} прослушивания",
+      "stretches_one": "{{formatted}} отрезок",
+      "stretches_few": "{{formatted}} отрезка",
+      "stretches_many": "{{formatted}} отрезков",
+      "stretches_other": "{{formatted}} отрезка",
+      "tracks_one": "{{formatted}} трек",
+      "tracks_few": "{{formatted}} трека",
+      "tracks_many": "{{formatted}} треков",
+      "tracks_other": "{{formatted}} трека",
+      "watching": "{{count}} смотрят",
+      "watching_one": "{{count}} смотрит",
+      "watching_few": "{{count}} смотрят",
+      "watching_many": "{{count}} смотрят",
+      "watching_other": "{{count}} смотрят"
+    },
+    "day": {
+      "today": "Сегодня",
+      "yesterday": "Вчера"
+    },
+    "daypart": {
+      "afternoon": "чаще всего — днём",
+      "evening": "чаще всего — по вечерам",
+      "morning": "чаще всего — по утрам",
+      "night": "чаще всего — поздно ночью",
+      "other": "чаще всего — {{daypart}}"
+    },
+    "detail": {
+      "bookThrough": "книга на {{percent}}%",
+      "chapters": "Главы",
+      "eachToEnd": "каждый прослушан до конца",
+      "episodes": "Эпизоды",
+      "finishedOf": "{{finished}} из {{count}} прослушано до конца",
+      "finishedToEnd": "{{finished}} прослушано до конца",
+      "methodChanged": "{{from}}, затем {{to}} в {{time}}",
+      "methodWhole": "{{method}} всё время",
+      "played": "Прослушано",
+      "playedOf": "{{played}} из {{total}}",
+      "plays": "Прослушивания",
+      "stillPlaying": "всё ещё играет",
+      "stoppedPartWay": "остановлено на середине",
+      "toTheEnd": "до конца",
+      "tracks": "Треки"
+    },
+    "device": {
+      "on": "{{app}} на {{device}}"
+    },
+    "drawer": {
+      "narrow": "Уже",
+      "narrowHint": "Сделать шторку уже",
+      "widen": "Шире",
+      "widenHint": "Снова сделать шторку шире"
+    },
+    "errors": {
+      "adminOnly": "«Активность сервера» доступна только администраторам.",
+      "didNotLoad": "Не загрузилось",
+      "playGone": "Этого прослушивания больше нет в журнале.",
+      "playLog": "Не удалось прочитать журнал прослушиваний.",
+      "somethingWrong": "Что-то пошло не так.",
+      "unreachable": "Не удалось связаться с SoulSync."
+    },
+    "filter": {
+      "bothServers": "Оба сервера",
+      "dates": "Даты",
+      "everyServer": "Все серверы",
+      "everyone": "Все",
+      "kind": "Тип",
+      "person": "Пользователь",
+      "playback": "Воспроизведение",
+      "searchLabel": "Поиск по истории",
+      "searchPlaceholder": "Поиск по названиям, людям, плеерам",
+      "server": "Сервер"
+    },
+    "game": {
+      "frame": "кадр {{frame}} из {{budget}} мс",
+      "rate": "{{fps}} fps",
+      "rateOf": "{{emu}} из {{target}} fps",
+      "runningSlow": "Работает медленно",
+      "sending": "Отправляем {{fps}} fps",
+      "skipped": "пропущено {{count}} кадров",
+      "skipped_one": "пропущен {{count}} кадр",
+      "skipped_few": "пропущено {{count}} кадра",
+      "skipped_many": "пропущено {{count}} кадров",
+      "skipped_other": "пропущено {{count}} кадра"
+    },
+    "hardware": "Аппаратный",
+    "heatmap": {
+      "busiest": "Чаще всего: {{day}}, {{span}}",
+      "quietest": "реже всего: {{day}}, {{time}}",
+      "span": "с {{from}} до {{to}}"
+    },
+    "hero": {
+      "acrossBothServers": " на обоих серверах",
+      "acrossEveryServer": " на всех серверах",
+      "allAsIs": "все прослушивания отданы как есть",
+      "awayFromHome": " вдали от дома",
+      "converted": "1 из {{total}} прослушиваний пришлось конвертировать",
+      "joinAnd": ", а также ",
+      "lead": "За {{range}} ",
+      "mostOfIt": "Большая часть — {{kind}}",
+      "mostlyFor": ", в основном для {{user}}",
+      "onServer": " на {{server}}",
+      "played": " провели ",
+      "played_one": " провёл ",
+      "played_few": " провели ",
+      "played_many": " провели ",
+      "played_other": " провели "
+    },
+    "history": {
+      "bandBetween": "Между прослушиваниями",
+      "bandBuffering": "Буферизация",
+      "bandPaused": "Пауза",
+      "bandPlaying": "Воспроизведение",
+      "bandTitle": "{{band}} с {{from}} до {{to}}",
+      "bandWaiting": "Ожидание",
+      "bufferedFor": "буферизация {{duration}}",
+      "clearFilters": "Сбросить фильтры",
+      "colPlayback": "Воспроизведение",
+      "colPlayed": "Прослушано",
+      "colTitle": "Название",
+      "colWhen": "Когда",
+      "colWhere": "Плеер · где",
+      "colWho": "Кто",
+      "eachPlay": "Каждое прослушивание",
+      "emptyBody": "SoulSync записывает каждое прослушивание, которое видит на Plex и Jellyfin: кто, что, как долго, насколько полно и откуда. Прослушивания появляются здесь, как только кто-то запускает воспроизведение.",
+      "factPaused": "Пауза",
+      "factQuality": "Качество",
+      "factServer": "Сервер",
+      "legendFor": " ({{duration}})",
+      "legendNever": " (никогда)",
+      "legendNone": " (нет)",
+      "loadingHistory": "Загружаем историю",
+      "loadingMore": "Загружаем…",
+      "logNote": "Собственный журнал SoulSync ведётся с {{date}}. Всё, что старше, взято из истории Plex.",
+      "missedStretches": "SoulSync пропустил {{stretches}} (перезапуск или сервер был недоступен) — они не засчитаны как прослушанные",
+      "neverPaused": "Без пауз",
+      "neverPausedLower": "без пауз",
+      "noBuffering": "без буферизации",
+      "noPlaysInRange": "За этот период прослушиваний нет",
+      "noPlaysYet": "Прослушиваний пока нет",
+      "nothingMatches": "Ничего не найдено",
+      "nothingMatchesBody": "За этот период нет прослушиваний под эти фильтры. Попробуйте взять период пошире или уменьшить число фильтров.",
+      "now": "сейчас",
+      "peak": "пик {{speed}}",
+      "playbackTimeline": "Хронология воспроизведения",
+      "plexNote": "Это прослушивание взято из истории самого Plex, ещё до того, как SoulSync начал вести журнал. Plex записывает, когда и кто, но не как долго и насколько полно.",
+      "reasonsInferred": "вычислено SoulSync по деталям потока",
+      "sent": "Отдано {{size}}",
+      "showAllTime": "Показать за всё время",
+      "showMore": "Показать ещё",
+      "timelineWords": "Прослушано в {{stretches}}, {{paused}}",
+      "whyConverted": "Почему пришлось конвертировать"
+    },
+    "historyRange": {
+      "allTime": "За всё время",
+      "days30": "За 30 дней",
+      "days7": "За 7 дней",
+      "days90": "За 90 дней",
+      "today": "Сегодня",
+      "year": "За год"
+    },
+    "hour": {
+      "dayWord": "дня",
+      "eveningWord": "вечера",
+      "midnight": "полночь",
+      "morningWord": "утра",
+      "nightWord": "ночи",
+      "noon": "полдень"
+    },
+    "kind": {
+      "audiobook": "Аудиокнига",
+      "clip": "Клип",
+      "episode": "Эпизод",
+      "game": "Игра",
+      "live": "Прямой эфир",
+      "movie": "Фильм",
+      "other": "Элемент",
+      "podcast": "Подкаст",
+      "track": "Трек"
+    },
+    "kindFilter": {
+      "all": "Все",
+      "audiobooks": "Аудиокниги",
+      "movies": "Фильмы",
+      "music": "Музыка",
+      "tv": "Сериалы"
+    },
+    "kindWord": {
+      "anime": "аниме",
+      "books": "книги и подкасты",
+      "films": "фильмы",
+      "music": "музыка",
+      "other": "прочее",
+      "tv": "сериалы"
+    },
+    "link": {
+      "open": "Открыть в SoulSync",
+      "preview": "Предпросмотр в SoulSync"
+    },
+    "method": {
+      "anyPlayback": "Любое воспроизведение",
+      "directPlay": "Прямое воспроизведение",
+      "directStream": "Прямой поток",
+      "transcode": "Транскодирование"
+    },
+    "na": "н/д",
+    "notKnown": "Неизвестно",
+    "notReported": "Не сообщается",
+    "nothingPlaying": "Тишина",
+    "nowPlaying": {
+      "action": {
+        "sendMessage": "Отправить сообщение…",
+        "stopGame": "Остановить игру…",
+        "stopStream": "Остановить поток…"
+      },
+      "book": {
+        "chapterProgress": "Прогресс главы {{chapter}}",
+        "chapterTime": "Глава {{time}}",
+        "left": "{{duration}} до конца книги",
+        "percent": "Книга {{percent}}%",
+        "progress": "Прогресс книги"
+      },
+      "card": {
+        "aria": "{{title}}: {{state}}, {{user}}"
+      },
+      "compare": {
+        "asIs": "Файл воспроизводится как есть",
+        "audio": "Аудио",
+        "becomes": "становится",
+        "bitrate": "Битрейт",
+        "container": "Контейнер",
+        "source": "Исходник",
+        "streaming": "Поток",
+        "subtitles": "Субтитры",
+        "video": "Видео"
+      },
+      "connection": {
+        "home": "Дома",
+        "placeUnknown": "Место пока неизвестно",
+        "remote": "Удалённо"
+      },
+      "detail": {
+        "inferredReason": "Причина вычислена SoulSync по деталям потока.",
+        "methodUnknown": "Плеер не сообщил, как воспроизводит",
+        "plexNoReason": "Plex не указывает причину.",
+        "repackaged": "Перепаковано, картинка и звук не тронуты",
+        "sentAsStored": "Отдано как хранится, ничего не конвертировалось"
+      },
+      "empty": {
+        "genericTitle": "Что-то пошло не так",
+        "noAnswerBody": "SoulSync спросил медиасервер, что сейчас играет, и не получил ответа.",
+        "noServerBody": "«Активность сервера» показывает, кто что смотрит и слушает на вашем медиасервере, как воспроизводится и почему. Добавьте Plex или Jellyfin в разделе «Настройки» → «Подключения», и потоки появятся здесь.",
+        "noServerTitle": "Подключите Plex или Jellyfin",
+        "nothingPlayingBody": "Потоки появляются здесь, как только кто-то запускает воспроизведение на Plex или Jellyfin. Что играло раньше — в разделе «История».",
+        "nothingPlayingTitle": "Сейчас ничего не воспроизводится",
+        "openSettings": "Открыть настройки",
+        "seeHistory": "Открыть историю",
+        "tryAgain": "Попробовать снова",
+        "unreachableTitle": "Сервер не отвечает"
+      },
+      "errors": {
+        "load": "Не удалось загрузить, что сейчас воспроизводится."
+      },
+      "fact": {
+        "connection": "Подключение",
+        "emulating": "Эмуляция",
+        "player": "Плеер",
+        "session": "Сеанс",
+        "stream": "Поток",
+        "transcoder": "Транскодер"
+      },
+      "game": {
+        "noHostNumbers": "Хост игры не прислал показатели для этого сеанса",
+        "onFor": "Работает {{duration}}",
+        "players": "{{count}} игроков",
+        "players_one": "{{count}} игрок",
+        "players_few": "{{count}} игрока",
+        "players_many": "{{count}} игроков",
+        "players_other": "{{count}} игрока",
+        "watchers": "{{count}} смотрят",
+        "watchers_one": "{{count}} смотрит",
+        "watchers_few": "{{count}} смотрят",
+        "watchers_many": "{{count}} смотрят",
+        "watchers_other": "{{count}} смотрят"
+      },
+      "loading": "Загружаем, что сейчас играет",
+      "notKnown": "Неизвестно",
+      "notReported": "Не сообщается",
+      "progress": {
+        "label": "Прогресс"
+      },
+      "pulse": {
+        "bandwidth": "Пропускная способность",
+        "cpu": "CPU {{pct}}%",
+        "cpuMeter": "CPU сервера",
+        "noneRunning": "Ничего не запущено",
+        "region": "Сервер сейчас",
+        "remoteAndHome": "{{remote}} извне, {{home}} дома",
+        "remoteOfUpload": "{{remote}} извне из {{upload}} отдачи",
+        "running": "работает",
+        "streams": "Потоки",
+        "transcoder": "Транскодер",
+        "uploadMeter": "Удалённый трафик против вашей отдачи"
+      },
+      "session": {
+        "justStarted": "Только что началось",
+        "noPauses": "Без пауз",
+        "started": "Началось {{time}}"
+      },
+      "sheet": {
+        "cancel": "Отмена",
+        "custom": "Своё…",
+        "didNotSend": "Сообщение не отправилось.",
+        "didNotStop": "Поток не остановился.",
+        "gameStopSub": "SoulSync сначала сохранит игру, а затем завершит её — как «Выход» в самой игре.",
+        "message": "Сообщение",
+        "messagePlaceholder": "Напишите сообщение",
+        "messageSub": "Оно появится на {{device}} у {{user}}. Поток продолжит воспроизводиться.",
+        "messageTitle": "Написать {{user}} сообщение",
+        "playerFallback": "плеер",
+        "presets": "Готовые сообщения",
+        "saveAndStop": "Сохранить и остановить",
+        "saving": "Сохраняем…",
+        "sendMessage": "Отправить сообщение",
+        "sending": "Отправляем…",
+        "sent": "Отправлено. Оно появится на {{device}} у {{user}} на несколько секунд.",
+        "stopPlaceholder": "Администратор сервера завершил этот поток.",
+        "stopStream": "Остановить поток",
+        "stopSub": "На {{device}} у {{user}} появится это сообщение, когда поток завершится.",
+        "stopTitle": "Остановить «{{title}}» у {{user}}?",
+        "stoppedNoMessages": "Остановлено. Устройство {{device}} у {{user}} не умеет показывать сообщения, поэтому поток просто завершён.",
+        "stoppedSaved": "Остановлено. «{{title}}» сначала сохранено, так что {{user}} продолжит с того же места.",
+        "stoppedSawMessage": "Остановлено. Ваше сообщение дошло до {{user}}.",
+        "stopping": "Останавливаем…",
+        "writeFirst": "Сначала напишите сообщение."
+      },
+      "spark": {
+        "aria": "Пропускная способность за последние {{minutes}} мин, пик {{peak}}",
+        "drawing": "График строится по ходу времени",
+        "peak": "пик {{peak}}",
+        "title": "Пропускная способность за {{minutes}} мин"
+      },
+      "state": {
+        "buffering": "Буферизация",
+        "paused": "Пауза",
+        "playing": "Воспроизведение",
+        "waiting": "Ждём зрителя"
+      }
+    },
+    "paused": {
+      "minutes": "{{count}} мин",
+      "once": "один раз",
+      "phrase": "{{times}} на паузе, {{long}}",
+      "times": "{{count}} раз",
+      "times_one": "{{count}} раз",
+      "times_few": "{{count}} раза",
+      "times_many": "{{count}} раз",
+      "times_other": "{{count}} раза",
+      "twice": "дважды",
+      "underMinute": "меньше минуты",
+      "value": "{{times}}, {{long}}"
+    },
+    "played": {
+      "book": "{{duration}} · книга {{percent}}%",
+      "fromPlexHistory": "из истории Plex"
+    },
+    "playingNow": "Сейчас играет",
+    "range": {
+      "days30": "30 дней",
+      "days7": "7 дней",
+      "days90": "90 дней",
+      "daysCount": "{{count}} дней",
+      "daysCount_one": "{{count}} день",
+      "daysCount_few": "{{count}} дня",
+      "daysCount_many": "{{count}} дней",
+      "daysCount_other": "{{count}} дня",
+      "year": "год"
+    },
+    "server": {
+      "word": "Сервер"
+    },
+    "serverNotAnswering": "{{name}} не отвечает",
+    "servers": "Серверы",
+    "software": "Программный",
+    "stats": {
+      "chart": {
+        "aria": "Часы воспроизведения на {{unit}}. Стрелками перебирайте столбики по порядку: {{unit}} за {{unit}}.",
+        "busiest": "Больше всего за {{unit}}: {{label}}, {{hours}}",
+        "hoverDay": "выходные ярче · наведите на день",
+        "hoverWeek": "наведите на неделю",
+        "none": "За этот период прослушиваний пока нет",
+        "panelTitle": "Часы воспроизведения на {{unit}}",
+        "unitDay": "день",
+        "unitWeek": "неделя",
+        "weekOf": "Неделя с {{day}}"
+      },
+      "empty": {
+        "body": "Статистика берётся из собственного журнала прослушиваний SoulSync: каждое прослушивание на Plex и Jellyfin, как долго, насколько полно и откуда. Она наполняется по мере того, как люди смотрят и слушают.",
+        "checkAgain": "Проверить снова",
+        "title": "За {{range}} ничего не прослушано"
+      },
+      "errors": {
+        "load": "Не удалось загрузить статистику.",
+        "playLog": "Не удалось прочитать журнал прослушиваний."
+      },
+      "heatmap": {
+        "aria": "Пока нет прослушиваний для карты",
+        "cellTitle": "{{day}} {{hour}}: {{hours}}",
+        "hint": "ярче — больше часов",
+        "less": "меньше",
+        "more": "больше",
+        "nothing": "За этот период пока ничего не прослушано.",
+        "title": "Когда смотрят и слушают"
+      },
+      "hoursShort": {
+        "hours": "{{hours}} ч",
+        "minutes": "{{count}} мин",
+        "zero": "0 ч"
+      },
+      "howItPlayed": {
+        "ariaItem": "{{method}} {{pct}}%",
+        "hardware": "Аппаратная конвертация",
+        "hardwareOf": "{{hw}} из {{total}}",
+        "nothingConverted": "Ничего не пришлось конвертировать.",
+        "reasonsTitle": "Почему прослушивания конвертировались",
+        "title": "Как воспроизводилось",
+        "unknownMethod": "Для {{plays}} из истории Plex метод не указан."
+      },
+      "kind": {
+        "anime": "аниме",
+        "books": "книги",
+        "films": "фильмы",
+        "music": "музыка",
+        "other": "прочее",
+        "tv": "сериалы"
+      },
+      "loading": "Загружаем статистику",
+      "na": "н/д",
+      "nothingYet": "Пока пусто.",
+      "people": {
+        "hint": "по часам прослушивания",
+        "lossless": "{{pct}}% без потерь",
+        "mostly": "В основном",
+        "nobody": "Пока никто ничего не прослушал.",
+        "playingNow": "Сейчас играет",
+        "seenNow": "сейчас в сети",
+        "title": "Люди"
+      },
+      "players": {
+        "title": "Плееры"
+      },
+      "range": {
+        "year": "Год"
+      },
+      "rank": {
+        "hintPlayed": "{{hours}} прослушано",
+        "hintPlays": "прослушиваний"
+      },
+      "shelf": {
+        "anime": "Аниме",
+        "artists": "Артисты",
+        "books": "Книги и подкасты",
+        "films": "Фильмы",
+        "finished": "завершено",
+        "hoursColumn": "часы",
+        "percentThrough": "{{percent}}% пройдено",
+        "podcast": "подкаст · {{episodes}}",
+        "shows": "Сериалы"
+      },
+      "tiles": {
+        "asIs": {
+          "label": "Воспроизведено как есть",
+          "methods": "Прямое воспроизведение или прямой поток",
+          "ofKnown": "из {{count}} прослушиваний с известным методом",
+          "ofKnown_one": "из {{count}} прослушивания с известным методом",
+          "ofKnown_few": "из {{count}} прослушиваний с известным методом",
+          "ofKnown_many": "из {{count}} прослушиваний с известным методом",
+          "ofKnown_other": "из {{count}} прослушивания с известным методом"
+        },
+        "hours": {
+          "estimated": "{{hours}} — оценка",
+          "label": "Часы прослушивания",
+          "nothingYet": "пока пусто",
+          "underAnHour": "по каждому виду меньше часа"
+        },
+        "mostAtOnce": {
+          "label": "Больше всего разом",
+          "nothingTogether": "ничего не играло одновременно"
+        },
+        "plays": {
+          "label": "Прослушивания",
+          "nothingBefore": "за {{range}} до этого ничего",
+          "onTheBefore": "за {{range}} до этого"
+        },
+        "remote": {
+          "label": "Отдано удалённо",
+          "nothingLeft": "наружу ничего не уходило",
+          "peak": "пик отдачи {{rate}}"
+        }
+      },
+      "whereFrom": {
+        "title": "Откуда"
+      }
+    },
+    "summary": {
+      "converted": "сконвертировано",
+      "people_one": "человек",
+      "people_few": "человека",
+      "people_many": "человек",
+      "people_other": "человека",
+      "placeAway_one": "место вне дома",
+      "placeAway_few": "места вне дома",
+      "placeAway_many": "мест вне дома",
+      "placeAway_other": "места вне дома",
+      "played": "прослушано",
+      "plays_one": "прослушивание",
+      "plays_few": "прослушивания",
+      "plays_many": "прослушиваний",
+      "plays_other": "прослушивания"
+    },
+    "tab": {
+      "history": "История",
+      "nowPlaying": "Сейчас играет",
+      "stats": "Статистика"
+    },
+    "time": {
+      "hoursLong": "{{formatted}} часов",
+      "hoursLong_one": "{{formatted}} час",
+      "hoursLong_few": "{{formatted}} часа",
+      "hoursLong_many": "{{formatted}} часов",
+      "hoursLong_other": "{{formatted}} часа",
+      "hoursMinutesShort": "{{hours}} ч {{minutes}} мин",
+      "minutesLong": "{{formatted}} минут",
+      "minutesLong_one": "{{formatted}} минуту",
+      "minutesLong_few": "{{formatted}} минуты",
+      "minutesLong_many": "{{formatted}} минут",
+      "minutesLong_other": "{{formatted}} минуты",
+      "minutesShort": "{{count}} мин",
+      "secondsShort": "{{count}} с"
+    },
+    "title": "Активность сервера",
+    "transcoder": {
+      "decodeEncode": "{{engine}}: декодирование и кодирование",
+      "decodeSoftwareEncode": "{{engine}} декодирует, кодирует программа",
+      "decodeThenEncode": "{{decode}} декодирует, {{encode}} кодирует",
+      "encodeSoftwareDecode": "{{engine}} кодирует, декодирует программа",
+      "mix": "{{hw}} аппаратных, {{sw}} программных",
+      "noneRunning": "Ничего не запущено",
+      "resting": "отдыхает",
+      "runningAt": "Скорость {{speed}}×"
+    },
+    "tryAgain": "Попробовать снова",
+    "unknownPlayer": "Неизвестный плеер",
+    "views": "Разделы активности сервера",
+    "where": {
+      "home": "Дома",
+      "remote": "Удалённо"
+    },
+    "rangeTitle": "Период"
+  }
+}

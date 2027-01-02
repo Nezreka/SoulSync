@@ -27,7 +27,7 @@ PACK_FIRST, EPISODES_FIRST = ["pack", "episodes"], ["episodes", "pack"]
     ("prefer_packs", 2, {}, EPISODES_FIRST),                     # under the minimum
     ("prefer_packs", 8, {"airing": True}, EPISODES_FIRST),       # no pack can exist yet
     ("prefer_packs", 8, {"series_type": "daily"}, EPISODES_FIRST),
-    ("prefer_packs", 8, {"series_type": "anime"}, EPISODES_FIRST),
+    ("prefer_packs", 8, {"series_type": "anime"}, PACK_FIRST),        # (#3225)
     ("prefer_episodes", 8, {}, EPISODES_FIRST),
     ("packs_only", 8, {}, ["pack"]),
     ("packs_only", 1, {}, EPISODES_FIRST),                       # one episode is no pack

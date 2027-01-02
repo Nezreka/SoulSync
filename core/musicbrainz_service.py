@@ -4,6 +4,7 @@ import re
 import threading
 from datetime import datetime, timedelta
 from core.acceleration import ratio as sequence_ratio
+from core.lookup_failures import report_lookup_failure
 from utils.logging_config import get_logger
 from core.various_artists_ids import VARIOUS_ARTISTS_IDS
 from core.matching.recording_length import same_length
@@ -533,6 +534,7 @@ class MusicBrainzService:
             # stays at warning rather than error-log spam. Deliberately NOT
             # cached: see `match_recording`'s except branch for why.
             logger.warning(f"Error matching artist '{artist_name}': {e}")
+            report_lookup_failure()  # None is not "nobody of that name" to who listens (#3213)
             return None
     
     # Version qualifiers that distinguish releases (Deluxe, Remastered, etc.)
@@ -893,6 +895,7 @@ class MusicBrainzService:
             # See match_artist's except branch: a raised transient MB failure
             # lands here rather than being folded into "no results" above.
             logger.warning(f"Error matching release '{album_name}': {e}")
+            report_lookup_failure()
             return None
     
     @staticmethod
@@ -1562,6 +1565,7 @@ class MusicBrainzService:
             # for 30 days, mirroring the earlier lookup_artist_aliases fix)
             # lands here rather than being folded into "no results" above.
             logger.warning(f"Error matching recording '{track_name}': {e}")
+            report_lookup_failure()
             return None
     
     def lookup_artist_aliases(self, artist_name: str) -> list:
@@ -2233,9 +2237,17 @@ class MusicBrainzService:
             if conn:
                 conn.close()
 
-    def update_album_release_group(self, album_id: int, release_group_mbid: Optional[str]):
+    #: how soon a lookup nobody answered is made again, where no attempts are counted
+    ASK_SOON = timedelta(hours=6)
+
+    def update_album_release_group(self, album_id: int, release_group_mbid: Optional[str], *,
+                                   unanswered: bool = False):
         """Store an album's release group (None = looked up, no answer) and
-        stamp the attempt so the backfill paces its retries."""
+        stamp the attempt so the backfill paces its retries. ``unanswered``:
+        MusicBrainz was down, so it is due again soon and not in a month."""
+        attempted = datetime.now()
+        if unanswered:
+            attempted += self.ASK_SOON - timedelta(days=self.retry_days)
         conn = None
         try:
             conn = self.db._get_connection()
@@ -2245,7 +2257,7 @@ class MusicBrainzService:
                 SET musicbrainz_release_group_id = COALESCE(?, musicbrainz_release_group_id),
                     musicbrainz_release_group_attempted = ?
                 WHERE id = ?
-            """, (release_group_mbid, datetime.now(), album_id))
+            """, (release_group_mbid, attempted, album_id))
             conn.commit()
         except Exception as e:
             logger.error(f"Error updating release group for album {album_id}: {e}")

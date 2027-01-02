@@ -3,6 +3,7 @@ import { createRouter, type RouterHistory } from '@tanstack/react-router';
 import { RouterProvider } from '@tanstack/react-router';
 import { useEffect } from 'react';
 
+import { useTranslation } from '@/i18n';
 import { reportBrowserError } from '@/platform/error-reporting';
 import { getShellBridge } from '@/platform/shell/bridge';
 import { noteNavigation, resetNavigationHistory } from '@/platform/shell/last-navigation';
@@ -108,6 +109,7 @@ declare module '@tanstack/react-router' {
  * copy.
  */
 export function DefaultErrorComponent({ error }: { error?: unknown }) {
+  const { t } = useTranslation();
   const missing = isMissingFile(error);
   const detail = missing ? '' : errorReport(error);
   // the server's log gets it too, so the admin's Problems list shows it
@@ -118,10 +120,16 @@ export function DefaultErrorComponent({ error }: { error?: unknown }) {
   if (missing)
     return (
       <div role="alert" className="app-error-boundary">
-        <h2>This page couldn't be loaded</h2>
+        <h2>
+          {t('shellWindows.router.loadFailedTitle', {
+            defaultValue: "This page couldn't be loaded",
+          })}
+        </h2>
         <p>
-          SoulSync was updated since this tab was opened, or it can't be reached right now. Reload
-          to go on.
+          {t('shellWindows.router.loadFailedBody', {
+            defaultValue:
+              "SoulSync was updated since this tab was opened, or it can't be reached right now. Reload to go on.",
+          })}
         </p>
         <div className="app-error-boundary__actions">
           <button
@@ -129,15 +137,19 @@ export function DefaultErrorComponent({ error }: { error?: unknown }) {
             className="btn btn--sm btn--primary"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {t('shellWindows.router.reload', { defaultValue: 'Reload' })}
           </button>
         </div>
       </div>
     );
   return (
     <div role="alert" className="app-error-boundary">
-      <h2>Something went wrong</h2>
-      <p>This page failed to render. The rest of SoulSync still works.</p>
+      <h2>{t('shellWindows.router.errorTitle', { defaultValue: 'Something went wrong' })}</h2>
+      <p>
+        {t('shellWindows.router.errorBody', {
+          defaultValue: 'This page failed to render. The rest of SoulSync still works.',
+        })}
+      </p>
       {detail ? (
         <>
           <pre className="app-error-boundary__detail">{detail}</pre>
@@ -147,20 +159,28 @@ export function DefaultErrorComponent({ error }: { error?: unknown }) {
               className="btn btn--sm btn--secondary"
               onClick={() => void navigator.clipboard?.writeText(detail)}
             >
-              Copy error
+              {t('shellWindows.router.copyError', { defaultValue: 'Copy error' })}
             </button>
             <button
               type="button"
               className="btn btn--sm btn--primary"
               onClick={() => window.location.reload()}
             >
-              Reload
+              {t('shellWindows.router.reload', { defaultValue: 'Reload' })}
             </button>
           </div>
-          <p className="app-error-boundary__hint">Please include this text in a bug report.</p>
+          <p className="app-error-boundary__hint">
+            {t('shellWindows.router.errorHint', {
+              defaultValue: 'Please include this text in a bug report.',
+            })}
+          </p>
         </>
       ) : (
-        <p>Please refresh the page and try again.</p>
+        <p>
+          {t('shellWindows.router.refreshHint', {
+            defaultValue: 'Please refresh the page and try again.',
+          })}
+        </p>
       )}
     </div>
   );
@@ -183,10 +203,15 @@ export function errorReport(error: unknown, maxStackLines = 12): string | null {
 }
 
 export function DefaultNotFoundComponent() {
+  const { t } = useTranslation();
   return (
     <div role="status">
-      <h2>Page not found</h2>
-      <p>The requested page could not be found.</p>
+      <h2>{t('shellWindows.router.notFoundTitle', { defaultValue: 'Page not found' })}</h2>
+      <p>
+        {t('shellWindows.router.notFoundBody', {
+          defaultValue: 'The requested page could not be found.',
+        })}
+      </p>
     </div>
   );
 }

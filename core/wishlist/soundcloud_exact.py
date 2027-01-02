@@ -182,7 +182,8 @@ def _clean_names(values: Iterable[Any]) -> List[str]:
 
 def build_payload(result: Any, request_url: str, *, title: Optional[str] = None,
                   artists: Optional[Iterable[Any]] = None,
-                  remixers: Optional[Iterable[Any]] = None) -> Dict[str, Any]:
+                  remixers: Optional[Iterable[Any]] = None,
+                  added_via: str = 'companion') -> Dict[str, Any]:
     """the wishlist track_data for one resolved upload. the uploader is kept
     in the block only; the tags are what the user typed (or the title split)."""
     meta = getattr(result, '_source_metadata', None) or {}
@@ -232,7 +233,7 @@ def build_payload(result: Any, request_url: str, *, title: Optional[str] = None,
             'duration_ms': duration_ms,
             'artwork_url': artwork,
             'official_download': bool(meta.get('official_download')),
-            'added_via': 'companion',
+            'added_via': added_via,
         },
     }
 
@@ -349,8 +350,8 @@ def exact_source_for(track_info: Any, db: Any = None, profile_id: Optional[int] 
         with db._get_connection() as conn:
             sql = ("SELECT t.extra_data FROM mirrored_playlist_tracks t "
                    "JOIN mirrored_playlists p ON p.id = t.playlist_id "
-                   "WHERE t.source_track_id = ?")
-            params: List[Any] = [bare]
+                   "WHERE (t.source_track_id = ? OR (p.source = 'soundcloud' AND t.source_track_id = ?))")
+            params: List[Any] = [bare, sc_id_of(bare)]
             if profile_id is not None:
                 sql += " AND p.profile_id = ?"
                 params.append(int(profile_id))

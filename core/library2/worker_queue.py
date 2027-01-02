@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any, Dict, Mapping, Optional
 
-from core.library2.provider_attempts import DEFAULT_RETRY_AFTER_DAYS, on_attempt
+from core.library2.provider_attempts import DEFAULT_RETRY_AFTER_DAYS, due_sql, on_attempt
 from core.library2.sql_util import ANY_OWNER, owned_sql
 from core.library2.artist_credit_gate import worker_credit_ready_sql
 
@@ -82,6 +82,14 @@ def _retryable_sql(retry_statuses: tuple) -> str:
 _PHASES = ("new", "retry")
 
 
+def _due(retry_statuses: tuple) -> str:
+    """when a failed attempt is due again. the plain bound comes first: the due
+    index seeks on it, an error's own wait (``due_sql``) only narrows it"""
+    if "error" not in [str(status).strip().lower() for status in retry_statuses]:
+        return "a.last_attempted_at <= datetime('now', :window)"
+    return f"a.last_attempted_at <= datetime('now', :soonest) AND {due_sql('a', ':days')}"
+
+
 def _unlocked(entity_type: str, alias: str) -> str:
     """#2046: a reviewed and locked album or artist is not enrichment's to
     look at. left out of the queue, the counts and the progress bar alike, so
@@ -137,7 +145,7 @@ def _pending_sql(entity_type: str, retry_statuses: tuple = _RETRYABLE,
          WHERE a.entity_type = :entity AND a.entity_id = e.id
            AND a.service = :service
            AND a.status IN ({_retryable_sql(retry_statuses)})
-           AND a.last_attempted_at <= datetime('now', :window)
+           AND {_due(retry_statuses)}
            {owned}
            {universe}
          ORDER BY a.last_attempted_at, e.id
@@ -174,8 +182,9 @@ def _new_fingerprint(conn, entity_type: str, service: str) -> tuple:
 
 
 def _params(entity_type: str, service: str, retry_after_days: int) -> Dict[str, Any]:
-    return {"entity": entity_type, "service": str(service).strip().lower(),
-            "window": f"-{max(0, int(retry_after_days))} days"}
+    days = max(0, int(retry_after_days))
+    return {"entity": entity_type, "service": str(service).strip().lower(), "days": days,
+            "window": f"-{days} days", "soonest": f"-{min(2, 24 * days)} hours"}
 
 
 #: Where the "never attempted" walk got to, per (database, service, type).
@@ -484,6 +493,19 @@ def _attempt_rows(conn, entity_type: str, windows: tuple, source: str, where: st
         {"entity": entity_type}).fetchall()
 
 
+def _errors_due(conn, entity_type: str, service: str, windows: tuple, ids: str) -> list:
+    """per retry window, how many of our failed asks may be made again. apart
+    from the count above because an error's wait goes by its attempts, which the
+    due index doesn't carry: only the errors are read from the table. the + keeps
+    the walk on that index"""
+    cells = ", ".join(f"SUM(CASE WHEN {due_sql('a', str(int(days)))} THEN 1 ELSE 0 END)" for days in windows)
+    row = conn.execute(
+        f"SELECT {cells} FROM lib2_provider_attempts a WHERE a.entity_type = ? AND a.service = ? "
+        f"AND a.status = 'error' AND +a.entity_id IN (SELECT id FROM {ids})",
+        (entity_type, service)).fetchone()
+    return [int(value or 0) for value in row]
+
+
 def _end_read(conn) -> None:
     """close the transaction a temp-table write opened (and its snapshot)"""
     try:
@@ -562,6 +584,9 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
                     conn, entity_type, windows,
                     f"{ids} q CROSS JOIN lib2_provider_attempts a",
                     "AND a.entity_id = q.id"), 1)
+            for (service, status), numbers in tally.items():
+                if status == "error" and numbers[0] > 0:
+                    numbers[1:] = _errors_due(conn, entity_type, service, windows, ids)
             _end_read(conn)
             processed: Dict[str, int] = {}
             attempts: Dict[str, Dict[str, Any]] = {}
@@ -665,21 +690,20 @@ def _in_universe(conn, entity_type: str, entity_id: int) -> bool:
         (int(entity_id),)).fetchone() is not None
 
 
-def _due_flags(conn, attempted_at, windows: tuple) -> tuple:
+def _due_flags(conn, attempted_at, windows: tuple, status: Optional[str], attempts: int) -> tuple:
     """per retry window, is an attempt made at ``attempted_at`` (None: now)
     past it. the same comparison the pass makes, so the two never disagree"""
     if not windows:
         return ()
-    cells = ", ".join("COALESCE(?, CURRENT_TIMESTAMP) <= datetime('now', ?)" for _ in windows)
-    params: list = []
-    for days in windows:
-        params += [attempted_at, f"-{int(days)} days"]
-    row = conn.execute(f"SELECT {cells}", params).fetchone()
+    cells = ", ".join(due_sql("a", str(int(days))) for days in windows)
+    row = conn.execute(
+        f"SELECT {cells} FROM (SELECT COALESCE(?, CURRENT_TIMESTAMP) AS last_attempted_at, "
+        "? AS status, ? AS attempts) a", (attempted_at, status, int(attempts))).fetchone()
     return tuple(bool(value) for value in row)
 
 
 def _note_attempt(conn, entity_type: str, entity_id: int, service: str,
-                  old_status: Optional[str], old_at: Any,
+                  old_status: Optional[str], old_at: Any, old_attempts: int,
                   new_status: str, new_at: Any) -> None:
     """Advance the shared snapshot by one finished item.
 
@@ -701,8 +725,9 @@ def _note_attempt(conn, entity_type: str, entity_id: int, service: str,
         windows = tuple(entry.get("windows", ()))
     if not _in_universe(conn, entity_type, entity_id):
         return
-    old_due = _due_flags(conn, old_at, windows) if old_status else ()
-    new_due = _due_flags(conn, new_at, windows)
+    old_due = _due_flags(conn, old_at, windows, old_status, old_attempts) if old_status else ()
+    first_error = new_status == "error" and old_status != "error"
+    new_due = _due_flags(conn, new_at, windows, new_status, 1 if first_error else old_attempts + 1)
     service = str(service).strip().lower()
     with _progress_lock:
         by_status = entry["attempts"].setdefault(service, {})

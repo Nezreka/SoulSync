@@ -22,6 +22,7 @@ import { ReportIssueButton } from '../report-issue';
 import { RetryImg } from '../retry-img';
 import { useMomentsFor } from '../social/moments';
 import { ChapterMenu, SleepMenu, SpeedMenu, VolumeControl } from './controls';
+import { DjMenu } from './dj-menu';
 import { BackSecondsIcon, CloseIcon, ExpandIcon, ForwardSecondsIcon, QueueIcon } from './icons';
 import { useMarks } from './marks';
 import s from './playback.module.css';
@@ -181,6 +182,7 @@ export function TransportBar() {
         {long ? <SpeedMenu rate={state.rate} /> : null}
         <ChannelButtons state={state} />
         <SleepMenu state={state} />
+        <DjMenu state={state} />
         <button
           type="button"
           className={s.ctl}

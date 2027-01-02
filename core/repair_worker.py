@@ -195,6 +195,8 @@ FINDING_TYPE_META = {
                                  'confirm': 'The listed songs are retagged and filed under their original albums. The compilation keeps the rest, or goes if nothing is left.'},
     'file_tags_differ':         {'label': 'File Tags Differ', 'verb': 'Use File Tags',
                                  'confirm': 'The Library takes these values from the files, as manual edits. No file is changed.'},
+    'album_genre_differs':      {'label': 'Two Genres', 'verb': 'Use New Genre',
+                                 'confirm': 'The Library and every file of the album get the new genre. Undo on the finding puts both back.'},
     'incomplete_album':         {'label': 'Incomplete Albums', 'verb': 'Fill Album'},
     'path_mismatch':            {'label': 'Path Mismatch', 'verb': 'Reorganize'},
     'missing_lossy_copy':       {'label': 'Missing Lossy Copy', 'verb': 'Convert'},
@@ -277,6 +279,7 @@ JOB_CATEGORIES = {
     'track_number_repair': 'Tags & metadata',
     'album_tag_consistency': 'Tags & metadata',
     'use_file_tags': 'Tags & metadata',
+    'one_genre': 'Tags & metadata',
     'compilation_origins': 'Tags & metadata',
     'artist_merge_review': 'Tags & metadata',
     'library_retag': 'Tags & metadata',
@@ -1083,6 +1086,22 @@ def _findings_put_back():
 _REHOME_TURN = threading.Lock()
 
 
+def _finding_album(details):
+    """the library album a finding's file belongs to, or None"""
+    album = (details.get('library_v2') or {}).get('album_id')
+    try:
+        return int(album) if album is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _heard_same_artist(details):
+    try:
+        return float(details.get('artist_similarity') or 0) >= 0.9
+    except (TypeError, ValueError):
+        return False
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1446,6 +1465,215 @@ class RepairWorker:
                 self._jobs[job_id] = job_cls()
             except Exception as e:
                 logger.error("Failed to instantiate job %s: %s", job_id, e)
+
+    # at most this many automatic re-downloads after one run: a bad threshold
+    # or a broken fingerprint service shows up as a handful, not a library
+    CLEAR_REDOWNLOADS_PER_RUN = 25
+    # one that failed is first in line again, and would keep the others from
+    # ever getting a turn: it waits for a person, and is tried again after this
+    CLEAR_RETRY_AFTER_S = 7 * 86400
+
+    def _redownload_clear_cases(self, job_id: str) -> int:
+        """With the AcoustID job's "Auto Redownload Clear" on, re-download the
+        pending findings that are clearly another song by the same artist, by
+        today's thresholds (the wrong file goes to the deleted-files folder,
+        as the Re-download button does). Off by default. Never raises."""
+        try:
+            settings = self.get_job_config(job_id).get('settings') or {}
+            if not settings.get('auto_redownload_clear'):
+                return 0
+            from core.repair_jobs.acoustid_scanner import clear_rule_from, is_clear_case
+            rule = clear_rule_from(settings)
+            conn = self.db._get_connection()
+            try:
+                rows = conn.execute(
+                    "SELECT id, details_json, file_path FROM repair_findings WHERE job_id=?"
+                    " AND finding_type='acoustid_mismatch' AND status='pending' ORDER BY id",
+                    (job_id,)).fetchall()
+            finally:
+                conn.close()
+            picked = []
+            parsed = []
+            for fid, raw, finding_path in (tuple(r) for r in rows):
+                try:
+                    d = json.loads(raw or '{}')
+                except (TypeError, ValueError):
+                    continue
+                d['_finding_path'] = finding_path
+                parsed.append((fid, d))
+            # several songs of one album each heard as another song of the
+            # same artist is the album's fingerprints being off in AcoustID
+            # (a live album filed a track over), not wrong files: the
+            # re-download was heard the same way and quarantined
+            same_artist_by_album: dict = {}
+            for _fid, d in parsed:
+                album = _finding_album(d)
+                if album is not None and _heard_same_artist(d):
+                    same_artist_by_album[album] = same_artist_by_album.get(album, 0) + 1
+            for fid, d in parsed:
+                album = _finding_album(d)
+                if album is not None and same_artist_by_album.get(album, 0) >= 2:
+                    continue
+                if is_clear_case(rule, fingerprint=d.get('fingerprint_score'),
+                                 title_sim=d.get('title_similarity'),
+                                 artist_sim=d.get('artist_similarity'),
+                                 ambiguous=bool(d.get('ambiguous')),
+                                 force_imported=bool(d.get('force_imported')),
+                                 expected_title=d.get('expected_title') or '',
+                                 heard_title=d.get('acoustid_title') or '',
+                                 expected_artist=d.get('expected_artist') or '',
+                                 heard_artist=d.get('acoustid_artist') or ''):
+                    picked.append((fid, d))
+            # the cap is per day, not per run: a pass is many 45 min turns
+            log_key = f'repair.jobs.{job_id}.auto_redownload_log'
+            now = time.time()
+            done_today = [t for t in (self._config_manager.get(log_key, []) or [])
+                          if isinstance(t, (int, float)) and now - t < 86400] \
+                if self._config_manager else []
+            allowance = max(self.CLEAR_REDOWNLOADS_PER_RUN - len(done_today), 0)
+            failed_key = f'repair.jobs.{job_id}.auto_redownload_failed'
+            failed = {str(k): t for k, t in dict(
+                (self._config_manager.get(failed_key, {}) if self._config_manager else {}) or {}).items()
+                if isinstance(t, (int, float)) and now - t < self.CLEAR_RETRY_AFTER_S}
+            picked = [(fid, d) for fid, d in picked if str(fid) not in failed]
+            from core.repair_jobs.base import is_hand_tagged_path
+            # strict here: a hand-tag list that cannot be read stops the step
+            # (the except below) rather than counting as "nothing hand-tagged"
+            hand_tagged = self._hand_tag_keys_strict() if picked else set()
+            fixed = refused = 0
+            for fid, d in picked:
+                if self.should_stop or fixed >= allowance:
+                    break
+                why = self._clear_case_stale(d, hand_tagged, is_hand_tagged_path)
+                if why:
+                    logger.info("AcoustID auto re-download: finding %s left for you: %s", fid, why)
+                    continue
+                # the attempt counts against the day, done or not: a fix that
+                # removed the file and then failed still removed it
+                done_today.append(now)
+                if self._config_manager:
+                    self._config_manager.set(log_key, done_today)
+                original = self._clear_case_original_path(d)
+                outcome = self.fix_finding(fid, fix_action='redownload')
+                if outcome.get('success'):
+                    fixed += 1
+                    logger.info('AcoustID auto re-download: "%s" by %s was "%s" (finding %s)',
+                                d.get('expected_title'), d.get('expected_artist'),
+                                d.get('acoustid_title'), fid)
+                    self._watch_clear_redownload(fid, d, original)
+                elif outcome.get('locked') or outcome.get('skipped_by_design'):
+                    # a locked album, or a fix that says it is a person's: nothing
+                    # was touched, so the day keeps its turn and the next one goes
+                    refused += 1
+                    done_today.pop()
+                    if self._config_manager:
+                        self._config_manager.set(log_key, done_today)
+                else:
+                    failed[str(fid)] = now
+                    if self._config_manager:
+                        self._config_manager.set(failed_key, failed)
+                    logger.warning("AcoustID auto re-download of finding %s failed: %s "
+                                   "(the rest wait for the next run)", fid, outcome.get('error'))
+                    break
+            if refused:
+                logger.info("AcoustID auto re-download: %d clear findings are locked or need you", refused)
+            if fixed >= allowance and len(picked) > fixed:
+                logger.info("AcoustID auto re-download: daily limit of %d reached, the other clear "
+                            "findings wait", self.CLEAR_REDOWNLOADS_PER_RUN)
+            return fixed
+        except Exception as exc:  # noqa: BLE001 - the findings stay for a person
+            logger.warning("AcoustID auto re-download skipped: %s", exc, exc_info=True)
+            return 0
+
+    def _clear_case_original_path(self, details) -> str:
+        """the file on disk the re-download is about to move, as the
+        deleted-files folder will record it"""
+        path = details.get('_finding_path') or ''
+        if not path or os.path.isfile(path):
+            return path
+        try:
+            from core.library2.paths import resolve_lib2_path
+            return resolve_lib2_path(path, config_manager=self._config_manager) or path
+        except Exception:  # noqa: BLE001
+            return path
+
+    def _watch_clear_redownload(self, finding_id, details, original_path) -> None:
+        """write the re-download down: if the new download is heard as the
+        same other song, the original comes back (acoustid_redownload_watch)"""
+        try:
+            from core.repair_jobs import acoustid_redownload_watch
+            track_id = (details.get('library_v2') or {}).get('track_id')
+            try:
+                track_id = int(track_id) if track_id is not None else None
+            except (TypeError, ValueError):
+                track_id = None
+            transfer = getattr(self, 'transfer_folder', '') or ''
+            conn = self.db._get_connection()
+            try:
+                acoustid_redownload_watch.record(
+                    conn, finding_id=int(finding_id), track_id=track_id,
+                    expected_title=details.get('expected_title') or '',
+                    expected_artist=details.get('expected_artist') or '',
+                    heard_title=details.get('acoustid_title') or '',
+                    original_path=original_path or '', transfer_folder=transfer)
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - the re-download itself went through
+            logger.warning("AcoustID auto re-download of finding %s not watched: %s",
+                           finding_id, exc)
+
+    def _clear_case_stale(self, details, hand_tagged, is_hand_tagged_path):
+        """why a clear finding must wait for a person now, or '' when the
+        file is still the one the scan judged and nobody vouched for it"""
+        file_id = ((details.get('library_v2') or {}).get('file_id')
+                   or (details.get('dedup_file') or {}).get('id'))
+        if not file_id:
+            return 'no file id on the finding'
+        conn = self.db._get_connection()
+        try:
+            row = conn.execute(
+                "SELECT path, size, COALESCE(file_state,'active'), COALESCE(verification_status,'')"
+                " FROM lib2_track_files WHERE id=?", (int(file_id),)).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return 'the file row is gone'
+        path, size, state, verified = tuple(row)
+        if state != 'active':
+            return f'the file is {state}'
+        if verified in ('human_verified', 'force_imported'):
+            return f'the file is {verified}'
+        if is_hand_tagged_path(path, hand_tagged):
+            return 'the file is hand-tagged'
+        seen = details.get('dedup_file') or {}
+        if seen.get('size') and size and int(seen['size']) != int(size):
+            return 'the file changed since the scan'
+        # the file the fix removes is the finding's path: it must be the very
+        # file of the row (paths can be written for different mounts), on
+        # disk, at the size the scan read
+        from core.library2.paths import resolve_lib2_path
+        on_disk = resolve_lib2_path(details.get('_finding_path') or '', config_manager=self._config_manager)
+        of_row = resolve_lib2_path(path or '', config_manager=self._config_manager)
+        if not on_disk or not of_row or os.path.realpath(on_disk) != os.path.realpath(of_row):
+            return 'the finding and the library no longer point at the same file'
+        if seen.get('size') and os.path.getsize(on_disk) != int(seen['size']):
+            return 'the file on disk changed since the scan'
+        if is_hand_tagged_path(on_disk, hand_tagged):
+            return 'the file is hand-tagged'
+        return ''
+
+    def _hand_tag_keys_strict(self) -> set:
+        """the hand-tagged path keys, raising when they cannot be read (a
+        missing table is an install without hand tags): a list nobody could
+        read isn't an empty one, and this decides about removing files"""
+        conn = self.db._get_connection()
+        try:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                                " AND name='manual_metadata_files'").fetchone():
+                return set()
+            return {row[0] for row in conn.execute("SELECT path_key FROM manual_metadata_files")}
+        finally:
+            conn.close()
 
     def get_job_config(self, job_id: str) -> dict:
         """Get the full config for a specific job."""
@@ -2376,6 +2604,13 @@ class RepairWorker:
             # notifications or _apply_safe_after_scan see stale findings.
             if (self._maybe_rehome_releases(force=True) or {}).get('files_followed_up'):
                 self._maybe_queue_findings_followups()
+        # a turn that ended counts too: a first pass takes days of turns
+        # whole-library runs only: a run for some files or one artist never
+        # re-downloads anything outside what it was asked to look at
+        if job_id == 'acoustid_scanner' and run_status in ('completed', 'stopped') \
+                and not self.should_stop \
+                and not any(k != 'library' for k in (run_scope or {})):
+            result.auto_fixed += self._redownload_clear_cases(job_id)
 
         duration = time.time() - start_time
 
@@ -2439,6 +2674,41 @@ class RepairWorker:
         for (job_id,) in (tuple(r) for r in rows):
             if getattr(self._jobs.get(job_id), 'runs_in_slices', False):
                 self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
+        # a job that takes turns on its own checkpoint (AcoustID) says itself
+        # whether a restart cut its pass; without this it waited for its next
+        # scheduled run, a day later
+        for job_id, job in list(self._jobs.items()):
+            left = getattr(job, 'pass_left_unfinished', None)
+            if callable(left) and getattr(job, 'resumes_by_itself', False):
+                try:
+                    if left(self._config_manager):
+                        self._unfinished.setdefault(job_id, (time.monotonic() + 300, None))
+                except Exception as exc:  # noqa: BLE001 - it waits for its schedule
+                    logger.debug("unfinished pass check for %s failed: %s", job_id, exc)
+        self._order_unfinished_by_last_turn()
+
+    def _order_unfinished_by_last_turn(self) -> None:
+        """the passes a restart cut short take turns from the one that waited
+        longest: in load order the same pass went first after every restart
+        and the last one (AcoustID) never got a turn. Never raises."""
+        if len(self._unfinished) < 2:
+            return
+        try:
+            conn = self.db._get_connection()
+            try:
+                ids = list(self._unfinished)
+                marks = ','.join('?' * len(ids))
+                last = dict(conn.execute(
+                    f"SELECT job_id, MAX(started_at) FROM repair_job_runs"  # noqa: S608
+                    f" WHERE job_id IN ({marks}) GROUP BY job_id", ids).fetchall())
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001 - load order stands
+            logger.debug("ordering unfinished passes failed: %s", exc)
+            return
+        ordered = sorted(self._unfinished.items(), key=lambda kv: str(last.get(kv[0]) or ''))
+        self._unfinished.clear()
+        self._unfinished.update(ordered)
 
     # how long a long pass may wait for its turn behind scheduled runs
     OVERDUE_PASS_SECONDS = 60 * 60
@@ -2538,6 +2808,8 @@ class RepairWorker:
             return self._stop_event.is_set() or self._held or not self.enabled or queued
 
         try:
+            from core.library2 import one_genre
+            one_genre.follow(self.db, self._config_manager, should_stop=stop)
             return tag_fill.drain(self.db, self._config_manager, should_stop=stop)
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
             logger.warning("Fill empty tags pass failed: %s", exc, exc_info=True)
@@ -3249,8 +3521,10 @@ class RepairWorker:
                         return False
                     continue
                 # closed because it was out of date, never fixed: the problem is
-                # still there, so it is filed again (#3038)
-                if len(previous) > 5 and previous[5] == 'obsolete':
+                # still there, so it is filed again (#3038). closed because the
+                # file was read and is right now: nothing is on its way that the
+                # grace would wait for, what is found after that is new (#3214)
+                if len(previous) > 5 and previous[5] in ('obsolete', 'validated'):
                     continue
                 # A replaced file or changed target is new information and may
                 # surface immediately. An unchanged (or pre-fingerprint)
@@ -4015,8 +4289,11 @@ class RepairWorker:
         status, entity_id, details_json = row[0], row[1], row[2]
         details = json.loads(details_json) if details_json else {}
         changes = (details.get('applied') or {}).get('changes') or []
+        # what the library's album said before goes back after the files (#3217)
+        albums = [c['library'] for c in changes if c.get('library')]
+        changes = [c for c in changes if not c.get('library')]
         # 'pending' too: a bulk fill leaves the finding open for what differs
-        if status not in ('resolved', 'pending') or not changes:
+        if status not in ('resolved', 'pending') or not (changes or albums):
             return {'success': False, 'error': 'Nothing recorded to undo for this finding'}
 
         from core.library2.retag import _persist_file_tags
@@ -4047,6 +4324,10 @@ class RepairWorker:
                         'error': result.get('error') or 'The old tags could not be written back'}
             restored.extend(result.get('restored_fields') or [])
             kept.extend(result.get('kept_fields') or [])
+        for album in albums:
+            from core.library2 import one_genre
+            one_genre.take_back(self.db, album)
+            restored.append('genre')
         conn = None
         try:
             conn = self.db._get_connection()
@@ -4907,6 +5188,7 @@ class RepairWorker:
             'metadata_gap': self._fix_metadata_gap,
             'album_tag_inconsistency': self._fix_album_tag_inconsistency,
             'file_tags_differ': self._fix_file_tags_differ,
+            'album_genre_differs': self._fix_album_genre_differs,
             'compilation_track_origin': self._fix_compilation_track_origin,
             'artist_merge_made': self._fix_artist_merge_made,
             'artist_merge_doubt': self._fix_artist_merge_doubt,
@@ -8869,6 +9151,38 @@ class RepairWorker:
             return {'success': True, 'action': 'already_matching',
                     'message': 'The Library already says what the files say'}
         return {'success': True, 'action': 'used_file_tags', 'message': ', '.join(parts).capitalize()}
+
+    def _fix_album_genre_differs(self, entity_type, entity_id, file_path, details):
+        """One genre for the album and its files (#3217): the one the finding
+        showed. What both said before is kept on the finding for Undo."""
+        album_id = _lib2_id(entity_id)
+        if album_id is None:
+            return {'success': False, 'error': 'No album in finding'}
+        genres = [str(g) for g in details.get('new_genres') or [] if str(g).strip()]
+        if not genres:
+            return {'success': False, 'error': 'Finding has no genre to write'}
+        from core.library2 import one_genre, retag
+        conn = self.db._get_connection()
+        try:
+            track_ids = retag.album_track_ids(conn, album_id)
+            by_hand = one_genre.chosen_by_hand(conn, album_id)
+        finally:
+            conn.close()
+        if by_hand:
+            return {'success': False, 'skipped_by_design': True,
+                    'error': "You set this album's genre yourself since, so it was left alone"}
+        done = one_genre.put(self.db, album_id, track_ids, genres, details.get('by'))
+        if done.get('error'):
+            return {'success': False, 'retryable': True, 'error': done['error']}
+        written, failed = int(done.get('written') or 0), int(done.get('failed') or 0)
+        before = ', '.join(one_genre.genre_names(done['library']['genres']))
+        changes = [{'library': done['library'], 'path': '',
+                    'fields': [{'key': 'genre', 'label': 'Genre', 'before': before, 'after': ', '.join(genres)}]},
+                   *(done.get('changes') or [])]
+        message = f"{', '.join(genres)}: the album and {written} file(s)"
+        if failed:
+            message += f". {failed} file(s) could not be written and keep theirs"
+        return {'success': True, 'action': 'one_genre', 'message': message, 'changes': changes}
 
     def _fix_album_release_year_mismatch(self, entity_type, entity_id, file_path, details):
         """The album's files that are behind the library's original release

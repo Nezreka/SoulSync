@@ -1,0 +1,790 @@
+{
+  "shellWindows": {
+    "albumWorkflows": {
+      "albumFallback": "album",
+      "hostNotReady": "Album workflow host is not ready yet",
+      "noAlbumInfo": "No album ID or artist/album info available",
+      "noTracks": "No tracks available for \"{{album}}\"",
+      "notFound": "Could not find \"{{album}}\" by {{artist}}",
+      "unknownArtistLower": "unknown artist",
+      "wishlistOpened": "Wishlist workflow opened"
+    },
+    "apiKeys": {
+      "foot": "A key acts as you, never as more. Keep it secret: anyone with it can do what it allows.",
+      "labelAria": "Key label",
+      "labelPlaceholder": "What it's for",
+      "lastUsed": " · used {{date}}",
+      "make": "Make a key",
+      "makeFailed": "Couldn't make the key.",
+      "neverUsed": " · never used",
+      "newKey": "Your new key. Copy it now, it won't be shown again.",
+      "newKeyAria": "Your new API key",
+      "revoke": "Revoke",
+      "revokeFailed": "Couldn't revoke the key.",
+      "scope": {
+        "admin": "Admin: everything, as you",
+        "playback": "Playback: read, and play",
+        "read": "Read: look around as you",
+        "requests": "Requests: playback, ask for things, change your lists"
+      },
+      "scopeAria": "What the key may do",
+      "title": "API keys",
+      "unreachable": "Couldn't reach the server."
+    },
+    "audiobookRoutes": {
+      "checkFailed": "Could not check audiobook routing.",
+      "folderFailed": "Could not read the audiobook folder setting.",
+      "metadataFailed": "Could not write the audiobook metadata.",
+      "moveFailed": "Could not move the albums.",
+      "routeFailed": "Could not change audiobook routing."
+    },
+    "auth": {
+      "oidc": {
+        "adminConnected": "Your admin account is connected. You can use \"{{label}}\" on the sign-in screen.",
+        "connectAdmin": "Connect my admin account",
+        "connectAdminHint": "Connect your own account at the provider to sign in as the admin with it.",
+        "disconnect": "Disconnect",
+        "disconnectFailed": "Couldn't disconnect",
+        "enableFirst": "Turn on Sign in with OIDC, fill in the provider and save first.",
+        "redirecting": "Redirecting...",
+        "signInWithOidc": "Sign in with OIDC",
+        "subtitle": "Sign in with your account at the provider"
+      },
+      "oidcOnly": {
+        "devicesUsed_one": "{{count}} device that signed in without OIDC was used in the last {{days}} days. Any still signed in will be signed out.",
+        "devicesUsed_other": "{{count}} devices that signed in without OIDC were used in the last {{days}} days. Any still signed in will be signed out.",
+        "notConnected": "Not connected to OIDC yet: {{names}}. Each needs to connect from My Account first.",
+        "overridden": "OIDC-only sign-in is overridden",
+        "overriddenByEnv": "{{base}} (overridden by environment)",
+        "overrideNotOn": "{{name}} is set, but OIDC-only sign-in isn't on. Remove it from the container.",
+        "overrideStored": "OIDC-only sign-in is switched off by {{name}}, so password sign-in is open. Remove it from the container and restart SoulSync to turn OIDC-only back on.",
+        "signOutAgain": "Sign out and sign back in with OIDC to turn this on."
+      },
+      "pin": "PIN",
+      "plex": {
+        "blockedWindow": "Your browser blocked the Plex window. ",
+        "cancelled": "Plex sign-in was cancelled.",
+        "failed": "Plex sign-in failed. Try again.",
+        "homePinLabel": "Plex Home PIN",
+        "homeUserFallback": "Plex user",
+        "openSignIn": "Open Plex sign-in",
+        "signIn": "Sign in",
+        "timedOut": "Plex sign-in timed out. Try again.",
+        "unreachable": "Couldn't reach Plex. Try again in a moment.",
+        "waiting": "Waiting for Plex...",
+        "whoSigningIn": "Who's signing in?"
+      },
+      "stepUp": {
+        "blocked": "You can't confirm it's you right now, so this is blocked.",
+        "blockedShort": "You can't confirm it's you right now.",
+        "cancel": "Cancel",
+        "confirm": "Confirm",
+        "enterProvider": "Sign in again with your provider to do this. It counts for a few minutes.",
+        "enterSecret": "Enter your {{method}} to do this. It counts for a few minutes.",
+        "oidcAgain": "Sign in again with OIDC",
+        "password": "Password",
+        "pin": "PIN",
+        "title": "Confirm it's you",
+        "tooLong": "That took too long. Try again.",
+        "tooMany": "Too many tries. Wait a moment.",
+        "unreachable": "Couldn't reach the server. Try again.",
+        "wrong": "That isn't right."
+      }
+    },
+    "discography": {
+      "noReleases": "No releases found for artist \"{{artist}}\""
+    },
+    "downloadModal": {
+      "addedAlbum_one": "Added the album to your Wishlist ({{count}} track)",
+      "addedAlbum_other": "Added the album to your Wishlist ({{count}} tracks)",
+      "addedTracks_one": "Added {{count}} track to your Wishlist",
+      "addedTracks_other": "Added {{count}} tracks to your Wishlist",
+      "onWishlist": "On Wishlist"
+    },
+    "features": {
+      "keepEverything": "Keep everything",
+      "offerText": "Hide the rest. It keeps working and comes back any time.",
+      "offerTitle": "Only use part of SoulSync?"
+    },
+    "gamesStatus": {
+      "chainNote": "Tried top to bottom until one has the game.",
+      "changeInSettings": "Change in Settings",
+      "close": "Close",
+      "downloadChain": "Download chain",
+      "downloadSource": "Download source",
+      "firstSource": "{{name}} first",
+      "gameHost": "Game host",
+      "gameHostUpdate": "Game host: update",
+      "gameInfo": "Game info",
+      "hostNote": "The game host runs your games on this server. The bridge streams a PlayStation or a PC.",
+      "loadFailed": "Couldn't load the games status.",
+      "loading": "Loading…",
+      "metadataNote": "Names and details come from IGDB, box art and screenshots from ScreenScraper. The games side needs both.",
+      "noDownloadSource": "No download source",
+      "noDownloadSourceYet": "No download source set yet.",
+      "noGameHost": "No game host",
+      "noneYet": "None yet",
+      "notInstalled": "Not installed",
+      "notSetUp": "{{missing}} not set up",
+      "notSetUpShort": "Not set up",
+      "notSetUpYet": "Not set up yet",
+      "ready": "Ready",
+      "remotePlayBridge": "Remote play bridge",
+      "remotePlayUpdate": "Remote play: update",
+      "setUp": "Set up",
+      "sourceNote": "Pick where games come from, and in what order.",
+      "sub": "What the games side uses for game info, playing, and downloads",
+      "tab": {
+        "download": "Downloads",
+        "host": "Game host",
+        "metadata": "Metadata"
+      },
+      "testFailed": "Connection test failed",
+      "testing": "Testing IGDB and ScreenScraper...",
+      "title": "Games Sources",
+      "updateReady": "Update ready"
+    },
+    "holidays": {
+      "christmas": "Christmas",
+      "halloween": "Halloween",
+      "lunarNewYear": "Lunar New Year",
+      "newYear": "New Year's",
+      "thanksgiving": "Thanksgiving"
+    },
+    "inspector": {
+      "best": "Best",
+      "blacklisted": "Blacklisted",
+      "cantPick": "Can't pick here",
+      "field": {
+        "artist": "Artist",
+        "length": "Length",
+        "profile": "your profile",
+        "quality": "Quality",
+        "title": "Title"
+      },
+      "fieldLabel": "Field",
+      "found": "Found",
+      "grabAnyway": "Grab anyway",
+      "hadThis": "You had this one",
+      "hideDetails": "Hide details",
+      "hideRejected": "Hide {{count}} rejected",
+      "ladderRung": "Ladder rung: {{rung}}",
+      "listenTip": "Listen before you pick",
+      "listenTo": "Listen to {{name}}",
+      "match": "match {{percent}}%",
+      "noResults": "No results",
+      "nothingPassed": "Nothing passed",
+      "onLadder": "on ladder",
+      "rung": "rung {{index}}/{{count}}",
+      "showRejected": "Show {{count}} rejected",
+      "showingClosest": "Showing the closest {{shown}} of {{total}}",
+      "slots": "{{count}} slots",
+      "thisResult": "this result",
+      "wanted": "Wanted",
+      "why": "Why?"
+    },
+    "librarySwitch": {
+      "caption": "Library",
+      "chooseLibrary": "Choose a library",
+      "filesEmpty": "empty",
+      "files_one": "{{formatted}} file",
+      "files_other": "{{formatted}} files",
+      "foot": "Downloads land in <strong>{{name}}</strong>",
+      "sharedLibrary": "Shared library",
+      "switchFailed": "Could not switch library",
+      "triggerTitle": "Library you are working in — what pages show and where downloads land",
+      "workingIn": "Working in {{name}}"
+    },
+    "myAccount": {
+      "adminEmpty": "Your accounts are the app's own. They're set up in Settings.",
+      "ago": {
+        "days_one": "{{count}} day ago",
+        "days_other": "{{count}} days ago",
+        "hours": "{{hours}} hr ago",
+        "justNow": "just now",
+        "minutes": "{{mins}} min ago"
+      },
+      "apiKey": {
+        "revokeConfirm": "Revoke",
+        "revokeMessage": "Anything using it stops working right away.",
+        "revokeTitle": "Revoke this key?"
+      },
+      "canDo": {
+        "ask": "Ask",
+        "askAdmin": "Something you'd like that isn't here? Ask {{who}}.",
+        "askFor": "Ask for {{label}}",
+        "askMore": "There's more you can ask {{who}} for:",
+        "asked": "asked"
+      },
+      "close": "Close",
+      "feature": {
+        "asked": "Asked {{who}}. You'll hear when it's answered.",
+        "sendFailed": "Could not send that. Try again."
+      },
+      "foot": "The app's own accounts are set up by the admin in Settings. Anything you change here only affects you.",
+      "import": {
+        "alreadySyncing": "Already syncing",
+        "error": "last import hit a problem, it tries again hourly",
+        "fillsIn": ". Your stats fill in as it goes.",
+        "history": "{{account}} · listening history",
+        "importing": "{{account}} · importing your history",
+        "plays": "{{done}} of {{total}} plays",
+        "progressAria": "Import progress",
+        "starting": "Getting started",
+        "syncFailed": "Could not start the sync",
+        "synced": ", synced {{when}}",
+        "syncing": "Syncing your listening history"
+      },
+      "lastfm": {
+        "cancelled": "Signing in to Last.fm was cancelled",
+        "timedOut": "Signing in to Last.fm timed out. Try again.",
+        "unreachable": "Couldn't reach Last.fm. Try again in a moment.",
+        "waiting": "Waiting for Last.fm..."
+      },
+      "listening": {
+        "and": " and ",
+        "ownText": "Stats, Recently Played and recommendations use your plays from {{names}}.",
+        "ownTitle": "Your listening is your own",
+        "sharedText": "Connect ListenBrainz or Last.fm below and your stats and recommendations become yours.",
+        "sharedTitle": "You're on the shared listening history"
+      },
+      "loading": "Loading your account…",
+      "nav": {
+        "open": "Open navigation"
+      },
+      "navidrome": {
+        "noLibrary": "Your Navidrome login sees no library yet. Ask your admin.",
+        "ownLibrary": "You have your own library.",
+        "ownLibraryPick": "You have your own library. Pick the Navidrome library that is yours: its scans, your downloads and your playlists use it.",
+        "pickLibrary": "Pick your library",
+        "sharedLibrary": "{{name}} (shared)",
+        "yourLibrary": "Your library"
+      },
+      "oidc": {
+        "connect": "Connect",
+        "connected": "Connected. You can use \"{{label}}\" on the sign-in screen.",
+        "disconnect": "Disconnect",
+        "notConnected": "Not connected. Connect your account to use \"{{label}}\".",
+        "signIn": "Sign in with OIDC",
+        "signInFallback": "sign in with OIDC"
+      },
+      "plex": {
+        "cancelled": "Connecting with Plex was cancelled",
+        "connectedAs": "Connected to Plex as {{who}}",
+        "failed": "Connecting with Plex failed. Try again.",
+        "timedOut": "Connecting with Plex timed out. Try again.",
+        "unreachable": "Couldn't reach Plex. Try again in a moment.",
+        "waiting": "Waiting for Plex...",
+        "you": "you"
+      },
+      "privacy": {
+        "plays": {
+          "label": "Show what I play",
+          "off": "Off. Nobody else here gets a list of what you've played.",
+          "on": "On. People here can open what you play most and what you heard lately, as playlists."
+        },
+        "private": {
+          "label": "Private session",
+          "off": "Plays in a private session aren't saved, scrobbled or used for your mixes. It turns itself off after 6 hours.",
+          "on": "On. What you play now isn't saved, scrobbled or used for your mixes.",
+          "onUntil": "On until {{until}}. What you play now isn't saved, scrobbled or used for your mixes."
+        },
+        "saveFailed": "Couldn't save that. Try again.",
+        "share": {
+          "label": "Share my listening",
+          "off": "Off. Nobody else on this server gets a blend made from your plays.",
+          "on": "On. Blends mix your plays with people here who also share theirs."
+        },
+        "title": "Your listening",
+        "toast": {
+          "playsOff": "What you've played is just yours now",
+          "playsOn": "People here can see what you play",
+          "privateOff": "Private session off",
+          "privateOn": "Private session on",
+          "privateOnUntil": "Private session on until {{until}}",
+          "shareOff": "Your listening is just yours now",
+          "shareOn": "Sharing your listening for blends"
+        }
+      },
+      "scrobble": {
+        "lastfmOff": "Scrobble your plays to Last.fm",
+        "lastfmOn": "Scrobbling your plays to <b>{{user}}</b>",
+        "listenbrainzOff": "Scrobble your plays to ListenBrainz",
+        "listenbrainzOn": "Scrobbling your plays to ListenBrainz",
+        "listenbrainzTitle": "Send what you play from now on to your ListenBrainz",
+        "saveFailed": "Couldn't change scrobbling",
+        "scrobblingTo": "Scrobbling to {{user}}",
+        "signIn": "Sign in",
+        "startedListenbrainz": "Scrobbling to ListenBrainz",
+        "stop": "Stop",
+        "stoppedLastfm": "Stopped scrobbling to Last.fm",
+        "stoppedListenbrainz": "Stopped scrobbling to ListenBrainz",
+        "yourLastfm": "your Last.fm"
+      },
+      "sections": {
+        "canDo": "What you can do",
+        "server": "Media server",
+        "services": "Music services",
+        "signIn": "Sign-in"
+      },
+      "server": {
+        "adminDefault": "Admin's default",
+        "done": "Done",
+        "jellyfin": {
+          "defaultAccount": "Using the admin's default user and library.",
+          "panelText": "Choose which Jellyfin user and library your playlists sync to.",
+          "syncingLibrary": "Syncing to {{library}}.",
+          "syncingUser": "Syncing as {{user}}.",
+          "syncingUserLibrary": "Syncing as {{user}} to {{library}}.",
+          "userLabel": "User"
+        },
+        "manage": "Manage",
+        "mediaServer": "Media server",
+        "musicLibrary": "Music library",
+        "navidrome": {
+          "appAccount": "Using the app's account. Sign in so the playlists you sync are yours.",
+          "ownLibrary": " Your library: {{name}}.",
+          "panelText": "Log in with your own Navidrome user and the playlists you sync will belong to you there.",
+          "passLabel": "Navidrome password",
+          "saved": "Saved",
+          "signedIn": "Signed in as {{user}}. Your playlists sync to your own account.",
+          "userLabel": "Navidrome username"
+        },
+        "none": "No media server is set up yet. Ask your admin.",
+        "plex": {
+          "appAccount": "Using the app's account{{library}}. Connect your Plex account to make it yours.",
+          "connect": "Connect with Plex",
+          "connectDifferent": "Connect a different Plex account",
+          "homeUserLabel": "Plex Home user",
+          "linkHomeUser": "Link Home user",
+          "linked": "You're {{user}} on Plex{{library}}.",
+          "panelText": "Connect your own Plex account. The playlists you sync belong to you there, and what you play on Plex stays in your own listening history.",
+          "pickHomeUser": "Or pick a Plex Home user on this server.",
+          "pinLabel": "Plex profile PIN",
+          "pinPlaceholder": "Used once to link, never saved",
+          "pinSuffix": " (PIN)",
+          "syncingTo": ", syncing to {{library}}",
+          "useAppAccountOption": "Use the app's account"
+        },
+        "save": "Save",
+        "saveLibrary": "Save library",
+        "useAppAccount": "Use app account"
+      },
+      "service": {
+        "cancel": "Cancel",
+        "connect": "Connect",
+        "connectFailed": "Could not connect",
+        "connected": "Connected",
+        "connectedAria": "{{name}} connected, show options",
+        "connectedHistory": "{{name}} connected, importing your listening history",
+        "connectedToast": "{{name}} connected",
+        "connecting": "Connecting…",
+        "disconnect": "Disconnect",
+        "disconnectConfirm": "Disconnect",
+        "disconnectFailed": "Disconnect failed",
+        "disconnectHistoryMessage": "Your stats go back to the shared history unless your other service is still connected. Plays already imported stay put if you reconnect.",
+        "disconnectMessage": "Playlists go back to the app account.",
+        "disconnectTitle": "Disconnect {{name}}?",
+        "disconnectedToast": "{{name}} disconnected",
+        "listeningHistorySuffix": " · listening history",
+        "pasteToken": "Paste your token first",
+        "syncNow": "Sync now",
+        "typeUsername": "Type your username first",
+        "yourPlaylistsSuffix": " · your playlists"
+      },
+      "services": {
+        "lastfm": {
+          "blurb": "Bring in your scrobbles",
+          "help": "Scrobbles are public, so your username is all SoulSync needs.",
+          "label": "Last.fm username",
+          "placeholder": "Your Last.fm username"
+        },
+        "listenbrainz": {
+          "blurb": "Your listening history and playlists",
+          "help": "Find it at listenbrainz.org under your profile settings. Your stats will use your own listening.",
+          "label": "ListenBrainz token",
+          "placeholder": "Paste your token"
+        },
+        "spotify": {
+          "blurb": "Sync your Spotify playlists"
+        },
+        "tidal": {
+          "blurb": "Sync your Tidal playlists"
+        }
+      },
+      "sub": "Your account. Only you see this.",
+      "title": "My Account",
+      "toast": {
+        "connectFailed": "Connecting failed. Try again.",
+        "connected": "Connected. You can now {{action}}",
+        "disconnected": "Disconnected",
+        "jellyfinSaved": "Jellyfin settings saved",
+        "navidromeCleared": "Navidrome login removed, using the app's account",
+        "navidromeCredentials": "Enter your Navidrome username and password",
+        "navidromeLibrarySaved": "Navidrome library saved",
+        "navidromeSaved": "Playlists you sync will belong to {{username}} in Navidrome",
+        "pickLibrary": "Pick your library first",
+        "pickPlexUser": "Pick your Plex user first",
+        "plexLibrarySaved": "Plex library saved",
+        "plexLinked": "Plex user linked, the playlists you sync belong to you there",
+        "plexUnlinked": "Plex user unlinked, using the app's account",
+        "saveFailed": "Could not save that"
+      },
+      "weather": {
+        "cancel": "Cancel",
+        "celsius": "Use °C",
+        "change": "Change",
+        "forecast": "{{name}}. Forecast on its way.",
+        "hidden": "{{name}}. Hidden from the sidebar.",
+        "holidays": "Holiday decorations",
+        "off": "Off. Add your town to see its weather and time in the sidebar.",
+        "rowName": "Weather",
+        "save": "Save",
+        "saveFailed": "Couldn't save the weather",
+        "setUp": "Set up",
+        "title": "Sidebar weather",
+        "toastHolidaysOff": "Holiday decorations off",
+        "toastHolidaysOn": "Holiday decorations on",
+        "toastOff": "Sidebar weather turned off",
+        "toastSaved": "Weather saved",
+        "toastSet": "Weather set to {{name}}",
+        "toastUnits": "Using °{{unit}}",
+        "townHint": "Only you see this. The sidebar shows its weather and its local time.",
+        "townLabel": "Your town",
+        "townPlaceholder": "ZIP or city, e.g. 97501 or Berlin",
+        "turnOff": "Turn off",
+        "typePlace": "Type your town or ZIP first",
+        "yourPlace": "Your place"
+      },
+      "yourAdmin": "your admin"
+    },
+    "permissions": {
+      "askNoun": {
+        "kind_one": "{{kind}} ask",
+        "kind_other": "{{kind}} asks",
+        "plain_one": "ask",
+        "plain_other": "asks"
+      },
+      "asksLeft": {
+        "none": "No {{asks}} left {{span}}",
+        "some": "{{remaining}} of {{limit}} {{asks}} left {{span}}"
+      },
+      "books": {
+        "ask": "audiobooks on request",
+        "browse": "audiobooks to browse",
+        "download": "audiobooks right away",
+        "memberAdd": "add any audiobook",
+        "memberAsk": "ask for audiobooks",
+        "memberBrowse": "browse audiobooks"
+      },
+      "detail": {
+        "cleanOnly": "clean versions only",
+        "explicitShown": "explicit shown",
+        "noAudiobooks": "no audiobooks",
+        "noPodcasts": "no podcasts"
+      },
+      "getOffTitle": {
+        "books": "Getting books isn’t part of your profile",
+        "games": "Getting games isn’t part of your profile",
+        "movies": "Getting movies isn’t part of your profile",
+        "music": "Getting music isn’t part of your profile",
+        "podcasts": "Downloading episodes isn’t part of your profile",
+        "tv": "Getting shows isn’t part of your profile"
+      },
+      "joinAnd": "{{list}} and {{last}}",
+      "label": {
+        "anime": "Anime",
+        "audiobooks": "Audiobooks",
+        "booksPods": "Books & podcasts",
+        "movies": "Movies",
+        "music": "Music",
+        "podcasts": "Podcasts",
+        "requests": "Requests",
+        "requestsModerator": "Requests · moderator",
+        "tv": "TV shows"
+      },
+      "lead": {
+        "ask": "Asks first",
+        "download": "Downloads right away",
+        "listenOnly": "Listen only",
+        "memberAdd": "Add anything you like",
+        "memberAsk": "Ask for it and an admin approves",
+        "noLimitOnAsks": "No limit on asks",
+        "notPart": "Not part of your profile",
+        "nothingToAsk": "Nothing to ask: it comes right away",
+        "nothingToAskFor": "Nothing to ask for",
+        "nothingToWait": "Nothing to wait for: what you add comes right away",
+        "requestsAny": "Ask for as much as you like",
+        "watchOnly": "Watch only"
+      },
+      "limitEach": "{{rate}} each",
+      "limitNoun": {
+        "anime": "anime",
+        "movies": "movie",
+        "music": "music",
+        "tv": "TV"
+      },
+      "limitRate": "{{n}} {{asks}} {{span}}",
+      "limitSpan": {
+        "lastDays": "in the last {{days}} days",
+        "month": "this month",
+        "today": "today",
+        "week": "this week"
+      },
+      "never": {
+        "settingsAndPeople": "settings and people"
+      },
+      "noun": {
+        "anime": "anime",
+        "audiobooks": "audiobooks",
+        "movies": "movies",
+        "music": "music",
+        "podcastEpisodes": "podcast episodes",
+        "shows": "shows"
+      },
+      "offTitle": {
+        "books": "Audiobooks aren’t part of your profile",
+        "games": "Games aren’t part of your profile",
+        "movies": "Movies aren’t part of your profile",
+        "music": "Getting music isn’t part of your profile",
+        "podcasts": "Podcasts aren’t part of your profile",
+        "tv": "TV shows aren’t part of your profile"
+      },
+      "other": {
+        "accountConnect": "connecting your own accounts",
+        "automations": "your own automations",
+        "chat": "Chat & Arcade"
+      },
+      "part": {
+        "apps": "music apps",
+        "discover": "Discover",
+        "explorer": "Playlist Explorer",
+        "import": "Import",
+        "playlistSync": "Playlist sync",
+        "plugins": "plugins",
+        "sampleStudio": "Sample Studio",
+        "social": "friends on other servers",
+        "stats": "Listening stats",
+        "videos": "Music videos",
+        "watchlist": "the music watchlist"
+      },
+      "podcasts": {
+        "ask": "podcast episodes on request",
+        "download": "podcasts download",
+        "memberAsk": "ask for podcast episodes",
+        "memberDownload": "follow podcasts and keep episodes",
+        "memberPlay": "follow and play podcasts",
+        "play": "podcasts to follow and play"
+      },
+      "rating": {
+        "upTo": "up to {{rating}}"
+      },
+      "refusal": "That isn't part of your profile. Ask an admin if you'd like it.",
+      "reqDetail": {
+        "moderator": "you answer everyone’s asks but your own",
+        "own": "you see only your own",
+        "seeAll": "you see everyone’s"
+      },
+      "sentence": {
+        "admin": "You’re an admin: everything here is yours, including settings and people.",
+        "asks": "You ask first for {{list}}.",
+        "asksWithLimit": "You ask first for {{list}}, {{limits}}.",
+        "browse": "You can browse and play what’s here.",
+        "gets": "You get {{list}} right away.",
+        "memberAsks": "You can ask for {{list}}, and an admin approves it.",
+        "memberAsksWithLimit": "You can ask for {{list}}, {{limits}}, and an admin approves it.",
+        "memberGets": "Add {{list}} whenever you like."
+      },
+      "span": {
+        "day": "a day",
+        "everyDays": "every {{days}} days",
+        "month": "a month",
+        "week": "a week"
+      },
+      "stillYours": {
+        "many": "{{names}} are all still yours.",
+        "one": "{{name}} is still yours."
+      },
+      "usedSuffix": ", {{used}} used",
+      "videoPart": {
+        "calendar": "the calendar",
+        "discover": "movie and TV discover",
+        "youtube": "YouTube channels"
+      }
+    },
+    "podcasts": {
+      "networkError": "Network error triggering download",
+      "opmlParseFailed": "Failed to parse OPML file",
+      "opmlSubscribeFailed": "Failed to subscribe OPML feeds"
+    },
+    "proxyLink": {
+      "link": "Link",
+      "linked": "Linked. Your proxy signs you in from now on.",
+      "notNow": "Not now",
+      "passwordPlaceholder": "Password",
+      "passwordWord": "password",
+      "pin": "PIN",
+      "title": "Link your sign-in",
+      "unreachable": "Couldn't reach the server. Try again.",
+      "words": "Your sign-in proxy says you're {{user}}. Enter this profile's {{proof}} to link them, and next time you go straight in.",
+      "wrong": "That isn't right."
+    },
+    "router": {
+      "copyError": "Copy error",
+      "errorBody": "This page failed to render. The rest of SoulSync still works.",
+      "errorHint": "Please include this text in a bug report.",
+      "errorTitle": "Something went wrong",
+      "loadFailedBody": "SoulSync was updated since this tab was opened, or it can't be reached right now. Reload to go on.",
+      "loadFailedTitle": "This page couldn't be loaded",
+      "notFoundBody": "The requested page could not be found.",
+      "notFoundTitle": "Page not found",
+      "refreshHint": "Please refresh the page and try again.",
+      "reload": "Reload"
+    },
+    "sidebarWeather": {
+      "am": "AM",
+      "forecastAria": "Weather forecast",
+      "forecastForAria": "Weather forecast for {{name}}",
+      "pm": "PM",
+      "preview": "Preview",
+      "previewLive": "Live",
+      "today": "Today",
+      "weekday": {
+        "fri": "Fri",
+        "mon": "Mon",
+        "sat": "Sat",
+        "sun": "Sun",
+        "thu": "Thu",
+        "tue": "Tue",
+        "wed": "Wed"
+      }
+    },
+    "trackDetail": {
+      "acceptAndImport": "Accept & Import",
+      "acceptDialogMessage": "Import this file and skip the quarantine checks for this approved pass?",
+      "acceptDialogTitle": "Accept Quarantined File",
+      "acceptFailed": "Accept failed: {{error}}",
+      "acceptImport": "✓ Accept & Import",
+      "accepted": "Accepted. Re-running post-processing.",
+      "acoustid": {
+        "error": "Error",
+        "failed": "Failed",
+        "noMatch": "No match",
+        "off": "Off",
+        "verified": "Verified"
+      },
+      "automaticSearch": "Automatic Search",
+      "cancel": "Cancel",
+      "closestResults": "Closest results",
+      "importing": "Importing…",
+      "interactiveSearch": "Interactive Search",
+      "interactiveSearchAction": "🔍 Interactive Search",
+      "ladderRung": "Ladder rung {{rung}} of {{total}}: {{label}}{{tier}}",
+      "loadFailed": "Could not load track detail",
+      "loadFailedWith": "Could not load track detail: {{error}}",
+      "match": "match {{percent}}%",
+      "missingQuarantineId": "Cannot accept — missing quarantine id.",
+      "movedToStaging": "Older entry — moved to Staging. Finish it from the Import page.",
+      "nextInLine": "Next in line",
+      "noneWouldStart_one": "{{count}} passed the checks, but none of them would start downloading.",
+      "noneWouldStart_other": "{{count}} passed the checks, but none of them would start downloading.",
+      "nothingPassed": "Nothing passed: {{summary}}.",
+      "onlyMatch": "It was the only match.",
+      "passed": "passed",
+      "passedOverSuffix": " Passed over: {{summary}}.",
+      "passedOver_one": "{{count}} passed over: {{summary}}",
+      "passedOver_other": "{{count}} passed over: {{summary}}",
+      "recoverFailed": "Recover failed: {{error}}",
+      "recovering": "Recovering…",
+      "runnersUp_one": "{{count}} other also passed",
+      "runnersUp_other": "{{count}} others also passed",
+      "searchEmpty": "The search came back empty.",
+      "searchStillLoading": "Interactive Search is still loading. Try again in a moment.",
+      "searchedAt": "{{mode}} · searched {{date}}",
+      "sourceFriend": "Friend's server",
+      "status": {
+        "completed": "Completed",
+        "failed": "Failed",
+        "inProgress": "In Progress",
+        "notFound": "Not Found",
+        "quarantined": "Quarantined"
+      },
+      "tier": " · tier {{score}}",
+      "unknownError": "Unknown error",
+      "unknownTrack": "Unknown Track",
+      "whyFailed": "Why it failed",
+      "whyNothing": "Why nothing was downloaded",
+      "whyQuarantined": "Why it was quarantined",
+      "whyStopped": "Why it stopped",
+      "whyThisFile": "Why this file"
+    },
+    "weatherPreview": {
+      "live": "Live weather",
+      "liveSky": "live sky",
+      "noHoliday": "no holiday",
+      "previewing": "Previewing {{parts}}",
+      "previewingOn": "Previewing {{parts}} on {{date}}",
+      "turnOnFirst": "Turn on Sidebar Weather with a location first, the preview paints over it"
+    },
+    "weatherScene": {
+      "preset": {
+        "blizzard": {
+          "condition": "Heavy snow",
+          "label": "Blizzard"
+        },
+        "breezy": {
+          "condition": "Breezy",
+          "label": "Breezy"
+        },
+        "clearNight": {
+          "condition": "Clear sky",
+          "label": "Clear night"
+        },
+        "clearNoon": {
+          "condition": "Clear sky",
+          "label": "Clear noon"
+        },
+        "downpour": {
+          "condition": "Heavy rain",
+          "label": "Downpour"
+        },
+        "drizzle": {
+          "condition": "Light drizzle",
+          "label": "Drizzle"
+        },
+        "fog": {
+          "condition": "Fog",
+          "label": "Fog"
+        },
+        "gale": {
+          "condition": "Gale",
+          "label": "Gale"
+        },
+        "goldenHour": {
+          "condition": "Clear sky",
+          "label": "Golden hour"
+        },
+        "overcast": {
+          "condition": "Overcast",
+          "label": "Overcast"
+        },
+        "partlyCloudy": {
+          "condition": "Partly cloudy",
+          "label": "Partly cloudy"
+        },
+        "snowfall": {
+          "condition": "Moderate snow",
+          "label": "Snowfall"
+        },
+        "thunderstorm": {
+          "condition": "Thunderstorm",
+          "label": "Thunderstorm"
+        },
+        "windyNight": {
+          "condition": "Windy",
+          "label": "Windy night"
+        }
+      }
+    }
+  }
+}

@@ -198,7 +198,8 @@ def _theirs(row, path: str):
     full = path + (f"?{query}" if query else "")
     pid = _pid()
     profile = get_database().get_profile(pid) if pid is not None else None
-    ask = {"X-Friend-Viewer": P.viewer_name(profile, tell=bool(config_manager.get(SHOW_NAMES_KEY, True))),
+    name = P.viewer_name(profile, tell=bool(config_manager.get(SHOW_NAMES_KEY, True)))
+    ask = {SH.VIEWER_HEADER: SH.write_viewer(name),
            "Accept": request.headers.get("Accept", "*/*")}
     # nobody is signed in on a token address; the token was made under their limits
     if pid is not None:

@@ -22,6 +22,7 @@ import re
 import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional
+from urllib.parse import quote, unquote
 
 from core.devices_i18n import _t
 from core.friends import copies_out as C
@@ -30,6 +31,7 @@ from core.friends import store as S
 from core.friends import wire as W
 
 VIEWER_HEADER = "X-Friend-Viewer"
+_ENCODED = "UTF-8''"
 AGES = ("G", "PG", "PG-13", "R", "any")
 DEFAULT_KBPS = 8000
 MAX_KBPS = 200_000
@@ -202,6 +204,25 @@ def enter(request, *, is_connect: bool, rule: Optional[str], player_db, db, iden
     return rights(row, player_db=player_db, db=db)
 
 
+def write_viewer(name: str) -> str:
+    """a name for VIEWER_HEADER. a header can only hold latin-1 and the request
+    never leaves with anything else in it, so other names go percent-encoded,
+    marked the way filename* is"""
+    try:
+        name.encode("latin-1")
+        plain = name.isprintable() and not name.startswith(_ENCODED)
+    except UnicodeEncodeError:
+        plain = False
+    return name if plain else _ENCODED + quote(name, errors="replace")
+
+
+def read_viewer(header: str) -> str:
+    """the name write_viewer was given. an older server sends it as it is"""
+    if not header.startswith(_ENCODED):
+        return header
+    return "".join(c for c in unquote(header[len(_ENCODED):]) if c >= " " and c != "\x7f")
+
+
 def rights(row: Mapping[str, Any], *, player_db, db):
     """(friend row, share, hidden libraries, perms) of a friend who has shown
     who it is. raises Turned when nothing is shared with it"""
@@ -336,4 +357,5 @@ def title_page(data: Any) -> Any:
 
 __all__ = ["TITLES", "title_page", "VIEWER_HEADER", "AGES", "NOTHING", "ROUTES", "KINDS", "PLAY_PREFIXES", "ensure_tables", "ShareError",
            "clean", "share_of", "save_share", "forget", "perms", "rights", "become", "Turned", "asks", "signed_path", "enter",
+           "write_viewer", "read_viewer",
            "virtual_id", "current", "cap_kbps", "admit_play", "scrub"]

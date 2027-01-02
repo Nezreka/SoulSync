@@ -10,6 +10,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import type { WatchParty } from '@/routes/player/-player.api';
 
+import { t as i18nT, useTranslation } from '@/i18n';
 import { remoteImage } from '@/routes/player/-lib/images';
 import {
   addSongs,
@@ -56,6 +57,7 @@ export function PartyRoom({
 }
 
 function Room({ room }: { room: ListeningRoom }) {
+  const { t } = useTranslation();
   const state = usePlayer();
   const [, setOpen] = useVideoOpen();
   const { party } = room;
@@ -70,13 +72,18 @@ function Room({ room }: { room: ListeningRoom }) {
     !quiet && (room.away || (party.status === 'playing' && state.status === 'paused'));
   const pick =
     canAdd === 'no' ? (
-      <p className={s.note}>The host picks the songs.</p>
+      <p className={s.note}>
+        {t('share.party.hostPicks', { defaultValue: 'The host picks the songs.' })}
+      </p>
     ) : (
       <FindSong suggest={canAdd === 'suggest'} />
     );
   return (
     <div className={p.room}>
-      <section className={p.now} aria-label="What's on">
+      <section
+        className={p.now}
+        aria-label={t('share.party.nowLabel', { defaultValue: "What's on" })}
+      >
         {quiet ? (
           <div className={p.cover} data-still="true">
             {art ? <img src={art} alt="" /> : null}
@@ -85,7 +92,7 @@ function Room({ room }: { room: ListeningRoom }) {
           <button
             type="button"
             className={p.cover}
-            aria-label="Open the full player"
+            aria-label={t('share.party.openPlayer', { defaultValue: 'Open the full player' })}
             onClick={() => setOpen(true)}
           >
             {art ? <img src={art} alt="" /> : null}
@@ -93,37 +100,55 @@ function Room({ room }: { room: ListeningRoom }) {
         )}
         <p className={s.by}>{party.title}</p>
         <h1 className={p.song}>
-          {song ? (song.may_play ? song.title : "A song that can't play here") : 'Nothing on yet'}
+          {song
+            ? song.may_play
+              ? song.title
+              : t('share.party.cantPlay', { defaultValue: "A song that can't play here" })
+            : t('share.party.nothingOn', { defaultValue: 'Nothing on yet' })}
         </h1>
         {song?.artist ? <p className={s.sub}>{song.artist}</p> : null}
         {waiting ? (
           <button type="button" className={s.play} onClick={() => getEngine().resume()}>
             <PlayIcon />
-            Listen
+            {t('share.party.listen', { defaultValue: 'Listen' })}
           </button>
         ) : null}
         {quiet ? (
-          <p className={s.note}>{`It plays on ${party.host_profile.name}'s device. You pick.`}</p>
+          <p className={s.note}>
+            {t('share.party.playsOnHost', {
+              defaultValue: "It plays on {{name}}'s device. You pick.",
+              name: party.host_profile.name,
+            })}
+          </p>
         ) : null}
         {line && !waiting ? <p className={s.note}>{line}</p> : null}
-        {party.status === 'paused' ? <p className={s.note}>Paused for everyone.</p> : null}
+        {party.status === 'paused' ? (
+          <p className={s.note}>
+            {t('share.party.paused', { defaultValue: 'Paused for everyone.' })}
+          </p>
+        ) : null}
         <Listeners room={room} />
         <button type="button" className={s.quiet} onClick={() => void leaveListening()}>
-          Leave
+          {t('share.party.leave', { defaultValue: 'Leave' })}
         </button>
       </section>
-      <section className={p.side} aria-label="The room">
+      <section
+        className={p.side}
+        aria-label={t('share.party.roomLabel', { defaultValue: 'The room' })}
+      >
         {/* picking is what they came for: that's first */}
         {quiet ? pick : null}
         {quiet ? (
           <ComingUp room={room} />
         ) : (
           <>
-            <h2 className={p.head}>Next up</h2>
+            <h2 className={p.head}>{t('share.party.nextUp', { defaultValue: 'Next up' })}</h2>
             {state.queue.index + 1 < state.queue.items.length ? (
               <QueueList state={state} className={p.queue} times />
             ) : (
-              <p className={s.note}>Nothing after this.</p>
+              <p className={s.note}>
+                {t('share.party.nothingAfter', { defaultValue: 'Nothing after this.' })}
+              </p>
             )}
           </>
         )}
@@ -136,6 +161,7 @@ function Room({ room }: { room: ListeningRoom }) {
 }
 
 function FindSong({ suggest }: { suggest: boolean }) {
+  const { t } = useTranslation();
   const [text, setText] = useState('');
   const [found, setFound] = useState<FoundSong[] | null>(null);
   const [words, setWords] = useState<string | null>(null);
@@ -153,7 +179,14 @@ function FindSong({ suggest }: { suggest: boolean }) {
       findSongs(q, stop.signal)
         .then((songs) => {
           setFound(songs);
-          setWords(songs.length ? null : `Nothing here called ${q}`);
+          setWords(
+            songs.length
+              ? null
+              : i18nT('share.party.nothingCalled', {
+                  defaultValue: 'Nothing here called {{query}}',
+                  query: q,
+                }),
+          );
         })
         .catch((e: Error) => {
           if (stop.signal.aborted) return;
@@ -177,7 +210,7 @@ function FindSong({ suggest }: { suggest: boolean }) {
   };
 
   const list = (songs: FoundSong[]) => (
-    <ul className={p.found} aria-label="Songs">
+    <ul className={p.found} aria-label={t('share.party.songsLabel', { defaultValue: 'Songs' })}>
       {songs.map((x) => {
         const done = sent.includes(x.track_id);
         return (
@@ -186,11 +219,24 @@ function FindSong({ suggest }: { suggest: boolean }) {
               <button
                 type="button"
                 className={p.add}
-                aria-label={`${suggest ? 'Suggest' : 'Add'} ${x.title}`}
+                aria-label={
+                  suggest
+                    ? t('share.party.suggestItem', {
+                        defaultValue: 'Suggest {{title}}',
+                        title: x.title,
+                      })
+                    : t('share.party.addItem', { defaultValue: 'Add {{title}}', title: x.title })
+                }
                 disabled={done}
                 onClick={() => void add(x)}
               >
-                {done ? (suggest ? 'Suggested' : 'Added') : suggest ? 'Suggest' : 'Add'}
+                {done
+                  ? suggest
+                    ? t('share.party.suggested', { defaultValue: 'Suggested' })
+                    : t('share.party.added', { defaultValue: 'Added' })
+                  : suggest
+                    ? t('share.party.suggest', { defaultValue: 'Suggest' })
+                    : t('share.party.add', { defaultValue: 'Add' })}
               </button>
             </SongLine>
           </li>
@@ -199,7 +245,9 @@ function FindSong({ suggest }: { suggest: boolean }) {
     </ul>
   );
 
-  const label = suggest ? 'Suggest a song' : 'Add a song';
+  const label = suggest
+    ? t('share.party.suggestSong', { defaultValue: 'Suggest a song' })
+    : t('share.party.addSong', { defaultValue: 'Add a song' });
   return (
     <>
       <h2 className={p.head}>{label}</h2>
@@ -210,7 +258,7 @@ function FindSong({ suggest }: { suggest: boolean }) {
           value={text}
           maxLength={100}
           aria-label={label}
-          placeholder="Title or artist"
+          placeholder={t('share.party.findPlaceholder', { defaultValue: 'Title or artist' })}
           onChange={(ev) => setText(ev.target.value)}
         />
       </form>

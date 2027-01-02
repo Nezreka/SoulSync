@@ -12,7 +12,9 @@ A release is the library's album when one of these says so, each enough alone:
   too: a film's album is the composer's,
 - the songs on disk are on it, at least half of them: the same title and
   length, or the same place and length when the titles are written another way.
-  that is the release whatever its artist is called there.
+  that is the release whatever its artist is called there. one or two songs are
+  enough when every one of them is at its place, as long to the second, and
+  only its script keeps the title from being read (#3209).
 
 A song is the library's when it names its artist, or has the isrc of the file
 and its length. The row's own isrc says nothing about a song on disk: it may
@@ -337,16 +339,24 @@ def _named(names: Iterable[str], credits: Iterable[Tuple[str, str]], conn: Any) 
     return False if any(not nothing_to_read(name, other) for other in said for name in names) else None
 
 
-def _holds_the_songs(album: HeldAlbum, tracks: List[Mapping[str, Any]], *, title_track: int) -> Optional[bool]:
+def _song_credits(track: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """who a song of a tracklist is by: its artists, and the source's own line"""
+    return (_credits(track.get("artist_credits") or track.get("artists") or ())[0]
+            + _credits(track.get("credited_as") or ())[0])
+
+
+def _holds_the_songs(album: HeldAlbum, tracks: List[Mapping[str, Any]], *, title_track: int,
+                     conn: Any = None) -> Optional[bool]:
     """are at least half of the songs on disk on the release? None when that
     can't be compared. ``title_track``: how close a lone one has to be"""
     from core.library2.importer import dedup_title_key
+    from core.library2.musicbrainz_identity import nothing_to_read
     by_title: Dict[str, List[int]] = {}
-    by_place: Dict[Tuple[int, int], int] = {}
+    by_place: Dict[Tuple[int, int], Tuple[int, str, Mapping[str, Any]]] = {}
     for track in tracks:
-        length = number(track.get("duration_ms"))
-        by_title.setdefault(dedup_title_key(track.get("title") or track.get("name")), []).append(length)
-        by_place[(number(track.get("disc_number")) or 1, number(track.get("track_number")))] = length
+        length, title = number(track.get("duration_ms")), dedup_title_key(track.get("title") or track.get("name"))
+        by_title.setdefault(title, []).append(length)
+        by_place[(number(track.get("disc_number")) or 1, number(track.get("track_number")))] = (length, title, track)
     songs = album.songs
     if not by_title or not songs:
         return None
@@ -356,10 +366,21 @@ def _holds_the_songs(album: HeldAlbum, tracks: List[Mapping[str, Any]], *, title
     if len(fits) * 2 >= len(songs) and (len(fits) > 1 or any(
             off <= title_track or not _title_track(song, album.title_key) for song, off in fits)):
         return True
-    in_place = sum(1 for song in songs if song.place[1] and same_length(song.length, by_place.get(song.place)))
+    beside = {song: by_place[song.place] for song in songs if song.place[1] and song.place in by_place
+              and same_length(song.length, by_place[song.place][0]) is not False}
+    in_place = sum(1 for song in songs if song in beside and same_length(song.length, beside[song][0]))
     if in_place >= 3 and in_place * 2 >= len(songs):
         return True
-    unsure = sum(1 for song, off in zip(songs, apart, strict=True) if off is None and song.title_key in by_title)
+    # 日本総大将 is "Ruler of Japan" in the us store. at its place, and no other length: that may be it
+    foreign = {song for song, (_length, title, _track) in beside.items()
+               if song.title_key not in by_title and nothing_to_read(song.title_key, title)}
+    if len(tracks) > 1 and all(
+            song in foreign and song.length and abs(song.length - beside[song][0]) <= TITLE_TRACK_LENGTH
+            and _named((*album.names, *album.guests), _song_credits(beside[song][2]), conn) is not False
+            for song in songs):
+        return True
+    unsure = sum(1 for song, off in zip(songs, apart, strict=True)
+                 if off is None and (song.title_key in by_title or song in foreign))
     return None if unsure and (len(fits) + unsure) * 2 >= len(songs) else False
 
 
@@ -371,12 +392,12 @@ def _title_track(song: Song, title_key: str) -> bool:
 def whose_album(album: HeldAlbum, service: str, artists: Iterable[Any] = (),
                 tracks: Optional[Iterable[Mapping[str, Any]]] = None, conn: Any = None) -> str:
     """``artists``: who the source credits the release to, names or ``{"name",
-    "id"}``. ``tracks``: its songs with title, duration_ms, their place and
-    artists, None when they weren't asked for"""
+    "id"}``. ``tracks``: its songs with title, duration_ms, their place,
+    artists and ``credited_as``, None when they weren't asked for"""
     asked, tracks = tracks is not None, list(tracks or ())
     credits, various = _credits(artists)
     for track in tracks:
-        credits += _credits(track.get("artist_credits") or track.get("artists") or ())[0]
+        credits += _song_credits(track)
     ours = album.ids.get(str(service or "").lower(), frozenset())
     if any(artist_id in ours for _name, artist_id in credits):
         return SAME
@@ -386,7 +407,8 @@ def whose_album(album: HeldAlbum, service: str, artists: Iterable[Any] = (),
         own = False if any(name for name, _id in credits) else None
     if own:
         return SAME
-    songs = _holds_the_songs(album, tracks, title_track=SAME_RECORDING_MS if own is None else TITLE_TRACK_LENGTH)
+    songs = _holds_the_songs(album, tracks, conn=conn,
+                             title_track=SAME_RECORDING_MS if own is None else TITLE_TRACK_LENGTH)
     if songs:
         return SAME
     guest = _named(album.guests, credits, conn) if album.guests else own

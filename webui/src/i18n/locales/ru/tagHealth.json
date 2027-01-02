@@ -1,0 +1,122 @@
+{
+  "tagHealth": {
+    "badge": {
+      "good": "хорошо",
+      "incomplete": "неполно",
+      "needs_attention": "нужно внимание",
+      "perfect": "отлично"
+    },
+    "health": {
+      "counts": "Альбомов: {{albums}}, треков: {{tracks}}",
+      "failed": "Не удалось выполнить Make it perfect.",
+      "finished": "Make it perfect завершён: проверено треков — {{processed}} из {{total}}, обновлено файлов — {{updated}}. Отменить можно в любой момент в «Перетегировании».",
+      "grade": "Оценка {{grade}} ({{badge}})",
+      "hint": "Отсчёт идёт от 100; каждая категория проблем снимает до 40 баллов — по доле затронутых и весу",
+      "next50": "Следующие 50 треков",
+      "paused": "Пауза из-за воспроизведения или нагрузки на сервер ({{processed}} / {{total}} треков). Продолжится сама, когда станет свободно.",
+      "preview": "Предпросмотр Make it perfect",
+      "previewFailed": "Не удалось выполнить предпросмотр Make it perfect.",
+      "previewRequestFailed": "Не удалось получить предпросмотр.",
+      "previewed": "Просмотрено {{done}} из {{total}} треков ({{changed}} с изменениями тегов на этой странице).",
+      "progress": "Выполняется Make it perfect: {{processed}} / {{total}} треков (обновлено файлов: {{updated}}).",
+      "refresh": "Обновить",
+      "run": "Запустить Make it perfect",
+      "running": "Выполняется…",
+      "startFailed": "Не удалось запустить Make it perfect.",
+      "started": "Make it perfect запущен в фоне (запуск {{run}}). Он сам встаёт на паузу во время воспроизведения, а отменить его можно одним нажатием в «Перетегировании».",
+      "stop": "Остановить",
+      "stopFailed": "Не удалось остановить Make it perfect.",
+      "stopped": "Make it perfect остановлен: проверено треков — {{processed}} из {{total}} (обновлено файлов — {{updated}}).",
+      "stopping": "Останавливаем…",
+      "title": "Качество тегов",
+      "working": "Работа…"
+    },
+    "preset": {
+      "applied": "Применено настроек: {{applied}}. Каждую можно переключить отдельно.",
+      "appliedSkipped": "Применено настроек: {{applied}} (пропущено — {{skipped}}). Каждую можно переключить отдельно.",
+      "apply": "Применить пресет «Управляемая библиотека»",
+      "applyFailed": "Не удалось применить пресет.",
+      "applying": "Применяется…",
+      "failed": "Не удалось применить пресет «Управляемая библиотека».",
+      "hint": "Один выбор, который включает рекомендованные настройки тегирования и починки",
+      "on": "Включено",
+      "reapply": "Применить пресет «Управляемая библиотека» снова",
+      "title": "Пресет «Управляемая библиотека»"
+    },
+    "server": {
+      "categories": {
+        "inconsistentAlbumTags": "с несогласованными тегами альбома",
+        "mbidMismatch": "с чужими MusicBrainz ID",
+        "metadataGaps": "с пропущенными полями метаданных",
+        "missingBpmKey": "без BPM / тональности",
+        "missingCoverArt": "без обложки",
+        "missingLyrics": "без текста песни",
+        "missingReleaseYear": "без года релиза или с неверным годом",
+        "missingReplaygain": "без ReplayGain",
+        "missingTrackNumbers": "без номеров треков",
+        "outOfSyncTags": "вне синхронизации с тегами библиотеки",
+        "suspectAlbumTags": "с подозрительными тегами альбома",
+        "untaggedFiles": "без тегов"
+      },
+      "noOpenIssues": "Открытых проблем с тегами нет",
+      "preset": {
+        "description": "Включает лучшие настройки SoulSync для тегов, обложек, текстов песен и починки. После этого каждый параметр можно переключать отдельно.",
+        "settings": {
+          "metadataEnhancementAlbumArtOrder": {
+            "description": "Предпочитает Apple/iTunes, Deezer, Cover Art Archive и TheAudioDB.",
+            "label": "Порядок бесплатных обложек высокого разрешения"
+          },
+          "metadataEnhancementAtomicPublish": {
+            "description": "Тегирует и подготавливает загрузку целиком, прежде чем перенести её в библиотеку.",
+            "label": "Атомарная публикация альбома"
+          },
+          "metadataEnhancementClassicalComposerFirstSort": {
+            "description": "Сортирует классические релизы по фамилии композитора и группирует многочастные произведения.",
+            "label": "Классика: сортировка по композитору"
+          },
+          "metadataEnhancementEmbedArtMaxSize": {
+            "description": "Держит встроенные обложки компактными (JPEG до 1400px), сохраняя полный cover.jpg.",
+            "label": "Обложка до 1400px внутри файла"
+          },
+          "metadataEnhancementSingleToAlbum": {
+            "description": "Подкладывает загруженные синглы в их студийный альбом, если он есть.",
+            "label": "Сведение синглов к альбому"
+          },
+          "metadataEnhancementTagsWriteMultiArtist": {
+            "description": "Пишет отдельных исполнителей, чтобы Navidrome и Jellyfin связали всех соавторов.",
+            "label": "Теги ARTISTS с несколькими значениями"
+          },
+          "repairJobsAlbumReleaseYearRepairEnabled": {
+            "description": "Исправляет отсутствующий или неверный год релиза альбома из проверенных источников.",
+            "label": "Починка года релиза"
+          },
+          "repairJobsAlbumTagConsistencyEnabled": {
+            "description": "Приводит названия альбомов, даты, лейблы и MusicBrainz release ID к одному виду у всех треков.",
+            "label": "Согласованность тегов альбома"
+          },
+          "repairJobsArtistNfoBackfillEnabled": {
+            "description": "Создаёт файлы artist.nfo для Kodi/Jellyfin и дополняет арт исполнителя.",
+            "label": "Artist .nfo и арт"
+          },
+          "repairJobsMetadataGapFillerEnabled": {
+            "description": "Добавляет недостающие ISRC, участников, лейблы и MusicBrainz ID.",
+            "label": "Заполнение пропусков метаданных"
+          },
+          "repairJobsMissingCoverArtEnabled": {
+            "description": "Находит обложки альбомов в высоком разрешении и проверенные фото исполнителей.",
+            "label": "Недостающие обложки и арт исполнителя"
+          },
+          "repairJobsMissingLyricsEnabled": {
+            "description": "Находит и встраивает синхронизированные и обычные тексты для треков, где их нет.",
+            "label": "Недостающие синхронизированные тексты"
+          },
+          "repairJobsReplaygainFillerEnabled": {
+            "description": "Рассчитывает и записывает теги ReplayGain для треков и альбомов.",
+            "label": "Теги громкости ReplayGain"
+          }
+        },
+        "title": "Управляемая библиотека"
+      }
+    }
+  }
+}
