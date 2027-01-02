@@ -100,7 +100,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                  WHERE {name.holds('like', fq)}
                    AND EXISTS (SELECT 1 FROM lib2_albums al
                                  JOIN lib2_tracks t ON t.album_id = al.id
-                                WHERE al.primary_artist_id = ar.id AND {_owned('t')}{clean_album_sql}{clean_track_sql})
+                                WHERE al.primary_artist_id = ar.id AND {_owned('t')}{clean_track_sql})
                  ORDER BY {name.rank(fq, [])},
                           LENGTH(ar.name), ar.name COLLATE NOCASE
                  LIMIT :n""", {**params, "n": int(artists)}).fetchall()
@@ -111,7 +111,7 @@ def quick_search(conn, query: str, *, artists: int = 12, albums: int = 12,
                 f"""SELECT al.primary_artist_id, COUNT(DISTINCT al.id), COUNT(DISTINCT t.id)
                       FROM lib2_albums al JOIN lib2_tracks t ON t.album_id = al.id
                      WHERE al.primary_artist_id IN (SELECT value FROM json_each(:ids))
-                       AND {_owned('t')}{clean_album_sql}{clean_track_sql}
+                       AND {_owned('t')}{clean_track_sql}
                      GROUP BY al.primary_artist_id""", {"ids": json.dumps(ids)})}
         for r in rows:
             try:

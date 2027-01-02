@@ -1,11 +1,11 @@
 """Which Library v2 tracks are explicit, for the kids guard (api/content_guard).
 
 Upstream's guard asks the legacy ``tracks``/``albums`` tables; on this branch
-the catalogue is lib2, so the same question is answered here. A track counts
-as explicit when its own flag or its release's flag says so, after the user's
-metadata overrides (``lib2_metadata_overrides``) -- the value the library page
-shows is the one the guard enforces. NULL stays "nobody told us", exactly as
-core.content_filter.is_explicit reads it.
+the catalogue is lib2, so the same question is answered here. A track's own
+flag is authoritative after the user's metadata overrides
+(``lib2_metadata_overrides``): a track explicitly marked clean (0/false) stays
+clean even on an explicit album, while a track with no flag of its own
+(NULL/blank) falls back to its release's flag.
 """
 
 from __future__ import annotations
@@ -36,8 +36,14 @@ def _flags_sql(conn: Any) -> str:
             " AND oa.entity_id = t.album_id AND oa.field_name = 'explicit' ")
 
 
+def _track_is_explicit(track_flag: Any, album_flag: Any) -> bool:
+    if track_flag is not None and str(track_flag).strip() != "":
+        return is_explicit(track_flag)
+    return is_explicit(album_flag)
+
+
 def _any_explicit(rows) -> bool:
-    return any(is_explicit(r[1]) or is_explicit(r[2]) for r in rows)
+    return any(_track_is_explicit(r[1], r[2]) for r in rows)
 
 
 def explicit_track_ids(conn: Any, track_ids: Iterable[Any]) -> Set[int]:
@@ -52,7 +58,7 @@ def explicit_track_ids(conn: Any, track_ids: Iterable[Any]) -> Set[int]:
         return set()
     marks = ",".join("?" * len(ids))
     rows = conn.execute(_flags_sql(conn) + f"WHERE t.id IN ({marks})", sorted(ids)).fetchall()
-    return {int(r[0]) for r in rows if is_explicit(r[1]) or is_explicit(r[2])}
+    return {int(r[0]) for r in rows if _track_is_explicit(r[1], r[2])}
 
 
 def _strict_int(value: str) -> Optional[int]:

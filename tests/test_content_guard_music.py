@@ -47,9 +47,10 @@ def member():
 
 @pytest.fixture
 def tracks():
-    """three library tracks: explicit, clean, unknown, plus one clean track
-    on an explicit album. library v2 rows: on this branch the guard reads
-    lib2, the legacy tables are not the catalogue."""
+    """library tracks covering explicit, clean, unknown, plus both a clean
+    track (explicit=0) and an untagged track (explicit=None) on an explicit
+    album. library v2 rows: on this branch the guard reads lib2, the legacy
+    tables are not the catalogue."""
     db = web_server.get_database()
     base = 900000 + (uuid4().int % 50000) * 10
     ar, al_clean, al_expl = base, base + 1, base + 2
@@ -57,7 +58,8 @@ def tracks():
         'explicit': (base + 3, al_clean, 1, f'/music/kids_{base}/A/01 explicit.flac'),
         'clean': (base + 4, al_clean, 0, f'/music/kids_{base}/A/02 clean.flac'),
         'unknown': (base + 5, al_clean, None, f'/music/kids_{base}/A/03 unknown.flac'),
-        'on_explicit_album': (base + 6, al_expl, 0, f'/music/kids_{base}/B/01 clean.flac'),
+        'clean_on_explicit_album': (base + 6, al_expl, 0, f'/music/kids_{base}/B/01 clean.flac'),
+        'unknown_on_explicit_album': (base + 7, al_expl, None, f'/music/kids_{base}/B/02 unknown.flac'),
     }
     with db._get_connection() as conn:
         conn.execute("INSERT INTO lib2_artists (id, name) VALUES (?, ?)", (ar, f'Artist {base}'))
@@ -92,7 +94,7 @@ def _no_server_stream(monkeypatch):
 
 def test_kid_cannot_play_or_stream_an_explicit_track(kid, tracks):
     c = _client_as(kid)
-    for key in ('explicit', 'on_explicit_album'):
+    for key in ('explicit', 'unknown_on_explicit_album'):
         t = tracks[key]
         r = c.post('/api/library/play', json={'file_path': t['file_path'], 'lib2_track_id': t['id']})
         assert r.status_code == 403, key
@@ -142,7 +144,7 @@ def test_a_rerooted_path_does_not_walk_around_the_block(kid, tracks):
 
 def test_kid_can_play_clean_and_unknown_tracks(kid, tracks):
     c = _client_as(kid)
-    for key in ('clean', 'unknown'):
+    for key in ('clean', 'unknown', 'clean_on_explicit_album'):
         t = tracks[key]
         # past the guard to the route's own "file not found" answer
         r = c.post('/api/library/play', json={'file_path': t['file_path'], 'lib2_track_id': t['id']})
@@ -170,9 +172,9 @@ def test_album_tracklist_drops_explicit_for_the_kid(kid, member, monkeypatch):
     assert kid_names == ['b', 'c']
     mem_names = [t['name'] for t in _client_as(member).get('/api/album/x1/tracks').get_json()['tracks']]
     assert mem_names == ['a', 'b', 'c']
-    # an explicit album shows the kid no tracks
+    # an explicit album keeps tracks explicitly marked clean and drops explicit/untagged tracks
     payload['album']['explicit'] = True
-    assert _client_as(kid).get('/api/album/x1/tracks').get_json()['tracks'] == []
+    assert [t['name'] for t in _client_as(kid).get('/api/album/x1/tracks').get_json()['tracks']] == ['b']
 
 
 def test_enhanced_artist_view_drops_explicit_albums_and_tracks(kid, member, monkeypatch):
@@ -258,13 +260,19 @@ def test_lib2_album_page_drops_explicit_tracks(kid, member, monkeypatch):
     assert [t['id'] for t in d['tracks']] == [2, 3]
     assert len(_client_as(member).get('/api/library/v2/albums/1').get_json()['album']['tracks']) == 3
     album['explicit'] = True
-    assert _client_as(kid).get('/api/library/v2/albums/1').get_json()['album']['tracks'] == []
+    assert [t['id'] for t in _client_as(kid).get('/api/library/v2/albums/1').get_json()['album']['tracks']] == [2]
 
 
 def test_lib2_track_page_refuses_an_explicit_track(kid, member, tracks, monkeypatch):
     from core.library2 import queries as Q
     monkeypatch.setattr(Q, 'get_track', lambda conn, tid: {'id': tid, 'title': 't'})
-    for key, code in (('explicit', 403), ('on_explicit_album', 403), ('clean', 200), ('unknown', 200)):
+    for key, code in (
+        ('explicit', 403),
+        ('unknown_on_explicit_album', 403),
+        ('clean', 200),
+        ('unknown', 200),
+        ('clean_on_explicit_album', 200),
+    ):
         r = _client_as(kid).get(f"/api/library/v2/tracks/{tracks[key]['id']}")
         assert r.status_code == code, key
     assert _client_as(member).get(f"/api/library/v2/tracks/{tracks['explicit']['id']}").status_code == 200
@@ -274,9 +282,11 @@ def test_lib2_play_queue_drops_explicit_files(kid, member, tracks):
     # the real queue reader: the fixture's rows are owned files of the artist
     artist_id = tracks['explicit']['id'] - 3
     got = _client_as(kid).get(f'/api/library/v2/artists/{artist_id}/play-queue').get_json()['files']
-    assert sorted(f['track_id'] for f in got) == sorted([tracks['clean']['id'], tracks['unknown']['id']])
+    assert sorted(f['track_id'] for f in got) == sorted([
+        tracks['clean']['id'], tracks['unknown']['id'], tracks['clean_on_explicit_album']['id'],
+    ])
     got = _client_as(member).get(f'/api/library/v2/artists/{artist_id}/play-queue').get_json()['files']
-    assert len(got) == 4
+    assert len(got) == 5
 
 
 def test_kid_still_hears_the_library_track_it_was_allowed(kid, tmp_path):

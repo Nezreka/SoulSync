@@ -5013,6 +5013,43 @@ def test_hidden_albums_and_artists_dont_starve_a_page(api, monkeypatch):
         assert rows == [f"{name} 2"] and pages["has_next"] is False
 
 
+def test_clean_tracks_on_explicit_album_stay_visible_while_untagged_fall_back(api, monkeypatch):
+    """An explicit album often holds clean songs (explicit=0). Those clean
+    tracks stay visible and searchable; explicit tracks (1) and untagged tracks
+    (NULL) on an explicit album remain hidden unless overridden clean."""
+    from tests import lib2_seed
+    client, db, _ids = api
+    conn = _conn(db)
+    t_expl = lib2_seed.track(conn, "Verano Artist", "Verano Album", "Verano Dirty", explicit=1)
+    t_clean = lib2_seed.track(conn, "Verano Artist", "Verano Album", "Verano Clean", explicit=0)
+    t_null = lib2_seed.track(conn, "Verano Artist", "Verano Album", "Verano Untagged", explicit=None)
+    conn.execute("UPDATE lib2_albums SET explicit = 1 WHERE title = 'Verano Album'")
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr("core.player.sources.music.hides_explicit", lambda: True)
+    res = client.get("/api/library/v2/songs?search=verano&owned_only=1&limit=20").get_json()
+    assert [s["title"] for s in res["songs"]] == ["Verano Clean"]
+    assert res["pagination"]["total_count"] == 1
+    qs = client.get("/api/library/v2/quick-search?q=verano&songs=10&artists=5").get_json()
+    assert [s["title"] for s in qs["songs"]] == ["Verano Clean"]
+    assert [a["name"] for a in qs["artists"]] == ["Verano Artist"]
+    ar_list = client.get("/api/library/v2/artists?search=verano&limit=10").get_json()
+    assert [a["name"] for a in ar_list["artists"]] == ["Verano Artist"]
+
+    # Overriding an explicit track to clean ('0') works even on an explicit album.
+    conn = _conn(db)
+    conn.execute(
+        "INSERT INTO lib2_metadata_overrides (entity_type, entity_id, field_name, value_json) "
+        "VALUES ('track', ?, 'explicit', '0')", (t_expl,),
+    )
+    conn.commit()
+    conn.close()
+    res2 = client.get("/api/library/v2/songs?search=verano&owned_only=1&limit=20").get_json()
+    assert sorted(s["title"] for s in res2["songs"]) == ["Verano Clean", "Verano Dirty"]
+    assert t_clean and t_null  # keep referenced ids clear
+
+
 
 def test_the_artist_detail_match_writes_the_library_v2_row(api):
     """H4: the artist-detail views hand Library v2 ids to /api/library/manual-match;
