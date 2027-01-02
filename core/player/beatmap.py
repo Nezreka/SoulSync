@@ -53,7 +53,7 @@ from utils.logging_config import get_logger
 logger = get_logger("player.beatmap")
 
 VERSION = 2
-KEEP = 2000                 # about 50 KB each
+KEEP = 2000                 # about 90 KB each
 FAILED_FOR_S = 600.0        # a file that couldn't be read isn't tried on every ask
 AT_ONCE = 2                 # a party asks for its next song all together
 BLOCK = 2048                # frames looked at in one go: a whole song took a gigabyte
@@ -62,6 +62,10 @@ N_FFT = 1024
 HOP = 256  # ~86.13 Hz frame rate (~11.6 ms resolution)
 HPSS_KT = 17  # ~200 ms time-axis median filter isolates sustained harmonic notes
 HPSS_KF = 17  # ~365 Hz freq-axis median filter isolates vertical percussive attacks
+MEDIAN_ROWS = 256  # frames per median step, so it stays inside the cpu's cache
+DRUM_FLOOR = 0.12  # this much quieter than a part's loud hits is another instrument leaking in
+TUNE_FLOOR = 0.2
+BOTH_DRUMS = 0.8  # from here on a kick under a snare is a real one
 MAX_ANALYZE_S = 10 * 60  # cap full decode at 10 minutes
 MIN_BPM = 60.0
 MAX_BPM = 200.0
@@ -146,51 +150,53 @@ def bpm_fallback(track_id: int, bpm: Optional[float], duration: float) -> Dict[s
     }
 
 
-def _stft_band_flux(samples: np.ndarray, sr: int = SR) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Compute half-wave rectified spectral flux in low/mid/high bands plus RMS energy."""
-    n = samples.shape[0]
-    if n < N_FFT:
-        empty = np.zeros(1, dtype=np.float32)
-        return empty, empty, empty, empty
-    frames = 1 + (n - N_FFT) // HOP
-    windowed = np.lib.stride_tricks.sliding_window_view(samples, N_FFT)[::HOP][:frames]
-    hann = np.hanning(N_FFT).astype(np.float32)
-    freqs = np.fft.rfftfreq(N_FFT, d=1.0 / sr)
-    bands = [np.flatnonzero((freqs >= lo) & (freqs < hi))
-             for lo, hi in ((20.0, 200.0), (200.0, 2500.0), (2500.0, 8000.01))]
-    flux = [np.empty(frames, dtype=np.float32) for _ in bands]
-    rms = np.empty(frames, dtype=np.float32)
-    last: List[Optional[np.ndarray]] = [None] * len(bands)
-    for at in range(0, frames, BLOCK):
-        part = windowed[at:at + BLOCK]
-        spec = np.abs(np.fft.rfft(part * hann, axis=1))
-        rms[at:at + BLOCK] = np.sqrt(np.mean(part * part, axis=1) + 1e-12)
-        for i, mask in enumerate(bands):
-            band = np.log1p(spec[:, mask] * 10.0)
-            before = last[i] if last[i] is not None else band[:1]
-            flux[i][at:at + BLOCK] = np.maximum(np.diff(band, axis=0, prepend=before), 0.0).mean(axis=1)
-            last[i] = band[-1:]
-    return flux[0], flux[1], flux[2], rms
+def _median_of(rows: List[np.ndarray]) -> np.ndarray:
+    """the median of an odd number of equal arrays, cell by cell. the smallest
+    and the biggest of half of them go, one more comes in, until one is left:
+    the same answer as np.partition on all the windows, about seven times
+    faster and without holding every window at once"""
+    first = len(rows) // 2 + 2
+    a = [r.copy() for r in rows[:first]]
+    rest = list(rows[first:])
+    tmp = np.empty_like(a[0])
+
+    def order(i: int, j: int) -> None:
+        np.minimum(a[i], a[j], out=tmp)
+        np.maximum(a[i], a[j], out=a[j])
+        a[i][...] = tmp
+
+    while len(a) > 1:
+        n = len(a)
+        for i in range(n // 2):
+            order(i, n - 1 - i)
+        for i in range(1, (n + 1) // 2):
+            order(0, i)
+        for i in range(n // 2, n - 1):
+            order(i, n - 1)
+        a = a[1:-1]
+        if rest:
+            a.append(rest.pop(0).copy())
+    return a[0]
 
 
-def _median_axis0(arr: np.ndarray, k: int) -> np.ndarray:
-    """Fast exact odd-kernel 1D median along time axis using np.partition."""
+def _running_median(arr: np.ndarray, k: int, axis: int) -> np.ndarray:
+    """exact running median of odd length ``k`` over time (axis 0) or pitch (axis 1)"""
     pad = k // 2
-    padded = np.pad(arr, ((pad, pad), (0, 0)), mode="edge")
-    view = np.lib.stride_tricks.sliding_window_view(padded, k, axis=0)
-    return np.partition(view, pad, axis=-1)[..., pad]
-
-
-def _median_axis1(arr: np.ndarray, k: int) -> np.ndarray:
-    """Fast exact odd-kernel 1D median along frequency axis using np.partition."""
-    pad = k // 2
-    padded = np.pad(arr, ((0, 0), (pad, pad)), mode="edge")
-    view = np.lib.stride_tricks.sliding_window_view(padded, k, axis=1)
-    return np.partition(view, pad, axis=-1)[..., pad]
+    out = np.empty_like(arr)
+    wide = np.pad(arr, ((pad, pad), (0, 0)) if axis == 0 else ((0, 0), (pad, pad)), mode="edge")
+    for at in range(0, arr.shape[0], MEDIAN_ROWS):
+        end = min(arr.shape[0], at + MEDIAN_ROWS)
+        out[at:end] = _median_of([wide[at + i:end + i] if axis == 0 else wide[at:end, i:i + arr.shape[1]]
+                                  for i in range(k)])
+    return out
 
 
 def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarray]:
     """Compute chunked 3-band fluxes, RMS, and HPSS separated drum & melodic features.
+
+    Per part: ``_f`` the log flux that says where a hit is, ``_r`` how much
+    louder it got in plain loudness (how big a hit it is), and for the melodic
+    ones ``_e`` the log energy and ``_c`` the pitch.
 
     Uses Fitzgerald (2010) median-filter Harmonic-Percussive Source Separation with
     Wiener soft masking inside ``BLOCK``-sized chunks (+ ``HPSS_KT // 2`` halo frames)
@@ -200,10 +206,10 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
     n = samples.shape[0]
     keys = (
         "low", "mid", "high", "rms",
-        "kick_f", "snare_f", "hat_f",
-        "bass_f", "bass_e", "bass_c",
-        "vocals_f", "vocals_e", "vocals_c",
-        "lead_f", "lead_e", "lead_c",
+        "kick_f", "kick_r", "snare_f", "snare_r", "hat_f", "hat_r",
+        "bass_f", "bass_r", "bass_e", "bass_c",
+        "vocals_f", "vocals_r", "vocals_e", "vocals_c",
+        "lead_f", "lead_r", "lead_e", "lead_c",
     )
     if n < N_FFT:
         return {k: np.zeros(1, dtype=np.float32) for k in keys}
@@ -236,6 +242,14 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
     p_last: Dict[str, Optional[np.ndarray]] = {name: None for name in p_masks}
     h_last: Dict[str, Optional[np.ndarray]] = {name: None for name in h_masks}
 
+    def _rise(lin: np.ndarray, last: Dict[str, Optional[np.ndarray]], name: str) -> Tuple[np.ndarray, np.ndarray]:
+        """(log flux, plain rise) of one part's bins, and its last frame kept for the next block"""
+        before = last[name] if last[name] is not None else lin[:1]
+        last[name] = lin[-1:]
+        with_before = np.concatenate((before, lin))
+        up = np.maximum(np.diff(with_before, axis=0), 0.0).mean(axis=1)
+        return np.maximum(np.diff(np.log1p(with_before * 10.0), axis=0), 0.0).mean(axis=1), up
+
     pad_t = HPSS_KT // 2
     for at in range(0, frames, BLOCK):
         end = min(frames, at + BLOCK)
@@ -246,7 +260,7 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
         chunk_len = end - at
         spec = spec_halo[chunk_off:chunk_off + chunk_len]
 
-        # 1) Legacy 3-band fluxes + RMS (exact match with _stft_band_flux).
+        # 1) Legacy 3-band fluxes + RMS.
         part = windowed[at:end]
         out["rms"][at:end] = np.sqrt(np.mean(part * part, axis=1) + 1e-12)
         for i, mask in enumerate(v1_masks):
@@ -256,8 +270,8 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
             v1_last[i] = band[-1:]
 
         # 2) Vectorized HPSS soft-masking (harmonic = sustained tones, percussive = drum attacks).
-        ht = _median_axis0(spec_halo, HPSS_KT)[chunk_off:chunk_off + chunk_len]
-        pf = _median_axis1(spec, HPSS_KF)
+        ht = _running_median(spec_halo, HPSS_KT, 0)[chunk_off:chunk_off + chunk_len]
+        pf = _running_median(spec, HPSS_KF, 1)
         ht2 = ht * ht
         pf2 = pf * pf
         denom = ht2 + pf2 + 1e-12
@@ -266,32 +280,32 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
 
         # 3) Percussive drum channels (kick, geometric-mean snare body*crack, hi-hat).
         p_flux_chunk: Dict[str, np.ndarray] = {}
+        p_up: Dict[str, np.ndarray] = {}
         for name, mask in p_masks.items():
-            band = np.log1p(p_spec[:, mask] * 10.0)
-            before = p_last[name] if p_last[name] is not None else band[:1]
-            p_flux_chunk[name] = np.maximum(np.diff(band, axis=0, prepend=before), 0.0).mean(axis=1)
-            p_last[name] = band[-1:]
+            p_flux_chunk[name], p_up[name] = _rise(p_spec[:, mask], p_last, name)
         out["kick_f"][at:end] = p_flux_chunk["kick"]
         out["snare_f"][at:end] = np.sqrt(p_flux_chunk["snare_lo"] * p_flux_chunk["snare_hi"])
         out["hat_f"][at:end] = p_flux_chunk["hat"]
+        out["kick_r"][at:end] = p_up["kick"]
+        out["snare_r"][at:end] = np.sqrt(p_up["snare_lo"] * p_up["snare_hi"])
+        out["hat_r"][at:end] = p_up["hat"]
 
         # 4) Harmonic melodic channels (flux, log energy for holds, normalized pitch centroid).
         for name, mask in h_masks.items():
             lin = h_spec[:, mask]
-            band = np.log1p(lin * 10.0)
-            before = h_last[name] if h_last[name] is not None else band[:1]
-            out[f"{name}_f"][at:end] = np.maximum(np.diff(band, axis=0, prepend=before), 0.0).mean(axis=1)
-            out[f"{name}_e"][at:end] = band.mean(axis=1)
+            out[f"{name}_f"][at:end], out[f"{name}_r"][at:end] = _rise(lin, h_last, name)
+            out[f"{name}_e"][at:end] = np.log1p(lin * 10.0).mean(axis=1)
             out[f"{name}_c"][at:end] = (lin @ h_pos[name]) / (lin.sum(axis=1) + 1e-9)
-            h_last[name] = band[-1:]
 
     return out
 
 
 def _pick_part_events(
     flux: np.ndarray,
+    rise: np.ndarray,
     fps: float,
     *,
+    floor: float = DRUM_FLOOR,
     energy: Optional[np.ndarray] = None,
     centroid: Optional[np.ndarray] = None,
     min_gap_s: float = 0.14,
@@ -299,7 +313,12 @@ def _pick_part_events(
     max_peaks: int = 900,
     with_pitch: bool = False,
 ) -> List[List[float]]:
-    """Adaptive peak picker returning ``[t, strength]`` or ``[t, strength, pitch, hold_s]``."""
+    """Adaptive peak picker returning ``[t, strength]`` or ``[t, strength, pitch, hold_s]``.
+
+    ``strength`` is how big a hit is next to the part's big ones, in plain
+    loudness: in the log flux a hat's trace in the snare counted like a snare.
+    one far below them is another instrument leaking in and is left out.
+    """
     n = flux.size
     if n < 5:
         return []
@@ -322,18 +341,23 @@ def _pick_part_events(
             elif peaks and val > flux[peaks[-1]]:
                 peaks[-1] = i
                 last = i
+    if not peaks:
+        return []
+    # a hit rises over a frame or two either side
+    level = {i: float(np.sum(rise[max(0, i - 2):i + 3])) for i in peaks}
+    full = max(1e-6, float(np.percentile(list(level.values()), 90)))
+    peaks = [i for i in peaks if level[i] >= floor * full]
     if len(peaks) > max_peaks:
-        strongest = sorted(peaks, key=lambda idx: float(flux[idx]), reverse=True)[:max_peaks]
+        strongest = sorted(peaks, key=lambda idx: level[idx], reverse=True)[:max_peaks]
         peaks = sorted(strongest)
 
-    p96 = max(1e-6, float(np.percentile(flux, 96)))
     e_floor = float(np.percentile(energy, 45)) if energy is not None else 0.0
     max_hold_f = int(fps * 2.4)
     min_hold_f = int(fps * 0.28)
     events: List[List[float]] = []
     for i in peaks:
         t_s = round(i / fps + HEARD_S, 3)
-        strength = round(min(1.0, float(flux[i]) / p96), 2)
+        strength = round(min(1.0, math.sqrt(level[i] / full)), 2)
         if with_pitch and energy is not None and centroid is not None:
             peak_e = float(energy[min(n - 1, i + 2)])
             hold_f = 0
@@ -350,6 +374,17 @@ def _pick_part_events(
         else:
             events.append([t_s, strength])
     return events
+
+
+def _one_drum(kick: List[List[float]], snare: List[List[float]]) -> None:
+    """a loud kick shows a little in the snare's range and the other way round.
+    of two at the same moment the clearly smaller one goes; both played
+    together are both big and both stay."""
+    def without(mine: List[List[float]], other: List[List[float]]) -> List[List[float]]:
+        return [m for m in mine if not (m[1] < BOTH_DRUMS and any(
+            abs(o[0] - m[0]) <= 0.035 and o[1] > m[1] + 0.1 for o in other))]
+
+    kick[:], snare[:] = without(kick, snare), without(snare, kick)
 
 
 def _on_the_grid(env: np.ndarray, fps: float, bpms: np.ndarray) -> Tuple[float, float]:
@@ -482,23 +517,25 @@ def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
 
     parts = {
         "drums": {
-            "kick": _pick_part_events(feat["kick_f"], fps, min_gap_s=0.14, thresh_k=1.30),
-            "snare": _pick_part_events(feat["snare_f"], fps, min_gap_s=0.16, thresh_k=1.35),
-            "hat": _pick_part_events(feat["hat_f"], fps, min_gap_s=0.11, thresh_k=1.25),
+            "kick": _pick_part_events(feat["kick_f"], feat["kick_r"], fps, min_gap_s=0.14, thresh_k=1.30),
+            "snare": _pick_part_events(feat["snare_f"], feat["snare_r"], fps, min_gap_s=0.16, thresh_k=1.35),
+            "hat": _pick_part_events(feat["hat_f"], feat["hat_r"], fps, min_gap_s=0.11, thresh_k=1.25),
         },
         "bass": _pick_part_events(
-            feat["bass_f"], fps, energy=feat["bass_e"], centroid=feat["bass_c"],
+            feat["bass_f"], feat["bass_r"], fps, floor=TUNE_FLOOR, energy=feat["bass_e"], centroid=feat["bass_c"],
             min_gap_s=0.16, thresh_k=1.20, with_pitch=True,
         ),
         "vocals": _pick_part_events(
-            feat["vocals_f"], fps, energy=feat["vocals_e"], centroid=feat["vocals_c"],
+            feat["vocals_f"], feat["vocals_r"], fps, floor=TUNE_FLOOR, energy=feat["vocals_e"], centroid=feat["vocals_c"],
             min_gap_s=0.16, thresh_k=1.20, with_pitch=True,
         ),
         "lead": _pick_part_events(
-            feat["lead_f"], fps, energy=feat["lead_e"], centroid=feat["lead_c"],
+            feat["lead_f"], feat["lead_r"], fps, floor=TUNE_FLOOR, energy=feat["lead_e"], centroid=feat["lead_c"],
             min_gap_s=0.14, thresh_k=1.20, with_pitch=True,
         ),
     }
+
+    _one_drum(parts["drums"]["kick"], parts["drums"]["snare"])
 
     return {
         "version": VERSION,

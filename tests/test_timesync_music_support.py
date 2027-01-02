@@ -114,15 +114,6 @@ def test_the_grid_is_still_on_the_beat_at_the_end_of_the_song(bpm, hint):
     assert abs(np.median(early)) < 0.02, "every note came 33 ms early"
 
 
-def test_a_song_is_looked_at_in_pieces_and_it_makes_no_difference(monkeypatch):
-    y = _clicks(120.0, 0.1, 30.0)
-    monkeypatch.setattr(BM, "BLOCK", 10 ** 9)
-    whole = BM._stft_band_flux(y)
-    monkeypatch.setattr(BM, "BLOCK", 100)
-    for a, b in zip(whole, BM._stft_band_flux(y), strict=True):
-        np.testing.assert_allclose(a, b, rtol=1e-4, atol=1e-5)
-
-
 @pytest.fixture
 def maps(tmp_path):
     BM.set_root(tmp_path / "beatmaps")
@@ -281,3 +272,70 @@ def test_hpss_chunked_matches_unchunked_exactly(monkeypatch):
     chunked = BM._stft_hpss_features(y)
     for k in whole:
         np.testing.assert_allclose(whole[k], chunked[k], rtol=1e-4, atol=1e-5, err_msg=f"mismatch in {k}")
+
+
+def _band(seconds=16.0, bpm=124.0):
+    """a small band, and when each of them plays. the kick and the snare take
+    turns, a hat on every half beat, a bass note under each beat and a voice
+    that holds its notes over all of it"""
+    rng, sr, beat = np.random.default_rng(3), BM.SR, 60.0 / bpm
+    n = int(sr * seconds)
+    y = (0.003 * rng.standard_normal(n)).astype(np.float32)
+    played = {k: [] for k in ("kick", "snare", "hat", "bass", "vocals")}
+
+    def play(who, at, tone):
+        p = int(round(at * sr))
+        y[p:p + tone.size] += tone[:n - p].astype(np.float32)
+        played[who].append(at)
+
+    def held(length, rise, freqs):
+        x = np.arange(int(length * sr)) / sr
+        fade = np.minimum(x / rise, 1) * np.minimum((length - x) / 0.04, 1)
+        return fade * sum(np.sin(2 * np.pi * f * x) * g for f, g in freqs)
+
+    for b in range(int((seconds - 2.0) / beat)):
+        at = 0.3 + b * beat
+        if b % 2 == 0:
+            x = np.arange(int(0.18 * sr)) / sr
+            play("kick", at, 0.8 * np.exp(-x * 22) * np.sin(2 * np.pi * (50 * x + 2.5 * (1 - np.exp(-x * 40)))))
+        else:
+            x = np.arange(int(0.16 * sr)) / sr
+            play("snare", at, 0.4 * np.exp(-x * 28) * np.sin(2 * np.pi * 210 * x)
+                 + 0.35 * np.exp(-x * 24) * rng.standard_normal(x.size))
+        for half in (0.0, 0.5):
+            x = np.arange(int(0.05 * sr)) / sr
+            hiss = np.diff(rng.standard_normal(x.size + 2), n=2)
+            play("hat", at + half * beat, 0.08 * np.exp(-x * 90) * hiss)
+        f = (55.0, 65.4, 73.4, 82.4)[(b // 4) % 4]
+        play("bass", at, 0.35 * held(beat * 0.9, 0.006, ((f, 1.0), (2 * f, 0.4))))
+        if b % 2 == 0:
+            f = (330.0, 392.0, 440.0, 523.0, 587.0, 494.0)[(b // 2) % 6]
+            play("vocals", at + beat / 2, 0.28 * held(beat * 1.6, 0.02, [(h * f, 1 / h) for h in range(1, 7)]))
+    return y, played
+
+
+def test_every_part_has_its_own_notes_and_not_its_neighbours():
+    y, played = _band()
+    bm = BM.build_from_pcm(5, y, bpm_hint=124.0)
+    found = {**bm["parts"]["drums"], "bass": bm["parts"]["bass"], "vocals": bm["parts"]["vocals"]}
+    for who, times in played.items():
+        got = np.array([row[0] for row in found[who]])
+        missed = [at for at in times if np.min(np.abs(got - at)) > 0.03]
+        assert not missed, f"{who} plays there and nobody noticed: {missed}"
+        wrong = [float(at) for at in got if min(abs(at - t) for t in times) > 0.07]
+        assert len(wrong) <= 3, f"{who} doesn't play there: {wrong}"
+
+
+def test_a_kick_and_a_snare_together_are_both_there():
+    kick, snare = [[1.0, 0.95], [2.0, 0.66], [3.0, 0.9]], [[1.01, 0.97], [2.01, 0.94], [3.0, 0.55]]
+    BM._one_drum(kick, snare)
+    assert kick == [[1.0, 0.95], [3.0, 0.9]], "the one at 2.0 was the snare's"
+    assert snare == [[1.01, 0.97], [2.01, 0.94]], "the one at 3.0 was the kick's"
+
+
+@pytest.mark.parametrize("axis", (0, 1))
+def test_the_quick_median_is_the_exact_one(axis):
+    x = np.random.default_rng(1).standard_normal((BM.MEDIAN_ROWS + 40, 61)).astype(np.float32)
+    wide = np.pad(x, ((8, 8), (0, 0)) if axis == 0 else ((0, 0), (8, 8)), mode="edge")
+    windows = np.lib.stride_tricks.sliding_window_view(wide, 17, axis=axis)
+    np.testing.assert_array_equal(BM._running_median(x, 17, axis), np.median(windows, axis=-1))
