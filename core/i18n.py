@@ -672,9 +672,18 @@ def write_namespace(lang: str, ns: str, tree: Dict[str, Any], *,
     a hand-written `{"library": {...}}` used to lose a level, so `nav.library.title`
     looked missing and English showed through. The root is added when absent and
     left alone when present, which keeps a downloaded file round-tripping.
+
+    The root is the *first* segment of the namespace, never the whole dotted name:
+    `settings.appearance.json` is `{"settings": {"appearance": {...}}}`. Wrapping a
+    downloaded `settings.appearance` section in that full name once more put all 13
+    settings files (8 373 keys) out of reach — a pack covering every key came back
+    at 71%.
     """
-    if ns not in tree:
-        tree = {ns: tree}
+    if ns.split(".", 1)[0] not in tree:
+        rooted: Any = tree
+        for part in reversed(ns.split(".")):
+            rooted = {part: rooted}
+        tree = rooted
     base = personal_root(profile_id, config_dir) if profile_id else instance_root(config_dir)
     target = base / lang / f"{ns}.json"
     target.parent.mkdir(parents=True, exist_ok=True)
