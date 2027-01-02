@@ -40,11 +40,12 @@ import hashlib
 import json
 import math
 import os
+import tempfile
 import threading
 import time
 import weakref
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -73,12 +74,19 @@ SECTION_SECONDS = 12.0
 # a hit shows in a frame before the frame's middle gets there: the window's far
 # edge has it first. measured on clicks; without it every note came this early
 HEARD_S = 0.033
+DEMUCS_MAX_S = 420.0         # skip background HTDemucs on >7 min marathon tracks
+DEMUCS_MAX_PENDING = 8       # cap queued background 4-stem upgrades
+DEMUCS_UPGRADE = os.environ.get("SOULSYNC_BEATMAP_DEMUCS", "1") != "0"
 
 _root_override: Optional[Path] = None
 _build_locks: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
 _locks_guard = threading.Lock()
 _room = threading.BoundedSemaphore(AT_ONCE)
 _failed: Dict[str, float] = {}
+_demucs_sem = threading.BoundedSemaphore(1)
+_demucs_guard = threading.Lock()
+_demucs_pending: Set[str] = set()
+_demucs_failed: Dict[str, float] = {}
 
 
 def root() -> Path:
@@ -146,6 +154,7 @@ def bpm_fallback(track_id: int, bpm: Optional[float], duration: float) -> Dict[s
             "vocals": [],
             "lead": [],
         },
+        "separation": "none",
         "source": "bpm",
     }
 
@@ -235,7 +244,13 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
         "vocals": _mask(220.0, 1800.0),
         "lead": _mask(500.0, 4800.0),
     }
-    h_pos = {name: np.linspace(0.0, 1.0, m.size, dtype=np.float32) for name, m in h_masks.items()}
+    def _log_pos(mask: np.ndarray) -> np.ndarray:
+        f = np.maximum(freqs[mask], 1.0)
+        lf = np.log2(f)
+        span = float(lf[-1] - lf[0]) if lf.size > 1 else 1.0
+        return ((lf - lf[0]) / max(1e-6, span)).astype(np.float32)
+
+    h_pos = {name: _log_pos(m) for name, m in h_masks.items()}
 
     out: Dict[str, np.ndarray] = {k: np.empty(frames, dtype=np.float32) for k in keys}
     v1_last: List[Optional[np.ndarray]] = [None, None, None]
@@ -300,6 +315,71 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
     return out
 
 
+def _stem_band_features(
+    samples: np.ndarray,
+    bands: Dict[str, Tuple[float, float, bool]],
+    sr: int = SR,
+) -> Dict[str, np.ndarray]:
+    """Chunked STFT flux, log-energy, and log2 pitch centroid for a single isolated stem."""
+    n = samples.shape[0]
+    if n < N_FFT:
+        out_empty: Dict[str, np.ndarray] = {"rms": np.zeros(1, dtype=np.float32)}
+        for name, (_, _, want_c) in bands.items():
+            out_empty[f"{name}_f"] = np.zeros(1, dtype=np.float32)
+            out_empty[f"{name}_r"] = np.zeros(1, dtype=np.float32)
+            out_empty[f"{name}_e"] = np.zeros(1, dtype=np.float32)
+            if want_c:
+                out_empty[f"{name}_c"] = np.zeros(1, dtype=np.float32)
+        return out_empty
+
+    frames = 1 + (n - N_FFT) // HOP
+    windowed = np.lib.stride_tricks.sliding_window_view(samples, N_FFT)[::HOP][:frames]
+    hann = np.hanning(N_FFT).astype(np.float32)
+    freqs = np.fft.rfftfreq(N_FFT, d=1.0 / sr)
+
+    masks: Dict[str, np.ndarray] = {}
+    pos: Dict[str, np.ndarray] = {}
+    out: Dict[str, np.ndarray] = {"rms": np.empty(frames, dtype=np.float32)}
+    last: Dict[str, Optional[np.ndarray]] = {}
+    last_lin: Dict[str, Optional[np.ndarray]] = {}
+    for name, (lo_hz, hi_hz, want_c) in bands.items():
+        idx = np.flatnonzero((freqs >= lo_hz) & (freqs < hi_hz))
+        m = idx if idx.size > 0 else np.array([0], dtype=np.intp)
+        masks[name] = m
+        out[f"{name}_f"] = np.empty(frames, dtype=np.float32)
+        out[f"{name}_r"] = np.empty(frames, dtype=np.float32)
+        out[f"{name}_e"] = np.empty(frames, dtype=np.float32)
+        last[name] = None
+        last_lin[name] = None
+        if want_c:
+            f = np.maximum(freqs[m], 1.0)
+            lf = np.log2(f)
+            span = float(lf[-1] - lf[0]) if lf.size > 1 else 1.0
+            pos[name] = ((lf - lf[0]) / max(1e-6, span)).astype(np.float32)
+            out[f"{name}_c"] = np.empty(frames, dtype=np.float32)
+
+    for at in range(0, frames, BLOCK):
+        end = min(frames, at + BLOCK)
+        part = windowed[at:end]
+        out["rms"][at:end] = np.sqrt(np.mean(part * part, axis=1) + 1e-12)
+        spec = np.abs(np.fft.rfft(part * hann, axis=1)).astype(np.float32)
+        for name, (_, _, want_c) in bands.items():
+            lin = spec[:, masks[name]]
+            pwr = lin * lin
+            band = np.log1p(lin * 10.0)
+            before = last[name] if last[name] is not None else band[:1]
+            before_p = last_lin[name] if last_lin[name] is not None else pwr[:1]
+            out[f"{name}_f"][at:end] = np.maximum(np.diff(band, axis=0, prepend=before), 0.0).mean(axis=1)
+            out[f"{name}_r"][at:end] = np.maximum(np.diff(pwr, axis=0, prepend=before_p), 0.0).sum(axis=1)
+            # True linear spectral RMS (not mean-of-log-bins) so quiet broadband noise never outscores a solo vocal tone!
+            out[f"{name}_e"][at:end] = np.sqrt(np.mean(pwr, axis=1) + 1e-12)
+            if want_c:
+                out[f"{name}_c"][at:end] = (lin @ pos[name]) / (lin.sum(axis=1) + 1e-9)
+            last[name] = band[-1:]
+            last_lin[name] = pwr[-1:]
+    return out
+
+
 def _pick_part_events(
     flux: np.ndarray,
     rise: np.ndarray,
@@ -312,6 +392,7 @@ def _pick_part_events(
     thresh_k: float = 1.25,
     max_peaks: int = 900,
     with_pitch: bool = False,
+    energy_floor_ratio: float = 0.0,
 ) -> List[List[float]]:
     """Adaptive peak picker returning ``[t, strength]`` or ``[t, strength, pitch, hold_s]``.
 
@@ -328,6 +409,9 @@ def _pick_part_events(
     local_std = np.sqrt(np.maximum(0.0, np.convolve(flux * flux, kernel, mode="same") - local_mean * local_mean))
     global_floor = float(np.percentile(flux, 70)) * 0.55
     thresh = np.maximum(local_mean + thresh_k * local_std, global_floor)
+    silence_gate = 0.0
+    if energy is not None and energy_floor_ratio > 0.0:
+        silence_gate = max(1e-4, float(np.percentile(energy, 92)) * energy_floor_ratio)
 
     min_gap = max(1, int(round(min_gap_s * fps)))
     peaks: List[int] = []
@@ -335,6 +419,8 @@ def _pick_part_events(
     for i in range(1, n - 1):
         val = flux[i]
         if val > thresh[i] and val >= flux[i - 1] and val > flux[i + 1]:
+            if silence_gate > 0.0 and energy is not None and float(energy[min(n - 1, i + 1)]) < silence_gate:
+                continue
             if i - last >= min_gap:
                 peaks.append(i)
                 last = i
@@ -551,13 +637,234 @@ def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
             "high": _pick_peaks(high, fps, min_gap_s=0.12, thresh_k=1.20),
         },
         "parts": parts,
+        "separation": "hpss",
         "source": "analysis",
     }
 
 
+def build_from_stems(
+    track_id: int,
+    mix_pcm: np.ndarray,
+    stem_pcm: Dict[str, np.ndarray],
+    *,
+    sr: int = SR,
+    bpm_hint: Optional[float] = None,
+    duration: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Build a 4-stem separated beatmap from isolated drums/bass/vocals/other PCM arrays.
+
+    Uses ``mix_pcm`` for the whole-song steady beat grid and sections so timing stays
+    locked to the master audio, and extracts zero-bleed per-instrument events (with
+    silence gating, log2 pitch contours, and real sustain holds) from each isolated stem.
+    """
+    arr = np.asarray(mix_pcm, dtype=np.float32).reshape(-1)
+    dur = float(duration) if duration and duration > 0 else float(arr.size) / float(sr)
+    if arr.size < N_FFT * 4:
+        return bpm_fallback(track_id, bpm_hint, dur)
+
+    fps = float(sr) / float(HOP)
+    mix_feat = _stem_band_features(arr, {
+        "low": (20.0, 200.0, False),
+        "mid": (200.0, 2500.0, False),
+        "high": (2500.0, 8000.01, False),
+    }, sr=sr)
+    low, mid, high, rms = mix_feat["low_f"], mix_feat["mid_f"], mix_feat["high_f"], mix_feat["rms"]
+    combined = (low * 1.3 + mid * 1.0 + high * 0.8).astype(np.float32)
+
+    bpm, offset = _steady_grid(combined, fps, _clamp_bpm(bpm_hint) or _estimate_bpm(combined, fps))
+    bpm, offset = round(bpm, 3), round(offset, 3)
+
+    step = 60.0 / bpm
+    beats: List[float] = []
+    t = offset
+    while t <= dur and len(beats) < 2000:
+        beats.append(round(t, 3))
+        t += step
+
+    sec_s = max(6.0, min(18.0, step * 32.0))
+    sec_frames = max(1, int(round(sec_s * fps)))
+    raw_e: List[Tuple[float, float]] = []
+    for f0 in range(0, rms.size, sec_frames):
+        chunk = rms[f0:f0 + sec_frames]
+        if chunk.size > 0:
+            raw_e.append((round(f0 / fps, 3), float(np.mean(chunk))))
+    peak_e = max((e for _, e in raw_e), default=1.0) or 1.0
+    sections = [{"t": st, "e": round(min(1.0, e / peak_e), 3)} for st, e in raw_e]
+
+    def _arr(name: str) -> np.ndarray:
+        raw = stem_pcm.get(name)
+        return np.asarray(raw, dtype=np.float32).reshape(-1) if raw is not None else np.zeros(1, dtype=np.float32)
+
+    dr_feat = _stem_band_features(_arr("drums"), {
+        "kick": (30.0, 150.0, False),
+        "snare_lo": (160.0, 650.0, False),
+        "snare_hi": (1600.0, 6000.0, False),
+        "hat": (5000.0, min(11000.0, sr * 0.5), False),
+    }, sr=sr)
+    snare_f = np.sqrt(dr_feat["snare_lo_f"] * dr_feat["snare_hi_f"])
+    snare_r = np.sqrt(dr_feat["snare_lo_r"] * dr_feat["snare_hi_r"])
+    snare_e = 0.5 * (dr_feat["snare_lo_e"] + dr_feat["snare_hi_e"])
+
+    ba_feat = _stem_band_features(_arr("bass"), {"bass": (35.0, 320.0, True)}, sr=sr)
+    vo_feat = _stem_band_features(_arr("vocals"), {"vocals": (150.0, 2400.0, True)}, sr=sr)
+    ld_feat = _stem_band_features(_arr("other"), {"lead": (250.0, 5200.0, True)}, sr=sr)
+
+    kicks = _pick_part_events(dr_feat["kick_f"], dr_feat["kick_r"], fps, energy=dr_feat["kick_e"], min_gap_s=0.13, thresh_k=1.22, energy_floor_ratio=0.16)
+    snares = _pick_part_events(snare_f, snare_r, fps, energy=snare_e, min_gap_s=0.15, thresh_k=1.22, energy_floor_ratio=0.16)
+    _one_drum(kicks, snares)
+    parts = {
+        "drums": {
+            "kick": kicks,
+            "snare": snares,
+            "hat": _pick_part_events(dr_feat["hat_f"], dr_feat["hat_r"], fps, energy=dr_feat["hat_e"], min_gap_s=0.10, thresh_k=1.18, energy_floor_ratio=0.14),
+        },
+        "bass": _pick_part_events(
+            ba_feat["bass_f"], ba_feat["bass_r"], fps, floor=TUNE_FLOOR, energy=ba_feat["bass_e"], centroid=ba_feat["bass_c"],
+            min_gap_s=0.15, thresh_k=1.15, with_pitch=True, energy_floor_ratio=0.16,
+        ),
+        "vocals": _pick_part_events(
+            vo_feat["vocals_f"], vo_feat["vocals_r"], fps, floor=TUNE_FLOOR, energy=vo_feat["vocals_e"], centroid=vo_feat["vocals_c"],
+            min_gap_s=0.15, thresh_k=1.15, with_pitch=True, energy_floor_ratio=0.18,
+        ),
+        "lead": _pick_part_events(
+            ld_feat["lead_f"], ld_feat["lead_r"], fps, floor=TUNE_FLOOR, energy=ld_feat["lead_e"], centroid=ld_feat["lead_c"],
+            min_gap_s=0.13, thresh_k=1.15, with_pitch=True, energy_floor_ratio=0.16,
+        ),
+    }
+
+    return {
+        "version": VERSION,
+        "track_id": int(track_id),
+        "bpm": bpm,
+        "offset": offset,
+        "duration": round(dur, 3),
+        "beats": beats,
+        "sections": sections,
+        "onsets": {
+            "low": _pick_peaks(low, fps, min_gap_s=0.16, thresh_k=1.10),
+            "mid": _pick_peaks(mid, fps, min_gap_s=0.15, thresh_k=1.15),
+            "high": _pick_peaks(high, fps, min_gap_s=0.12, thresh_k=1.20),
+        },
+        "parts": parts,
+        "separation": "demucs",
+        "source": "analysis",
+    }
+
+
+def _existing_sample_stems(track_id: int, path: str) -> Optional[Dict[str, str]]:
+    """Reuse Sample Studio's cached real HTDemucs stems if already separated for this exact file."""
+    try:
+        from core.sample import store as sample_store
+        sig = sample_store.source_signature(path)
+        if not sig:
+            return None
+        info = sample_store.get_stems(str(track_id), "demucs", source_sig=sig)
+        if not info or info.get("backend") == "stub":
+            return None
+        stems = info.get("stems") or {}
+        if all(stems.get(name) and os.path.isfile(stems[name]) for name in ("drums", "bass", "vocals", "other")):
+            return stems
+    except Exception:  # noqa: BLE001 - DB/sample studio unavailable in isolated contexts
+        return None
+    return None
+
+
+def _build_from_stem_files(
+    track_id: int,
+    mix_path: str,
+    stem_paths: Dict[str, str],
+    *,
+    bpm_hint: Optional[float] = None,
+    duration: Optional[float] = None,
+) -> Dict[str, Any]:
+    from core.analysis import features
+
+    mix_pcm = features._decode(mix_path, sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
+    stem_pcm = {
+        name: features._decode(stem_paths[name], sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
+        for name in ("drums", "bass", "vocals", "other")
+    }
+    return build_from_stems(track_id, mix_pcm, stem_pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
+
+
+def _upgrade_with_demucs(
+    key: str,
+    cache_file: Path,
+    track_id: int,
+    path: str,
+    bpm_hint: Optional[float],
+    duration: Optional[float],
+    *,
+    separator: Any = None,
+) -> Optional[Dict[str, Any]]:
+    """Run HTDemucs 4-stem separation into a temp dir and atomically upgrade the cached beatmap."""
+    try:
+        if separator is None:
+            from core.sample.stems import DemucsSeparator, stems_available
+            if not stems_available():
+                return None
+            separator = DemucsSeparator()
+        with _demucs_sem, tempfile.TemporaryDirectory(prefix="ss_bm_demucs_") as tmp_dir:
+            stem_paths = separator.separate(path, tmp_dir)
+            if not all(stem_paths.get(s) and os.path.isfile(stem_paths[s]) for s in ("drums", "bass", "vocals", "other")):
+                return None
+            upgraded = _build_from_stem_files(track_id, path, stem_paths, bpm_hint=bpm_hint, duration=duration)
+            _keep(cache_file, upgraded)
+            logger.info("upgraded beatmap for track %s to 4-stem htdemucs", track_id)
+            return upgraded
+    except Exception:  # noqa: BLE001 - HPSS beatmap remains valid
+        logger.debug("background htdemucs beatmap upgrade skipped for %s", path, exc_info=True)
+        with _demucs_guard:
+            if len(_demucs_failed) > 500:
+                _demucs_failed.clear()
+            _demucs_failed[key] = time.monotonic()
+        return None
+    finally:
+        with _demucs_guard:
+            _demucs_pending.discard(key)
+
+
+def _maybe_schedule_demucs(
+    key: str,
+    cache_file: Path,
+    track_id: int,
+    path: str,
+    bpm_hint: Optional[float],
+    duration: Optional[float],
+) -> bool:
+    """Queue a single low-priority background HTDemucs upgrade when available and not already running."""
+    if not DEMUCS_UPGRADE or (duration and duration > DEMUCS_MAX_S):
+        return False
+    try:
+        from core.sample.stems import stems_available
+        if not stems_available():
+            return False
+    except Exception:  # noqa: BLE001
+        return False
+    with _demucs_guard:
+        if key in _demucs_pending or len(_demucs_pending) >= DEMUCS_MAX_PENDING:
+            return False
+        if time.monotonic() - _demucs_failed.get(key, -FAILED_FOR_S) < FAILED_FOR_S:
+            return False
+        _demucs_pending.add(key)
+    t = threading.Thread(
+        target=_upgrade_with_demucs,
+        args=(key, cache_file, track_id, path, bpm_hint, duration),
+        name=f"beatmap-demucs-{track_id}",
+        daemon=True,
+    )
+    t.start()
+    return True
+
+
 def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
              duration: Optional[float] = None) -> Dict[str, Any]:
-    """Return a cached or freshly analyzed beatmap for a local audio file."""
+    """Return a cached or freshly analyzed beatmap for a local audio file.
+
+    Returns immediately from cached 4-stem HTDemucs or Sample Studio stems when present;
+    otherwise serves instant HPSS v2 (~4s) and silently upgrades to 4-stem HTDemucs in
+    a bounded single-slot background worker for future plays.
+    """
     try:
         st = os.stat(path)
     except OSError:
@@ -567,6 +874,8 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
     cache_file = root() / f"{key}.json"
     kept = _kept(cache_file, track_id)
     if kept is not None:
+        if kept.get("separation") != "demucs":
+            _maybe_schedule_demucs(key, cache_file, track_id, path, bpm_hint, float(kept.get("duration") or duration or 0.0))
         return kept
     plain = bpm_fallback(track_id, bpm_hint, float(duration or 0.0))
     with _locks_guard:
@@ -582,10 +891,14 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
         try:
             from core.analysis import features
             with _room:
-                # somebody waits for it, so it isn't held back like the
-                # background's own analysis
-                pcm = features._decode(path, sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
-                result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
+                # 1) Reuse Sample Studio's cached 4-stem HTDemucs WAVs immediately when present!
+                existing = _existing_sample_stems(track_id, path)
+                if existing is not None:
+                    result = _build_from_stem_files(track_id, path, existing, bpm_hint=bpm_hint, duration=duration)
+                else:
+                    # 2) Instant HPSS v2 so gameplay starts in ~4s, then silently upgrade in background!
+                    pcm = features._decode(path, sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
+                    result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
         except Exception:  # noqa: BLE001 - never block rhythm gameplay on decode errors
             logger.warning("couldn't read the beats of %s, it gets an even grid", path, exc_info=True)
             if len(_failed) > 500:
@@ -593,6 +906,8 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
             _failed[key] = time.monotonic()
             return plain
         _keep(cache_file, result)
+        if result.get("separation") != "demucs":
+            _maybe_schedule_demucs(key, cache_file, track_id, path, bpm_hint, float(result.get("duration") or duration or 0.0))
         return result
 
 
