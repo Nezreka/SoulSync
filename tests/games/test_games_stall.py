@@ -251,8 +251,12 @@ def test_a_usenet_job_waiting_in_sabs_queue_is_held(tmp_path, library):
     hours(5)
     row = rig.db.get_download(dl_id)
     assert row["status"] == "downloading" and row["stuck_kind"] == "paused"
+    # all of SAB is paused: it goes on calling the job Downloading (#3236)
+    job.update(state="downloading", held_back=True)
+    hours(5)
+    assert rig.db.get_download(dl_id)["status"] == "downloading"
     # its turn comes and nothing moves: now the 2 h rule runs, from then
-    job.update(state="downloading")
+    job.update(held_back=False)
     hours(1.9)
     assert rig.db.get_download(dl_id)["status"] == "downloading"
     hours(0.2)

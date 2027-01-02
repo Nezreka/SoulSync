@@ -2447,7 +2447,8 @@ class GamesAcquisition:
                 # a job waiting in SAB's queue, or paused there, is held back by
                 # the client, not stuck: a long queue never burns releases
                 held = ("paused" if state == "paused"
-                        else "queued" if getattr(status, "waiting_in_queue", False) is True
+                        else "queued" if (getattr(status, "waiting_in_queue", False) is True
+                                          or getattr(status, "held_back", False) is True)
                         else None)
                 why = self._judge_progress(dl, pct, "downloading", stall.USENET_MIN, held=held)
                 if why:
