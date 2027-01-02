@@ -1695,6 +1695,10 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
             from core.library2.owned_elsewhere import remember
             remember(music_database, profile_id, track.get('source_info'),
                      getattr(db_track, 'file_path', ''))
+            # an automatic AcoustID re-download dropped here never reaches a
+            # download to judge: the original comes back
+            from core.repair_jobs.acoustid_redownload_watch import note_wishlist_owned_elsewhere
+            note_wishlist_owned_elsewhere(music_database, track)
             return 'removed'
     except Exception as remove_error:
         logger.error(f"{log_prefix} Error removing track from wishlist: {remove_error}")

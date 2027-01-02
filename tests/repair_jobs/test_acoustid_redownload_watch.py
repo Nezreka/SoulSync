@@ -282,3 +282,79 @@ def test_without_the_original_back_the_next_candidate_is_tried(monkeypatch):
         'task_id': 't1', 'batch_id': 'b1', '_acoustid_quarantined': True,
         '_acoustid_failure_msg': MISMATCH})
     assert retries == ['acoustid'] and wished == []
+
+
+# ── the wishlist drops the re-download: the song is owned under another row ──
+
+def test_a_redownload_the_wishlist_dropped_as_owned_keeps_the_original(tmp_path):
+    """the same album filed twice: the wishlist finds the other copy and takes
+    the re-download out before anything is downloaded, so AcoustID never hears
+    a new copy. The re-download is undone, and the finding set aside so the
+    next turn doesn't re-download it again"""
+    conn, original, file_id, track = _setup(tmp_path)
+    back = watch.keep_original_if_owned_elsewhere(
+        conn, title="Right Song (Long Mix)", artist="Some Band", track_id=track)
+    assert back == [original] and os.path.isfile(original)
+    assert _state(conn, file_id) == "active"
+    assert _finding(conn) == ("dismissed", watch.NOT_TRIED_ACTION)
+    assert watch.keep_original_if_owned_elsewhere(
+        conn, title="Right Song (Long Mix)", artist="Some Band", track_id=track) == []
+
+
+def test_the_wishlist_row_names_its_track(tmp_path):
+    conn, original, file_id, track = _setup(tmp_path)
+    # another track with a look-alike name: not this re-download
+    assert watch.keep_original_if_owned_elsewhere(
+        conn, title="Right Song (Long Mix)", artist="Some Band", track_id=track + 1) == []
+    assert not os.path.exists(original)
+    # the row for this track, whatever its title reads
+    assert watch.keep_original_if_owned_elsewhere(
+        conn, title="Right Song - Long Mix", artist="Some Band", track_id=track) == [original]
+
+
+def test_a_row_that_does_not_name_its_track_changes_nothing(tmp_path):
+    """a title alone could be another profile's copy of the song"""
+    conn, original, file_id, track = _setup(tmp_path)
+    for title in ("Right Song (Long Mix)", "Some Other Tune"):
+        assert watch.keep_original_if_owned_elsewhere(
+            conn, title=title, artist="Some Band") == []
+    assert not os.path.exists(original) and _state(conn, file_id) == "deleted"
+
+
+def test_a_track_with_a_file_again_is_not_undone(tmp_path):
+    conn, original, file_id, track = _setup(tmp_path)
+    conn.execute("INSERT INTO lib2_track_files (track_id, path, size, file_state, is_primary)"
+                 " VALUES (?, '/m/new.flac', 9, 'active', 1)", (track,))
+    assert watch.keep_original_if_owned_elsewhere(
+        conn, title="Right Song (Long Mix)", artist="Some Band", track_id=track) == []
+    assert not os.path.exists(original)
+
+
+def test_the_wishlist_sweep_brings_the_original_back(tmp_path, monkeypatch):
+    import logging
+    from types import SimpleNamespace
+    from core.library import manual_library_match as mlm
+    from core.wishlist import library_match
+    from core.wishlist.processing import _check_one_owned
+    conn, original, file_id, track = _setup(tmp_path)
+    conn.commit()
+    db_path = str(tmp_path / "lib.db")
+    music_db = SimpleNamespace(_get_connection=lambda: sqlite3.connect(db_path))
+    monkeypatch.setattr(library_match, "find_owned_match", lambda *_a, **_k: (
+        SimpleNamespace(file_path="/m/Other Copy/02 - Right Song.mp3"), 1.0, "Some Band"))
+    monkeypatch.setattr(mlm, "get_match_for_track", lambda *_a, **_k: None)
+    import core.sync.owned_placement as placement
+    monkeypatch.setattr(placement, "refused", lambda *_a, **_k: False)
+    import core.library2.owned_elsewhere as owned_elsewhere
+    monkeypatch.setattr(owned_elsewhere, "remember", lambda *_a, **_k: True)
+    service = SimpleNamespace(mark_track_download_result=lambda *_a, **_k: True)
+    outcome = _check_one_owned(
+        service, music_db, mlm, 1,
+        {"name": "Right Song (Long Mix)", "artists": [{"name": "Some Band"}], "id": "sp-1",
+         "album": "Album", "source_info": {"lib2_track_id": track}},
+        "navidrome", logger=logging.getLogger("test"), log_prefix="[t]")
+    assert outcome == "removed"
+    assert os.path.isfile(original)
+    check = sqlite3.connect(db_path)
+    assert _state(check, file_id) == "active"
+    assert _finding(check) == ("dismissed", watch.NOT_TRIED_ACTION)
