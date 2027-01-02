@@ -267,6 +267,23 @@ def _names_this_episode(text: Any, ctx: dict, episode_titles: Callable[[], list]
     return names_episode(text, episode_titles())
 
 
+def _span(parsed: dict, ctx: dict) -> tuple:
+    """(first, last) episode a file is named by. a double carries both, the
+    row behind it only one of them. when the release is numbered by the
+    scene's order, both are moved over to the library's numbers."""
+    from core.video.numbering import ctx_alt
+    season, ep = ctx.get("season"), ctx.get("episode")
+    first, last = parsed.get("episode"), parsed.get("episode_end")
+    if first is None or not last or ep is None:
+        return ep, None
+    alt = ctx_alt(ctx)
+    own = parsed.get("season") == season and first <= ep <= last
+    if alt and parsed.get("season") == alt[0] and first <= alt[1] <= last and (len(alt) > 2 or not own):
+        off = ep - alt[1]
+        return (first + off, last + off) if first + off > 0 else (ep, None)
+    return (first, last) if parsed.get("season") == season else (ep, None)
+
+
 def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any,
                        episode_titles: Any = None) -> str | None:
     """the title a download names when it is not the one wanted, or None.
@@ -557,10 +574,7 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
     quality = quality_full(parsed)
     # A multi-episode file is NAMED by its full span (S01E01-E02, the Sonarr/Plex
     # convention) even though the download row's identity is one episode of it.
-    ep, ep_end = ctx.get("episode"), None
-    if scope == "episode" and parsed.get("episode_end") \
-            and parsed.get("season") == ctx.get("season"):
-        ep, ep_end = parsed.get("episode"), parsed.get("episode_end")
+    ep, ep_end = _span(parsed, ctx) if scope == "episode" else (ctx.get("episode"), None)
     if scope == "youtube":
         fields = {
             "channel": ctx.get("channel") or ctx.get("title") or dl.get("title"),

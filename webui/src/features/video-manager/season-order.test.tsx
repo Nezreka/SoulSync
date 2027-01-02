@@ -95,6 +95,7 @@ describe('a show in another season order (#3224)', () => {
     expect(await screen.findByText('Renaming files: 0 of 1')).toBeInTheDocument();
     expect(apply).toHaveBeenCalledWith(9, 'tvdb:dvd', 'd1');
     expect(screen.getByLabelText(/Season order/)).toBeDisabled();
+    expect(screen.getByLabelText(/Season order/)).toHaveValue('tvdb:dvd');
 
     const done = { current: { id: 'tvdb:dvd', name: 'TVDB: DVD Order' } };
     now.mockResolvedValue(state({ ...done, waiting: true }));

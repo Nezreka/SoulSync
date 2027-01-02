@@ -93,9 +93,10 @@ export const RELEASES: Release[] = [
       "An episode file whose own title is the episode's name is imported, and so is one that's only called S05E01 (#3206).",
       'Grab whole show looks for one pack first for anime and for shows with one season too, and a batch that names its episodes, like 001-148, counts as the whole show (#3225).',
       'Packs numbered by another order land on the right episodes when your library has the seasons of TVDB. Every file goes by the day its episode aired, and an order that moves no file says so (#3224).',
+      'A show can be kept in another season order, like its DVDs or one of TVDB: pick it under Season order in its Manage window. You see every new file name first, then the files, the library and Plex or Jellyfin follow. Pick the usual order and it all goes back (#3224).',
       "A Processync machine asking for work doesn't make SoulSync go over the whole library again. On a big one that was most of a CPU core all day (#3223).",
       'After one busy moment the intros and credits job waited until the server was almost idle, and some servers never are. Five calm minutes are enough now. Services you have no login for are gone from the background work list (#3223).',
-      'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226).',
+      'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226). Drums, bass, vocals and lead have their own notes there now (#3230).',
       'Channel logos show in the guide on an https page too.',
       "Pair a device with the short code it shows: type it in Settings, Devices, see who is asking and let it in or not. A phone you already paired can do it too, under Link a device in the app's settings, and asks for your PIN or password each time.",
       'Right beside it is the switch that lets everyone pair their own devices.',
@@ -159,6 +160,11 @@ export const RELEASES: Release[] = [
         icon: 'film',
         desc: 'A quality profile can have its own episode and season pack sizes for anime, thanks to @PapaBearDoes (#3205).',
         page: 'settings',
+      },
+      {
+        title: 'A show in another season order',
+        icon: 'list',
+        desc: 'Keep a show the way its DVDs or TVDB cut it. The files are renamed, Plex or Jellyfin is set to the same order, and it goes back whenever you want (#3224).',
       },
       {
         title: 'Whole shows as one pack',

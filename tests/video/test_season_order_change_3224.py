@@ -328,6 +328,8 @@ def test_a_double_has_to_stay_together(db, root, tmdb, server):  # noqa: F811
     for t in ((1, 3), (1, 4)):
         _add_file(db, episode_id=eid[t], path=path)
     assert "holds 2 episodes" in _why(db, show_id)          # S01E03 and S02E01
+    tmdb.group = _group({**{t: t for t in TMDB}, (1, 4): (2, 4)})       # E03 and E04, a season apart
+    assert "holds 2 episodes" in _why(db, show_id)
     tmdb.group = _group({**{t: TO_DVD[t] for t in TMDB}, (1, 3): (2, 1), (1, 4): (2, 2), (2, 1): (2, 3)})
     _go(db, show_id)
     assert (root / "Season 02" / "Hunter - S02E01-E02 - Two.mkv").exists()

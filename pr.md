@@ -35,6 +35,14 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - it's in the web player now. the phone app, the tv and the roku get it with their next update.
 - automix's old "dj" is called beat mix now.
 
+## a show in another season order (#3224)
+
+- **keep a show the way its dvds or tvdb cut it.** futurama is 8 seasons on tmdb and 7 on its dvds. open the show in the library manager and pick under **season order**. it's every order tmdb and tvdb have for the show.
+- **you see every new file name first.** then the files are renamed, the seasons in your library change, and plex or jellyfin is set to the same order. wishes, requests and watched marks go along.
+- **it goes back too.** pick the usual order and everything gets its old name again. if a file is in the way nothing starts, and if something goes wrong in the middle it's all put back.
+- **search still works**, because releases keep their usual numbers: each episode is looked for by the one it came out with, and a pack's files land where your order has them.
+- plex can only show the orders it knows itself, and jellyfin only the ones of the source it asks first for episodes. the ones that don't work are greyed out and say why.
+
 ## soundcloud playlists (#3207)
 
 - **paste a playlist's link** under playlists > add playlist, or in the player under add by link. it's mirrored and refreshed like the others, private share links too.
@@ -76,6 +84,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 ## for timesync
 
 - **a song as an mp3** for an app that plays nothing else, with `?format=mp3`, and **its beats** for a rhythm game: an even grid, the hits in three bands and how much energy each part has. both are made once and kept (#3226).
+- **the beats know who plays them** now: drums, bass, vocals and lead each get their own notes, with how loud each one is (#3230).
 - **timesync never gets explicit songs**, whatever the profile allows.
 
 ## small things
@@ -88,4 +97,4 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found thirteen of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere**, and Thibs and qfish on discord.
 
-tested: all tests on github, and the people page, the devices page, the setup, the dj and the film player looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219, #3221, #3224, #3225, #3228 and #3229, those ran with made-up files, albums, shows and answers. the beats were measured on real songs, where a steady one stays within about 10 ms to its end. the dj's picks were read through on a real library, nobody has listened to a whole evening of it yet.
+tested: all tests on github, and the people page, the devices page, the setup, the dj and the film player looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219, #3221, #3224, #3225, #3228 and #3229, those ran with made-up files, albums, shows and answers. that goes for the season order too: no real plex or jellyfin has been switched yet, so try it on one show first. the four parts of a beat map were only measured on made-up songs. the beats were measured on real songs, where a steady one stays within about 10 ms to its end. the dj's picks were read through on a real library, nobody has listened to a whole evening of it yet.

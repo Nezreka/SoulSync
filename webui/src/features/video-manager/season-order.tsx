@@ -44,6 +44,8 @@ export function SeasonOrderField({ showId, onChanged }: { showId: number; onChan
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const [plan, setPlan] = useState<SeasonOrderPlan | null>(null);
   const [starting, setStarting] = useState(false);
+  /** the one being changed to: the library says so only once it's done */
+  const [target, setTarget] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -111,6 +113,7 @@ export function SeasonOrderField({ showId, onChanged }: { showId: number; onChan
     setError(null);
     try {
       await applySeasonOrder(showId, picked, plan.digest);
+      setTarget(picked);
       close();
       const now = await fetchSeasonOrderState(showId);
       setData((was) => was && { ...was, ...now });
@@ -126,7 +129,8 @@ export function SeasonOrderField({ showId, onChanged }: { showId: number; onChan
   };
 
   const current = data?.current?.id ?? '';
-  const chosen = picked === undefined ? current : (picked ?? '');
+  const shown = busy ? (target ?? '') : current;
+  const chosen = picked === undefined ? shown : (picked ?? '');
   const refused = new Map<string, string[]>();
   for (const o of data?.orders ?? [])
     if (o.why) refused.set(o.why, [...(refused.get(o.why) ?? []), o.name]);
