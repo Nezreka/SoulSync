@@ -221,7 +221,7 @@ class Track:
             image_url = (primary or images[0]).get('uri')
 
         # Album type
-        total_tracks = len(release.get('tracklist', []))
+        total_tracks = len(release.get('tracklist') or [])
         formats = release.get('formats', [{}])
         format_name = formats[0].get('name', '') if formats else ''
 
@@ -331,13 +331,14 @@ class Album:
                 image_url = None
 
         # Track count
-        tracklist = release_data.get('tracklist', [])
+        tracklist = release_data.get('tracklist') or []
         total_tracks = len(tracklist) if tracklist else (release_data.get('format_quantity', 0) or 0)
 
         # Album type from formats array (full release detail) or format string (search/artist releases)
         formats = release_data.get('formats', [])
-        format_name = formats[0].get('name', '').lower() if formats else ''
-        descriptions = [d.lower() for d in formats[0].get('descriptions', [])] if formats else []
+        # discogs sends null for a format that says nothing more about itself
+        format_name = (formats[0].get('name') or '').lower() if formats else ''
+        descriptions = [d.lower() for d in formats[0].get('descriptions') or []] if formats else []
 
         # Also check the 'format' field from search/artist release endpoints
         # Can be a string "Vinyl, LP, Album" or a list ["Vinyl", "LP", "Album"]
@@ -461,8 +462,8 @@ def _is_non_audio_discogs_release(release_data: Dict[str, Any]) -> bool:
     (concert videos, broadcast promo tapes) -- see the module notes above
     for why this is a per-item whitelist, not a blacklist or a flat scan."""
     formats = release_data.get('formats', [])
-    format_name = formats[0].get('name', '') if formats else ''
-    descriptions = formats[0].get('descriptions', []) if formats else []
+    format_name = (formats[0].get('name') or '') if formats else ''
+    descriptions = (formats[0].get('descriptions') or []) if formats else []
     raw_format = release_data.get('format') or ''
     if isinstance(raw_format, list):
         raw_format = ', '.join(raw_format)

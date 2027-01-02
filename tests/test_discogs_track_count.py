@@ -28,6 +28,19 @@ def test_empty_type_counts_as_track():
     assert count_discogs_real_tracks(tracklist) == 3
 
 
+def test_null_where_a_list_belongs_doesnt_fail_the_album():
+    """discogs answers null for what it has nothing on. the whole album was
+    marked as failed for it ('NoneType' object is not iterable)"""
+    from core.discogs_client import Album, _is_non_audio_discogs_release
+    bare = {'id': 7, 'title': 'Paper Boats', 'artists': [{'name': 'Nobody'}], 'images': None, 'tracklist': None,
+            'formats': [{'name': None, 'descriptions': None}], 'genres': None}
+    album = Album.from_discogs_release(bare)
+    assert (album.name, album.total_tracks) == ('Paper Boats', 0)
+    assert _is_non_audio_discogs_release(bare) is False
+    assert Album.from_discogs_release({**bare, 'formats': [{'name': 'CD', 'descriptions': None}],
+                                       'tracklist': [{'title': 'One', 'type_': 'track'}]}).total_tracks == 1
+
+
 def test_missing_type_field_counts_as_track():
     """Discogs sometimes omits the field entirely rather than sending
     an empty string. Both shapes mean 'real track'."""

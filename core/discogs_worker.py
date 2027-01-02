@@ -352,7 +352,7 @@ class DiscogsWorker:
 
             discogs_id = str(data.get('id', ''))
             bio = data.get('profile', '')
-            members = [m.get('name', '') for m in data.get('members', [])] or None
+            members = [m.get('name', '') for m in data.get('members') or []] or None
             urls = data.get('urls') or None
 
             # Get image
