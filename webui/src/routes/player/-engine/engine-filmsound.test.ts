@@ -14,7 +14,11 @@ import { PlayerEngine } from './engine';
 const LOUD = { integrated_lufs: -16, true_peak_db: -1, audio_stream: 0 };
 const item = (type: ItemType, id = '1'): PlayItem => ({ type, id, title: id });
 
-function setup(playable: (pick?: TrackPick) => Partial<Playable>, kept: [string, string][] = []) {
+function setup(
+  playable: (pick?: TrackPick) => Partial<Playable>,
+  kept: [string, string][] = [],
+  more: Partial<EngineDeps> = {},
+) {
   const media: Partial<Record<MediaKind, FakeMedia>> = {};
   const store = new Map(kept);
   const shaped: FilmSound[] = [];
@@ -39,6 +43,7 @@ function setup(playable: (pick?: TrackPick) => Partial<Playable>, kept: [string,
     now: () => 0,
     setInterval: () => 0,
     clearInterval: () => undefined,
+    ...more,
   };
   const engine = new PlayerEngine(deps);
   const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -108,6 +113,62 @@ describe('even sound', () => {
     expect(t.picks).toHaveLength(2);
     expect(t.media.video!.src).toContain('/s/index.m3u8');
     expect(t.engine.getState().position).toBe(70);
+  });
+});
+
+describe('even sound nobody picked', () => {
+  const byItself = (url?: string) => url === undefined || !url.includes('direct');
+
+  it('is on by itself, keeps nothing, and a pick of somebody stays', async () => {
+    const t = setup(() => ({ loudness: LOUD }), [], { evensByItself: byItself });
+    expect(t.engine.getState().filmSound.even).toBe('on');
+    await t.play();
+    expect(t.shaped.at(-1)).toEqual({ even: 'on', voices: false });
+    expect(t.engine.getState().level).toEqual({ db: -8, basis: 'video' });
+    t.engine.setFilmSound({ voices: true });
+    expect(t.store.has('even')).toBe(false); // voices alone isn't a pick of this
+    t.engine.setFilmSound({ even: 'off' });
+    await t.play();
+    expect(t.shaped.at(-1)?.even).toBe('off');
+    const again = setup(() => ({}), [...t.store], { evensByItself: byItself });
+    await again.play();
+    expect(again.shaped.at(-1)).toEqual({ even: 'off', voices: true });
+  });
+
+  it('is asked of the converter, and off for a film this browser can’t even out', async () => {
+    let url = '/direct';
+    const t = setup(() => ({ url, loudness: LOUD }), [], { evensByItself: byItself });
+    await t.play();
+    expect(t.picks[0]?.sound).toEqual({ even: 'on', voices: false });
+    expect(t.engine.getState().filmSound.even).toBe('off'); // what the menu says
+    expect(t.shaped.at(-1)?.even).toBe('off');
+    expect(t.engine.getState().level).toBeNull();
+    url = '/s/index.m3u8?even=on';
+    await t.play();
+    expect(t.engine.getState().filmSound.even).toBe('on');
+    // picked where it was off by itself: that's a pick too
+    url = '/direct';
+    await t.play();
+    t.engine.setFilmSound({ even: 'off' });
+    expect(t.store.get('even')).toBe('off');
+  });
+
+  it('never leaves a film turned down without it', async () => {
+    let ready = false;
+    let later: (() => void) | undefined;
+    const t = setup(() => ({ loudness: LOUD }), [], {
+      evensByItself: byItself,
+      shape: (_el, _sound, then) => {
+        later = then;
+        return ready;
+      },
+      level: () => false,
+    });
+    await t.play();
+    expect(t.media.video!.volume).toBe(1);
+    ready = true;
+    later!();
+    expect(t.media.video!.volume).toBeCloseTo(10 ** (-8 / 20), 3);
   });
 });
 

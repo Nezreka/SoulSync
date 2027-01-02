@@ -18,11 +18,11 @@ afterEach(() => {
   getEngine().setFilmSound({ even: 'off', voices: false });
 });
 
-it('goes off, on, night with a press, and voices are on or off', () => {
+it('is on by itself, goes night, off, on with a press, and voices are on or off', () => {
   const channel = { id: '7', display_name: 'Channel Seven' } as never;
   render(<LivePlayerModal channel={channel} onClose={() => undefined} />);
-  const even = screen.getByRole('button', { name: 'Even sound: Off' });
-  for (const now of ['On', 'Night', 'Off', 'On']) {
+  const even = screen.getByRole('button', { name: 'Even sound: On' });
+  for (const now of ['Night', 'Off', 'On']) {
     fireEvent.click(even);
     expect(even).toHaveTextContent(`Even sound: ${now}`);
   }

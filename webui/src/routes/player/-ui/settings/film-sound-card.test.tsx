@@ -5,9 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 const engine = vi.hoisted(() => ({
   sound: { even: 'off', voices: false },
   set: [] as Record<string, unknown>[],
+  settled: 0,
 }));
 vi.mock('../playback/use-player', () => ({
-  getEngine: () => ({ setFilmSound: (p: Record<string, unknown>) => engine.set.push(p) }),
+  getEngine: () => ({
+    setFilmSound: (p: Record<string, unknown>) => engine.set.push(p),
+    settleEven: () => engine.settled++,
+  }),
   usePlayer: () => ({ filmSound: engine.sound }),
 }));
 
@@ -25,6 +29,7 @@ it('offers off, on and night, and a switch for voices', () => {
   fireEvent.click(screen.getByRole('radio', { name: 'Night' }));
   fireEvent.click(screen.getByRole('switch', { name: 'Clear voices' }));
   expect(engine.set).toEqual([{ even: 'night' }, { voices: true }]);
+  expect(engine.settled).toBe(1); // it shows what this computer's speakers get
 });
 
 it('shows what this browser kept', () => {

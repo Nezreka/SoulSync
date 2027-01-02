@@ -45,10 +45,19 @@ class Part {
   }
 }
 let elements: Part[] = [];
+let waiting: (() => void) | undefined;
+let speakers = 2;
 class Context {
-  state = 'running';
+  state = waiting ? 'suspended' : 'running';
   currentTime = 0;
-  destination = new Part('speakers');
+  destination = Object.assign(new Part('speakers'), { maxChannelCount: speakers });
+  resume = () =>
+    new Promise<void>((done) => {
+      waiting = () => {
+        this.state = 'running';
+        done();
+      };
+    });
   createGain = () => new Part('gain');
   createAnalyser = () => new Part('analyser');
   createBiquadFilter = () => new Part('filter');
@@ -81,6 +90,8 @@ beforeEach(() => {
   calls.length = 0;
   elements = [];
   safari.is = false;
+  waiting = undefined;
+  speakers = 2;
   answer = { url: '/api/player/transcode/movie/5?q=original', stream_url: SIGNED };
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -135,6 +146,46 @@ describe('the film’s element', () => {
     el.src = '/api/live/5/index.m3u8';
     expect(shape!(el, { even: 'on', voices: false })).toBe(true);
     expect(elements).toHaveLength(0);
+  });
+
+  it('isn’t wired before the page can make sound, and says when it can', async () => {
+    waiting = () => undefined;
+    const { shape } = await browser();
+    const el = film();
+    const later = vi.fn();
+    expect(shape!(el, { even: 'on', voices: false }, later)).toBe(false);
+    expect(elements).toHaveLength(0); // wired to nothing that runs, it would be silent
+    expect(later).not.toHaveBeenCalled();
+    waiting();
+    await vi.waitFor(() => expect(later).toHaveBeenCalled());
+    expect(shape!(el, { even: 'on', voices: false }, later)).toBe(true);
+    expect(elements).toHaveLength(1);
+  });
+
+  it('from another address stays untouched: wired, the browser would mute it', async () => {
+    const { shape, evensByItself } = await browser();
+    const el = film();
+    el.src = 'https://films.example/a.mp4';
+    expect(shape!(el, { even: 'on', voices: false })).toBe(true);
+    expect(elements).toHaveLength(0);
+    expect(evensByItself!(el.src)).toBe(false);
+  });
+
+  it('is evened out by itself on two speakers, not on more', async () => {
+    const two = await browser();
+    expect(two.evensByItself!()).toBe(true);
+    expect(two.evensByItself!('/api/player/stream/movie/5')).toBe(true);
+    vi.resetModules();
+    speakers = 6;
+    expect((await browser()).evensByItself!()).toBe(false);
+  });
+
+  it('on safari by itself only where the converter does it', async () => {
+    safari.is = true;
+    const { evensByItself } = await browser();
+    expect(evensByItself!()).toBe(true);
+    expect(evensByItself!('/api/player/stream/movie/5')).toBe(false);
+    expect(evensByItself!(`${SIGNED}&even=on`)).toBe(true);
   });
 
   it('says so when there’s no web audio yet', async () => {

@@ -260,7 +260,10 @@ export interface EngineDeps {
    */
   level?: (el: HTMLMediaElement, linear: number, instant: boolean) => boolean;
   /** a film's even sound and clear voices on its element; false: it can't be yet */
-  shape?: (el: HTMLMediaElement, sound: FilmSound) => boolean;
+  shape?: (el: HTMLMediaElement, sound: FilmSound, later?: () => void) => boolean;
+  /** may films be evened out here without anybody asking? with an address: this one.
+   *  left out: only for somebody who picked it */
+  evensByItself?: (url?: string) => boolean;
   /** a crossfade's outgoing copy, levelled and equalized like the song on
    *  ``main``; returns its release, or null */
   levelDetached?: (
@@ -556,7 +559,10 @@ export class PlayerEngine {
       cues: [],
       subtitleLoading: false,
       audioDelay: 0,
-      filmSound: filmSoundFrom(deps.store.get('even'), deps.store.get('voices')),
+      filmSound: filmSoundFrom(
+        deps.store.get('even') ?? (deps.evensByItself ? 'on' : null),
+        deps.store.get('voices'),
+      ),
       subtitleDelay: 0,
       watchedKey: null,
       stillWatching: false,
@@ -569,6 +575,7 @@ export class PlayerEngine {
       room: false,
       endless: null,
     };
+    this.evenPicked = deps.store.get('even') !== null;
     this.bindMediaSession();
   }
 
@@ -1097,10 +1104,12 @@ export class PlayerEngine {
    * ``instant``). without web audio, levelling turns the element down.
    */
   private applyVolume(el: HTMLMediaElement, v: number, instant = true) {
-    const lin = this.levelFor(el);
+    let lin = this.levelFor(el);
     let viaGraph = false;
     if (el === this.media.audio) this.deps.equalize?.(el);
-    if (el === this.media.video) this.shapeFilm(el);
+    // a level made for even sound is only right together with it
+    if (el === this.media.video && !this.shapeFilm(el) && this.state.filmSound.even !== 'off')
+      lin = 1;
     if (this.deps.level && (lin !== 1 || this.levelled.has(el))) {
       viaGraph = this.deps.level(el, lin, instant);
       if (viaGraph) this.levelled.add(el);
@@ -1114,13 +1123,32 @@ export class PlayerEngine {
   }
 
   /** even sound and clear voices on a film, without what the converter already did */
-  private shapeFilm(el: HTMLMediaElement) {
+  private shapeFilm(el: HTMLMediaElement): boolean {
     const want = this.state.filmSound;
     const made = madeByServer(this.playable?.url);
-    this.deps.shape?.(el, {
-      even: made.even === 'off' ? want.even : 'off',
-      voices: want.voices && !made.voices,
-    });
+    return (
+      this.deps.shape?.(
+        el,
+        {
+          even: made.even === 'off' ? want.even : 'off',
+          voices: want.voices && !made.voices,
+        },
+        () => {
+          if (this.active() === el) this.applyVolume(el, this.state.volume);
+        },
+      ) ?? true
+    );
+  }
+
+  private evenPicked = false;
+
+  /** nobody picked even sound here: then it's on by itself, where this browser
+   *  does it well. asked again for every film and channel */
+  settleEven(url?: string) {
+    if (this.evenPicked || !this.deps.evensByItself) return;
+    const even = this.deps.evensByItself(url) ? 'on' : 'off';
+    if (even !== this.state.filmSound.even)
+      this.set({ filmSound: { ...this.state.filmSound, even } });
   }
 
   /** how films sound on this screen, kept for it. heard at once; where the
@@ -1128,9 +1156,12 @@ export class PlayerEngine {
   setFilmSound(next: Partial<FilmSound>) {
     const was = this.state.filmSound;
     const sound = { ...was, ...next };
+    if (next.even) {
+      this.evenPicked = true;
+      this.deps.store.set('even', next.even);
+    }
+    if (next.voices !== undefined) this.deps.store.set('voices', next.voices ? '1' : '0');
     if (sound.even === was.even && sound.voices === was.voices) return;
-    this.deps.store.set('even', sound.even);
-    this.deps.store.set('voices', sound.voices ? '1' : '0');
     this.set({ filmSound: sound });
     const { item, kind, status, position, live } = this.state;
     const url = this.playable?.url;
@@ -1662,6 +1693,7 @@ export class PlayerEngine {
       this.tracksFor = key;
       if (tracks) this.takeTracks(tracks, item);
     }
+    if (kind === 'video') this.settleEven();
     let playable: Playable;
     let saved: SavedPosition | null = null;
     try {
@@ -1759,6 +1791,7 @@ export class PlayerEngine {
       else start = point;
     }
     this.playable = playable;
+    if (kind === 'video') this.settleEven(playable.url);
     // the 4K answer this play went with, kept for this item's reloads
     if (playable.fourK) {
       const was = this.fourK && this.fourK.for === item.id ? this.fourK : null;
@@ -1917,7 +1950,7 @@ export class PlayerEngine {
       this.passedInARow = 0;
       this.set({ status: 'playing' });
       // a film that began before the page had a click wasn't shaped yet
-      if (kind === 'video') this.shapeFilm(el);
+      if (kind === 'video') this.applyVolume(el, this.state.volume);
       void this.keepGoing();
       void this.crossBridge(el);
       this.setPhase(null);
@@ -1966,6 +1999,9 @@ export class PlayerEngine {
           },
         };
         this.set({ transcode: this.playable.transcode ?? null });
+        // who evens it out, and so its level, can be the converter now
+        if (kind === 'video') this.settleEven(p.fallback_url);
+        this.updateLevel(true);
         this.setPhase('opening');
         void this.loadPart(0, this.state.position, true);
         return;

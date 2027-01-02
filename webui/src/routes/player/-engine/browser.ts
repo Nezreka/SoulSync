@@ -41,7 +41,7 @@ import {
   type EqAudioChain,
   eqHeard,
 } from './eq';
-import { AS_IT_IS, wireFilmSound } from './filmsound';
+import { AS_IT_IS, madeByServer, wireFilmSound } from './filmsound';
 import { comesInPieces, inPieces, wantsPieces } from './pieces';
 import { wantedKbps } from './song-size';
 
@@ -510,14 +510,41 @@ function level(el: HTMLMediaElement, linear: number, instant: boolean): boolean 
   return true;
 }
 
-/** a film's even sound and clear voices on its element. false: no web audio yet,
- *  ask again when it plays */
-export function shape(el: HTMLMediaElement, sound: FilmSound): boolean {
+/** wired, a sound from another address falls silent: the browser hides it from the page */
+function fromElsewhere(url: string): boolean {
+  try {
+    return new URL(url, location.href).origin !== location.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * may films be evened out here without anybody asking? not with surround
+ * speakers, a browser's rules only know two. and safari only gets it from the
+ * converter: what it does to a wired film (airplay, a locked phone) is its own
+ */
+function evensByItself(url?: string): boolean {
+  if ((context()?.destination.maxChannelCount ?? 2) > 2) return false;
+  if (url === undefined) return true;
+  return wantsPieces() ? madeByServer(url).even !== 'off' : !fromElsewhere(url);
+}
+
+/** a film's even sound and clear voices on its element. false: the page can't make
+ *  sound yet. ``later`` is called once it can */
+export function shape(el: HTMLMediaElement, sound: FilmSound, later?: () => void): boolean {
+  const src = el.currentSrc || el.src;
   // safari's own player keeps a stream in pieces to itself: wired, it would fall silent
-  if (/\.m3u8/.test(el.currentSrc || el.src)) return true;
+  if (/\.m3u8/.test(src) || fromElsewhere(src)) return true;
   const key = JSON.stringify(sound);
   const asked = sound.even !== 'off' || sound.voices;
   if (!asked && !graphs.get(el)?.film) return true;
+  const ctx = graphs.has(el) ? null : context();
+  if (ctx && ctx.state !== 'running') {
+    // a film wired to sound that hasn't started is a silent film: that comes first
+    if (mayWire(ctx)) void ctx.resume().then(later, () => undefined);
+    return false;
+  }
   const g = graph(el);
   if (!g) return false;
   if (g.film?.sound === key) return true;
@@ -793,6 +820,7 @@ function everyoneDeps(): EngineDeps {
     boost,
     level,
     shape,
+    evensByItself,
     levelDetached,
     equalize,
     besides,

@@ -277,7 +277,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Playlists in the sidebar**: drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **Songs that would fit**: under every playlist of yours, with why each one fits. Hear one or add it with a click.
 - **A sleep timer that fades**: the last half minute gets quieter and quieter instead of stopping mid-song.
-- **Even sound**: loud scenes come down and quiet ones up while you watch, so nobody holds the remote through an action film. **Night** does it harder, for when people sleep. Nothing has to be scanned first, so it works on Live TV and on loud adverts too.
+- **Even sound**, on by itself: loud scenes come down and quiet ones up while you watch, so nobody holds the remote through an action film. **Night** does it harder, for when people sleep. Nothing has to be scanned first, so it works on Live TV and on loud adverts too.
 - **Clear voices**: speech up, music and effects down. Films in surround have a speaker just for voices, and that's what it lifts.
 - **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files). A few seconds per file are enough, so a big library is ready in days.
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.

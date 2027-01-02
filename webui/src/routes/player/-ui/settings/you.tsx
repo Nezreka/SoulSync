@@ -418,12 +418,15 @@ export function PictureSection() {
 export function FilmSoundCard() {
   const { even, voices } = usePlayer().filmSound;
   const local = useLocal();
+  useEffect(() => {
+    getEngine().settleEven();
+  }, []);
   return (
     <Card>
       <Row
         stacked
         label="Even sound"
-        help="Holds loud scenes down and brings quiet ones up while you watch, so the remote stays put. Night does it harder. Works on Live TV and the breaks too."
+        help="Holds loud scenes down and brings quiet ones up while you watch, so the remote stays put. Night does it harder. Works on Live TV and the breaks too. It's on by itself, except with surround speakers."
       >
         <Choices
           label="Even sound"

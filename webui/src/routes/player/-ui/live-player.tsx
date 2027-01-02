@@ -222,7 +222,8 @@ export function LivePlayerModal({
   useEffect(() => {
     const v = videoRef.current;
     if (!v || status !== 'playing') return;
-    const now = () => void shape(v, sound);
+    const now = () => void shape(v, sound, now);
+    getEngine().settleEven(v.currentSrc || v.src);
     now();
     // one that began before the page had a click
     v.addEventListener('playing', now);
