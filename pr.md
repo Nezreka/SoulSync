@@ -9,7 +9,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **people open again (#3198).** a click on a person in settings > people shows what they may do, on a computer and on a phone. 3.8.0 loads the window for it only when it's needed, and the people page was the one place that didn't say so.
 - **songs with names in any alphabet download in music apps (#3200, thanks @Claniel).** a subsonic app got no answer for a file with japanese, chinese, korean or cyrillic letters in its name, or only a curly apostrophe. streaming always worked. old files with broken characters in their name download now too, and so does a playlist export named like that.
 - **a friend's server opens for every name (#3202, thanks @Claniel).** with a profile called Иван, 美咲 or Eliška it always said they aren't answering, and their songs in your own library didn't play. it works when the friend hasn't updated yet too.
-- **the last uploader's folder follows the same rules as a search (#3208).** a retry could bring the slowed, sped up or instrumental version from it. it also went straight back to the uploader who had just said no. and a search for a very short title lost the word "instrumental".
+- **the last uploader's folder follows the same rules as a search (#3208).** a retry could bring the slowed, sped up or instrumental version from it. it also went straight back to the uploader who had just said no. and a search for a very short title lost the word "instrumental". the rest of the album still comes from that uploader, until a second song of it fails there too (#3228).
 - **a japanese album keeps its itunes match (#3209).** the us store has english titles for it, and that was enough to take the match, the cover and the genre off again. a title in another script is judged by its place and length now, and the log says when a match is taken off.
 - **itunes gives albums their genre, and the preferred genre source counts for the workers too (#3211).** the first genres on an album used to stay, whatever you preferred. with no source picked nothing changes.
 - **jellyfin comes back by itself (#3221).** when it didn't answer once while soulsync was connecting, it stayed on offline until a restart, with jellyfin running fine.
@@ -23,6 +23,17 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **background work doesn't get stuck on "the server is busy" (#3223).** after one busy moment the intros and credits job waited until the server was almost idle, which some servers never are. five calm minutes are enough now. services you have no login for (tidal, qobuz…) aren't in the background work list anymore.
 - **channel logos show on an https page** in the guide, when the playlist only gives a plain http address.
 - **the setup scrolls on a phone**, and its colour dots are round there.
+
+- **films and the big player can be read in a light theme.** the buttons, the title, the time and the subtitles were dark on top of the film. on a phone the small film window doesn't cover the play button anymore.
+
+## a dj in the player (#3194)
+
+- **one button picks what plays next** from your own library, by how the songs sound. switch it while you listen.
+- **bridge** puts a song between every two that leads from one to the next, **sound-alikes** follows each song with the one most like it, **two in a row** gives every artist a second song.
+- **same mood, same artist and same years** stay where you are while your queue waits, and **surprise me** takes something else every time.
+- its songs are marked in the queue. move one or bring one back and it's yours, ask for others when you don't like them, and off takes them out again.
+- it's in the web player now. the phone app, the tv and the roku get it with their next update.
+- automix's old "dj" is called beat mix now.
 
 ## soundcloud playlists (#3207)
 
@@ -46,6 +57,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 - **a blank isrc and blank source ids fill themselves (#3218)**, like a genre or a year does. your tag embedding switches decide which, one that's already in the file is never replaced, and an undo takes them out again.
 - **a genre or year difference isn't filed when those two are switched off (#3215).** the findings that held nothing else close by themselves on the next run.
 - **what's found after a file was right again is filed at once (#3214)** and doesn't wait a week anymore.
+- **a re-tag finding stays until all of it is right (#3229).** one fixed genre closed it while the bpm or the original date was still wrong.
 
 ## pairing with a short code
 
@@ -74,6 +86,6 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 
 ## thanks
 
-pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found eleven of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere**, and Thibs and qfish on discord.
+pull requests from **@Claniel**, whose first two these are, **@fenihx**, **@PapaBearDoes** and **@rogerr90**. reports from **@PfannkuchenWolf**, who found thirteen of these and wrote down why, **@PapaBearDoes**, **@Jadua1010**, **@Darkcere**, and Thibs and qfish on discord.
 
-tested: all tests on github, and the people page, the devices page and the setup looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219, #3221, #3224 and #3225, those ran with made-up files, albums, shows and answers. the beats were measured on real songs, where a steady one stays within about 10 ms to its end.
+tested: all tests on github, and the people page, the devices page, the setup, the dj and the film player looked at in a browser on a desktop and a phone size. pairing a roku from a phone tried for real. @Claniel tried the friend names with two real servers. one public soundcloud playlist read for real. not tried for real yet: the downloads in a music app, a private soundcloud link, and the fixes for #3206, #3208 to #3219, #3221, #3224, #3225, #3228 and #3229, those ran with made-up files, albums, shows and answers. the beats were measured on real songs, where a steady one stays within about 10 ms to its end. the dj's picks were read through on a real library, nobody has listened to a whole evening of it yet.

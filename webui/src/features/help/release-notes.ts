@@ -64,14 +64,19 @@ export const RELEASES: Release[] = [
   {
     version: '3.8.1',
     month: 'January 2027',
-    headline: 'A click on a person in Settings opens them again, and a TV pairs with a short code',
+    headline:
+      'People in Settings open again, a DJ picks what plays next, and a TV pairs with a short code',
     summary:
-      'In 3.8.0 a click on a person in Settings, People did nothing, so nobody could change what someone is allowed to do. That works again. A TV or phone pairs with the short code it shows, from Settings or from a phone you already paired. SoundCloud playlists can be mirrored by their link, downloads pick the wrong version less often, and a quality profile can have its own sizes for anime. Music apps download songs with names in any alphabet, and SoulSync starts in the language of your browser.',
+      'In 3.8.0 a click on a person in Settings, People did nothing, so nobody could change what someone is allowed to do. That works again. A DJ in the player picks what plays next by how your songs sound. A TV or phone pairs with the short code it shows, from Settings or from a phone you already paired. SoundCloud playlists can be mirrored by their link, downloads pick the wrong version less often, and a quality profile can have its own sizes for anime. Music apps download songs with names in any alphabet, and SoulSync starts in the language of your browser.',
     features: [
       'Settings, People: a click on a person opens their settings again, on a computer and on a phone. In 3.8.0 nothing happened (#3198).',
+      'A DJ in the player picks what plays next from your own library, by how the songs sound: Bridge, Sound-alikes, Two in a row, Same mood, Same artist, Same years or Surprise me. Its songs are marked in the queue and yours stay. The phone, TV and Roku apps get it with their next update (#3194).',
+      "AutoMix's old DJ mode is called Beat mix now.",
+      'In a light theme the buttons, the time and the subtitles on a film can be read, and the big music player no longer fades to black.',
+      "On a phone the small film window doesn't cover the play button anymore.",
       'SoundCloud playlists: paste the link under Playlists, Add playlist, or in the player under Add by link. It is mirrored and refreshed like the others, private share links too, and a remix no catalog knows is fetched as that exact upload when SoundCloud is a download source (#3207).',
       "A page you share of a playlist doesn't show the link it was made from anymore.",
-      "A retry no longer brings the slowed, sped up or instrumental version from the last uploader's folder (#3208).",
+      "A retry no longer brings the slowed, sped up or instrumental version from the last uploader's folder, and the rest of the album still comes from there until a second song fails (#3208, #3228).",
       "A Soulseek file that was the wrong length or the wrong song isn't downloaded again from another user who shares it. Approving one lets its copies back in (#3210).",
       'A Japanese album keeps its iTunes match, cover and genre when the store has its titles in English (#3209).',
       'iTunes gives albums their genre, and the preferred genre source counts for the enrichment workers too (#3211).',
@@ -80,7 +85,7 @@ export const RELEASES: Release[] = [
       "When MusicBrainz or another source is down, songs aren't marked as not found anymore. They are asked again once it is back, and so are the ones MusicBrainz never answered for in the last month (#3213).",
       'MusicBrainz finds the right one of several artists with the same name by the album or the song (#3216).',
       'A blank ISRC and blank source IDs in a file fill themselves like the other tags, and Undo takes them out again (#3218).',
-      "Library Re-tag doesn't file a genre or year difference when those two are switched off, and what it finds after a file was right again is filed at once (#3214, #3215).",
+      "Library Re-tag doesn't file a genre or year difference when those two are switched off, and what it finds after a file was right again is filed at once. A finding stays until all of its rows are right, a BPM or an original date too (#3214, #3215, #3229).",
       'Jellyfin comes back by itself when it was away for a moment. It stayed on offline until a restart (#3221).',
       "Less waiting for the database after a start, and artists nobody has a photo of aren't searched again on every pass, thanks to @rogerr90 (#3220).",
       'A quality profile can have separate sizes for anime, for an episode and for a season pack, thanks to @PapaBearDoes (#3205).',
@@ -114,6 +119,11 @@ export const RELEASES: Release[] = [
         icon: 'key',
         desc: 'Type the code a TV or phone shows in Settings, Devices, or on a phone you already paired.',
         page: 'settings',
+      },
+      {
+        title: 'A DJ in the player',
+        icon: 'wave',
+        desc: 'One button picks what plays next by how your songs sound: a bridge between two songs, sound-alikes, the same mood, artist or years. Switch while you listen (#3194).',
       },
       {
         title: 'SoundCloud playlists',
