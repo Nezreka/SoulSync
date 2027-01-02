@@ -1,9 +1,13 @@
-"""Cached rhythm beatmap, 3-band onsets, and HPSS part extraction for music games (TimeSync).
+"""Cached rhythm beatmap, 3-band onsets, and instrument parts for music games (TimeSync).
 
 Computes once per audio file using ffmpeg + numpy (no extra dependencies) and
 caches a compact JSON file under ``<song_cache_root>/../beatmaps/``, the last
 ``KEEP`` of them. a song that couldn't be read gets a plain grid, and that one
 isn't kept: the drive may have been asleep.
+
+the parts come twice. a few seconds after the first ask they're told apart by
+their sound (``separation: "hpss"``), and later, when the server has the time,
+from the really split song (``"demucs"``, core/player/song_parts.py).
 
 Payload schema::
 
@@ -30,6 +34,7 @@ Payload schema::
             "vocals": [[t, strength, pitch, hold_s], ...],
             "lead":   [[t, strength, pitch, hold_s], ...]
         },
+        "separation": "demucs" | "hpss" | "none",
         "source": "analysis" | "bpm"
     }
 """
@@ -53,6 +58,7 @@ from utils.logging_config import get_logger
 logger = get_logger("player.beatmap")
 
 VERSION = 2
+WORKED_OUT = 3              # goes up when the same song gets other notes: the kept ones are done again
 KEEP = 2000                 # about 90 KB each
 FAILED_FOR_S = 600.0        # a file that couldn't be read isn't tried on every ask
 AT_ONCE = 2                 # a party asks for its next song all together
@@ -73,6 +79,10 @@ SECTION_SECONDS = 12.0
 # a hit shows in a frame before the frame's middle gets there: the window's far
 # edge has it first. measured on clicks; without it every note came this early
 HEARD_S = 0.033
+STEMS = ("drums", "bass", "vocals", "other")
+UNHEARD = 0.03  # a stem this much under the loudest one (30 dB) is what the splitting left over
+
+WHOLE = {"low": (20.0, 200.0), "mid": (200.0, 2500.0), "high": (2500.0, 8000.01)}
 
 _root_override: Optional[Path] = None
 _build_locks: "weakref.WeakValueDictionary[str, Any]" = weakref.WeakValueDictionary()
@@ -95,7 +105,7 @@ def set_root(path: Optional[Path]) -> None:
 
 def _cache_key(path: str, size: int, mtime_ns: int, bpm_hint: Optional[float]) -> str:
     hint = f"{round(float(bpm_hint), 2)}" if bpm_hint and math.isfinite(bpm_hint) else ""
-    raw = f"v{VERSION}|{path}|{size}|{mtime_ns}|{hint}".encode("utf-8", errors="replace")
+    raw = f"v{VERSION}.{WORKED_OUT}|{path}|{size}|{mtime_ns}|{hint}".encode("utf-8", errors="replace")
     return hashlib.sha256(raw).hexdigest()[:32]
 
 
@@ -146,6 +156,7 @@ def bpm_fallback(track_id: int, bpm: Optional[float], duration: float) -> Dict[s
             "vocals": [],
             "lead": [],
         },
+        "separation": "none",
         "source": "bpm",
     }
 
@@ -191,6 +202,28 @@ def _running_median(arr: np.ndarray, k: int, axis: int) -> np.ndarray:
     return out
 
 
+def _bins(freqs: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    idx = np.flatnonzero((freqs >= lo) & (freqs < hi))
+    return idx if idx.size > 0 else np.array([0], dtype=np.intp)
+
+
+def _log_place(freqs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """where each bin lies between the lowest and the highest, 0..1, an octave
+    as wide as the next one: pitch the way it's heard"""
+    lf = np.log2(np.maximum(freqs[mask], 1.0))
+    span = float(lf[-1] - lf[0]) if lf.size > 1 else 1.0
+    return ((lf - lf[0]) / max(1e-6, span)).astype(np.float32)
+
+
+def _rise(lin: np.ndarray, last: Dict[str, Optional[np.ndarray]], name: str) -> Tuple[np.ndarray, np.ndarray]:
+    """(log flux, plain rise) of one part's bins, and its last frame kept for the next block"""
+    before = last[name] if last[name] is not None else lin[:1]
+    last[name] = lin[-1:]
+    with_before = np.concatenate((before, lin))
+    up = np.maximum(np.diff(with_before, axis=0), 0.0).mean(axis=1)
+    return np.maximum(np.diff(np.log1p(with_before * 10.0), axis=0), 0.0).mean(axis=1), up
+
+
 def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarray]:
     """Compute chunked 3-band fluxes, RMS, and HPSS separated drum & melodic features.
 
@@ -220,10 +253,9 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
     freqs = np.fft.rfftfreq(N_FFT, d=1.0 / sr)
 
     def _mask(lo: float, hi: float) -> np.ndarray:
-        idx = np.flatnonzero((freqs >= lo) & (freqs < hi))
-        return idx if idx.size > 0 else np.array([0], dtype=np.intp)
+        return _bins(freqs, lo, hi)
 
-    v1_masks = [_mask(20.0, 200.0), _mask(200.0, 2500.0), _mask(2500.0, 8000.01)]
+    v1_masks = [_mask(lo, hi) for lo, hi in WHOLE.values()]
     p_masks = {
         "kick": _mask(30.0, 145.0),
         "snare_lo": _mask(170.0, 600.0),
@@ -235,20 +267,12 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
         "vocals": _mask(220.0, 1800.0),
         "lead": _mask(500.0, 4800.0),
     }
-    h_pos = {name: np.linspace(0.0, 1.0, m.size, dtype=np.float32) for name, m in h_masks.items()}
+    h_pos = {name: _log_place(freqs, m) for name, m in h_masks.items()}
 
     out: Dict[str, np.ndarray] = {k: np.empty(frames, dtype=np.float32) for k in keys}
     v1_last: List[Optional[np.ndarray]] = [None, None, None]
     p_last: Dict[str, Optional[np.ndarray]] = {name: None for name in p_masks}
     h_last: Dict[str, Optional[np.ndarray]] = {name: None for name in h_masks}
-
-    def _rise(lin: np.ndarray, last: Dict[str, Optional[np.ndarray]], name: str) -> Tuple[np.ndarray, np.ndarray]:
-        """(log flux, plain rise) of one part's bins, and its last frame kept for the next block"""
-        before = last[name] if last[name] is not None else lin[:1]
-        last[name] = lin[-1:]
-        with_before = np.concatenate((before, lin))
-        up = np.maximum(np.diff(with_before, axis=0), 0.0).mean(axis=1)
-        return np.maximum(np.diff(np.log1p(with_before * 10.0), axis=0), 0.0).mean(axis=1), up
 
     pad_t = HPSS_KT // 2
     for at in range(0, frames, BLOCK):
@@ -300,6 +324,35 @@ def _stft_hpss_features(samples: np.ndarray, sr: int = SR) -> Dict[str, np.ndarr
     return out
 
 
+def _band_features(samples: np.ndarray, bands: Dict[str, Tuple[float, float]], sr: int = SR) -> Dict[str, np.ndarray]:
+    """the same per band as ``_stft_hpss_features`` per part, for a sound that
+    is one instrument already (or the whole song): ``_f`` log flux, ``_r`` plain
+    rise, ``_e`` loudness, ``_c`` pitch. the loudness is a real one here and not
+    a mean of logs: a little noise everywhere would beat one clear tone"""
+    kinds = ("f", "r", "e", "c")
+    n = samples.shape[0]
+    if n < N_FFT:
+        return {f"{name}_{k}": np.zeros(1, dtype=np.float32) for name in bands for k in kinds}
+
+    frames = 1 + (n - N_FFT) // HOP
+    windowed = np.lib.stride_tricks.sliding_window_view(samples, N_FFT)[::HOP][:frames]
+    hann = np.hanning(N_FFT).astype(np.float32)
+    freqs = np.fft.rfftfreq(N_FFT, d=1.0 / sr)
+    bins = {name: _bins(freqs, lo, hi) for name, (lo, hi) in bands.items()}
+    place = {name: _log_place(freqs, at) for name, at in bins.items()}
+    out = {f"{name}_{k}": np.empty(frames, dtype=np.float32) for name in bands for k in kinds}
+    last: Dict[str, Optional[np.ndarray]] = dict.fromkeys(bands)
+    for at in range(0, frames, BLOCK):
+        end = min(frames, at + BLOCK)
+        spec = np.abs(np.fft.rfft(windowed[at:end] * hann, axis=1)).astype(np.float32)
+        for name, mask in bins.items():
+            lin = spec[:, mask]
+            out[f"{name}_f"][at:end], out[f"{name}_r"][at:end] = _rise(lin, last, name)
+            out[f"{name}_e"][at:end] = np.sqrt(np.mean(lin * lin, axis=1) + 1e-12)
+            out[f"{name}_c"][at:end] = (lin @ place[name]) / (lin.sum(axis=1) + 1e-9)
+    return out
+
+
 def _pick_part_events(
     flux: np.ndarray,
     rise: np.ndarray,
@@ -312,6 +365,7 @@ def _pick_part_events(
     thresh_k: float = 1.25,
     max_peaks: int = 900,
     with_pitch: bool = False,
+    energy_floor_ratio: float = 0.0,
 ) -> List[List[float]]:
     """Adaptive peak picker returning ``[t, strength]`` or ``[t, strength, pitch, hold_s]``.
 
@@ -328,6 +382,9 @@ def _pick_part_events(
     local_std = np.sqrt(np.maximum(0.0, np.convolve(flux * flux, kernel, mode="same") - local_mean * local_mean))
     global_floor = float(np.percentile(flux, 70)) * 0.55
     thresh = np.maximum(local_mean + thresh_k * local_std, global_floor)
+    silence_gate = 0.0
+    if energy is not None and energy_floor_ratio > 0.0:
+        silence_gate = max(1e-4, float(np.percentile(energy, 92)) * energy_floor_ratio)
 
     min_gap = max(1, int(round(min_gap_s * fps)))
     peaks: List[int] = []
@@ -335,6 +392,8 @@ def _pick_part_events(
     for i in range(1, n - 1):
         val = flux[i]
         if val > thresh[i] and val >= flux[i - 1] and val > flux[i + 1]:
+            if silence_gate > 0.0 and energy is not None and float(energy[min(n - 1, i + 1)]) < silence_gate:
+                continue
             if i - last >= min_gap:
                 peaks.append(i)
                 last = i
@@ -481,17 +540,22 @@ def _pick_peaks(flux: np.ndarray, fps: float, *, min_gap_s: float = 0.14,
     return [round(i / fps + HEARD_S, 3) for i in peaks]
 
 
-def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
-                   bpm_hint: Optional[float] = None, duration: Optional[float] = None) -> Dict[str, Any]:
-    """Build a full beatmap dictionary directly from mono float32 PCM samples."""
+def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR, bpm_hint: Optional[float] = None,
+                   duration: Optional[float] = None, parts: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Build a full beatmap dictionary directly from mono float32 PCM samples.
+    ``parts``: the instruments when the song was split already."""
     arr = np.asarray(samples, dtype=np.float32).reshape(-1)
     dur = float(duration) if duration and duration > 0 else float(arr.size) / float(sr)
     if arr.size < N_FFT * 4:
         return bpm_fallback(track_id, bpm_hint, dur)
 
     fps = float(sr) / float(HOP)
-    feat = _stft_hpss_features(arr, sr=sr)
-    low, mid, high, rms = feat["low"], feat["mid"], feat["high"], feat["rms"]
+    if parts is None:
+        feat = _stft_hpss_features(arr, sr=sr)
+        low, mid, high, rms = feat["low"], feat["mid"], feat["high"], feat["rms"]
+    else:
+        feat = _band_features(arr, {**WHOLE, "all": (0.0, sr)}, sr=sr)
+        low, mid, high, rms = feat["low_f"], feat["mid_f"], feat["high_f"], feat["all_e"]
     combined = (low * 1.3 + mid * 1.0 + high * 0.8).astype(np.float32)
 
     bpm, offset = _steady_grid(combined, fps, _clamp_bpm(bpm_hint) or _estimate_bpm(combined, fps))
@@ -515,6 +579,27 @@ def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
     peak_e = max((e for _, e in raw_e), default=1.0) or 1.0
     sections = [{"t": st, "e": round(min(1.0, e / peak_e), 3)} for st, e in raw_e]
 
+    return {
+        "version": VERSION,
+        "track_id": int(track_id),
+        "bpm": bpm,
+        "offset": offset,
+        "duration": round(dur, 3),
+        "beats": beats,
+        "sections": sections,
+        "onsets": {
+            "low": _pick_peaks(low, fps, min_gap_s=0.16, thresh_k=1.10),
+            "mid": _pick_peaks(mid, fps, min_gap_s=0.15, thresh_k=1.15),
+            "high": _pick_peaks(high, fps, min_gap_s=0.12, thresh_k=1.20),
+        },
+        "parts": parts if parts is not None else _parts_by_ear(feat, fps),
+        "separation": "hpss" if parts is None else "demucs",
+        "source": "analysis",
+    }
+
+
+def _parts_by_ear(feat: Dict[str, np.ndarray], fps: float) -> Dict[str, Any]:
+    """the instruments told apart by how they sound in the whole song"""
     parts = {
         "drums": {
             "kick": _pick_part_events(feat["kick_f"], feat["kick_r"], fps, min_gap_s=0.14, thresh_k=1.30),
@@ -534,30 +619,73 @@ def build_from_pcm(track_id: int, samples: np.ndarray, *, sr: int = SR,
             min_gap_s=0.14, thresh_k=1.20, with_pitch=True,
         ),
     }
-
     _one_drum(parts["drums"]["kick"], parts["drums"]["snare"])
+    return parts
 
-    return {
-        "version": VERSION,
-        "track_id": int(track_id),
-        "bpm": bpm,
-        "offset": offset,
-        "duration": round(dur, 3),
-        "beats": beats,
-        "sections": sections,
-        "onsets": {
-            "low": _pick_peaks(low, fps, min_gap_s=0.16, thresh_k=1.10),
-            "mid": _pick_peaks(mid, fps, min_gap_s=0.15, thresh_k=1.15),
-            "high": _pick_peaks(high, fps, min_gap_s=0.12, thresh_k=1.20),
-        },
-        "parts": parts,
-        "source": "analysis",
+
+def parts_from_stems(stems: Dict[str, np.ndarray], sr: int = SR) -> Dict[str, Any]:
+    """the instruments of a song that is split already, each from its own
+    sound: nothing of the others is in there to be told apart"""
+    fps = float(sr) / float(HOP)
+    sound = {name: np.asarray(stems[name], dtype=np.float32).reshape(-1) for name in STEMS}
+    loud = {name: float(np.percentile(_loudness(y, sr), 99)) for name, y in sound.items()}
+    # a song without a singer still has a voice stem: what was left over, far
+    # down. louder than itself it's full of notes
+    for name, y in sound.items():
+        if loud[name] <= UNHEARD * max(loud.values()):
+            sound[name] = np.zeros_like(y)
+
+    drums = _band_features(sound["drums"], {"kick": (30.0, 150.0), "snare_lo": (160.0, 650.0),
+                                            "snare_hi": (1600.0, 6000.0), "hat": (5000.0, min(11000.0, sr * 0.5))}, sr)
+    for k in ("f", "r"):
+        drums[f"snare_{k}"] = np.sqrt(drums[f"snare_lo_{k}"] * drums[f"snare_hi_{k}"])
+    drums["snare_e"] = 0.5 * (drums["snare_lo_e"] + drums["snare_hi_e"])
+
+    def hits(name: str, gap: float, k: float, quiet: float) -> List[List[float]]:
+        return _pick_part_events(drums[f"{name}_f"], drums[f"{name}_r"], fps, energy=drums[f"{name}_e"],
+                                 min_gap_s=gap, thresh_k=k, energy_floor_ratio=quiet)
+
+    def notes(stem: str, lo: float, hi: float, gap: float, quiet: float) -> List[List[float]]:
+        one = _band_features(sound[stem], {"x": (lo, hi)}, sr)
+        return _pick_part_events(one["x_f"], one["x_r"], fps, floor=TUNE_FLOOR, energy=one["x_e"], centroid=one["x_c"],
+                                 min_gap_s=gap, thresh_k=1.15, with_pitch=True, energy_floor_ratio=quiet)
+
+    parts = {
+        "drums": {"kick": hits("kick", 0.13, 1.22, 0.16), "snare": hits("snare", 0.15, 1.22, 0.16),
+                  "hat": hits("hat", 0.10, 1.18, 0.14)},
+        "bass": notes("bass", 35.0, 320.0, 0.15, 0.16),
+        "vocals": notes("vocals", 150.0, 2400.0, 0.15, 0.18),
+        "lead": notes("other", 250.0, 5200.0, 0.13, 0.16),
     }
+    _one_drum(parts["drums"]["kick"], parts["drums"]["snare"])
+    return parts
+
+
+def _loudness(y: np.ndarray, sr: int) -> np.ndarray:
+    """rms per tenth of a second"""
+    step = sr // 10
+    if y.size < step:
+        return np.zeros(1, dtype=np.float32)
+    rows = y[:y.size // step * step].reshape(-1, step)
+    return np.sqrt(np.mean(rows * rows, axis=1))
+
+
+def build_from_stems(track_id: int, mix_pcm: np.ndarray, stem_pcm: Dict[str, np.ndarray], *, sr: int = SR,
+                     bpm_hint: Optional[float] = None, duration: Optional[float] = None) -> Dict[str, Any]:
+    """Build a beatmap whose parts come from isolated drums/bass/vocals/other PCM.
+    the grid and the sections are the whole song's, the same ones the quick
+    map has: what was learned there stays true."""
+    return build_from_pcm(track_id, mix_pcm, sr=sr, bpm_hint=bpm_hint, duration=duration,
+                          parts=parts_from_stems(stem_pcm, sr))
 
 
 def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
              duration: Optional[float] = None) -> Dict[str, Any]:
-    """Return a cached or freshly analyzed beatmap for a local audio file."""
+    """Return a cached or freshly analyzed beatmap for a local audio file.
+
+    the first time it takes a few seconds. a song sample studio has split
+    already gets its parts from there, any other one is split later in the
+    background (core/player/song_parts.py) and has them the next time."""
     try:
         st = os.stat(path)
     except OSError:
@@ -567,7 +695,7 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
     cache_file = root() / f"{key}.json"
     kept = _kept(cache_file, track_id)
     if kept is not None:
-        return kept
+        return _split(kept, cache_file, track_id, path)
     plain = bpm_fallback(track_id, bpm_hint, float(duration or 0.0))
     with _locks_guard:
         lock = _build_locks.get(key)
@@ -582,10 +710,9 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
         try:
             from core.analysis import features
             with _room:
-                # somebody waits for it, so it isn't held back like the
-                # background's own analysis
                 pcm = features._decode(path, sr=SR, length=float(MAX_ANALYZE_S), timeout=60, runner=features._plain)
-                result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration)
+                result = build_from_pcm(track_id, pcm, sr=SR, bpm_hint=bpm_hint, duration=duration,
+                                        parts=_parts_sample_studio_has(track_id, path))
         except Exception:  # noqa: BLE001 - never block rhythm gameplay on decode errors
             logger.warning("couldn't read the beats of %s, it gets an even grid", path, exc_info=True)
             if len(_failed) > 500:
@@ -593,7 +720,44 @@ def for_file(track_id: int, path: str, *, bpm_hint: Optional[float] = None,
             _failed[key] = time.monotonic()
             return plain
         _keep(cache_file, result)
-        return result
+    return _split(result, cache_file, track_id, path)
+
+
+def _split(beatmap: Dict[str, Any], cache_file: Path, track_id: int, path: str) -> Dict[str, Any]:
+    """the map as it is, and the better one on its way when there's one to be had"""
+    if beatmap.get("separation") != "hpss":
+        return beatmap
+    parts = _parts_sample_studio_has(track_id, path)        # split there since
+    if parts is not None:
+        return with_parts(cache_file, track_id, parts) or beatmap
+    from core.player import song_parts
+    song_parts.ask(cache_file, track_id, path, float(beatmap.get("duration") or 0.0))
+    return beatmap
+
+
+def with_parts(cache_file: Path, track_id: int, parts: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the kept map with the parts of the split song. everything else in it
+    stays, so nobody's beats move between two plays"""
+    kept = _kept(cache_file, track_id)
+    if kept is None:        # thrown out since
+        return None
+    kept = {**kept, "parts": parts, "separation": "demucs"}
+    _keep(cache_file, kept)
+    return kept
+
+
+def _parts_sample_studio_has(track_id: int, path: str) -> Optional[Dict[str, Any]]:
+    try:
+        from core.sample import store
+        cut_from = store.source_signature(path)
+        found = store.get_stems(str(track_id), "demucs", source_sig=cut_from) if cut_from else None
+        if not found or found.get("backend") == "stub":
+            return None
+        from core.player import song_parts
+        return parts_from_stems({name: song_parts.read(found["stems"][name], SR, 1)[:, 0] for name in STEMS})
+    except Exception:  # noqa: BLE001 - the parts told apart by ear are good too
+        logger.debug("no use for sample studio's stems of %s", path, exc_info=True)
+        return None
 
 
 def _kept(cache_file: Path, track_id: int) -> Optional[Dict[str, Any]]:

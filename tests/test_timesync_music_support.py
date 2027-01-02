@@ -115,9 +115,12 @@ def test_the_grid_is_still_on_the_beat_at_the_end_of_the_song(bpm, hint):
 
 
 @pytest.fixture
-def maps(tmp_path):
+def maps(tmp_path, monkeypatch):
+    from core.player import song_parts
     BM.set_root(tmp_path / "beatmaps")
     BM._failed.clear()
+    monkeypatch.setattr(song_parts, "MODE", "0")
+    monkeypatch.setattr(BM, "_parts_sample_studio_has", lambda track_id, path: None)
     yield tmp_path / "beatmaps"
     BM.set_root(None)
     BM._failed.clear()
@@ -282,10 +285,12 @@ def _band(seconds=16.0, bpm=124.0):
     n = int(sr * seconds)
     y = (0.003 * rng.standard_normal(n)).astype(np.float32)
     played = {k: [] for k in ("kick", "snare", "hat", "bass", "vocals")}
+    stems = {k: np.zeros(n, np.float32) for k in BM.STEMS}
 
     def play(who, at, tone):
         p = int(round(at * sr))
-        y[p:p + tone.size] += tone[:n - p].astype(np.float32)
+        for sound in (y, stems.get(who, stems["drums"])):
+            sound[p:p + tone.size] += tone[:n - p].astype(np.float32)
         played[who].append(at)
 
     def held(length, rise, freqs):
@@ -311,12 +316,14 @@ def _band(seconds=16.0, bpm=124.0):
         if b % 2 == 0:
             f = (330.0, 392.0, 440.0, 523.0, 587.0, 494.0)[(b // 2) % 6]
             play("vocals", at + beat / 2, 0.28 * held(beat * 1.6, 0.02, [(h * f, 1 / h) for h in range(1, 7)]))
-    return y, played
+    return y, played, stems
 
 
-def test_every_part_has_its_own_notes_and_not_its_neighbours():
-    y, played = _band()
-    bm = BM.build_from_pcm(5, y, bpm_hint=124.0)
+@pytest.mark.parametrize("split", (False, True))
+def test_every_part_has_its_own_notes_and_not_its_neighbours(split):
+    y, played, stems = _band()
+    bm = BM.build_from_stems(5, y, stems, bpm_hint=124.0) if split else BM.build_from_pcm(5, y, bpm_hint=124.0)
+    assert bm["separation"] == ("demucs" if split else "hpss")
     found = {**bm["parts"]["drums"], "bass": bm["parts"]["bass"], "vocals": bm["parts"]["vocals"]}
     for who, times in played.items():
         got = np.array([row[0] for row in found[who]])
@@ -339,3 +346,86 @@ def test_the_quick_median_is_the_exact_one(axis):
     wide = np.pad(x, ((8, 8), (0, 0)) if axis == 0 else ((0, 0), (8, 8)), mode="edge")
     windows = np.lib.stride_tricks.sliding_window_view(wide, 17, axis=axis)
     np.testing.assert_array_equal(BM._running_median(x, 17, axis), np.median(windows, axis=-1))
+def test_build_from_stems_isolates_parts_and_gates_silence():
+    sr = BM.SR
+    dur = 12.0
+    n = int(sr * dur)
+    rng = np.random.default_rng(11)
+    drums = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    bass = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    vocals = (0.001 * rng.standard_normal(n)).astype(np.float32)
+    other = (0.001 * rng.standard_normal(n)).astype(np.float32)
+
+    offset = 0.25
+    beat = 0.5
+    # Drums: 120 BPM kick on 0/2, snare on 1/3 throughout the whole song.
+    for k in range(22):
+        pos = int((offset + k * beat) * sr)
+        span = int(0.045 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        env = np.exp(-seg * 65.0)
+        if k % 2 == 0:
+            drums[pos:pos + span] += 0.85 * env * np.sin(2.0 * math.pi * 65.0 * seg)
+        else:
+            crack = rng.standard_normal(span).astype(np.float32)
+            drums[pos:pos + span] += 0.55 * env * np.sin(2.0 * math.pi * 240.0 * seg) + 0.45 * env * np.sin(2.0 * math.pi * 3200.0 * seg) + 0.15 * env * crack
+
+    # Vocals: ONLY sings in the first half (t < 5.5s), completely silent in second half (t >= 6.0s)!
+    v_freqs = [330.0, 440.0, 660.0, 880.0]
+    for m in range(5):
+        pos = int((offset + m * 1.0) * sr)
+        span = int(0.65 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        fade = np.minimum(seg / 0.015, 1.0) * np.minimum((0.65 - seg) / 0.04, 1.0)
+        vocals[pos:pos + span] += 0.45 * fade * np.sin(2.0 * math.pi * v_freqs[m % len(v_freqs)] * seg)
+
+    # Bass: sustained 82 Hz / 110 Hz notes every 1s.
+    for m in range(10):
+        pos = int((offset + m * 1.0) * sr)
+        span = int(0.55 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        bass[pos:pos + span] += 0.5 * np.sin(2.0 * math.pi * (82.4 if m % 2 == 0 else 110.0) * seg)
+
+    # Other (Lead): bright guitar arpeggio ONLY in second half (t >= 6.0s)!
+    for m in range(8):
+        pos = int((6.25 + m * 0.5) * sr)
+        span = int(0.30 * sr)
+        seg = np.arange(span, dtype=np.float32) / float(sr)
+        other[pos:pos + span] += 0.45 * np.exp(-seg * 6.0) * np.sin(2.0 * math.pi * (660.0 + m * 110.0) * seg)
+
+    mix = drums + bass + vocals + other
+    bm = BM.build_from_stems(88, mix, {"drums": drums, "bass": bass, "vocals": vocals, "other": other}, sr=sr, bpm_hint=120.0, duration=dur)
+    assert bm["version"] == 2
+    assert bm["separation"] == "demucs"
+    assert bm["source"] == "analysis"
+    assert len(bm["parts"]["drums"]["kick"]) >= 6
+    assert len(bm["parts"]["drums"]["snare"]) >= 6
+    assert len(bm["parts"]["bass"]) >= 6
+    assert len(bm["parts"]["vocals"]) >= 4
+    # Silence gate: vocals must NOT fire during the silent instrumental second half (t > 6.5s)!
+    assert all(row[0] < 6.5 for row in bm["parts"]["vocals"]), f"phantom vocal notes in silence: {bm['parts']['vocals']}"
+    # Lead must NOT fire during the silent first half (t < 5.5s)!
+    assert all(row[0] > 5.5 for row in bm["parts"]["lead"]), f"phantom lead notes in silence: {bm['parts']['lead']}"
+
+
+def test_a_song_without_a_singer_has_no_notes_to_sing():
+    """what the splitting leaves over in an empty stem is quiet, but next to
+    itself it's as loud as any voice"""
+    y, _played, stems = _band()
+    stems["vocals"] = 0.01 * stems["bass"] + 0.005 * stems["drums"]
+    parts = BM.parts_from_stems(stems)
+    assert parts["vocals"] == [] and parts["lead"] == [], "nobody plays those"
+    assert parts["bass"] and parts["drums"]["kick"]
+
+
+def test_the_beats_stay_where_they_were_when_the_parts_get_better(maps):
+    y, _played, stems = _band()
+    quick = BM.build_from_pcm(5, y, bpm_hint=124.0)
+    BM._keep(maps / "x.json", quick)
+    better = BM.with_parts(maps / "x.json", 5, BM.parts_from_stems(stems))
+    assert better["separation"] == "demucs" and better["parts"] != quick["parts"]
+    assert {**better, "parts": 0, "separation": 0} == {**quick, "parts": 0, "separation": 0}
+    assert BM._kept(maps / "x.json", 5) == better
+    both = BM.build_from_stems(5, y, stems, bpm_hint=124.0)
+    assert both == better, "the same map, whichever way it came"
+    assert BM.with_parts(maps / "gone.json", 5, {}) is None and not (maps / "gone.json").exists()

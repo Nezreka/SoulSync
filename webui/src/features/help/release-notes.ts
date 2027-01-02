@@ -96,7 +96,7 @@ export const RELEASES: Release[] = [
       'A show can be kept in another season order, like its DVDs or one of TVDB: pick it under Season order in its Manage window. You see every new file name first, then the files, the library and Plex or Jellyfin follow. Pick the usual order and it all goes back (#3224).',
       "A Processync machine asking for work doesn't make SoulSync go over the whole library again. On a big one that was most of a CPU core all day (#3223).",
       'After one busy moment the intros and credits job waited until the server was almost idle, and some servers never are. Five calm minutes are enough now. Services you have no login for are gone from the background work list (#3223).',
-      'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226). Drums, bass, vocals and lead have their own notes there now (#3230).',
+      'A song can be asked for as an MP3, and a rhythm game can ask for its beats. TimeSync uses both, and never gets explicit songs (#3226). Drums, bass, vocals and lead have their own notes there now (#3230), and better ones on the second play when Sample Studio has its song splitter (#3232).',
       'Channel logos show in the guide on an https page too.',
       "Pair a device with the short code it shows: type it in Settings, Devices, see who is asking and let it in or not. A phone you already paired can do it too, under Link a device in the app's settings, and asks for your PIN or password each time.",
       'Right beside it is the switch that lets everyone pair their own devices.',

@@ -85,7 +85,7 @@ coming from 3.7.5 or older? the big changes are in [3.8.0](https://github.com/Ne
 ## for timesync
 
 - **a song as an mp3** for an app that plays nothing else, with `?format=mp3`, and **its beats** for a rhythm game: an even grid, the hits in three bands and how much energy each part has. both are made once and kept (#3226).
-- **the beats know who plays them** now: drums, bass, vocals and lead each get their own notes, with how loud each one is (#3230).
+- **the beats know who plays them** now: drums, bass, vocals and lead each get their own notes, with how loud each one is (#3230). when sample studio has the song splitter, the songs you play are split properly later on, while nobody needs the computer, and have better notes the next time (#3232).
 - **timesync never gets explicit songs**, whatever the profile allows.
 
 ## small things
