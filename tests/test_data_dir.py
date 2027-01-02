@@ -26,7 +26,10 @@ from core import data_dir as D
 
 
 @pytest.fixture(autouse=True)
-def _clean(monkeypatch):
+def _clean(monkeypatch, tmp_path):
+    # the app's own folder is an old place too: with the real one the plain
+    # checkout's test moved the files of whoever ran it into a temp folder
+    monkeypatch.setattr(D, "APP_ROOT", tmp_path)
     for var in ("VIDEO_DATABASE_PATH", "AUDIOBOOK_DATABASE_PATH", "GAMES_DATABASE_PATH",
                 "PLAYER_DATABASE_PATH", "CANDIDATE_STORE_PATH"):
         monkeypatch.delenv(var, raising=False)
