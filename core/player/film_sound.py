@@ -49,6 +49,9 @@ REST = 0.63
 SHARE = 0.3
 SPEECH = (2200, 4.0)
 DEEP = (180, -6.0)
+# the width of a browser's shelf. ffmpeg's own is wider, and the three places
+# that make this sound are meant to make the same one
+DEEP_Q = 0.707
 # what a centre or back speaker is in two speakers, as everywhere
 _HALF = 0.707
 
@@ -107,7 +110,7 @@ def filters(*, even: str = "", voices: bool = False, level: float = 0.0,
             own = round(1 - SHARE, 3)
             chain.append(f"pan=stereo|c0={own}*c0+{SHARE}*c1|c1={SHARE}*c0+{own}*c1")
         chain.append(f"equalizer=f={SPEECH[0]}:t=o:w=2:g={SPEECH[1]:g}")
-        chain.append(f"lowshelf=f={DEEP[0]}:g={DEEP[1]:g}")
+        chain.append(f"lowshelf=f={DEEP[0]}:g={DEEP[1]:g}:w={DEEP_Q}")
     if level:
         chain.append(f"volume={level:g}dB")
     if even:

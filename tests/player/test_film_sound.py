@@ -72,6 +72,8 @@ def test_the_level_comes_before_the_rules_and_the_limiter_last():
     chain = FS.filters(even="on", voices=True, level=-3.0, channels=2)
     assert _names(chain) == ["aformat", "pan", "equalizer", "lowshelf", "volume", "acompressor", "alimiter"]
     assert chain[4] == "volume=-3dB"
+    # as wide as a browser's and the app's. ffmpeg's own is wider
+    assert chain[3] == "lowshelf=f=180:g=-6:w=0.707"
     # nobody knows the channels: no sharing of sides, that would need two
     assert "pan" not in _names(FS.filters(voices=True))
     assert _names(FS.filters(level=2.0, channels=2)) == ["aformat", "volume", "alimiter"]
