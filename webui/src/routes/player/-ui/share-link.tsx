@@ -497,6 +497,7 @@ async function copy(url: string): Promise<boolean> {
 export function CopyLink({ url, title }: { url: string; title: string }) {
   const [said, setSaid] = useState<string | null>(null);
   const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const say = (words: string) => {
     setSaid(words);
     window.clearTimeout(timer.current);

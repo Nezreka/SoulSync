@@ -314,7 +314,7 @@ export interface SeasonOrderState {
   /** the order was changed at TMDB or TVDB after it was taken over */
   newer: boolean;
   running: boolean;
-  phase: 'server' | 'files' | 'library' | 'done' | null;
+  phase: 'server' | 'files' | 'library' | 'done' | 'back' | null;
   done: number;
   total: number;
   failed: string | null;
