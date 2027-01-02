@@ -250,6 +250,9 @@ def cleanup_wishlist_after_db_update(config_manager) -> None:
                     if removed:
                         removed_count += 1
                         logger.info(f"[Auto Cleanup] Removed track from wishlist: '{track_name}' ({spotify_track_id})")
+                        # a re-download that never happens now: its original comes back (#3235)
+                        from core.repair_jobs.acoustid_redownload_watch import note_wishlist_owned_elsewhere
+                        note_wishlist_owned_elsewhere(db, track)
                 except Exception as remove_error:
                     logger.error(f"[Auto Cleanup] Error removing track from wishlist: {remove_error}")
 

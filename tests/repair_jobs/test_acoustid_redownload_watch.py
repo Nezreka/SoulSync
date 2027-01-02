@@ -330,6 +330,56 @@ def test_a_track_with_a_file_again_is_not_undone(tmp_path):
     assert not os.path.exists(original)
 
 
+def _library(tmp_path):
+    from types import SimpleNamespace
+    return SimpleNamespace(_get_connection=lambda: sqlite3.connect(str(tmp_path / "lib.db")))
+
+
+def _wish(track):
+    return {"name": "Right Song (Long Mix)", "artists": [{"name": "Some Band"}], "id": "sp-1",
+            "album": "Album", "source_info": {"lib2_track_id": track}}
+
+
+def test_a_song_matched_by_hand_brings_the_original_back(tmp_path, monkeypatch):
+    """the user's own match takes the wish out before the library is asked"""
+    import logging
+    from types import SimpleNamespace
+    from core.library import manual_library_match as mlm
+    from core.wishlist.processing import _check_one_owned
+    conn, original, file_id, track = _setup(tmp_path)
+    conn.commit()
+    monkeypatch.setattr(mlm, "get_match_for_track", lambda *_a, **_k: {"library_track_id": 5})
+    monkeypatch.setattr(mlm, "match_is_live", lambda *_a, **_k: True)
+    service = SimpleNamespace(mark_track_download_result=lambda *_a, **_k: True)
+    assert _check_one_owned(service, _library(tmp_path), mlm, 1, _wish(track), "plex",
+                            logger=logging.getLogger("test"), log_prefix="[t]") == "removed"
+    assert os.path.isfile(original) and _state(conn, file_id) == "active"
+
+
+def test_the_cleanup_after_a_library_scan_brings_the_original_back(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import core.wishlist.library_match as library_match
+    import core.wishlist.service as rows
+    import core.wishlist_service as service
+    import database.music_database as music_database
+    from core.downloads.cleanup import cleanup_wishlist_after_db_update
+    conn, original, file_id, track = _setup(tmp_path)
+    conn.commit()
+    library = _library(tmp_path)
+    library.get_all_profiles = lambda: [{"id": 1}]
+    taken = []
+    monkeypatch.setattr(music_database, "MusicDatabase", lambda: library)
+    monkeypatch.setattr(music_database, "get_database", lambda: library)
+    monkeypatch.setattr(rows, "wishlist_rows_for_sweep", lambda *_a: [_wish(track)])
+    monkeypatch.setattr(service, "get_wishlist_service", lambda: SimpleNamespace(
+        mark_track_download_result=lambda wish, **_k: taken.append(wish) or True))
+    monkeypatch.setattr(library_match, "find_owned_match", lambda *_a, **_k: (
+        SimpleNamespace(file_path="/m/Other Copy/02 - Right Song.mp3"), 1.0, "Some Band"))
+    cleanup_wishlist_after_db_update(SimpleNamespace(get_active_media_server=lambda: "plex"))
+    assert taken == ["sp-1"]
+    assert os.path.isfile(original) and _state(conn, file_id) == "active"
+
+
 def test_the_wishlist_sweep_brings_the_original_back(tmp_path, monkeypatch):
     import logging
     from types import SimpleNamespace

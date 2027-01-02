@@ -1655,6 +1655,9 @@ def _check_one_owned(wishlist_service, music_database, _mlm, profile_id, track, 
                     audit={'reason': REASON_MANUAL_MATCH})
                 if removed:
                     logger.info(f"{log_prefix} [Manual Match] Skipped already-matched track: '{track_name}'")
+                    # matched by hand to another row: nothing gets downloaded here either
+                    from core.repair_jobs.acoustid_redownload_watch import note_wishlist_owned_elsewhere
+                    note_wishlist_owned_elsewhere(music_database, track)
                     return 'removed'
             except Exception as _mlm_err:
                 logger.error(f"{log_prefix} [Manual Match] Error removing track: {_mlm_err}")

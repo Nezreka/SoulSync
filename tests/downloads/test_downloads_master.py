@@ -391,6 +391,23 @@ def test_manual_match_overrides_internal_force_download(monkeypatch):
     assert removed == ['T1']
 
 
+def test_a_redownload_skipped_for_a_manual_match_gets_its_original_back(monkeypatch):
+    """nothing is downloaded, so acoustid never judges a new copy (#3235)"""
+    asked = []
+    db = _FakeDB()
+    monkeypatch.setattr('database.music_database.MusicDatabase', lambda: db)
+    monkeypatch.setattr('core.library.manual_library_match.get_match_for_track',
+                        lambda *_args, **_kwargs: {'id': 1, 'library_track_id': 42})
+    monkeypatch.setattr('core.repair_jobs.acoustid_redownload_watch.note_wishlist_owned_elsewhere',
+                        lambda _db, track: asked.append(track['source_info']))
+    _seed_batch('B2w', force_download_all=True, ignore_manual_matches=False, profile_id=1, batch_source='spotify')
+    mw.run_full_missing_tracks_process(
+        'B2w', 'wishlist',
+        [{'name': 'Matched', 'artists': [{'name': 'Artist'}], 'id': 't1', 'source_info': {'lib2_track_id': 9}}],
+        _build_deps())
+    assert asked == [{'lib2_track_id': 9}]
+
+
 def test_manual_match_saved_under_mirrored_source_overrides_wishlist_batch(monkeypatch):
     """Wishlist batches honor matches saved from mirrored sync history."""
     db = _FakeDB()

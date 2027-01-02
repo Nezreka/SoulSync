@@ -241,7 +241,8 @@ def note_wishlist_owned_elsewhere(music_database: Any, track: Any) -> list:
     """The wishlist sweep's hook, for a row it took out as already owned.
     Never raises."""
     try:
-        if not isinstance(track, dict):
+        wanted = _wanted_track(track)
+        if wanted is None:
             return []
         artists = track.get('artists') or []
         first = artists[0] if artists else ''
@@ -250,7 +251,7 @@ def note_wishlist_owned_elsewhere(music_database: Any, track: Any) -> list:
         with closing(music_database._get_connection()) as conn:
             return keep_original_if_owned_elsewhere(
                 conn, title=str(track.get('name') or ''), artist=artist,
-                track_id=_wanted_track(track))
+                track_id=wanted)
     except Exception as exc:  # noqa: BLE001
         logger.warning("AcoustID re-download check skipped: %s", exc)
         return []

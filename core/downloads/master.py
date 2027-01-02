@@ -1038,6 +1038,9 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                     deps.check_and_remove_track_from_wishlist_by_metadata(track_data)
                 except Exception as _wl_err:
                     logger.debug(f"[Manual Match] Wishlist removal attempt failed: {_wl_err}")
+                # a re-download that never happens now: its original comes back (#3235)
+                from core.repair_jobs.acoustid_redownload_watch import note_wishlist_owned_elsewhere
+                note_wishlist_owned_elsewhere(db, track_data)
                 analysis_results.append({
                     'track_index': track_index,
                     'track': track_data,
