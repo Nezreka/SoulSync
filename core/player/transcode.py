@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from core import child_processes
-from core.player import volume
+from core.player import film_sound, volume
 from utils.logging_config import get_logger
 
 logger = get_logger("player.transcode")
@@ -115,6 +115,12 @@ class Plan:
     # a song's equalizer (dB for each of volume.EQ_BANDS) and even loudness (dB)
     eq: tuple = ()
     level: float = 0.0
+    # a film evened out ("on", "night") and its voices brought up
+    # (core/player/film_sound; level above is for a film too), and how many
+    # channels the file has, None when nobody knows
+    even: str = ""
+    voices: bool = False
+    src_channels: Optional[int] = None
     # False: a song or a book. there's only sound to make, whatever cover
     # picture the file carries. seconds: how long the player was told it is
     picture: bool = True
@@ -285,7 +291,8 @@ def _too_deep(codec: str, facts: Dict[str, Any]) -> Optional[str]:
 def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          quality: str = "original", hdr: Optional[str] = None,
          height: Optional[int] = None, audio: int = 0, burn: Optional[int] = None,
-         delay_ms: int = 0, gain: int = volume.FULL, codec_facts: Optional[Dict[str, Any]] = None,
+         delay_ms: int = 0, gain: int = volume.FULL, even: str = "", voices: bool = False,
+         level: float = 0.0, codec_facts: Optional[Dict[str, Any]] = None,
          copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
          show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None,
          can_tonemap: bool = True, can_tonemap_dv5: Optional[bool] = None,
@@ -312,7 +319,9 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     without them an HDR conversion still goes ahead, unmapped, and the
     plan says so instead of claiming a mapping that never runs.
     recode: the picture is converted even where it could be copied.
-    gain: the volume the sound is made at (any but 100 converts it)."""
+    gain: the volume the sound is made at (any but 100 converts it).
+    even, voices, level: a film's sound evened out, its voices up, and the
+    dB it's moved by (core/player/film_sound); each converts the sound."""
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
@@ -359,7 +368,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
                   and not interlaced and not dv5_blocks_copy and not recode)
     gain = volume.clamp(gain)
-    copy_audio = v["audio"] == "yes" and gain == volume.FULL
+    even = film_sound.mode(even)
+    copy_audio = v["audio"] == "yes" and gain == volume.FULL and not (even or voices or level)
     keep_hdr = bool(hevc and ten_bit and show_hdr and eff_hdr and hdr_keeps(eff_hdr) and not copy_video)
     to = "HEVC" if hevc else "H.264"
     # a source taller than what comes out says so ("at 1080p"), whatever the quality
@@ -388,6 +398,7 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
         reasons.append(f"{(audio_codec or 'unknown').upper()} audio to AAC{ch_label}")
     if gain != volume.FULL:
         reasons.append(f"sound at {gain}% volume")
+    reasons += film_sound.said(even, voices, level)
     delay_ms = max(-MAX_DELAY_MS, min(MAX_DELAY_MS, int(delay_ms or 0)))
     if delay_ms:
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
@@ -410,7 +421,7 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
                 out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(eff_hdr) if eff_hdr else None,
                 pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
                 src_height=int(height) if height else None, deep=bool(deep),
-                out_channels=out_channels)
+                out_channels=out_channels, even=even, voices=bool(voices), level=level, src_channels=src_ch)
 
 
 def sound_plan(gain: int = volume.FULL, seconds: Optional[float] = None, *,
@@ -612,7 +623,12 @@ def audio_args(p: Plan) -> List[str]:
 def _own_level(p: Plan) -> bool:
     """one channel stays one channel (sound_args): two made of it are 3 dB
     quieter, which is no volume anybody asked for"""
-    return (p.gain != volume.FULL or not p.picture) and p.out_channels <= 2
+    return (shaped(p) or not p.picture) and p.out_channels <= 2
+
+
+def shaped(p: Plan) -> bool:
+    """somebody asked for another sound than the file's: it can't be copied"""
+    return bool(p.gain != volume.FULL or p.even or p.voices or p.level)
 
 
 def sound_args(p: Plan, fill: float = 0.0, begin: Optional[float] = None) -> List[str]:
@@ -621,7 +637,7 @@ def sound_args(p: Plan, fill: float = 0.0, begin: Optional[float] = None) -> Lis
     song that ends sooner goes on in silence to this many seconds. begin:
     where a copied picture's first frame is, for sound that comes with
     some from before it"""
-    if p.copy_audio and not p.delay_ms and p.gain == volume.FULL:
+    if p.copy_audio and not p.delay_ms and not shaped(p):
         return ["-c:a", "copy"]
     chain = []
     if begin is not None:
@@ -634,7 +650,10 @@ def sound_args(p: Plan, fill: float = 0.0, begin: Optional[float] = None) -> Lis
     elif p.delay_ms < 0:
         # earlier: the first part of the sound cut off
         chain.append(f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS")
-    chain += volume.filters(p.gain, p.eq, p.level)
+    if p.picture:
+        chain += film_sound.filters(even=p.even, voices=p.voices, level=p.level,
+                                    channels=p.src_channels, out=p.out_channels)
+    chain += volume.filters(p.gain, p.eq, 0.0 if p.picture else p.level)
     if _own_level(p):
         # a song at 96 or 192 kHz too: aac decoders in tv boxes stop at 48
         chain.append("aformat=channel_layouts=mono|stereo" + ("" if p.picture else ":sample_rates=44100|48000"))

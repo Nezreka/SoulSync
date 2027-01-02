@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
+import { shape } from '../-engine/browser';
 import {
   convertLiveChannel,
   fetchLiveDiagnostics,
@@ -22,7 +23,9 @@ import {
   type LiveDiagnostics,
 } from '../-lib/live';
 import { stationLogo } from '../-lib/live-guide';
+import { EVEN_CHOICES } from './playback/controls';
 import { useLivePresence } from './playback/presence';
+import { getEngine, usePlayer } from './playback/use-player';
 
 /** seconds of sound with no picture before the player asks for a conversion */
 const NO_PICTURE_SECONDS = 6;
@@ -214,6 +217,19 @@ export function LivePlayerModal({
     onClose,
   );
 
+  // a show and its adverts at one loudness, and voices over the rest
+  const sound = usePlayer().filmSound;
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || status !== 'playing') return;
+    const now = () => void shape(v, sound);
+    now();
+    // one that began before the page had a click
+    v.addEventListener('playing', now);
+    return () => v.removeEventListener('playing', now);
+  }, [sound, status]);
+  const evenAt = EVEN_CHOICES.findIndex((c) => c.key === sound.even);
+
   const jumpToLive = () => {
     const v = videoRef.current;
     if (v && v.seekable && v.seekable.length > 0) {
@@ -282,6 +298,26 @@ export function LivePlayerModal({
           </span>
           <button type="button" className="dlc-btn" onClick={jumpToLive}>
             Jump to Live
+          </button>
+          <button
+            type="button"
+            className="dlc-btn"
+            title={EVEN_CHOICES[evenAt].detail}
+            onClick={() =>
+              getEngine().setFilmSound({
+                even: EVEN_CHOICES[(evenAt + 1) % EVEN_CHOICES.length].key,
+              })
+            }
+          >
+            Even sound: {EVEN_CHOICES[evenAt].label}
+          </button>
+          <button
+            type="button"
+            className="dlc-btn"
+            aria-pressed={sound.voices}
+            onClick={() => getEngine().setFilmSound({ voices: !sound.voices })}
+          >
+            Clear voices
           </button>
           <button
             type="button"

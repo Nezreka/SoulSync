@@ -9,6 +9,7 @@ import { jobWords, useAiSubtitles } from '@/features/video-library/ai-subtitles'
 import { visiting } from '@/platform/share-visit';
 
 import type { PlayerState, Quality } from '../../-engine/engine';
+import type { Even } from '../../-engine/filmsound';
 
 import { MAX_VOLUME } from '../../-engine/engine';
 import { chapterAt, clock } from '../../-engine/timeline';
@@ -204,7 +205,13 @@ export function QualityMenu({ quality }: { quality: Quality }) {
   );
 }
 
-/** the file's audio tracks by language, channels and codec, and audio sync */
+export const EVEN_CHOICES: readonly { key: Even; label: string; detail: string }[] = [
+  { key: 'off', label: 'Off', detail: 'As it was mixed, explosions and all' },
+  { key: 'on', label: 'On', detail: 'Loud scenes come down, quiet ones up' },
+  { key: 'night', label: 'Night', detail: "The same, harder, so it doesn't wake anybody" },
+];
+
+/** the file's audio tracks by language, channels and codec, its loud scenes, its voices and audio sync */
 export function AudioMenu({ state }: { state: PlayerState }) {
   const audio = state.tracks?.audio ?? [];
   const [delay, setDelay] = useDelaySteps(state.audioDelay);
@@ -231,6 +238,24 @@ export function AudioMenu({ state }: { state: PlayerState }) {
       badge={delay ? `${delay > 0 ? '+' : ''}${delay}` : undefined}
       options={[
         ...tracks,
+        ...EVEN_CHOICES.map((c) => ({
+          key: `even-${c.key}`,
+          group: 'Even sound',
+          label: c.label,
+          detail: c.detail,
+          keepOpen: true,
+          selected: state.filmSound.even === c.key,
+          onSelect: () => getEngine().setFilmSound({ even: c.key }),
+        })),
+        {
+          key: 'voices',
+          group: 'Voices',
+          label: 'Clear voices',
+          detail: 'Speech up, music and effects down',
+          keepOpen: true,
+          selected: state.filmSound.voices,
+          onSelect: () => getEngine().setFilmSound({ voices: !state.filmSound.voices }),
+        },
         {
           key: 'earlier',
           group: 'Sync',

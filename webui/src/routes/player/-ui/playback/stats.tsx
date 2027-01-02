@@ -187,6 +187,13 @@ export function StatsOverlay({
     ['Speed', `${state.rate}x`],
     ['Volume', state.muted ? 'Muted' : `${Math.round(state.volume * 100)}%`],
     ['Volume levelling', levelLabel(state.level)],
+    [
+      'Even sound',
+      state.kind === 'video'
+        ? { off: 'Off', on: 'On', night: 'Night' }[state.filmSound.even]
+        : null,
+    ],
+    ['Clear voices', state.kind === 'video' && state.filmSound.voices ? 'On' : null],
     ['Player', `${state.status}${state.phase ? ` · ${state.phase}` : ''}`],
     [
       'Browser',

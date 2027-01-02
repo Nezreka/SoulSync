@@ -348,7 +348,16 @@ A song whose file has no ReplayGain is measured in the background (one at a time
 
 To stop the background measuring, turn off **Measure loudness in the background** (Settings, Library, Tags and artwork, Loudness). Songs that weren't measured then play a little quieter, as above.
 
-**Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level.
+**Level video loudness** does the same for films and videos: the video Loudness maintenance job measures each file's main audio in the background, and very quiet or very loud videos play at one level. Each file gets a few short looks first, which takes seconds, and is measured whole once every file had its looks. A film you start before its turn is looked at right then.
+
+## Even sound and clear voices
+
+Voices too quiet, explosions too loud? Two switches in a film's **Audio** menu, and in **Settings, You, Picture** for this browser:
+
+- **Even sound** holds loud scenes down and brings quiet ones up while you watch. **Night** does it harder. It works on the sound as it comes, so nothing has to be measured first, and it's there on Live TV and in the breaks of a guide channel too.
+- **Clear voices** brings speech up over music and effects. A film in surround has a speaker just for voices, and that one goes up; the server makes that sound (the picture stays as it is), so the film starts again at the same spot when you switch it. A film in stereo has no such speaker, so there it helps less.
+
+Both are off until you pick them, and the file is never changed.
 
 Opus files get their gain as R128 tags (RFC 7845), which Opus players read; older REPLAYGAIN tags in Opus files are still read. Subsonic apps (Symfonium, Feishin and others) get the same gains. Stats for nerds shows the level applied to what's playing. Levelling is off while casting: the TV plays the file as it is.
 

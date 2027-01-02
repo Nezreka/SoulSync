@@ -323,6 +323,42 @@ def _requested_sound(item_type) -> dict:
     return {"eq": volume.curve(request.args.get("eq")), "level": volume.level(request.args.get("level_db"))}
 
 
+def _film_sound(source, audio: int = 0, channels=None) -> dict:
+    """how somebody wants a film to sound (core/player/film_sound): ``?even=on``
+    or ``night``, ``?voices=1`` (``surround``: only when the track has a speaker for
+    them, a player that does stereo itself), and ``?level=1`` for the loudness of
+    their other films. ``?level_db=`` is the dB its playlist worked out
+    (_film_query)"""
+    from flask import has_request_context
+
+    from core.player import film_sound, volume
+    if not has_request_context() or _is_preview():
+        return {}
+    even = film_sound.mode(request.args.get("even"))
+    level = 0.0
+    if request.args.get("level_db") is not None:
+        level = volume.level(request.args.get("level_db"))
+    elif even or _truthy(request.args.get("level")):
+        try:
+            level = film_sound.level_db(_video_loudness(source), even,
+                                        _level_settings(getattr(g, "profile_id", None) or 1), audio)
+        except Exception:  # noqa: BLE001 - levelling is a nicety: the film plays regardless
+            logger.debug("a film's level was not worked out", exc_info=True)
+    voices = request.args.get("voices")
+    voices = (channels or 0) > 2 if voices == "surround" else _truthy(voices)
+    return {"even": even, "voices": voices, "level": level}
+
+
+def _film_query(source, audio: int = 0) -> str:
+    """a film's playlist hands its own query to every segment. the dB it's moved
+    by is worked out here, once: a film measured while it plays would change its
+    loudness in the middle"""
+    sound = _film_sound(source, audio)
+    if not (sound.get("even") or _truthy(request.args.get("level"))):
+        return _hls_query()
+    return _hls_query(("level", "level_db"), level_db=sound["level"])
+
+
 def _level_settings(profile_id) -> dict:
     """how the listener has their songs levelled (the player's settings). one
     who has it off there and asks for it here gets every song at one loudness"""
@@ -547,6 +583,7 @@ def _plan_uncapped(source, quality: str, audio: int = 0, burn=None, delay_ms: in
     max_ch = _requested_max_audio_channels(eff_plays)
     asked = {"quality": quality, "hdr": info.get("dynamic_range"), "height": info.get("height"),
              "audio": audio, "burn": burn, "delay_ms": delay_ms, "gain": _requested_gain(),
+             **_film_sound(source, audio, audio_channels),
              "codec_facts": facts, "copyable": copyable, "hevc": hevc, "ten_bit": ten,
              "show_hdr": bool(out and out[1]), "uhd": uhd, "pace_key": key,
              "can_tonemap": T.can_tonemap(ffmpeg) if ffmpeg else True,
@@ -668,6 +705,9 @@ def playable(item_type, item_id):
             logger.debug("analysis bump failed", exc_info=True)
     elif item_type in VIDEO_TYPES:
         out["loudness"] = _video_loudness(source)
+        if out["loudness"] is None:
+            from core.video import loudness as VL
+            VL.soon(source)     # a few seconds of reading, for the next time it plays
         # a video someone starts gets its preview thumbnails next (when its
         # library makes them for played videos)
         if source.mode == "file" and source.path:
@@ -724,6 +764,7 @@ def _offer_volume(out, item_type, item_id, part):
             out["stream_transcode_url"] = signed
     if out.get("stream_transcode_url"):
         out["gain_max"] = volume.MAX
+        # a film's is offered with its conversion (film_sound)
         if item_type == "track":
             # &eq= and &level=1 on the same address
             out["eq_bands"] = list(volume.EQ_BANDS)
@@ -1183,6 +1224,8 @@ def _follow_pick(out, plain, source, item_type, item_id, part, quality, plays):
     if audio or burn is not None:
         made = dict(plain)
         _offer_transcode(made, source, item_type, item_id, part, quality, audio, burn, delay_ms, plays=plays)
+        if "film_sound" in made:
+            out["film_sound"] = made["film_sound"]      # the speakers of the track that plays
         if converted:
             for key in ("url", "mime", "transcode", "fallback_url", "fallback_transcode"):
                 if key in made:
@@ -1227,7 +1270,17 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
         pick_q += f"&delay={p.delay_ms}"
     if p.gain != volume.FULL:
         pick_q += f"&gain={p.gain}"
+    if p.even:
+        pick_q += f"&even={p.even}"
+    if p.voices:
+        pick_q += "&voices=1"
+    if p.level:
+        pick_q += f"&level_db={p.level:g}"
     url += pick_q
+    # the converter can even out this film, bring its voices up and level it
+    # (&even= &voices= &level=). channels: of the track that plays, null when
+    # nobody knows. an older server doesn't say this
+    out["film_sound"] = {"channels": p.src_channels}
     # the converter's address for this file, to switch audio track or burn in
     # a subtitle later (the player adds &audio= / &burn= / &t=)
     out["transcode_url"] = (_transcode_url(item_type, item_id, file_part, "original") + caps_q
@@ -1261,7 +1314,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
     # (Hi10P/4:2:2/4:4:4, which browsers play as a black screen without an
     # error event): always the converter
     if (verdict != "no" and quality == "original" and p.quality == "original" and not audio and p.burn is None
-            and not p.delay_ms and p.gain == volume.FULL and not p.deep
+            and not p.delay_ms and not T.shaped(p) and not p.deep
             and not _over_limit(source, _remote_cap_kbps())):
         if browser_declared and p.copy_video and verdict == "maybe":
             fb_url, fb_pub = _full_convert_fallback()
@@ -1914,15 +1967,23 @@ def cast_hls_playlist(item_type, item_id):
     from core.player.hls_cast import render_vod_playlist
     ct = request.args.get("ct", "")
     qs_parts = [f"ct={quote(ct, safe='')}"]
-    for key in ("audio", "burn", "delay"):
+    for key in ("audio", "burn", "delay", "even", "voices"):
         val = request.args.get(key)
         if val not in (None, ""):
             qs_parts.append(f"{key}={quote(str(val), safe='')}")
+    sound = _film_sound(source, _int_arg("audio") or 0)
+    if sound["level"]:
+        qs_parts.append(f"level_db={sound['level']:g}")
     body = render_vod_playlist(dur_sec, query_string="&".join(qs_parts))
     resp = make_response(body, 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
     return _add_cast_cors(resp)
+
+
+def _sound_key(p) -> str:
+    """a session's share of its key for a sound that isn't the file's own"""
+    return f":{p.even}:{p.voices:d}:{p.level}" if p.even or p.voices or (p.picture and p.level) else ""
 
 
 @bp.route("/api/player/cast-hls/<item_type>/<path:item_id>/seg/<int:seg_idx>.ts", methods=["GET", "OPTIONS"])
@@ -1951,7 +2012,7 @@ def cast_hls_segment(item_type, item_id, seg_idx):
     # (mirroring token-hls), so part 2 or a track switch never collides with part 1
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     prefix = f"cast-hls:{pid}:{item_type}:{item_id}:"
-    session_key = f"{prefix}{part or ''}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
+    session_key = f"{prefix}{part or ''}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}{_sound_key(p)}"
     H.close_others(prefix, session_key)
     kw = dict(
         session_key=session_key,
@@ -2291,7 +2352,7 @@ def token_transcode_start(item_type, item_id):
 # the token converter as VOD HLS, for roku: its video node rejects the
 # fragmented mp4 the converter streams over plain http ("malformed data")
 # and plays HLS natively. the same token, the same plan and picks as the
-# converter (?q= ?audio= ?burn= ?delay= ?gain= and what the device declared),
+# converter (?q= ?audio= ?burn= ?delay= ?gain= ?even= ?voices= ?level= and what the device declared),
 # cut into the cast route's mpeg-ts segments; the playlist hands every
 # segment the request's own query, so the picks reach each one.
 # a song or a book answers here as well, for its volume (?gain=)
@@ -2399,12 +2460,12 @@ def token_transcode_hls(item_type, item_id):
     if text_subs:
         body = render_master_playlist(
             dur_sec,
-            query_string=_hls_query(),
+            query_string=_film_query(source, audio),
             subtitles=text_subs,
             autoselect=_truthy(request.args.get("autoselect")),
         )
     else:
-        body = render_vod_playlist(dur_sec, query_string=_hls_query())
+        body = render_vod_playlist(dur_sec, query_string=_film_query(source, audio))
     resp = make_response(body, 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
@@ -2440,7 +2501,7 @@ def token_transcode_hls_master(item_type, item_id):
     text_subs = [] if (_is_preview() or burn is not None) else _hls_text_subtitles(source)
     body = render_master_playlist(
         dur_sec,
-        query_string=_hls_query(),
+        query_string=_film_query(source, audio),
         subtitles=text_subs,
         autoselect=_truthy(request.args.get("autoselect")),
     )
@@ -2470,7 +2531,7 @@ def token_transcode_hls_media(item_type, item_id):
     if not dur_sec or dur_sec <= 0:
         return jsonify({"success": False, "error": "unknown_duration"}), 404
     from core.player.hls_cast import render_vod_playlist
-    resp = make_response(render_vod_playlist(dur_sec, query_string=_hls_query()), 200)
+    resp = make_response(render_vod_playlist(dur_sec, query_string=_film_query(source, _hls_picks()[1])), 200)
     resp.headers["Content-Type"] = "application/x-mpegURL"
     resp.headers["Cache-Control"] = "no-store"
     return resp
@@ -2595,7 +2656,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     out_key = f"{p.out_codec}:{'hdr' if p.keep_hdr else 'sdr'}"
     key = (f"{prefix}{item_type}:{item_id}:{part_key}:{quality}:{out_key}:{audio}:{p.burn}:{p.delay_ms}"
            if preview else f"{prefix}{part_key}:{quality}:{out_key}:{p.gain}:{audio}:{p.burn}:{p.delay_ms}"
-           + (f":{p.eq}:{p.level}" if p.eq or p.level else ""))
+           + (_sound_key(p) if p.picture else f":{p.eq}:{p.level}" if p.eq or p.level else ""))
     if _tab():
         key += f":{item_type}:{item_id}"
     if request.args.get("vcopy") == "0":

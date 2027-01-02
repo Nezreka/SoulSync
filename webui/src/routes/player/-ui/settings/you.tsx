@@ -40,7 +40,7 @@ import {
 } from '../../-player.api';
 import { ChevronIcon, HomeIcon } from '../icons';
 import { styles as k } from '../kit';
-import { QUALITY_LABELS } from '../playback/controls';
+import { EVEN_CHOICES, QUALITY_LABELS } from '../playback/controls';
 import {
   BRIGHTNESS_STEPS,
   FITS,
@@ -408,7 +408,41 @@ export function PictureSection() {
           />
         </Row>
       </Card>
+      <h3 className={p.subhead}>Sound of films and shows</h3>
+      <FilmSoundCard />
     </>
+  );
+}
+
+/** loud scenes and voices, kept in this browser like the volume */
+export function FilmSoundCard() {
+  const { even, voices } = usePlayer().filmSound;
+  const local = useLocal();
+  return (
+    <Card>
+      <Row
+        stacked
+        label="Even sound"
+        help="Holds loud scenes down and brings quiet ones up while you watch, so the remote stays put. Night does it harder. Works on Live TV and the breaks too."
+      >
+        <Choices
+          label="Even sound"
+          options={EVEN_CHOICES.map((c) => ({ value: c.key, label: c.label }))}
+          value={even}
+          onPick={(v) => local(() => getEngine().setFilmSound({ even: v }))}
+        />
+      </Row>
+      <Row
+        label="Clear voices"
+        help="Brings speech up over music and effects. Best with films in surround, where voices have a speaker of their own; in stereo it helps less."
+      >
+        <Switch
+          label="Clear voices"
+          on={voices}
+          onChange={(v) => local(() => getEngine().setFilmSound({ voices: v }))}
+        />
+      </Row>
+    </Card>
   );
 }
 

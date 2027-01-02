@@ -16,6 +16,7 @@ import type { TrackAnalysis } from './automix';
 import type { Beside } from './bridge';
 import type { EndlessOut } from './endless';
 import type { EngineDeps, Playable, Quality, SavedPosition, TrackPick } from './engine';
+import type { FilmSound } from './filmsound';
 import type { Loudness } from './loudness';
 import type { Tracks } from './tracks';
 import type { MediaKind, PlayItem } from './types';
@@ -40,6 +41,7 @@ import {
   type EqAudioChain,
   eqHeard,
 } from './eq';
+import { AS_IT_IS, wireFilmSound } from './filmsound';
 import { comesInPieces, inPieces, wantsPieces } from './pieces';
 import { wantedKbps } from './song-size';
 
@@ -81,9 +83,20 @@ function tagScreen(url: string): string {
 
 /** the address to play: for safari a converted video's list of pieces. those are
  *  behind the signed address only, which is the one a share link's visitor gets */
-function address(url: string, signed?: string): string {
+function address(url: string, signed?: string, sound: FilmSound = AS_IT_IS): string {
   const converted = /\/api\/player\/(token-)?transcode\//.test(url);
-  return tagScreen(appURL(converted && wantsPieces() ? inPieces(signed ?? url) : url));
+  if (!converted || !wantsPieces()) return tagScreen(appURL(url));
+  // safari keeps the sound of a stream in pieces to itself: the converter shapes it
+  const asked = new URLSearchParams();
+  if (sound.even !== 'off') {
+    asked.set('even', sound.even);
+    asked.set('level', '1');
+  }
+  const pieces = inPieces(signed ?? url);
+  if (sound.voices && !pieces.includes('voices=1')) asked.set('voices', '1');
+  return tagScreen(
+    appURL(asked.size ? `${pieces}${pieces.includes('?') ? '&' : '?'}${asked}` : pieces),
+  );
 }
 
 function prepare(item: PlayItem) {
@@ -158,6 +171,9 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
           ...(pick.audio ? { audio: pick.audio } : {}),
           ...(pick.burn !== null ? { burn: pick.burn } : {}),
           ...(pick.delay ? { delay: pick.delay } : {}),
+          // a film in surround has a speaker for its voices, until a browser puts
+          // it on two: the converter brings them up before that
+          ...(video && pick.sound?.voices ? { voices: 'surround' } : {}),
           ...extra,
         },
         throwHttpErrors: false,
@@ -197,9 +213,9 @@ async function playable(item: PlayItem, quality: Quality, pick: TrackPick): Prom
   }
   return {
     ...body,
-    url: address(body.url, body.stream_url),
+    url: address(body.url, body.stream_url, pick.sound),
     fallback_url: body.fallback_url
-      ? address(body.fallback_url, body.stream_fallback_url)
+      ? address(body.fallback_url, body.stream_fallback_url, pick.sound)
       : undefined,
     ...(answer ? { fourK: { answer, ...(canConvert !== undefined ? { canConvert } : {}) } } : {}),
   } as Playable;
@@ -372,6 +388,8 @@ interface Graph {
   eq: EqAudioChain;
   gain: GainNode;
   analyser: AnalyserNode;
+  /** a film's even sound and clear voices, between its level and the equalizer */
+  film?: { sound: string; off: () => void };
   /** left and right on their own, made when a skin with meters asks */
   sides?: { left: AnalyserNode; right: AnalyserNode };
 }
@@ -489,6 +507,32 @@ function level(el: HTMLMediaElement, linear: number, instant: boolean): boolean 
   const g = graph(el);
   if (!g) return false;
   setGain(g.level, g.ctx, linear, instant);
+  return true;
+}
+
+/** a film's even sound and clear voices on its element. false: no web audio yet,
+ *  ask again when it plays */
+export function shape(el: HTMLMediaElement, sound: FilmSound): boolean {
+  // safari's own player keeps a stream in pieces to itself: wired, it would fall silent
+  if (/\.m3u8/.test(el.currentSrc || el.src)) return true;
+  const key = JSON.stringify(sound);
+  const asked = sound.even !== 'off' || sound.voices;
+  if (!asked && !graphs.get(el)?.film) return true;
+  const g = graph(el);
+  if (!g) return false;
+  if (g.film?.sound === key) return true;
+  try {
+    g.film?.off();
+    g.film = undefined;
+    if (asked) g.film = { sound: key, off: wireFilmSound(g.ctx, g.level, g.own, sound) };
+    // the new way starts from silence, and comes in over a blink instead of a click
+    const now = g.ctx.currentTime;
+    g.own.gain.cancelScheduledValues(now);
+    g.own.gain.setValueAtTime(0, now);
+    g.own.gain.linearRampToValueAtTime(1, now + 0.06);
+  } catch {
+    return false;
+  }
   return true;
 }
 
@@ -748,6 +792,7 @@ function everyoneDeps(): EngineDeps {
     transcodeStart,
     boost,
     level,
+    shape,
     levelDetached,
     equalize,
     besides,

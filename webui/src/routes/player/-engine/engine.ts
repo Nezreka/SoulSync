@@ -20,6 +20,7 @@ import type { TrackAnalysis, TransitionPlan } from './automix';
 import type { Blend } from './blend';
 import type { BlendAsk } from './blend-browser';
 import type { EndlessNow, EndlessSound } from './endless';
+import type { FilmSound } from './filmsound';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
 import type { Queue, SongSource } from './queue';
 import type { Tracks, TrackPrefs } from './tracks';
@@ -54,6 +55,7 @@ import {
   startEqualPowerCrossfade,
 } from './crossfade';
 import { listen, whereIs } from './endless';
+import { evenLevelDb, filmSoundFrom, madeByServer } from './filmsound';
 import {
   DEFAULT_LEVEL_PREFS,
   dbToLinear,
@@ -183,6 +185,8 @@ export interface Playable {
   parts?: Part[];
   chapters?: Chapter[];
   verdict?: Verdict | null;
+  /** the converter can shape a film's sound; the speakers the track that plays is for */
+  film_sound?: { channels: number | null } | null;
   /** how loud it is, for volume levelling: a song's gains, or a video's measurement */
   loudness?: Loudness | VideoLoudness | null;
   /** auto quality: what the server picked and why */
@@ -255,6 +259,8 @@ export interface EngineDeps {
    * start, a glide otherwise). false: it can't be, the element's volume levels
    */
   level?: (el: HTMLMediaElement, linear: number, instant: boolean) => boolean;
+  /** a film's even sound and clear voices on its element; false: it can't be yet */
+  shape?: (el: HTMLMediaElement, sound: FilmSound) => boolean;
   /** a crossfade's outgoing copy, levelled and equalized like the song on
    *  ``main``; returns its release, or null */
   levelDetached?: (
@@ -340,6 +346,8 @@ export interface PlayerState {
   subtitleLoading: boolean;
   /** audio sync for this item, in ms (later +, earlier -) */
   audioDelay: number;
+  /** how films sound on this screen: loud scenes held down, voices brought up */
+  filmSound: FilmSound;
   /** subtitle sync for this item, in ms (later +, earlier -) */
   subtitleDelay: number;
   /** the last movie or episode marked watched ("type:id"), so pages can refresh */
@@ -407,6 +415,8 @@ export interface TrackPick {
   burn: number | null;
   /** audio sync: the sound moved this many ms (later +, earlier -) */
   delay?: number;
+  /** how this screen wants films to sound: the converter helps where a browser can't */
+  sound?: FilmSound;
   /** auto quality, after stalling: no taller than this rung */
   cap?: string;
   /** auto quality, after stalling: the copy that was playing, converted
@@ -546,6 +556,7 @@ export class PlayerEngine {
       cues: [],
       subtitleLoading: false,
       audioDelay: 0,
+      filmSound: filmSoundFrom(deps.store.get('even'), deps.store.get('voices')),
       subtitleDelay: 0,
       watchedKey: null,
       stillWatching: false,
@@ -1089,6 +1100,7 @@ export class PlayerEngine {
     const lin = this.levelFor(el);
     let viaGraph = false;
     if (el === this.media.audio) this.deps.equalize?.(el);
+    if (el === this.media.video) this.shapeFilm(el);
     if (this.deps.level && (lin !== 1 || this.levelled.has(el))) {
       viaGraph = this.deps.level(el, lin, instant);
       if (viaGraph) this.levelled.add(el);
@@ -1099,6 +1111,36 @@ export class PlayerEngine {
       this.deps.boost?.(el, Math.max(1, v));
       this.boosted.add(el);
     }
+  }
+
+  /** even sound and clear voices on a film, without what the converter already did */
+  private shapeFilm(el: HTMLMediaElement) {
+    const want = this.state.filmSound;
+    const made = madeByServer(this.playable?.url);
+    this.deps.shape?.(el, {
+      even: made.even === 'off' ? want.even : 'off',
+      voices: want.voices && !made.voices,
+    });
+  }
+
+  /** how films sound on this screen, kept for it. heard at once; where the
+   *  converter has a part in it, it goes on at the same spot */
+  setFilmSound(next: Partial<FilmSound>) {
+    const was = this.state.filmSound;
+    const sound = { ...was, ...next };
+    if (sound.even === was.even && sound.voices === was.voices) return;
+    this.deps.store.set('even', sound.even);
+    this.deps.store.set('voices', sound.voices ? '1' : '0');
+    this.set({ filmSound: sound });
+    const { item, kind, status, position, live } = this.state;
+    const url = this.playable?.url;
+    if (!item || kind !== 'video' || !url || status === 'ended' || status === 'error') return;
+    const surround = (this.playable?.film_sound?.channels ?? 2) > 2;
+    const converter = comesInPieces(url) || madeByServer(url).even !== 'off';
+    if (converter || (surround && sound.voices !== was.voices)) {
+      const paused = status === 'paused' ? { paused: true } : {};
+      void this.load({ startAt: position, live, keepTracks: true, ...paused });
+    } else this.updateLevel(false);
   }
 
   /** the element's own volume for ``v``: levelling's share rides on it without web audio */
@@ -1194,8 +1236,14 @@ export class PlayerEngine {
             : 'track';
       return { db, basis };
     }
-    if (MEDIA_KIND[item.type] === 'video' && item.type !== 'commercial') {
-      const db = videoLevelDb(loud as VideoLoudness | null, prefs, this.state.audioTrack);
+    if (MEDIA_KIND[item.type] === 'video') {
+      const film = loud as VideoLoudness | null;
+      let db = 0;
+      // evened out, it goes where those rules expect it, unless the converter did that
+      if (this.state.filmSound.even !== 'off') {
+        if (madeByServer(this.playable?.url).even === 'off')
+          db = evenLevelDb(film, this.state.audioTrack);
+      } else if (item.type !== 'commercial') db = videoLevelDb(film, prefs, this.state.audioTrack);
       return db === 0 ? null : { db, basis: 'video' };
     }
     return null;
@@ -1387,6 +1435,12 @@ export class PlayerEngine {
 
   /** the pick, with auto's stall cap while it lasts (10 minutes) */
   private capped(): TrackPick {
+    const { filmSound: sound } = this.state;
+    if (sound.even === 'off' && !sound.voices) return this.cappedPick();
+    return { ...this.cappedPick(), sound };
+  }
+
+  private cappedPick(): TrackPick {
     if (this.state.quality !== 'auto') return this.pick;
     const said =
       this.fourK && this.fourK.for === this.state.item?.id ? this.fourK.answer : undefined;
@@ -1862,6 +1916,8 @@ export class PlayerEngine {
       }
       this.passedInARow = 0;
       this.set({ status: 'playing' });
+      // a film that began before the page had a click wasn't shaped yet
+      if (kind === 'video') this.shapeFilm(el);
       void this.keepGoing();
       void this.crossBridge(el);
       this.setPhase(null);

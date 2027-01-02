@@ -453,6 +453,7 @@ CREATE TABLE IF NOT EXISTS video_file_loudness (
     integrated_lufs  REAL,
     true_peak_db     REAL,
     lra              REAL,                         -- loudness range, LU
+    looks            INTEGER,                      -- v98: from so many short looks; 0/NULL = the whole film
     measured_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     attempts         INTEGER NOT NULL DEFAULT 0,   -- failures so far (3 and it's left alone)
     error            TEXT,

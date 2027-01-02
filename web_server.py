@@ -999,7 +999,16 @@ def _put_back_season_orders():
     threading.Thread(target=look, daemon=True, name="video-season-order-recover").start()
 
 
+def _look_at_films_that_start():
+    """a film somebody starts before the Loudness job got to it is measured
+    right away (core/video/loudness)"""
+    from api.video import get_video_db
+    from core.video.loudness import begin
+    begin(get_video_db())
+
+
 _sides.register("video", "season orders cut off", _put_back_season_orders)
+_sides.register("video", "loudness of films that start", _look_at_films_that_start)
 _sides.register("video", "video live progress", _wire_video_emitters)
 _sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
                 alive=lambda: _video_repair().running, module="core.video.repair.worker")

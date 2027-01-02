@@ -339,11 +339,11 @@ def test_every_piece_of_a_song_has_the_curve_and_the_same_level(route, monkeypat
     assert made[-1]["session_key"] != made[-2]["session_key"]
 
 
-def test_a_film_and_a_book_have_no_curve(route):
+def test_a_film_has_no_curve(route):
     client, _, made, _ = route
     address = client.get("/api/player/playable/movie/5").get_json()["stream_transcode_url"]
     base, _, signed = address.partition("?")
-    assert client.get(f"{base}/seg/0.ts?{signed}&eq=6,4,0,0,0&level_db=5").status_code == 200
+    assert client.get(f"{base}/seg/0.ts?{signed}&eq=6,4,0,0,0").status_code == 200
     assert (made[-1]["plan"].eq, made[-1]["plan"].level) == ((), 0.0)
 
 

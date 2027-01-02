@@ -277,7 +277,9 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Playlists in the sidebar**: drag a song, the ticked ones or a whole album onto one to add it, with an undo.
 - **Songs that would fit**: under every playlist of yours, with why each one fits. Hear one or add it with a click.
 - **A sleep timer that fades**: the last half minute gets quieter and quieter instead of stopping mid-song.
-- **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files).
+- **Even sound**: loud scenes come down and quiet ones up while you watch, so nobody holds the remote through an action film. **Night** does it harder, for when people sleep. Nothing has to be scanned first, so it works on Live TV and on loud adverts too.
+- **Clear voices**: speech up, music and effects down. Films in surround have a speaker just for voices, and that's what it lifts.
+- **Level video loudness**: very quiet films and very loud videos brought to one level, measured in the background (nothing is written into the files). A few seconds per file are enough, so a big library is ready in days.
 - **Audiobooks and podcasts** with chapters, resume and progress kept across every screen.
 - **YouTube**: a video you downloaded plays in the player with resume and queue; one you haven't plays in YouTube's own embed. Channels work like shows: each video shows where you got to or a watched check, the menu marks it watched or unwatched, a channel marks all its videos at once (it asks first), says how many are left on its card, and its page can show just the unwatched ones.
 - **Mark watched or unwatched at every level**: a film, an episode, a season, a whole show, a YouTube video or channel, an audiobook, a podcast episode or a whole podcast, a home video, from its More menu on the web, phone, TV and Roku. Either way it starts from the beginning next time, and Continue Watching lets it go (the media server's resume point too).

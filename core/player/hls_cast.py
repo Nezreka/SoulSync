@@ -1221,6 +1221,9 @@ def plan_signature(
         *((("gain", plan.gain),) if getattr(plan, "gain", volume.FULL) != volume.FULL else ()),
         *((("eq", plan.eq),) if getattr(plan, "eq", ()) else ()),
         *((("level", plan.level),) if getattr(plan, "level", 0.0) else ()),
+        # a film's own sound, which depends on the speakers it was mixed for
+        *((("film", plan.even, plan.voices, plan.src_channels),)
+          if getattr(plan, "even", "") or getattr(plan, "voices", False) else ()),
         # a copied HEVC picture that stays HEVC where copying stops
         *((("then", plan.instead.out_codec, plan.instead.keep_hdr, plan.instead.height, plan.instead.cap),)
           if getattr(plan, "instead", None) is not None else ()),
